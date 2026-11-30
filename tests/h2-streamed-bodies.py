@@ -76,6 +76,8 @@ answered.
 - h2-parked-window-updates: a hundred streamed answers quiet on their origin, 300,000 WINDOW_UPDATE
   frames for the connection, each in a write of its own: the server's memory stays where it was (a
   waiting stream is listed once).
+- h2-parked-after-resets: twelve streamed answers quiet on their origin after a piece each; the eight
+  whose piece arrived are reset, and the four that waited their turn deliver theirs within seconds.
   On 0.1.0-alpha.150 one of them is not.
 
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
@@ -1266,6 +1268,57 @@ def row_h2_parked_window_updates(srv):
     return None
 
 
+def row_h2_parked_after_resets(srv):
+    c = H2(srv.ports["streamed"])
+    try:
+        heads, pieces, gone = set(), set(), set()
+
+        def take(seconds, until=None):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end and not (until and until()):
+                r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+                if not r:
+                    continue
+                data = c.sock.recv(65536)
+                if not data:
+                    return
+                for ev in c.conn.receive_data(data):
+                    if isinstance(ev, h2.events.ResponseReceived):
+                        heads.add(ev.stream_id)
+                    elif isinstance(ev, h2.events.DataReceived) and ev.stream_id not in gone:
+                        pieces.add(ev.stream_id)
+                        c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+                c.flush()
+
+        # Each origin sends its head and a piece, then nothing for forty seconds. The writer reads
+        # from eight sources at once: eight streams deliver their piece, four wait their turn.
+        for _ in range(PARKED_STREAMS):
+            sid = c.conn.get_next_available_stream_id()
+            c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/quiet/40")],
+                                end_stream=True)
+        c.flush()
+        take(6, lambda: len(heads) == PARKED_STREAMS and len(pieces) >= 8)
+        take(0.3)
+        if len(heads) != PARKED_STREAMS or len(pieces) != 8:
+            return f"{len(heads)} of {PARKED_STREAMS} answers began and {len(pieces)} sent their piece; eight are read at once"
+        # The eight leave. Their reads end with them, and nothing is written for a reset: the four
+        # that waited must be given the free places all the same.
+        gone.update(pieces)
+        for sid in sorted(gone):
+            c.conn.reset_stream(sid)
+        c.flush()
+        take(3, lambda: len(pieces) == PARKED_STREAMS)
+        if len(pieces) != PARKED_STREAMS:
+            return (f"only {len(pieces) - 8} of the {PARKED_STREAMS - 8} answers that waited their turn sent their piece "
+                    "within three seconds of the other eight being reset")
+    finally:
+        c.close()
+    time.sleep(0.2)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode})"
+    return None
+
+
 def logged(srv, words, seconds=4):
     """The error log's line holding every one of words, waited for; None when none came."""
     end = time.monotonic() + seconds
@@ -1706,6 +1759,7 @@ ROWS = {
     "h2-parked-then-reset": row_h2_parked_then_reset,
     "h2-parked-then-shed": row_h2_parked_then_shed,
     "h2-parked-window-updates": row_h2_parked_window_updates,
+    "h2-parked-after-resets": row_h2_parked_after_resets,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

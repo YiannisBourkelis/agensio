@@ -103,6 +103,13 @@
   only by the connection's window. A stream is now listed once. Found while fixing M21; row
   `h2-parked-window-updates`.
 
+- **HTTP/2: streams waiting for their turn to read take the places of streams that were reset.** The
+  waiting streams were queued again after the connection's next completed write. A read that ends
+  because its stream was reset writes nothing, so with every reading stream reset and the client
+  quiet, the streams behind them waited until their timeout cancelled them: on a connection with
+  more than eight event streams, closing the first eight left the others silent. They are queued as
+  soon as such a read ends. Found with the same list; row `h2-parked-after-resets`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

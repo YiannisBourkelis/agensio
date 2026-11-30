@@ -311,6 +311,18 @@ private:
         waiting_.clear();
     }
 
+    // The streams held back by the pull budget, queued again once it has room. True when it queued any.
+    bool requeue_waiting() noexcept {
+        if (pulls_ >= kPullBudget || waiting_.empty()) return false;
+        for (H2Stream* w : waiting_) {
+            if (!w) continue;
+            w->waiting = false;
+            enqueue_silent(*w);
+        }
+        waiting_.clear();
+        return ready_head_ != nullptr;
+    }
+
     void enqueue_silent(H2Stream& s) noexcept {
         if (s.in_ready || s.state == StreamState::closed) return;
         s.in_ready = true;
@@ -359,15 +371,7 @@ private:
             if (p->gen == gen && !p->defer_release) owner_.on_stream_written(*p);
         in_completion_ = false;
         if (closed_) return;
-        // Pulls that waited for the budget.
-        if (pulls_ < kPullBudget && !waiting_.empty()) {
-            for (H2Stream* w : waiting_) {
-                if (!w) continue;
-                w->waiting = false;
-                enqueue_silent(*w);
-            }
-            waiting_.clear();
-        }
+        requeue_waiting();  // pulls that waited for the budget
         if (again_ || ready_head_ || !ctl_.empty()) {
             // A write that completes inline brings the next cycle here on the same stack:
             // after kInlineBudget of them the continuation is posted, which bounds the depth
@@ -579,9 +583,14 @@ private:
                               --pulls_;
                               H2Stream& st = *sp;
                               st.pulling = false;
-                              // Reset or closed meanwhile: the stream is only now free.
+                              // Reset or closed meanwhile: the stream is only now free. Its place in the
+                              // budget is free too, and no write follows a reset to hand it on: the
+                              // streams that waited are queued here. Until 0.1.0-alpha.151 they waited for
+                              // the connection's next completed write, which with every reading stream
+                              // reset and the client quiet did not come before their timeout.
                               if (st.gen != gen || st.state == StreamState::closed) {
                                   owner_.release_deferred(st);
+                                  if (!closed_ && requeue_waiting()) schedule();
                                   return;
                               }
                               if (closed_) return;
