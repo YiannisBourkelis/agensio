@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.151
+
+- **HTTP/3: an Initial cannot take another connection's place in the endpoint's table.** The QUIC
+  endpoint finds a connection by the first eight bytes of a packet's destination id. The server's own
+  ids are eight bytes long; the id a client chooses for its first Initial, registered until the
+  handshake completes, may be twenty. An Initial whose id shared its first eight bytes with an id of
+  a live connection was taken for a new client, and the new connection was registered over the entry:
+  the connection behind it stopped receiving its packets, and one that lost its last entry was freed
+  while the worker's timer heap still held it. Such an Initial is now dropped, a registration never
+  replaces an entry, and a connection leaves the timer heap when it is destroyed, whatever destroys
+  it. Found by the memory-safety review of 2026-11-19 (M1); `tests/h3-attacks.py` row `id-table`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

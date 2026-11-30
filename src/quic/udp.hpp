@@ -261,6 +261,7 @@ public:
     std::size_t half_open = 0;
     std::size_t half_open_budget = 1024;
     std::uint64_t retries_sent = 0, tokens_refused = 0, initials_dropped = 0, resets_sent = 0;
+    std::uint64_t foreign_ids = 0;  // long-header packets dropped for an id whose table entry is another connection's
     // The worker's connection ceiling, TCP and QUIC together (server.max_connections): asked once
     // per Initial that would make a connection, never per packet; true answers CONNECTION_REFUSED
     // statelessly, and the server counts the refusal with the TCP ones when `count` says this is a
@@ -329,6 +330,12 @@ public:
         iov_.resize(slots_);
         addrs_.resize(slots_);
         ctl_.resize(slots_ * 64);
+    }
+    // The connections leave the timer heap with their endpoint. One that a handler's continuation
+    // keeps alive past it (a reload took its listener's h3 away while its application was still
+    // answering) is then unscheduled, and its destructor touches nothing of the endpoint.
+    ~Endpoint() override {
+        for (auto& entry : table_) entry.second->quic().unschedule();
     }
 
     // Binds; `error` says why not. With `reuse_port` the socket joins the listener's
@@ -458,8 +465,16 @@ public:
     static constexpr int kSocketBufferAsked = 4 * 1024 * 1024;
     std::size_t connections() const noexcept { return conns_; }
 
-    // A connection's ids: registered by the connection as it issues them.
-    void add_cid(const Cid& cid, const std::shared_ptr<Conn>& c) { table_[cid.key()] = c; }
+    // A connection's ids: registered by the connection as it issues them. Never over another
+    // connection's entry (false, nothing changed): the table is keyed on an id's first eight bytes
+    // (Cid::key), ours are eight bytes long, and a client's original destination id, registered
+    // until the handshake completes, may be twenty. Until 0.1.0-alpha.151 this assigned, so a new
+    // connection whose id shared those bytes took the entry, and the connection that lost its last
+    // one was freed while the timer heap and the wake-up's list still pointed at it.
+    bool add_cid(const Cid& cid, const std::shared_ptr<Conn>& c) {
+        const auto [it, fresh] = table_.try_emplace(cid.key(), c);
+        return fresh || it->second.get() == c.get();
+    }
     void remove_cid(const Cid& cid) { table_.erase(cid.key()); }
 
     // The connection closed for good: out of the table, the object freed with the last
@@ -569,7 +584,17 @@ private:
             }
             if (h.dcid.len >= kOurCidLen) {
                 const auto it = table_.find(h.dcid.key());
-                if (it != table_.end() && it->second->quic().owns(h.dcid)) c = it->second;
+                if (it != table_.end()) {
+                    // The entry is another connection's: its key is this id's first eight bytes and the
+                    // id is not one it registered. Dropped, and never the start of a connection, which
+                    // would need that entry for itself (add_cid). A client's own choice of twenty random
+                    // bytes meets a live entry once in 2^64.
+                    if (!it->second->quic().owns(h.dcid)) {
+                        ++foreign_ids;
+                        return;
+                    }
+                    c = it->second;
+                }
             }
             if (!c) {
                 if (h.type != LongType::initial || len < kMinInitialDatagram || h.dcid.len < 8) return;
@@ -685,7 +710,7 @@ private:
     // at fuzz_now; the timers due at fuzz_now.
     void fuzz_adopt(const std::shared_ptr<Conn>& c) {
         ++conns_;
-        for (const Cid& cid : c->quic().our_cids()) add_cid(cid, c);
+        for (const Cid& cid : c->quic().our_cids()) (void)add_cid(cid, c);
     }
     void fuzz_deliver(unsigned char* data, std::size_t len, const sockaddr_storage& from, socklen_t fromlen) {
         touched_.clear();

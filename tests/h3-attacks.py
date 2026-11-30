@@ -335,6 +335,41 @@ def row_cid_retire(args):
     return True, "retired twice, %d replacement(s), answers continue" % more
 
 
+def row_id_table(args):
+    """The endpoint finds a connection by the first eight bytes of a packet's destination id. A
+    client's first Initial carries an id of its own choosing, up to twenty bytes: one that shares
+    its first eight bytes with an id of a live connection must make no connection and leave that
+    connection where it is (0.1.0-alpha.151; before, the newcomer was registered over the entry,
+    the connection behind it lost its packets and, with its last entry gone, was freed while the
+    endpoint's timer heap still held it)."""
+    if args.retry == "always":
+        return True, "skipped: after a Retry the client's Initial carries the id the server chose"
+    a = Client()
+    if not a.connect():
+        return False, "handshake did not complete"
+    s0, _ = a.get("/")
+    a.pump(0.3)  # the server's other ids arrive
+    ids = [a.quic._peer_cid.cid] + [c.cid for c in a.quic._peer_cid_available]
+    answered = 0
+    for cid in ids:
+        b = Client()
+        chosen = cid + b"\x01"  # the same first eight bytes, one byte longer
+        b.quic._peer_cid.cid = chosen
+        b.quic._original_destination_connection_id = chosen
+        b.quic.connect(SERVER, b.now())
+        b.pump(0.4)
+        answered += b.received_on.get(b.sock, 0)
+        b.sock.close()
+    s1, body = a.get("/")
+    a.close()
+    want = os.path.getsize(os.path.join(ROOT, "bench", "www", "index.html"))
+    if s0 != 200 or s1 != 200 or len(body) != want:
+        return False, "the first connection after %d Initials on its ids' first bytes: %s then %s" % (len(ids), s0, s1)
+    if answered:
+        return False, "%d datagram(s) answered an Initial whose id belongs to another connection's entry" % answered
+    return True, "%d Initials on the ids' first eight bytes: none answered, the connection goes on" % len(ids)
+
+
 def row_stateless_reset(args):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(1.0)
@@ -1105,6 +1140,7 @@ ROWS = [
     ("key-update-twice", row_key_update_twice),
     ("rebind", row_rebind),
     ("cid-retire", row_cid_retire),
+    ("id-table", row_id_table),
     ("stateless-reset", row_stateless_reset),
     ("forged-flood", row_forged_flood),
     ("rapid-reset", row_rapid_reset),

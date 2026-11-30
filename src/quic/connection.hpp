@@ -124,7 +124,14 @@ public:
     }
     QuicConnection(const QuicConnection&) = delete;
     QuicConnection& operator=(const QuicConnection&) = delete;
-    ~QuicConnection() { leave_handshake(); }
+    // Out of the endpoint's timer heap, which holds this object's address: a connection always
+    // leaves through Endpoint::retire, which unschedules it first, so this is the net under that
+    // rule (0.1.0-alpha.151; a no-op for a connection the heap does not hold, and it reads nothing
+    // of the endpoint then, which a connection its application keeps alive may outlive).
+    ~QuicConnection() {
+        leave_handshake();
+        ep_.unschedule(this);
+    }
 
     App* owner() noexcept { return &app_; }
     bool ok() const noexcept { return ok_; }

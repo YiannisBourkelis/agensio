@@ -914,7 +914,15 @@ bool Server::open_h3_listener(const Listener& l, const Config& cfg, bool start, 
             auto c = std::make_shared<h3::Http3Connection>(e, w, gen, lst, cfg_, dispatcher_, lst->ssl->native_handle(),
                                                            h, info, from, fromlen, h3_limits(gen->cfg), now);
             if (!c->quic().ok()) return nullptr;
-            for (const quic::Cid& cid : c->quic().our_cids()) e.add_cid(cid, c);
+            // Its ids into the endpoint's table, each only where no other connection's entry is:
+            // one that is taken (dispatch refused the client's own id already; this is the id of
+            // ours meeting an entry, once in 2^56) means no connection, and the client's next
+            // Initial starts one with other random bytes.
+            for (const quic::Cid& cid : c->quic().our_cids())
+                if (!e.add_cid(cid, c)) {
+                    for (const quic::Cid& mine : c->quic().our_cids()) e.unmap(mine, c.get());
+                    return nullptr;
+                }
             return c;
         });
         std::string why;
