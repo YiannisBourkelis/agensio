@@ -28,6 +28,7 @@ struct FcgiHandler::Exchange : std::enable_shared_from_this<Exchange> {
     std::vector<char> chunk;  // body read scratch
     std::shared_ptr<FcgiRequest> req;
     std::string script;       // SCRIPT_FILENAME
+    std::string path;         // SCRIPT_NAME and DOCUMENT_URI: the request's path as routed, the script's
     std::string path_info;    // the part of the path after the script ("/index.php/extra" -> "/extra")
     bool completed = false;
 };
@@ -85,8 +86,8 @@ void FcgiHandler::append_http_params(std::string& out, const Headers& headers, s
 }
 
 void FcgiHandler::append_request_params(std::string& out, Stream& s, const SiteConfig& site, const LocationConfig& loc,
-                                        WorkerState& ws, std::string_view path_info, std::uint64_t content_length,
-                                        bool length_known) {
+                                        WorkerState& ws, std::string_view fs_path, std::string_view path,
+                                        std::string_view path_info, std::uint64_t content_length, bool length_known) {
     const Request& req = s.request;
     std::string& tmp = ws.scratch;  // per-worker scratch, capacity retained
     auto add = [&](std::string_view name, std::string_view value) { fcgi::append_param(out, name, value); };
@@ -96,14 +97,14 @@ void FcgiHandler::append_request_params(std::string& out, Stream& s, const SiteC
     const std::string& local_root = loc.alias.empty() ? loc.root : loc.alias;
     const std::string& doc_root = loc.fastcgi.remote_root.empty() ? local_root : loc.fastcgi.remote_root;
     if (loc.fastcgi.remote_root.empty()) {
-        add("SCRIPT_FILENAME", ws.fs_path);
+        add("SCRIPT_FILENAME", fs_path);
     } else {
-        tmp.assign(doc_root).append(std::string_view(ws.fs_path).substr(local_root.size()));
+        tmp.assign(doc_root).append(fs_path.substr(std::min(fs_path.size(), local_root.size())));
         add("SCRIPT_FILENAME", tmp);
     }
-    add("SCRIPT_NAME", ws.path);
+    add("SCRIPT_NAME", path);
     add("REQUEST_URI", req.target);
-    add("DOCUMENT_URI", ws.path);
+    add("DOCUMENT_URI", path);
     if (!path_info.empty()) {
         add("PATH_INFO", path_info);
         tmp.assign(doc_root).append(path_info);
@@ -165,7 +166,14 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
     x->ws = &ws;
     x->pool = &pool;
     x->done = std::move(done);
+    // The script's file and path are the request's own from here: launch runs once the body has
+    // been collected, and the worker's scratch belongs to whichever request it routed last by then.
+    // Until 0.1.0-alpha.151 the parameters were written from the scratch at that time, so a request
+    // routed between a POST's head and its body gave the POST that request's SCRIPT_FILENAME,
+    // SCRIPT_NAME and DOCUMENT_URI: php-fpm ran another file, or answered "Primary script unknown"
+    // (the memory-safety review's N1).
     x->script = ws.fs_path;
+    x->path = ws.path;
     x->path_info = std::move(path_info);
     const FcgiOptions& opts = loc.fastcgi.options;
     const Request& req = s.request;
@@ -184,8 +192,8 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
     auto launch = [this, x, retry_ok](bool length_known) {
         WorkerState& w = *x->ws;
         w.params_tail.clear();
-        append_request_params(w.params_tail, *x->stream, *x->site, *x->loc, w, x->path_info, x->body.size,
-                              length_known);
+        append_request_params(w.params_tail, *x->stream, *x->site, *x->loc, w, x->script, x->path, x->path_info,
+                              x->body.size, length_known);
         x->req->hold_script_length(x->stream->request.method == Method::head);
         x->req->start(x->loc->fastcgi.params_prefix, w.params_tail, std::move(x->body), x->loc->priority, retry_ok,
                       [this, x](FcgiResult& r) { finish(*x, r); });

@@ -20,6 +20,7 @@ struct CgiHandler::Exchange : std::enable_shared_from_this<Exchange> {
     std::vector<char> chunk;
     std::shared_ptr<CgiRequest> req;
     std::string script;
+    std::string path;       // the request's path as routed: the worker's scratch is another request's by launch
     std::string path_info;
     bool completed = false;
 };
@@ -61,6 +62,7 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
     x->ws = &ws;
     x->done = std::move(done);
     x->script = ws.fs_path;
+    x->path = ws.path;
     x->path_info = std::move(path_info);
     const UpstreamOptions& opts = loc.cgi.options;
     const Request& req = s.request;
@@ -79,8 +81,8 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         std::vector<std::string> env;
         std::string params = FcgiHandler::prebuild_params(*x->site, *x->loc);
         std::string tail;
-        FcgiHandler::append_request_params(tail, *x->stream, *x->site, *x->loc, *x->ws, x->path_info, x->body.size,
-                                           true);
+        FcgiHandler::append_request_params(tail, *x->stream, *x->site, *x->loc, *x->ws, x->script, x->path, x->path_info,
+                                           x->body.size, true);
         params.append(tail);
         fcgi::for_each_param(params, [&](std::string_view name, std::string_view value) {
             env.emplace_back(std::string(name).append("=").append(value));

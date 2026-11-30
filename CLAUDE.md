@@ -188,7 +188,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   params from a prebuilt per-location block plus a per-request tail; its exchange, like CGI's, is made
   before the request body is collected, as the proxy's always was, so the connection holds it and a
   reset stream or a client gone cancels it: alpha.151, the review's M2, before which a cancelled POST's
-  script answered into a stream another request had taken), `proxy`
+  script answered into a stream another request had taken; the script's file and path are the
+  exchange's own copies, alpha.151, N1: `launch` runs after the body is collected, when the worker's
+  scratch is another request's, and php-fpm was given that request's SCRIPT_FILENAME), `proxy`
   (`ProxyHandler`: the forwarded head), `upstream_common` (what both share: error page,
   request body collection in memory / temp file / streamed, upstream result to
   `Response`, failure reasons to both logs).

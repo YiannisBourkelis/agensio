@@ -47,6 +47,17 @@
   did, which bounds the depth and gives the worker's other connections their turn. Found by the
   memory-safety review of 2026-11-19 (M16, and M10 for the writer); `tests/tls-small-records.py`.
 
+- **A PHP or CGI script is started as itself.** `SCRIPT_FILENAME`, `SCRIPT_NAME` and `DOCUMENT_URI`
+  were written when the request's body had been collected, from the worker's scratch, which holds the
+  path of whichever request the worker routed last. A request routed between a POST's head and its
+  body (another client's on the same worker, or the next stream's on one HTTP/2 connection) gave the
+  POST's script that request's file and name: php-fpm ran another file with the POST's body and
+  cookies, or answered "Primary script unknown" when the file was none of its own. A front
+  controller hid it, since every request of such a site runs one file. The parameters are now the
+  request's own, kept from its start. This is the likely cause of the `primary_script_unknown` the
+  test VPS saw on a webhook POST under 0.1.0-alpha.149. Found by the same review (N1);
+  `tests/h2-streamed-bodies.py` row `script-own-name`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

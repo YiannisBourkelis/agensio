@@ -41,6 +41,16 @@ idle shed.
   0.1.0-alpha.150 the cancelled script's answer freed that buffer under the transport (the sanitizer
   build: heap-use-after-free; a release build may send it whole all the same).
 
+A script's own name (the same review, N1): the FastCGI and CGI parameters SCRIPT_FILENAME, SCRIPT_NAME
+and DOCUMENT_URI were written when the request's body had been collected, from the worker's scratch,
+which holds the path of whichever request the worker routed last. A request routed between a POST's
+head and its body gave the POST's script that request's name and file; php-fpm executes
+SCRIPT_FILENAME, so it ran another file or answered "Primary script unknown".
+- script-own-name: over h2c on one connection, the head of a POST to a script, a whole GET of a
+  file, then the POST's body; and over HTTP/1.1 the same from two connections (the server has one
+  worker). The script prints its SCRIPT_NAME, SCRIPT_FILENAME and DOCUMENT_URI: its own both times.
+  On 0.1.0-alpha.150 it prints the file's.
+
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
 One single-worker server, an origin in this script: /rnd/N answers N bytes of base64 (seeded) with
 its length, /pause/K answers K pieces of 20 KB chunked, 0.3 s apart. Rows:
@@ -541,6 +551,11 @@ class Server:
             late.write_text("#!/bin/sh\ncat > /dev/null\nsleep " + seconds +
                             "\nprintf 'Content-Type: text/plain\\r\\nX-From-Script: late\\r\\n\\r\\nfrom the script\\n'\n")
             late.chmod(0o755)
+        name = root / "cgi" / "name.cgi"  # reads its body, then says which script it was started as
+        name.write_text("#!/bin/sh\ncat > /dev/null\nprintf 'Content-Type: text/plain\\r\\n\\r\\n'\n"
+                        "printf 'script=%s\\nfile=%s\\nuri=%s\\n' \"$SCRIPT_NAME\" \"$SCRIPT_FILENAME\" \"$DOCUMENT_URI\"\n")
+        name.chmod(0o755)
+        self.cgi_dir = root / "cgi"
         big = root / "cgi" / "big.cgi"  # 1.5 MB at once, with its length: more than an HTTP/3 client's first credit
         big.write_text("#!/bin/sh\nprintf 'Content-Type: application/octet-stream\\r\\nContent-Length: 1572864\\r\\n\\r\\n'\n"
                        "head -c 1572864 /dev/zero | tr '\\000' y\n")
@@ -898,6 +913,60 @@ def row_h3_cancelled_post(srv):
         return ("the answer requested after a cancelled POST: " + h3_text(st)
                 + ("" if bytes(st["body"]) == want[:len(st["body"])] else ", not the script's bytes"))
     return None
+
+
+def row_script_own_name(srv):
+    want = f"script=/cgi-post/name.cgi\nfile={srv.cgi_dir}/name.cgi\nuri=/cgi-post/name.cgi\n".encode()
+    # HTTP/2: the POST's head, a whole GET, then the POST's body, on one connection.
+    c = H2(srv.ports["cgi"])
+    bodies, ended = {}, set()
+    try:
+        post = c.conn.get_next_available_stream_id()
+        c.conn.send_headers(post, [(":method", "POST"), (":scheme", "http"), (":authority", "localhost"),
+                                   (":path", "/cgi-post/name.cgi"), ("content-length", "5")])
+        get = c.conn.get_next_available_stream_id()
+        c.conn.send_headers(get, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/small.txt")],
+                            end_stream=True)
+        c.flush()
+        time.sleep(0.2)
+        c.conn.send_data(post, b"hello", end_stream=True)
+        c.flush()
+        end = time.monotonic() + 5
+        while len(ended) < 2 and time.monotonic() < end:
+            r, _, _ = select.select([c.sock], [], [], 0.5)
+            if not r:
+                continue
+            data = c.sock.recv(65536)
+            if not data:
+                break
+            for ev in c.conn.receive_data(data):
+                if isinstance(ev, h2.events.DataReceived):
+                    bodies[ev.stream_id] = bodies.get(ev.stream_id, b"") + ev.data
+                    c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+                elif isinstance(ev, (h2.events.StreamEnded, h2.events.StreamReset)):
+                    ended.add(ev.stream_id)
+            c.flush()
+    finally:
+        c.close()
+    if bodies.get(post) != want or bodies.get(get) != b"small\n":
+        return f"over HTTP/2 the script said {bodies.get(post)!r} (the file's request got {bodies.get(get)!r})"
+    # HTTP/1.1: the POST's head on one connection, a whole GET on another, then the POST's body.
+    with socket.create_connection(("127.0.0.1", srv.ports["cgi"]), timeout=5) as a:
+        a.sendall(b"POST /cgi-post/name.cgi HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nConnection: close\r\n\r\n")
+        time.sleep(0.2)
+        with socket.create_connection(("127.0.0.1", srv.ports["cgi"]), timeout=5) as b:
+            b.sendall(b"GET /small.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            while b.recv(65536):
+                pass
+        a.sendall(b"hello")
+        data = b""
+        while True:
+            d = a.recv(65536)
+            if not d:
+                break
+            data += d
+    said = b"".join(line + b"\n" for line in data.split(b"\n") if line.startswith((b"script=", b"file=", b"uri=")))
+    return None if said == want else f"over HTTP/1.1 the script said {said!r}"
 
 
 def logged(srv, words, seconds=4):
@@ -1334,6 +1403,7 @@ ROWS = {
     "left-h1-cgi": row_left_h1_cgi,
     "h2-cancelled-post": row_h2_cancelled_post,
     "h3-cancelled-post": row_h3_cancelled_post,
+    "script-own-name": row_script_own_name,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

@@ -48,10 +48,13 @@ public:
     static void append_http_params(std::string& out, const Headers& headers, std::string& scratch, bool offload = false);
 
     // The per-request pairs (protocol, method, script, path info, query, body length, peer
-    // and server addresses, scheme, HTTP_* fields); used by the CGI handler too.
+    // and server addresses, scheme, HTTP_* fields); used by the CGI handler too. `fs_path` and
+    // `path` are the request's own script file and path, kept by its exchange since it started:
+    // this runs once the request body has been collected, by when the worker's scratch (ws.path,
+    // ws.fs_path) holds whichever request the worker routed last. `ws` lends its scratch buffer only.
     static void append_request_params(std::string& out, Stream& s, const SiteConfig& site, const LocationConfig& loc,
-                                      WorkerState& ws, std::string_view path_info, std::uint64_t content_length,
-                                      bool length_known);
+                                      WorkerState& ws, std::string_view fs_path, std::string_view path,
+                                      std::string_view path_info, std::uint64_t content_length, bool length_known);
 
 private:
     struct Exchange;
