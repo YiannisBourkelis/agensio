@@ -63,6 +63,7 @@ struct H3Stream {
     std::string client_addr;
     const SiteConfig* site = nullptr;
     unsigned gen = 0;
+    unsigned config_seq = 0;  // which of its connection's configurations the stream was opened in (refresh_generation)
     std::shared_ptr<UpstreamRequest> upstream;
     // An answer the client takes nothing of (Http3Connection::on_check): its progress, the bytes put
     // into packets plus the bytes acknowledged, at the last check that saw it move, and when.

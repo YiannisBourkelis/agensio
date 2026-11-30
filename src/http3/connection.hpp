@@ -104,6 +104,7 @@ public:
             fresh.q.blocks.budget(&blocks_held_);
         });
         s.kind = quic::stream_is_bidi(id) ? H3Stream::Kind::request : H3Stream::Kind::peer_uni;
+        s.config_seq = config_seq_;
         ++streams_opened_;
         return &s.q;
     }
@@ -1182,7 +1183,26 @@ private:
     // bounds how many exist (the client's bidirectional and unidirectional streams and our three).
     // Until 0.1.0-alpha.151 a release deleted the object once the pool held
     // http2.max_concurrent_streams, eight fewer than a client may have open.
-    void release(H3Stream& s) { streams_.release(s, static_cast<std::size_t>(-1)); }
+    void release(H3Stream& s) {
+        streams_.release(s, static_cast<std::size_t>(-1));
+        if (!old_configs_.empty()) [[unlikely]] drop_configs();  // only after a reload under an open stream
+    }
+
+    bool request_open() const noexcept {
+        for (const auto& s : streams_.all())
+            if (s->kind == H3Stream::Kind::request) return true;
+        return false;
+    }
+
+    // The configurations older request streams were routed in, kept until the last such stream is
+    // released (refresh_generation); the control and QPACK streams, open for the connection's life,
+    // route nothing and hold none.
+    void drop_configs() noexcept {
+        unsigned oldest = config_seq_;
+        for (const auto& s : streams_.all())
+            if (s->kind == H3Stream::Kind::request) oldest = std::min(oldest, s->config_seq);
+        std::erase_if(old_configs_, [oldest](const auto& kept) { return kept.first < oldest; });
+    }
 
     void connection_error(std::uint64_t code, std::string_view reason) {
         if (closed_) return;
@@ -1251,9 +1271,14 @@ private:
     }
 
     void refresh_generation() {
-        if (gen_.get() == worker_.gen.get()) return;
+        if (gen_.get() == worker_.gen.get()) [[likely]] return;
         const Listener* l = worker_.gen->find(listener_->address);
         if (!l) return;  // the listener left the configuration: this connection keeps serving on the old one until it ends
+        // The request streams already open were routed in the configuration before and point into
+        // it: kept until the last of them is released (drop_configs; Http2Connection says what
+        // happened without it, until 0.1.0-alpha.151).
+        if (request_open()) old_configs_.emplace_back(config_seq_, std::move(gen_));
+        ++config_seq_;
         gen_ = worker_.gen;
         listener_ = l;
         live_ = &gen_->cfg;
@@ -1304,6 +1329,8 @@ private:
     Endpoint& ep_;
     Worker& worker_;
     std::shared_ptr<const Generation> gen_;
+    unsigned config_seq_ = 0;  // counts the configurations this connection has taken
+    std::vector<std::pair<unsigned, std::shared_ptr<const Generation>>> old_configs_;  // those open request streams were routed in
     const Listener* listener_;
     const Config* live_;
     const Config& cfg_;

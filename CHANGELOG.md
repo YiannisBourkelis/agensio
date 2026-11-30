@@ -64,6 +64,18 @@
   routed meanwhile, a public one or another control connection's, with the caller's role and body.
   The path is now kept from before the first read. Found by the same review (N2); an integration row.
 
+- **A reload no longer frees the configuration under HTTP/2 and HTTP/3 requests in flight.** A
+  connection keeps the configuration it serves from alive. An HTTP/1 connection takes the new one
+  between requests; an HTTP/2 or HTTP/3 connection took it at its next stream and let go of the old
+  one there, while streams opened before still pointed into it: their site, their location, their
+  exchange's origin group. Once no other connection held it, the configuration was freed under them,
+  and a request older than the reload ended in freed memory: the server aborted when a slow PHP or
+  proxied answer arrived after a reload and a later request on the same connection. A certificate
+  renewal switches configurations as a reload does. The connection now keeps each configuration
+  until the last stream routed in it is released, at no cost per request. Found by the
+  memory-safety review of 2026-11-19 (M4); `tests/h2-streamed-bodies.py` rows
+  `h2-reload-under-stream` and `h3-reload-under-stream`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

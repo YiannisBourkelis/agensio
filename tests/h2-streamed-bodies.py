@@ -51,6 +51,17 @@ SCRIPT_FILENAME, so it ran another file or answered "Primary script unknown".
   worker). The script prints its SCRIPT_NAME, SCRIPT_FILENAME and DOCUMENT_URI: its own both times.
   On 0.1.0-alpha.150 it prints the file's.
 
+A reload under a stream in flight (the same review, M4): an HTTP/2 or HTTP/3 connection took the
+worker's new configuration at its next stream and let go of the old one, its only reference, while
+older streams still pointed into it (their site, their location, their exchange's origin group): once
+no other connection held it, it was freed under them.
+- h2-reload-under-stream: over h2c, a request whose origin takes 1.8 s (buffered), a reload (SIGHUP)
+  0.3 s in, a second request on the connection 0.6 s later, which takes the new configuration; the
+  first answer then arrives whole and the server lives. The sanitizer build is the judge: on
+  0.1.0-alpha.150 it reports a heap-use-after-free when the first exchange ends (a release build
+  usually reads the freed configuration without a sign).
+- h3-reload-under-stream: the same over HTTP/3.
+
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
 One single-worker server, an origin in this script: /rnd/N answers N bytes of base64 (seeded) with
 its length, /pause/K answers K pieces of 20 KB chunked, 0.3 s apart. Rows:
@@ -143,6 +154,7 @@ import base64
 import random
 import re
 import select
+import signal
 import shutil
 import socket
 import socketserver
@@ -969,6 +981,66 @@ def row_script_own_name(srv):
     return None if said == want else f"over HTTP/1.1 the script said {said!r}"
 
 
+def row_h2_reload_under_stream(srv):
+    want = pause_body(6)
+    c = H2(srv.ports["buffered"])
+    status, body, ended = None, b"", False
+    try:
+        slow = c.conn.get_next_available_stream_id()
+        c.conn.send_headers(slow, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/pause/6")],
+                            end_stream=True)
+        c.flush()
+        time.sleep(0.3)
+        srv.process.send_signal(signal.SIGHUP)  # a new configuration for the worker
+        time.sleep(0.6)
+        st, _, quick_body = c.get("/rnd/100")  # a new stream: the connection takes the new configuration
+        if st != 200 or quick_body != rnd_body(100):
+            return f"the request after the reload: {st}, {len(quick_body)} bytes"
+        end = time.monotonic() + 6
+        while not ended and time.monotonic() < end:
+            r, _, _ = select.select([c.sock], [], [], 0.5)
+            if not r:
+                continue
+            data = c.sock.recv(65536)
+            if not data:
+                break
+            for ev in c.conn.receive_data(data):
+                if isinstance(ev, h2.events.ResponseReceived) and ev.stream_id == slow:
+                    status = int(dict(ev.headers)[":status"])
+                elif isinstance(ev, h2.events.DataReceived) and ev.stream_id == slow:
+                    body += ev.data
+                    c.conn.acknowledge_received_data(ev.flow_controlled_length, slow)
+                elif isinstance(ev, (h2.events.StreamEnded, h2.events.StreamReset)) and ev.stream_id == slow:
+                    ended = True
+            c.flush()
+    finally:
+        c.close()
+    time.sleep(0.3)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode}) when a request older than a reload ended"
+    return None if status == 200 and body == want else f"the request in flight across the reload: {status}, {len(body)} of {len(want)} bytes"
+
+
+def row_h3_reload_under_stream(srv):
+    want = pause_body(6)
+    c = H3(srv.ports["tls"])
+    try:
+        slow, _ = c.request("/pause/6")
+        c.pump(0.3)
+        srv.process.send_signal(signal.SIGHUP)
+        c.pump(0.6)
+        quick_answer = c.get("/rnd/100")
+        if quick_answer["status"] != 200 or bytes(quick_answer["body"]) != rnd_body(100):
+            return "the request after the reload: " + h3_text(quick_answer)
+        c.pump(6, lambda: slow["ended"] or slow["reset"] is not None)
+    finally:
+        c.close()
+    time.sleep(0.3)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode}) when a request older than a reload ended"
+    return None if slow["status"] == 200 and bytes(slow["body"]) == want else "the request in flight across the reload: " + h3_text(slow)
+
+
 def logged(srv, words, seconds=4):
     """The error log's line holding every one of words, waited for; None when none came."""
     end = time.monotonic() + seconds
@@ -1404,6 +1476,8 @@ ROWS = {
     "h2-cancelled-post": row_h2_cancelled_post,
     "h3-cancelled-post": row_h3_cancelled_post,
     "script-own-name": row_script_own_name,
+    "h2-reload-under-stream": row_h2_reload_under_stream,
+    "h3-reload-under-stream": row_h3_reload_under_stream,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

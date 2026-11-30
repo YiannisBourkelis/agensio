@@ -700,6 +700,7 @@ private:
             fresh.body_source.stream = &fresh;
         });
         s.id = id;
+        s.config_seq = config_seq_;
         s.state = StreamState::open;
         s.send_window = static_cast<std::int32_t>(peer_.initial_window_size);
         s.recv_grant = static_cast<std::int32_t>(kDefaultWindow);
@@ -749,7 +750,18 @@ private:
     // holds no more than the client had open at once, and only the idle shed frees it. Until
     // 0.1.0-alpha.151 a release deleted the object once the pool held max_concurrent_streams, which
     // a reload that lowers the key makes less than the objects in use.
-    void release(H2Stream& s) { streams_.release(s, static_cast<std::size_t>(-1)); }
+    void release(H2Stream& s) {
+        streams_.release(s, static_cast<std::size_t>(-1));
+        if (!old_configs_.empty()) [[unlikely]] drop_configs();  // only after a reload under an open stream
+    }
+
+    // The configurations older streams were routed in, kept until the last such stream is released:
+    // those older than the oldest stream still open go (refresh_generation says why they are kept).
+    void drop_configs() noexcept {
+        unsigned oldest = config_seq_;
+        for (const auto& s : streams_.all()) oldest = std::min(oldest, s->config_seq);
+        std::erase_if(old_configs_, [oldest](const auto& kept) { return kept.first < oldest; });
+    }
 
     // ---- the request ----
 
@@ -946,14 +958,22 @@ private:
         if (trusted_peer_) resolve_forwarded(s.stream.request, live_->trusted_proxies, s.stream.conn, s.client_addr);
     }
 
-    // A reload switched the worker to a new generation: taken at each new stream.
+    // A reload switched the worker to a new generation: taken at each new stream. The streams
+    // already open were routed in the one before and point into it (their site and its fields,
+    // their location, their exchange's origin group and its TLS settings), so that one is kept
+    // until the last of them is released (drop_configs). Until 0.1.0-alpha.151 the connection let
+    // go of it here, its only reference, and once no other connection held it the configuration
+    // was freed under those streams: a request older than a reload ended in freed memory (the
+    // memory-safety review's M4; a certificate refresh switches generations as a reload does).
     void refresh_generation() {
-        if (gen_.get() == worker_.gen.get()) return;
+        if (gen_.get() == worker_.gen.get()) [[likely]] return;
         const Listener* l = worker_.gen->find(listener_->address);
         if (!l) {
             retire_ = true;
             return;
         }
+        if (streams_.active() != 0) old_configs_.emplace_back(config_seq_, std::move(gen_));
+        ++config_seq_;
         gen_ = worker_.gen;
         listener_ = l;
         live_ = &gen_->cfg;
@@ -1495,6 +1515,8 @@ private:
     bool closing_after_write_ = false;
     bool linger_ = false;
     bool closed_ = false;
+    unsigned config_seq_ = 0;  // counts the configurations this connection has taken
+    std::vector<std::pair<unsigned, std::shared_ptr<const Generation>>> old_configs_;  // those open streams were routed in
     unsigned auth_waiting_ = 0;  // password verifications out for streams of this connection (their continuations hold a stream's object)
     // The header block being assembled.
     std::string block_;

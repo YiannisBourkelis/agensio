@@ -642,7 +642,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   as a slice of the cache entry or a `FileBody` with an offset (sendfile keeps the fast
   path), 416 past the end, `Accept-Ranges: bytes` prebuilt into the entry block.
 - **Reload** (H1): `Generation` = config + routers + TLS contexts; per-worker current
-  pointer, per-connection pointer refreshed at each request boundary (one compare);
+  pointer, per-connection pointer refreshed at each request boundary (one compare; HTTP/2 and HTTP/3 take
+  the worker's generation at each new stream and keep the one before, `old_configs_`, until the last
+  stream routed in it is released: alpha.151, the memory-safety review's M4, before which a request
+  older than a reload ended in a freed configuration);
   `Server::reload` on SIGHUP validates, binds new listeners, then switches; in-flight
   work keeps the old generation alive; the connection limits (`idle_timeout`, `body_timeout`,
   `max_header_size`) come from the connection's generation, not the boot configuration

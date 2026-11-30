@@ -68,6 +68,7 @@ struct H2Stream {
     std::string client_addr;  // X-Forwarded-For result (conn.client_address views it)
     const SiteConfig* site = nullptr;  // decided at routing, for the access log (WorkerState::site is per worker)
     unsigned gen = 0;      // bumps per use and on close; guards late upstream callbacks
+    unsigned config_seq = 0;  // which of its connection's configurations the stream was opened in (refresh_generation)
     std::shared_ptr<UpstreamRequest> upstream;  // exchange in flight, cancelled on reset or close
     std::chrono::steady_clock::time_point since{};  // when the current phase started (timeouts)
 
