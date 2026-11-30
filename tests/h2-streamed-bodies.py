@@ -62,6 +62,19 @@ no other connection held it, it was freed under them.
   usually reads the freed configuration without a sign).
 - h3-reload-under-stream: the same over HTTP/3.
 
+A stream parked for the pull budget, then reset (the same review, M21): the HTTP/2 writer pulls from
+at most eight sources at once and keeps a ninth stream in a list of its own until a pull is free.
+Such a stream is in no ready list, and the writer's dequeue() returned before it reached that list,
+so a reset stream stayed in it: at the next completed write the writer queued the stream's object,
+released by then, and sent a head from it; the next request to take the object found it marked as
+answered.
+- h2-parked-then-reset: twelve streamed answers on one h2c connection, all reset once each has begun,
+  a PING, one request, then twelve requests at once: each answered whole.
+- h2-parked-then-shed: the same resets on a server of its own (idle_timeout 15), four idle seconds
+  (the connection frees its pooled streams), then two requests: each answered whole and the server
+  still there with no sanitizer report (the sanitizer build's row).
+  On 0.1.0-alpha.150 one of them is not.
+
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
 One single-worker server, an origin in this script: /rnd/N answers N bytes of base64 (seeded) with
 its length, /pause/K answers K pieces of 20 KB chunked, 0.3 s apart. Rows:
@@ -171,6 +184,7 @@ import h2.config
 import h2.connection
 import h2.events
 import h2.exceptions
+import h2.exceptions
 
 try:  # the HTTP/3 rows (the devbox image has aioquic); without it they are skipped
     from aioquic.h3 import connection as h3c
@@ -202,6 +216,12 @@ class Origin(socketserver.BaseRequestHandler):
     """HTTP/1.1 keep-alive origin: /rnd/N with a length, /pause/K chunked with pauses."""
 
     def handle(self):
+        try:
+            self.answer()
+        except OSError:  # the server closed the connection under an answer (its client left): nothing more to send
+            pass
+
+    def answer(self):
         sock = self.request
         buf = b""
         while True:
@@ -494,8 +514,8 @@ def compare(what, want, coding, got_coding, raw):
 # ---- the server ----
 
 class Server:
-    def __init__(self, binary, root):
-        self.root = root
+    def __init__(self, binary, root, idle_timeout=3):
+        self.binary, self.root = binary, root
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                         "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", str(root / "key.pem"),
                         "-out", str(root / "cert.pem")], check=True, capture_output=True)
@@ -583,7 +603,7 @@ class Server:
         # idle_timeout below the quiet of /later/5, so that the HTTP/1 rows tell a stream waiting on its
         # origin from an idle connection quickly (and HTTP/3's idle timeout is the same 3 s).
         (root / "agensio.toml").write_text(
-            '[server]\nworkers = 1\nprotocols = ["h1", "h2", "h2c", "h3"]\nidle_timeout = 3\n'
+            f'[server]\nworkers = 1\nprotocols = ["h1", "h2", "h2c", "h3"]\nidle_timeout = {idle_timeout}\n'
             f'pid_file = "{root}/agensio.pid"\nstate_dir = "{root}/state"\n'
             f'[log]\naccess = "off"\nerror = "{root}/error.log"\nlevel = "info"\n' + sites)
         self.error_log = root / "error.log"
@@ -1041,6 +1061,137 @@ def row_h3_reload_under_stream(srv):
     return None if slow["status"] == 200 and bytes(slow["body"]) == want else "the request in flight across the reload: " + h3_text(slow)
 
 
+PARKED_STREAMS = 12  # the writer reads from eight sources at once: with twelve answering, four wait their turn
+
+
+def park_then_reset(c):
+    """Twelve streamed answers on the connection, each begun, then every stream reset and a PING
+    answered: eight of the streams had a read on their source, four waited in the writer's list.
+    None, or what went wrong."""
+    sids, answering, gone = [], set(), False
+    for _ in range(PARKED_STREAMS):
+        sid = c.conn.get_next_available_stream_id()
+        c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/pause/40")],
+                            end_stream=True)
+        sids.append(sid)
+    c.flush()
+
+    def take(seconds, until=None):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not (until and until()):
+            r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                continue
+            data = c.sock.recv(65536)
+            if not data:
+                return
+            for ev in c.conn.receive_data(data):
+                if isinstance(ev, h2.events.ResponseReceived):
+                    answering.add(ev.stream_id)
+                elif isinstance(ev, h2.events.DataReceived) and not gone:  # a reset stream takes no credit
+                    c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+            c.flush()
+
+    take(5, lambda: len(answering) == PARKED_STREAMS)  # every answer has begun (each runs for twelve seconds)
+    if len(answering) != PARKED_STREAMS:
+        return f"only {len(answering)} of {PARKED_STREAMS} streamed answers began"
+    take(0.25)  # eight reads are out now, and the other streams wait in the writer's list
+    gone = True
+    for sid in sids:
+        c.conn.reset_stream(sid)
+    c.conn.ping(b"parked-9")
+    c.flush()
+    take(0.4)
+    return None
+
+
+def together(c, path, count, seconds=6):
+    """`count` GETs of `path` open at once on the connection: [(status, body, ended)] in the order sent."""
+    got = {}
+    for _ in range(count):
+        sid = c.conn.get_next_available_stream_id()
+        c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", path)], end_stream=True)
+        got[sid] = [None, b"", False]
+    c.flush()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not all(g[2] for g in got.values()):
+        r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+        if not r:
+            continue
+        data = c.sock.recv(65536)
+        if not data:
+            break
+        for ev in c.conn.receive_data(data):
+            g = got.get(getattr(ev, "stream_id", None))
+            if g is None:
+                continue
+            if isinstance(ev, h2.events.ResponseReceived):
+                g[0] = int(dict(ev.headers)[":status"])
+            elif isinstance(ev, h2.events.DataReceived):
+                g[1] += ev.data
+                c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+            elif isinstance(ev, (h2.events.StreamEnded, h2.events.StreamReset)):
+                g[2] = True
+        c.flush()
+    return [tuple(g) for g in got.values()]
+
+
+def row_h2_parked_then_reset(srv):
+    c = H2(srv.ports["streamed"])
+    try:
+        fail = park_then_reset(c)
+        if fail:
+            return fail
+        try:
+            # One answer first (its write is where the writer looks at its waiting list), then as many
+            # requests at once as there were streams: every stream object the connection has is in use.
+            st, _, body = c.get("/rnd/100", seconds=4)
+            if st != 200 or body != rnd_body(100):
+                return f"the first request after the resets: {st}, {len(body)} of 100 bytes"
+            for i, (st, body, ended) in enumerate(together(c, "/rnd/100", PARKED_STREAMS)):
+                if st != 200 or body != rnd_body(100) or not ended:
+                    return f"request {i + 1} of {PARKED_STREAMS} at once after the resets: {st}, {len(body)} of 100 bytes, ended {ended}"
+        except h2.exceptions.ProtocolError as e:
+            return f"after the resets the connection's frames broke the protocol: {e!r}"
+    finally:
+        c.close()
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode})"
+    return None
+
+
+def row_h2_parked_then_shed(srv):
+    # A server of its own: the suite's closes an idle connection after three seconds, about when it
+    # would shed (two seconds idle, seen by a timer that runs every two).
+    with tempfile.TemporaryDirectory(prefix="agensio-h2-shed-") as directory:
+        own = Server(srv.binary, Path(directory), idle_timeout=15)
+        fail = None
+        try:
+            c = H2(own.ports["streamed"])
+            try:
+                fail = park_then_reset(c)
+                if fail is None:
+                    time.sleep(4.3)  # idle: the connection frees its pooled stream objects
+                    for i in range(2):
+                        st, _, body = c.get("/rnd/100", seconds=4)
+                        if st != 200 or body != rnd_body(100):
+                            fail = f"request {i + 1} after the idle shed: {st}, {len(body)} of 100 bytes"
+                            break
+            except h2.exceptions.ProtocolError as e:
+                fail = f"after the idle shed the connection's frames broke the protocol: {e!r}"
+            finally:
+                c.close()
+            time.sleep(0.2)
+            if fail is None and own.process.poll() is not None:
+                fail = f"the server exited ({own.process.returncode})"
+        finally:
+            try:
+                own.stop()  # also reads the server's output for a sanitizer's report
+            except AssertionError as e:
+                fail = fail or str(e)[:600]
+    return fail
+
+
 def logged(srv, words, seconds=4):
     """The error log's line holding every one of words, waited for; None when none came."""
     end = time.monotonic() + seconds
@@ -1478,6 +1629,8 @@ ROWS = {
     "script-own-name": row_script_own_name,
     "h2-reload-under-stream": row_h2_reload_under_stream,
     "h3-reload-under-stream": row_h3_reload_under_stream,
+    "h2-parked-then-reset": row_h2_parked_then_reset,
+    "h2-parked-then-shed": row_h2_parked_then_shed,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

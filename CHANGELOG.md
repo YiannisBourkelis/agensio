@@ -84,6 +84,17 @@
   nobody asks for in the cache's budget. The key is taken again after the lookup. Found by the same
   review (M5); a unit test.
 
+- **HTTP/2: a streamed answer reset while it waited for its turn to read is forgotten by the
+  writer.** A connection reads from at most eight sources at once (a FastCGI, proxied or CGI answer
+  that is streamed); a ninth stream waits in the writer's list for its turn. A stream reset or closed
+  while it waited went back to the connection's pool of stream objects but stayed in that list. The
+  next completed write queued the pooled object: a blank head went out on the closed stream's
+  number, and the request that took the object next was answered with its body and no head, which a
+  client reports as a protocol error and drops the connection over. After two idle seconds the pool
+  is freed, and the list then held the address of freed memory, which the next write read. The
+  stream now leaves the list when it is reset or closed. Found by the same review (M21);
+  `tests/h2-streamed-bodies.py` rows `h2-parked-then-reset` and `h2-parked-then-shed`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

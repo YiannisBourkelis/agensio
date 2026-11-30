@@ -102,7 +102,17 @@ public:
         schedule();
     }
     // The stream was reset or closed: forget it (bytes already in flight finish on their own).
+    // The waiting list first: a stream held back by the pull budget is in no ready list. Until
+    // 0.1.0-alpha.151 the list was cleared only for a stream found queued, so one reset while it
+    // waited stayed in the list as its object went back to the pool: the next completed write
+    // queued the pooled object, which sent a blank head on the old stream's id and gave the next
+    // request that took it an answer without a head; after the idle shed the entry was a freed
+    // object's address.
     void dequeue(H2Stream& s) noexcept {
+        if (!waiting_.empty()) [[unlikely]] {
+            for (auto& w : waiting_)
+                if (w == &s) w = nullptr;
+        }
         if (!s.in_ready) return;
         H2Stream* prev = nullptr;
         for (H2Stream* p = ready_head_; p; prev = p, p = p->next_ready) {
@@ -114,8 +124,6 @@ public:
         }
         s.in_ready = false;
         s.next_ready = nullptr;
-        for (auto& w : waiting_)
-            if (w == &s) w = nullptr;
     }
     // True while bytes of this stream are in the write in flight (its buffers must live on).
     bool in_flight(const H2Stream& s) const noexcept { return writing_ && s.in_cycle; }
