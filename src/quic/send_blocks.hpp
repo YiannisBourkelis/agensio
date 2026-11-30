@@ -24,7 +24,11 @@ public:
     SendBlocks(const SendBlocks&) = delete;
     SendBlocks& operator=(const SendBlocks&) = delete;
 
-    // The connection's count of the blocks its streams hold (set once; it outlives the streams).
+    // The connection's count of the blocks its streams hold beyond each stream's first (set once; it
+    // outlives the streams). A stream's first block is its own: a read that waits on a quiet source
+    // holds it, and it takes nothing of what the connection's other answers may hold
+    // (docs/design-streamed-reads.md 4.2). Until 0.1.0-alpha.151 every block counted, sixty-four quiet
+    // answers held a connection's sixty-four, and the sixty-fifth was not served.
     void budget(std::size_t* count) noexcept { budget_ = count; }
 
     bool empty() const noexcept { return blocks_.empty(); }
@@ -38,7 +42,7 @@ public:
     char* room(std::uint64_t end, std::size_t min, std::size_t& len) {
         if (needs_block(min)) {
             blocks_.push_back(Block{std::unique_ptr<char[]>(new char[kSize]), end, 0});
-            if (budget_) ++*budget_;
+            if (budget_ && blocks_.size() > 1) ++*budget_;
         }
         Block& b = blocks_.back();
         len = kSize - b.len;
@@ -65,7 +69,7 @@ public:
     }
 
     // Every byte below `upto` is acknowledged: the blocks wholly below it are freed, never the last,
-    // which a read may be writing into.
+    // which a read may be writing into. The last stays, so each block freed is one of the counted.
     void release_below(std::uint64_t upto) noexcept {
         std::size_t n = 0;
         while (n + 1 < blocks_.size() && blocks_[n].off + blocks_[n].len <= upto) ++n;
@@ -75,7 +79,7 @@ public:
     }
 
     void clear() noexcept {
-        if (budget_) *budget_ -= blocks_.size();
+        if (budget_ && blocks_.size() > 1) *budget_ -= blocks_.size() - 1;
         std::vector<Block>().swap(blocks_);  // a pooled stream keeps no list either
     }
 

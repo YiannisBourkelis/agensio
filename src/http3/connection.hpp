@@ -52,10 +52,12 @@ public:
     static constexpr std::uint64_t kStreamWindowMax = 1u << 20;  // a body's window, as HTTP/2's
     static constexpr std::uint64_t kDiscardMax = 64 * 1024;      // an unread body is drained this far, then STOP_SENDING
     // A streamed answer's bounds (design-http3 7.3): a read while fewer than kReadAhead bytes wait for
-    // packets, the connection's blocks at most kConnBlocks (1 MB, what it lets a client send,
-    // initial_max_data), a stream's at most kStreamBlocks (half, so one answer never holds them all), a
-    // read's room at least kMinPiece bytes (a compressed body's flush needs some), each piece behind
-    // kDataHeader bytes.
+    // packets, a stream's blocks at most kStreamBlocks, the connection's blocks beyond each stream's
+    // first at most kConnBlocks (1 MB, what it lets a client send, initial_max_data; twice a stream's
+    // cap, so one answer never holds them all), a read's room at least kMinPiece bytes (a compressed
+    // body's flush needs some), each piece behind kDataHeader bytes. A stream's first block is outside
+    // the connection's cap: it is what a read waiting on a quiet source holds, and every stream the
+    // connection allows is served (RFC 9000 4.6; docs/design-streamed-reads.md 4.2).
     static constexpr std::uint64_t kReadAhead = 64 * 1024;
     static constexpr std::size_t kStreamBlocks = 32;
     static constexpr std::size_t kConnBlocks = 64;
@@ -835,7 +837,9 @@ private:
             if (!source) return;
             if (s.source_sized && s.source_remaining == 0) return end_of_source(s);
             if (q.total - q.next >= kReadAhead) return;
-            if (q.blocks.needs_block(kDataHeader + kMinPiece) && (q.blocks.count() >= kStreamBlocks || blocks_held_ >= kConnBlocks)) return;
+            if (q.blocks.needs_block(kDataHeader + kMinPiece) && !q.blocks.empty() &&
+                (q.blocks.count() >= kStreamBlocks || blocks_held_ >= kConnBlocks))
+                return;  // a further block waits for the client's acknowledgements; a first one never
             std::size_t room = 0;
             s.piece = q.blocks.room(q.total, kDataHeader + kMinPiece, room);
             std::size_t want = room - kDataHeader;
@@ -1362,7 +1366,7 @@ private:
 #endif
     unsigned inline_reads_ = 0;
     unsigned streaming_ = 0;         // streams reading a streamed answer's source (the keep-alive while any does)
-    std::size_t blocks_held_ = 0;    // the send blocks every stream holds (quic/send_blocks.hpp), against kConnBlocks
+    std::size_t blocks_held_ = 0;    // the send blocks its streams hold beyond each one's first (quic/send_blocks.hpp), against kConnBlocks
     std::uint64_t streams_opened_ = 0;
 };
 

@@ -143,6 +143,14 @@
   limit. `docs/design-streamed-reads.md`; `tests/h2-streamed-bodies.py` row
   `h2-quiet-streams-all-read`; `bench/results/quiet-streams-20261201.md`.
 
+- **HTTP/3: every streamed answer of a connection is read.** A streamed answer's bytes are kept in
+  16 KB blocks until the client acknowledges them, at most 64 blocks a connection. A read waiting on
+  a quiet source held one block, so sixty-four quiet answers held them all: the sixty-fifth got its
+  head and nothing more and was reset after the idle timeout. A stream's first block no longer
+  counts against the connection's 64, so every stream the connection allows is served (RFC 9000
+  4.6). The most a connection's streamed answers hold is 1 MB and one block a stream, 3 MB at 128
+  streams, where it was 1 MB. `docs/design-streamed-reads.md`; row `h3-quiet-streams-all-read`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

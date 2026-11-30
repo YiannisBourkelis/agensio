@@ -80,6 +80,8 @@ answered.
   all deliver their piece, eight are reset, and the other four end whole when their origin ends.
 - h2-quiet-streams-all-read: a hundred streamed answers quiet on their origin, on one connection: each
   delivers its piece, and none is reset while idle_timeout passes (docs/design-streamed-reads.md).
+- h3-quiet-streams-all-read: ninety such answers on one HTTP/3 connection, more than its sixty-four
+  send blocks: each delivers its piece and none is reset.
   On 0.1.0-alpha.150 one of them is not.
 
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
@@ -1336,6 +1338,32 @@ def row_h2_quiet_streams_all_read(srv):
     return None
 
 
+def row_h3_quiet_streams_all_read(srv):
+    streams = 90  # more than the connection's sixty-four send blocks, fewer than the streams it allows (128)
+    c = H3(srv.ports["h3"])
+    try:
+        sts = [c.request("/quiet/12")[0] for _ in range(streams)]
+        c.pump(5, lambda: all(st["body"] or st["reset"] is not None for st in sts))
+        delivered = sum(1 for st in sts if st["body"])
+        if delivered != streams:
+            heads = sum(1 for st in sts if st["status"] is not None)
+            return f"{heads} of {streams} quiet answers began and only {delivered} delivered their piece within five seconds"
+        # None is cut for the client's sake while its origin is quiet: the idle timeout is 3 s here,
+        # and a stream that was offered nothing used to be reset from about 6 s on.
+        c.pump(7, lambda: any(st["reset"] is not None for st in sts))
+        resets = [st["reset"] for st in sts if st["reset"] is not None]
+        if resets:
+            return f"{len(resets)} of {streams} quiet answers were reset while their origin was quiet (code {resets[0]:#x})"
+        if c.terminated:
+            return f"the connection ended: {c.terminated.error_code:#x} {c.terminated.reason_phrase}"
+    finally:
+        c.close()
+    time.sleep(0.2)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode})"
+    return None
+
+
 def row_h2_parked_after_resets(srv):
     c = H2(srv.ports["streamed"])
     try:
@@ -1802,6 +1830,7 @@ ROWS = {
     "h2-parked-window-updates": row_h2_parked_window_updates,
     "h2-parked-after-resets": row_h2_parked_after_resets,
     "h2-quiet-streams-all-read": row_h2_quiet_streams_all_read,
+    "h3-quiet-streams-all-read": row_h3_quiet_streams_all_read,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

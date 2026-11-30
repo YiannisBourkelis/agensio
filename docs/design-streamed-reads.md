@@ -1,6 +1,6 @@
 # Design: every streamed answer is read, however many a connection has
 
-Status: decided 2026-12-01; step 1 (HTTP/2) is built, step 2 (HTTP/3) follows it. Proposed on
+Status: built 2026-12-01, both steps of section 8; the measurements are in section 5. Proposed on
 2026-11-30, asked for by the owner ("B, write the design note first") after the fixes to the HTTP/2
 writer's waiting list (4e4cde56, 9d358bf9, 3328be89) showed what the list is for. Section 9 holds
 the owner's answers; section 10 is the step that follows, not designed yet.
@@ -145,8 +145,9 @@ today. A quiet stream then holds one block and nothing of the cap; a stream whos
 gets its next when the client's acknowledgements free the first, or from the cap.
 
 The worst case grows from 64 blocks to 64 plus one a stream: 192 blocks, 3 MB, at 128 streams,
-against 1 MB. Where `blocks_held_` is counted up and down has to be read before this is built; the
-rule is the proposal, not yet the code.
+against 1 MB. Built in `quic::SendBlocks`: `room()` counts a block that is not its stream's first
+and `clear()` gives back all but one; `release_below()` never frees a stream's last block, so each
+block it frees was a counted one already.
 
 ### 4.3 What stays
 
@@ -177,9 +178,22 @@ piece, lent from the worker's spares), 64 KB on HTTP/2 (its chunk), 16 KB on HTT
 The proposal does not change these; it stops refusing the streams past the eighth and the
 sixty-fourth. Section 10 says what would lower them.
 
-`docs/design-http2.md` 7.3 and the last row of its threat table ("about 3.8 MB worst case") are
-corrected with the measured numbers in step 1, whatever is decided here: one chunk a stream is
-already the case for files and for sources with bytes.
+`docs/design-http2.md` 7.3 and the last row of its threat table said "about 3.8 MB worst case",
+counting eight chunks; they now say 11.5 MB, one chunk a stream, which was already the case for
+files and for sources with bytes. `docs/design-http3.md` 7.3 says 7.3 MB.
+
+Measured (`bench/h2/quiet-streams.py`, `bench/results/quiet-streams-20261201.md`), a hundred quiet
+answers on one connection, before (bf34b4d7) and after:
+
+| | before | after |
+|---|---|---|
+| HTTP/2: answers that delivered their piece | 8 | 100 |
+| HTTP/2: answers the server reset | 92 | 0 |
+| HTTP/2: the server's memory for the open streams | 7.5 MB | 12.6 MB |
+| HTTP/2: twelve answers sending every 0.3 s, the last one's first data after the first one's | 3.86 s | 0.00 s |
+| HTTP/3: answers that delivered their piece | 64 | 100 |
+| HTTP/3: answers the server reset | 37 | 0 |
+| HTTP/3: the server's memory for the open streams | 8.4 MB | 9.1 MB |
 
 ## 6. Risks
 

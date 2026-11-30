@@ -1087,7 +1087,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   connection and freed with the stream, alpha.143: `take_window`, `drop_window`; before, one per stream
   kept in the pool, 8 MB at 128 streams) or, streamed (a `StreamBody`,
   alpha.142, design 7.3), read piece by piece into send blocks kept until acknowledged
-  (`quic/send_blocks.hpp`; reads paced by the packets, 512 KB a stream and 1 MB a connection, a PING
+  (`quic/send_blocks.hpp`; reads paced by the packets, 512 KB a stream and 1 MB a connection beyond each stream's
+  first block, which is what a read waiting on a quiet source holds (alpha.151: before, the first blocks
+  counted, sixty-four quiet answers held a connection's 64 and the next was not served), a PING
   at half the idle timeout while the source pauses, H3_REQUEST_CANCELLED and the error line when it
   fails, `reader_gone` on the client's cancel or close; before, reset with H3_INTERNAL_ERROR after the
   application ran), request bodies
