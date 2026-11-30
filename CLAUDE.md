@@ -424,7 +424,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   either side, `tunnel_tick`; alpha.114). Groups (D4): `upstream = [...]`, round-robin and
   passive health per worker in `UpstreamPool` (`pick`, `mark_failure`, `mark_success`),
   next-member retry only when nothing binding was sent (`try_next_address`). TLS to the
-  origin (D4b): `BasicTlsStream<Socket>` in client mode inside `UpstreamConnection`,
+  origin (D4b): `BasicTlsStream<Socket>` in client mode inside `UpstreamConnection` (closed in the
+  connection's destructor and freed from the loop, behind the completion the close queued: alpha.151, the
+  review's M20, before which a connection dropped with a handshake or a read out had that completion write
+  into the freed stream),
   contexts cached per pool, `https://` and the location's TLS policy in the pool key
   (`UpstreamAddress::pool`, set in `finalize_site`), `proxy.tls = { verify,
   server_name, ca }`; without `server_name` the certificate must name the upstream's address

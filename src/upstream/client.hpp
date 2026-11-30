@@ -51,8 +51,23 @@ namespace agensio {
 struct UpstreamConnection {
     using Socket = asio::generic::stream_protocol::socket;
     explicit UpstreamConnection(asio::io_context& ctx) : socket(ctx) {}
+    UpstreamConnection(const UpstreamConnection&) = delete;
+    UpstreamConnection& operator=(const UpstreamConnection&) = delete;
     Socket socket;
 #ifdef AGENSIO_HAS_TLS
+    // A TLS stream's step in flight (a handshake or a read waiting for the origin's bytes) holds the
+    // stream's address, and closing the socket only queues that step's completion: the stream is
+    // closed here and freed from the loop, behind what the close queued. Until 0.1.0-alpha.151 it
+    // was freed at once, so a connection dropped with such a step out (an exchange cancelled or
+    // timed out, a tunnel ended by its timer) had the completion write into the freed stream. Only
+    // when a connection ends, never per request on a kept one.
+    ~UpstreamConnection() {
+        if (!tls) return;
+        asio::error_code ec;
+        tls->lowest_layer().close(ec);
+        const auto loop = tls->lowest_layer().get_executor();  // before the stream moves: arguments have no order
+        asio::post(loop, [gone = std::move(tls)] {});
+    }
     std::unique_ptr<BasicTlsStream<Socket>> tls;
     Socket& sock() noexcept { return tls ? tls->lowest_layer() : socket; }
     template <class Buffers, class Handler>

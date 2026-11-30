@@ -15,7 +15,19 @@ in one write, so they are all in the kernel when the server gets to them. Rows:
 - origin-buffered: the origin answers 200,000 bytes with their length, one record each, through a
   buffering location: the body arrives whole.
 - origin-streamed: the same through buffering = false.
-On 0.1.0-alpha.150 the server exits with a segmentation fault in the first row that reaches it."""
+On 0.1.0-alpha.150 the server exits with a segmentation fault in the first row that reaches it.
+
+A TLS origin left behind (the same review, M20): the TLS stream's own completions (the socket read it
+arms for OpenSSL) hold the stream by address and touch it when they run, an aborted read included. On
+the origin's side the stream belongs to the upstream connection, which was destroyed at once when a
+tunnel ended or an exchange was cancelled, with that read still queued. Since 0.1.0-alpha.151 the
+connection closes its socket and leaves the stream to the loop, which frees it after them.
+- origin-tunnel-timed: an Upgrade through to the TLS origin, answered 101, on a location with
+  tunnel_timeout = 1; nobody sends anything, and the server ends the tunnel with both reads out.
+- origin-read-cancelled: a request the origin takes two seconds over; the client leaves after 0.7 s
+  (the server watches a client whose application is slow, and cancels the exchange).
+The sanitizer build is the judge of both (heap-use-after-free on 0.1.0-alpha.150); a release build
+passes them either way."""
 import argparse
 import socket
 import ssl
@@ -120,6 +132,16 @@ def origin(listener, ctx):
                 if not d:
                     break
                 req += d
+            target = req.split(b" ")[1] if req.count(b" ") >= 2 else b"/"
+            if target.endswith(b"/ws"):  # a tunnel: 101, then quiet until the other side goes
+                t.write_whole(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
+                while t.read():
+                    pass
+                continue
+            if target.endswith(b"/slow"):  # an application that takes its time
+                time.sleep(2)
+                t.write_whole(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                continue
             t.tls.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % N)
             t.write_in_records(b"y" * N)
             time.sleep(0.2)
@@ -157,7 +179,8 @@ class Server:
             f'[[site.location]]\npath = "/cgi/"\nalias = "{root}/cgi"\nhandler = "cgi"\n'
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.proxy_port}"]\nroot = "{root}/www"\n'
             f'[[site.location]]\npath = "/buffered/"\nupstream = "{up}"\nproxy = {{ tls = {{ verify = false }} }}\n'
-            f'[[site.location]]\npath = "/streamed/"\nupstream = "{up}"\nproxy = {{ buffering = false, tls = {{ verify = false }} }}\n')
+            f'[[site.location]]\npath = "/streamed/"\nupstream = "{up}"\nproxy = {{ buffering = false, tls = {{ verify = false }} }}\n'
+            f'[[site.location]]\npath = "/timed/"\nupstream = "{up}"\nproxy = {{ tunnel_timeout = 1, tls = {{ verify = false }} }}\n')
         self.log = (root / "server.log").open("w+")
         self.process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=self.log, stderr=subprocess.STDOUT)
         end = time.monotonic() + 10
@@ -271,11 +294,47 @@ def row_origin_streamed(srv):
     return through_origin(srv, b"/streamed/x")
 
 
+def row_origin_tunnel_timed(srv):
+    closed = False
+    try:
+        with socket.create_connection(("127.0.0.1", srv.proxy_port), timeout=5) as s:
+            s.sendall(b"GET /timed/ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+            head = b""
+            while b"\r\n\r\n" not in head:
+                d = s.recv(4096)
+                if not d:
+                    break
+                head += d
+            s.settimeout(3)
+            try:
+                closed = s.recv(4096) == b""  # nothing moves: the server ends the tunnel after a second
+            except OSError:
+                closed = False
+    except OSError as e:
+        return srv.gone() or f"the tunnel: {e!r}"
+    time.sleep(0.3)
+    line = head.split(b"\r\n")[0].decode(errors="replace")
+    return srv.gone() or (None if line.startswith("HTTP/1.1 101") and closed else f"the upgrade: {line}; ended by the server: {closed}")
+
+
+def row_origin_read_cancelled(srv):
+    try:
+        with socket.create_connection(("127.0.0.1", srv.proxy_port), timeout=5) as s:
+            s.sendall(b"GET /buffered/slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            time.sleep(0.7)  # past a pool tick: the client is watched, and leaves
+    except OSError as e:
+        return srv.gone() or f"the request: {e!r}"
+    time.sleep(0.5)
+    return srv.gone()
+
+
 ROWS = {
     "drained": row_drained,
     "collected": row_collected,
     "origin-buffered": row_origin_buffered,
     "origin-streamed": row_origin_streamed,
+    "origin-tunnel-timed": row_origin_tunnel_timed,
+    "origin-read-cancelled": row_origin_read_cancelled,
 }
 
 

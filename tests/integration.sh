@@ -3550,11 +3550,13 @@ else
 fi
 # A body in very small TLS records, all of them at once (the memory-safety review of 2026-11-19, M16):
 # every read of a record already there completed inside the one before, so a request body or an
-# origin's answer in one-byte records ran the worker's stack out and ended the server.
+# origin's answer in one-byte records ran the worker's stack out and ended the server. And an origin's
+# TLS connection dropped with a step in flight (M20: a tunnel ended by its timer, an exchange whose
+# client left) is freed behind that step's completion; the sanitizer build tells.
 if [ "$(uname -s)" = Linux ]; then
   python3 tests/tls-small-records.py "$BIN" > bench/tmp/tls-small-records.log 2>&1
   cat bench/tmp/tls-small-records.log
-  check "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole and the server lives (tests/tls-small-records.py)" "all rows passed" "$(tail -1 bench/tmp/tls-small-records.log)"
+  check "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout and a client leaving a TLS origin's slow answer leave the server up (tests/tls-small-records.py)" "all rows passed" "$(tail -1 bench/tmp/tls-small-records.log)"
 else
   echo "skip small TLS records (Linux required; run in the devbox)"
 fi

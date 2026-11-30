@@ -110,6 +110,16 @@
   more than eight event streams, closing the first eight left the others silent. They are queued as
   soon as such a read ends. Found with the same list; row `h2-parked-after-resets`.
 
+- **TLS to an origin: a connection dropped with a step in flight is freed after that step has
+  ended.** A TLS stream's step in flight (its handshake, a read waiting for the origin's bytes) holds
+  the stream's address, and closing the socket only queues the step's completion. An origin
+  connection dropped with such a step out, because its exchange was cancelled by the client or timed
+  out, or its tunnel was ended by `tunnel_timeout`, freed the stream at once, and the completion then
+  wrote into the freed object. The connection now closes the stream and frees it from the event
+  loop, behind that completion; a kept connection is untouched. Found by the same review (M20);
+  `tests/tls-small-records.py` rows `origin-tunnel-timed` and `origin-read-cancelled`, which fail
+  under the sanitizer build.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken
