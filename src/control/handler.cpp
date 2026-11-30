@@ -99,6 +99,7 @@ std::string shell_word(const std::string& a);
 
 struct BodyRead {
     std::string data;
+    std::string path;  // the request's path, kept from before the first read (ControlHandler::start)
     char chunk[8192];
 };
 }  // namespace
@@ -118,10 +119,16 @@ void ControlHandler::start(Stream& s, WorkerState& ws, std::function<void()> don
     }
     if (!s.request.has_body || !s.request.body) {
         s.response.buffer.clear();
-        if (!handle_deferred(s, ws, done)) done();
+        if (!handle_deferred(s, ws, ws.path, done)) done();
         return;
     }
     auto state = std::make_shared<BodyRead>();
+    // The path is the request's own from here. Until 0.1.0-alpha.151 the command was chosen, once the
+    // body had been read, by the worker's scratch: the path of whichever request worker 0 routed
+    // meanwhile, a public one or another control connection's, so a POST whose body came after its
+    // head ran, with its caller's role and its body, as a command for that other path (the
+    // memory-safety review's N2).
+    state->path = ws.path;
     auto step = std::make_shared<std::function<void()>>();
     // The step refers to itself weakly: the read in flight (its completion below) is what
     // keeps the chain alive, so the chain ends with the last read. Capturing the step
@@ -135,7 +142,7 @@ void ControlHandler::start(Stream& s, WorkerState& ws, std::function<void()> don
             if (n == 0) {
                 s.response.buffer = std::move(state->data);
                 std::function<void()> d = done;
-                if (!handle_deferred(s, ws, d)) d();
+                if (!handle_deferred(s, ws, state->path, d)) d();
                 return;
             }
             state->data.append(state->chunk, n);
@@ -156,12 +163,11 @@ void ControlHandler::audit_peer(const Stream& s, std::string_view what, std::str
 
 void ControlHandler::handle(Stream& s, WorkerState& ws) {
     std::function<void()> none;
-    handle_deferred(s, ws, none);
+    handle_deferred(s, ws, ws.path, none);
 }
 
-bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::function<void()>& done) {
+bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_view path, std::function<void()>& done) {
     const Request& req = s.request;
-    const std::string_view path = ws.path;
     notes_.erase(&s);  // a note belongs to the request that made it, never to a later one on the connection
     if (s.conn.peer_uid == 0 && s.request.headers.get("x-agensio-client").starts_with("mcp")) bridge_root_seen_ = std::time(nullptr);
     if (req.method == Method::post) return mutate(s, ws, path, done);

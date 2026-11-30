@@ -764,7 +764,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `Http1Connection<local socket>` on worker 0 through a synthetic site of kind `control`;
   peer credentials and groups decide the role at accept (`roles.hpp`, root and
   `server.user` admin; `admins`/`operators`/`viewers` groups), refusals and mutations go
-  to the audit log, `agensio ctl status` and the future MCP bridge use `control/client.*`.
+  to the audit log, a command is chosen by its own request's path, kept before its body is read
+  (alpha.151, the memory-safety review's N2: `ws.path` is the worker's scratch, another request's by
+  the time a body that came after its head has been read), `agensio ctl status` and the future MCP bridge use `control/client.*`.
   `tests/control.sh` runs the role matrix as root in the devbox. Read commands (F2,
   `control/commands.*`): `sites`, `site NAME`, `validate`, `logs` (three log formats parsed
   by hand in `control/loglines.*`, fuzzed, files read backwards with caps), `health` (findings with a fix each); all GET,

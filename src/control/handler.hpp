@@ -149,7 +149,9 @@ public:
     // Answers s.request (ws.path is the normalised target) with the body in s.response.buffer.
     void handle(Stream& s, WorkerState& ws);
     // True when the reply is deferred and `done` will be run later (site install).
-    bool handle_deferred(Stream& s, WorkerState& ws, std::function<void()>& done);
+    // `path`: the request's own path. The worker's scratch (ws.path) is the request routed last, which
+    // is another one by the time a body that came after its head has been read.
+    bool handle_deferred(Stream& s, WorkerState& ws, std::string_view path, std::function<void()>& done);
 
     // One audit line: who (uid, gid, role), what, and the outcome.
     void audit(long uid, long gid, Role role, std::string_view what, std::string_view result);

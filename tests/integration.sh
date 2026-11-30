@@ -1535,6 +1535,36 @@ check "install: uploads-delete removes the file; the list is empty" "0 no 0" "$(
 check "install: every step is in the audit log" "yes yes yes" "$(grep -q 'uploads/wp.tgz: stored' bench/tmp/audit.log && echo yes) $(grep -q 'sites/inst.test/install (t): installed' bench/tmp/audit.log && echo yes) $(grep -q 'uploads/wp.tgz/delete (done): deleted' bench/tmp/audit.log && echo yes)"
 cpost /v1/sites/inst.test/delete '{"confirm":true}' > /dev/null; cpost /v1/sites/wpinst.test/delete '{"confirm":true}' > /dev/null
 
+# A control command is chosen by its own request's path (the memory-safety review of 2026-11-19, N2): a
+# POST whose body comes after its head was run, once the body had been read, as a command for the path of
+# whichever request worker 0 had routed meanwhile, with the caller's role and body. An unknown command
+# answers with the path it was taken for, so this row changes nothing on the server.
+late_body=$(python3 - "$CS" <<'PYT'
+import json, socket, sys, time
+def conn():
+    c = socket.socket(socket.AF_UNIX); c.settimeout(5); c.connect(sys.argv[1]); return c
+body = b'{"confirm":true,"reason":"a body that comes after its head"}'
+a = conn()
+a.sendall(b"POST /v1/no-such-command HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body))
+time.sleep(0.2)
+b = conn()
+b.sendall(b"GET /v1/status HTTP/1.1\r\nHost: control\r\nConnection: close\r\n\r\n")
+while b.recv(65536): pass
+b.close()
+a.sendall(body)
+data = b""
+while True:
+    d = a.recv(65536)
+    if not d: break
+    data += d
+try:
+    print(json.loads(data.split(b"\r\n\r\n", 1)[1]).get("path"))
+except Exception:
+    print(data.split(b"\r\n")[0].decode(errors="replace"))
+PYT
+)
+check "control: a POST whose body comes after its head runs as its own path, whatever worker 0 routed meanwhile" "/v1/no-such-command" "$late_body"
+
 # ---- read boundaries (2026-09-20, the "GETGET" report): every split of a request line,
 # hundreds of requests on one connection, two requests in one write, and the exact
 # trigger: a request answered after the abort watch of a slow exchange was armed. ----

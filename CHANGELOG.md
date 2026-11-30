@@ -58,6 +58,12 @@
   test VPS saw on a webhook POST under 0.1.0-alpha.149. Found by the same review (N1);
   `tests/h2-streamed-bodies.py` row `script-own-name`.
 
+- **A control command is chosen by its own request's path.** A POST on the control socket whose body
+  came after its head (any body a client writes separately, or one larger than a socket buffer) was
+  run, once the body had been read, as a command for the path of whichever request worker 0 had
+  routed meanwhile, a public one or another control connection's, with the caller's role and body.
+  The path is now kept from before the first read. Found by the same review (N2); an integration row.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken
