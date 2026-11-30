@@ -1175,8 +1175,14 @@ private:
         release(s);
     }
 
-    // Out of the table and, reset, into the pool for the next request (http/stream_pool.hpp).
-    void release(H3Stream& s) { streams_.release(s, live_->http2.max_concurrent_streams); }
+    // Out of the table and, reset, into the pool for the next request (http/stream_pool.hpp). Every
+    // object is kept for the connection's life: a password's verification, a posted pump and pump()
+    // itself after a nested read hold a stream by its object and tell by its generation, or its
+    // closed flag, that the stream has gone, so the object must still be there. The transport
+    // bounds how many exist (the client's bidirectional and unidirectional streams and our three).
+    // Until 0.1.0-alpha.151 a release deleted the object once the pool held
+    // http2.max_concurrent_streams, eight fewer than a client may have open.
+    void release(H3Stream& s) { streams_.release(s, static_cast<std::size_t>(-1)); }
 
     void connection_error(std::uint64_t code, std::string_view reason) {
         if (closed_) return;

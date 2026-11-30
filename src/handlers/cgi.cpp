@@ -64,6 +64,9 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
     x->path_info = std::move(path_info);
     const UpstreamOptions& opts = loc.cgi.options;
     const Request& req = s.request;
+    // Made before the body is collected, so that the caller holds it and can cancel it from the start
+    // (FcgiHandler::start says what went wrong without it, until 0.1.0-alpha.151).
+    x->req = std::make_shared<CgiRequest>(pool, loc.cgi.addresses, opts);
 
     auto launch = [this, x](bool ok) {
         if (!ok) {  // the body could not be spooled: upstream_error already answered 502
@@ -88,7 +91,6 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         if (!x->loc->cgi.interpreter.empty()) argv.push_back(x->loc->cgi.interpreter);
         argv.push_back(x->script);
         const std::string cwd = x->script.substr(0, x->script.rfind('/'));
-        x->req = std::make_shared<CgiRequest>(*x->pool, x->loc->cgi.addresses, x->loc->cgi.options);
         x->req->hold_script_length(x->stream->request.method == Method::head);
         x->req->start(std::move(env), std::move(argv), cwd, std::move(x->body), x->loc->priority,
                       [this, x](UpstreamResult& r) { finish(*x, r); });

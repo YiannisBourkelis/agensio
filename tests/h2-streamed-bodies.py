@@ -26,6 +26,21 @@ that origin waited queue_wait and got 503, until a restart; and while the exchan
 origin connection open, past the client's RST_STREAM or close. On 0.1.0-alpha.139 every left-* row
 fails.
 
+A request cancelled while its script works (the memory-safety review of 2026-11-19, M2): a FastCGI or
+CGI request with a body was unknown to its connection until the body had been collected, so a stream
+that was reset meanwhile cancelled nothing, and the script's answer was later written into the stream's
+object: in use by another request by then (its response replaced under its writer), or freed by the
+idle shed.
+- h2-cancelled-post: over h2c, a POST with a body to a script that answers a second later, reset once
+  the body is sent; the next request on the connection takes the cancelled stream's object: a 3 MB file,
+  left waiting on its stream's window (64 KB taken) while the script answers, then given its credit.
+  The file arrives whole. On 0.1.0-alpha.150 the script's answer replaced the file's response under the
+  writer, and the worker left its loop with an exception (the server exits).
+- h3-cancelled-post: the same over HTTP/3 (STOP_SENDING after the body's end), the second request a
+  1.5 MB answer of another script, held in memory, waiting on its credit (1 MB taken): on
+  0.1.0-alpha.150 the cancelled script's answer freed that buffer under the transport (the sanitizer
+  build: heap-use-after-free; a release build may send it whole all the same).
+
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
 One single-worker server, an origin in this script: /rnd/N answers N bytes of base64 (seeded) with
 its length, /pause/K answers K pieces of 20 KB chunked, 0.3 s apart. Rows:
@@ -295,12 +310,15 @@ class H2:
         if data:
             self.sock.sendall(data)
 
-    def get(self, path, encoding=None, seconds=10, on_data=None):
-        """(status, content-encoding, body) of one GET; status None when it did not end in time."""
+    def get(self, path, encoding=None, seconds=10, on_data=None, more=None, fields=None):
+        """(status, content-encoding, body) of one GET; status None when it did not end in time.
+        `more`: further request fields; `fields`: a dict that takes the answer's."""
         sid = self.conn.get_next_available_stream_id()
         headers = [(":method", "GET"), (":scheme", "https" if self.tls else "http"), (":authority", "localhost"), (":path", path)]
         if encoding:
             headers.append(("accept-encoding", encoding))
+        if more:
+            headers += more
         self.conn.send_headers(sid, headers, end_stream=True)
         self.flush()
         status, coding, body, ended = None, None, b"", False
@@ -317,6 +335,8 @@ class H2:
                 if isinstance(ev, h2.events.ResponseReceived) and ev.stream_id == sid:
                     h = dict(ev.headers)
                     status, coding = int(h[":status"]), h.get("content-encoding")
+                    if fields is not None:
+                        fields.update(h)
                 elif isinstance(ev, h2.events.DataReceived) and ev.stream_id == sid:
                     body += ev.data
                     self.conn.acknowledge_received_data(ev.flow_controlled_length, sid)
@@ -514,13 +534,25 @@ class Server:
         ends = root / "cgi" / "ends.cgi"  # its head and a line, then its end 0.3 s later
         ends.write_text("#!/bin/sh\nprintf 'Content-Type: text/event-stream\\r\\n\\r\\ndata: one\\n\\n'\nsleep 0.3\n")
         ends.chmod(0o755)
+        # A script that reads its request body, answers a second later (2.5 s: later.cgi) and names
+        # itself in a field: its answer must reach its own request or nobody.
+        for name, seconds in (("late.cgi", "1"), ("later.cgi", "2.5")):
+            late = root / "cgi" / name
+            late.write_text("#!/bin/sh\ncat > /dev/null\nsleep " + seconds +
+                            "\nprintf 'Content-Type: text/plain\\r\\nX-From-Script: late\\r\\n\\r\\nfrom the script\\n'\n")
+            late.chmod(0o755)
+        big = root / "cgi" / "big.cgi"  # 1.5 MB at once, with its length: more than an HTTP/3 client's first credit
+        big.write_text("#!/bin/sh\nprintf 'Content-Type: application/octet-stream\\r\\nContent-Length: 1572864\\r\\n\\r\\n'\n"
+                       "head -c 1572864 /dev/zero | tr '\\000' y\n")
+        big.chmod(0o755)
         for name, extra in (("cgi", ""), ("h3-cgi", tls)):
             self.ports[name] = free_port()
             while list(self.ports.values()).count(self.ports[name]) > 1:
                 self.ports[name] = free_port()
             sites += (f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.ports[name]}"]\nroot = "{root}/www"\n' + extra +
                       f'[[site.location]]\npath = "/cgi/"\nalias = "{root}/cgi"\ncgi = {{ buffering = false }}\n'
-                      f'[[site.location]]\npath = "/cgi-cut/"\nalias = "{root}/cgi"\ncgi = {{ buffering = false, read_timeout = 1 }}\n')
+                      f'[[site.location]]\npath = "/cgi-cut/"\nalias = "{root}/cgi"\ncgi = {{ buffering = false, read_timeout = 1 }}\n'
+                      f'[[site.location]]\npath = "/cgi-post/"\nalias = "{root}/cgi"\nhandler = "cgi"\n')
         # idle_timeout below the quiet of /later/5, so that the HTTP/1 rows tell a stream waiting on its
         # origin from an idle connection quickly (and HTTP/3's idle timeout is the same 3 s).
         (root / "agensio.toml").write_text(
@@ -764,6 +796,108 @@ def row_left_h1_cgi(srv):
         return f"the server exited ({srv.process.returncode}) after clients left lingering CGI answers"
     status = quick(srv.ports["slots"])
     return None if status.startswith("HTTP/1.1 200") else f"the next request afterwards: {status}"
+
+
+def post_then_reset(c, path):
+    """A POST whose five body bytes arrive in a later read than its head (so the handler collects
+    them before it starts its script), reset 0.2 s after the body's end."""
+    sid = c.conn.get_next_available_stream_id()
+    c.conn.send_headers(sid, [(":method", "POST"), (":scheme", "http"), (":authority", "localhost"), (":path", path),
+                              ("content-length", "5")])
+    c.flush()
+    time.sleep(0.2)
+    c.conn.send_data(sid, b"hello", end_stream=True)
+    c.flush()
+    time.sleep(0.2)
+    c.conn.reset_stream(sid)
+    c.flush()
+
+
+def row_h2_cancelled_post(srv):
+    want = b"x" * (3 << 20)
+    c = H2(srv.ports["cgi"])
+    got, status, ended, unacked = bytearray(), None, False, 0
+    try:
+        st, _, body = c.get("/small.txt")  # one stream object, back in the pool
+        if st != 200 or body != b"small\n":
+            return f"the file before anything else: {st}, {body!r}"
+        post_then_reset(c, "/cgi-post/late.cgi")  # its script answers a second after the body: to nobody
+        sid = c.conn.get_next_available_stream_id()  # takes the cancelled stream's object
+        c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/large.bin")],
+                            end_stream=True)
+        c.flush()
+
+        def take(seconds, credit):
+            nonlocal status, ended, unacked
+            end = time.monotonic() + seconds
+            while not ended and time.monotonic() < end:
+                r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+                if not r:
+                    continue
+                data = c.sock.recv(65536)
+                if not data:
+                    return False
+                for ev in c.conn.receive_data(data):
+                    if isinstance(ev, h2.events.ResponseReceived) and ev.stream_id == sid:
+                        status = int(dict(ev.headers)[":status"])
+                    elif isinstance(ev, h2.events.DataReceived) and ev.stream_id == sid:
+                        got.extend(ev.data)
+                        if credit:
+                            c.conn.acknowledge_received_data(ev.flow_controlled_length, sid)
+                        else:
+                            unacked += ev.flow_controlled_length  # the stream's window stays used up
+                    elif isinstance(ev, h2.events.StreamEnded) and ev.stream_id == sid:
+                        ended = True
+                    elif isinstance(ev, h2.events.StreamReset) and ev.stream_id == sid:
+                        return False
+                c.flush()
+            return True
+
+        open_still = take(1.5, credit=False)  # the first 64 KB, then nothing while the script answers
+        if open_still and not ended:
+            c.conn.acknowledge_received_data(unacked, sid)
+            c.flush()
+            take(10, credit=True)
+    finally:
+        c.close()
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode}): a cancelled POST's script answered into another request's stream"
+    if status != 200 or bytes(got) != want:
+        return (f"the file requested after a cancelled POST: {status}, {len(got)} of {len(want)} bytes"
+                + ("" if bytes(got) == want[:len(got)] else ", not the file's") + (", ended" if ended else ", not ended"))
+    return None
+
+
+def row_h3_cancelled_post(srv):
+    want = b"y" * 1572864
+    c = H3(srv.ports["h3-cgi"])
+    try:
+        first = c.get("/small.txt")  # one stream object, back in the pool
+        if first["status"] != 200 or bytes(first["body"]) != b"small\n":
+            return "the file before anything else: " + h3_text(first)
+        sid = c.quic.get_next_available_stream_id()
+        c.h3.send_headers(sid, [(b":method", b"POST"), (b":scheme", b"https"), (b":authority", b"localhost"),
+                                (b":path", b"/cgi-post/late.cgi"), (b"content-length", b"5")])
+        c.pump(0.2)
+        c.h3.send_data(sid, b"hello", end_stream=True)
+        c.pump(0.2)
+        c.quic.stop_stream(sid, 0x10C)  # H3_REQUEST_CANCELLED: the answer is not wanted any more
+        c.pump(0.3)  # the server's RESET_STREAM acknowledged: the stream's object is back in the pool
+        limits = c.quic._write_connection_limits, c.quic._write_stream_limits
+        c.quic._write_connection_limits = lambda *a, **k: None  # no MAX_DATA, no MAX_STREAM_DATA: the answer
+        c.quic._write_stream_limits = lambda *a, **k: None      # waits on its first credit (1 MB)
+        st, _ = c.request("/cgi-post/big.cgi")  # takes the cancelled stream's object
+        c.pump(1.2)  # the cancelled script has answered meanwhile
+        c.quic._write_connection_limits, c.quic._write_stream_limits = limits
+        c.pump(10, lambda: st["ended"] or st["reset"] is not None)
+    finally:
+        c.close()
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode}): a cancelled POST's script answered into another request's stream"
+    if st["status"] != 200 or bytes(st["body"]) != want or not st["ended"]:
+        return ("the answer requested after a cancelled POST: " + h3_text(st)
+                + ("" if bytes(st["body"]) == want[:len(st["body"])] else ", not the script's bytes"))
+    return None
 
 
 def logged(srv, words, seconds=4):
@@ -1198,6 +1332,8 @@ ROWS = {
     "left-h1-quiet": row_left_h1_quiet,
     "h1-quiet-stream": row_h1_quiet_stream,
     "left-h1-cgi": row_left_h1_cgi,
+    "h2-cancelled-post": row_h2_cancelled_post,
+    "h3-cancelled-post": row_h3_cancelled_post,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

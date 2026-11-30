@@ -185,7 +185,10 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - `handlers/`: `dispatch` (`Dispatcher`: request prologue, site/location routing, method
   policy; the connection drives the hop loop because handlers may finish asynchronously),
   `static` (`StaticHandler`: cache, files, try_files, policies), `fastcgi` (`FcgiHandler`:
-  params from a prebuilt per-location block plus a per-request tail), `proxy`
+  params from a prebuilt per-location block plus a per-request tail; its exchange, like CGI's, is made
+  before the request body is collected, as the proxy's always was, so the connection holds it and a
+  reset stream or a client gone cancels it: alpha.151, the review's M2, before which a cancelled POST's
+  script answered into a stream another request had taken), `proxy`
   (`ProxyHandler`: the forwarded head), `upstream_common` (what both share: error page,
   request body collection in memory / temp file / streamed, upstream result to
   `Response`, failure reasons to both logs).
@@ -1012,7 +1015,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `hpack::Encoder`, one per connection, sends `server`, `date`, `content-type` and what
   a text block repeats through a 1 KB dynamic table that shares `DynamicTable` with the
   decoder, design 6.2.1), `stream.hpp` (pooled per-stream state, the body source; the pool holds as many as
-  the client may have open, emptied by the idle shed), `writer.hpp` (write cycles, one
+  the client may have open, emptied by the idle shed; a release never deletes an object and the shed
+  waits for a password verification in flight, alpha.151: a late continuation tells by the object's
+  generation that its stream has gone, so the object must still be there; HTTP/3 keeps every object
+  for the connection's life), `writer.hpp` (write cycles, one
   buffer each since 2026-09-24: control frames, every stream's head and frame headers
   and payloads up to 2 KB appended, larger payloads on plain sockets and pre-framed file
   blocks on TLS as scatter entries between the buffer's runs, a quantum per ready stream

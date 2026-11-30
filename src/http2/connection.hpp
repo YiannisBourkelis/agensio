@@ -319,7 +319,10 @@ private:
             idle_counted_ = true;
             worker_.idle.fetch_add(1, std::memory_order_relaxed);
         }
-        streams_.shed();
+        // Not while a password is being verified for a stream of this connection: its continuation
+        // finds the stream by its object, pooled or not (0.1.0-alpha.151; a stream reset with its
+        // verification out, two idle seconds, and the continuation read a freed object).
+        if (auth_waiting_ == 0) streams_.shed();
         std::string().swap(decode_scratch_);
         writer_.shed();
         if (read_pending_ && !shedding_ && in_len_ == 0 && !in_.empty() && !linger_ && !closing_after_write_) {
@@ -740,8 +743,13 @@ private:
         release(s);
     }
 
-    // Out of the table and, reset, into the pool for the next request (http/stream_pool.hpp).
-    void release(H2Stream& s) { streams_.release(s, live_->http2.max_concurrent_streams); }
+    // Out of the table and, reset, into the pool for the next request (http/stream_pool.hpp). Every
+    // object is kept: a continuation that outlives its stream (a password's verification) tells by
+    // the object's generation that the stream has gone, so the object must still be there; the pool
+    // holds no more than the client had open at once, and only the idle shed frees it. Until
+    // 0.1.0-alpha.151 a release deleted the object once the pool held max_concurrent_streams, which
+    // a reload that lowers the key makes less than the objects in use.
+    void release(H2Stream& s) { streams_.release(s, static_cast<std::size_t>(-1)); }
 
     // ---- the request ----
 
@@ -824,7 +832,9 @@ private:
                 const unsigned gen = s.gen;
                 H2Stream* sp = &s;
                 auto self = this->shared_from_this();
+                ++auth_waiting_;  // the continuation reads sp: the pool keeps its objects until it has run (shed)
                 dispatcher_.start_auth(ws, worker_.ctx, [self, sp, gen](AuthState::Result result) {
+                    --self->auth_waiting_;
                     if (sp->gen != gen || sp->state == StreamState::closed || self->closed_) return;  // reset or closed meanwhile
                     sp->stream.auth.result = result;
                     self->dispatch(*sp);
@@ -1485,6 +1495,7 @@ private:
     bool closing_after_write_ = false;
     bool linger_ = false;
     bool closed_ = false;
+    unsigned auth_waiting_ = 0;  // password verifications out for streams of this connection (their continuations hold a stream's object)
     // The header block being assembled.
     std::string block_;
     std::string decode_scratch_;  // where a request's fields are decoded (reserved once, hot); each stream keeps an exact copy

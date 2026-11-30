@@ -12,6 +12,19 @@
   replaces an entry, and a connection leaves the timer heap when it is destroyed, whatever destroys
   it. Found by the memory-safety review of 2026-11-19 (M1); `tests/h3-attacks.py` row `id-table`.
 
+- **A request cancelled while its script works no longer reaches another request (HTTP/2, HTTP/3).**
+  For a request with a body, the FastCGI and CGI handlers made their exchange only once the body had
+  been collected, so the connection held nothing to cancel: a stream that was reset meanwhile let the
+  script run on, and its answer was then written into the stream's object. By then that object was
+  another request's (its response replaced under its writer: over HTTP/2 the worker left its loop
+  with an exception and the server ended, over HTTP/3 the other answer was reset part-way) or, after
+  two idle seconds, freed. Over HTTP/2 every POST with a body to PHP took this path. The exchange now exists, and is the
+  connection's to cancel, before the body is collected, as a proxied request's always was; a
+  cancelled one never begins; and a stream's object is kept as long as anything may still look at it
+  (a release no longer deletes one, the idle shed waits for a password verification in flight). Over
+  HTTP/1 a client that leaves during such a request now cancels the script too. Found by the same
+  review (M2); `tests/h2-streamed-bodies.py` rows `h2-cancelled-post` and `h3-cancelled-post`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

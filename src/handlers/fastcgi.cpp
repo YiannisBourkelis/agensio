@@ -171,13 +171,21 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
     const Request& req = s.request;
     const bool retry_ok = req.method == Method::get || req.method == Method::head;
 
+    // The request exists before its body is collected, as the proxy's does: the caller holds it from
+    // this function's return, so a stream that is reset, or a client that leaves, while the body
+    // arrives or the script works cancels it, and its answer is never written into a stream that has
+    // gone. Until 0.1.0-alpha.151 it was made in launch, so start returned nothing for a request whose
+    // body was still to come, nothing could cancel the exchange, and over HTTP/2 and HTTP/3 finish()
+    // wrote the script's answer into the stream's object after another request had taken it (that
+    // request's response replaced under its writer) or the idle shed had freed it.
+    x->req = std::make_shared<FcgiRequest>(pool, loc.fastcgi.addresses, opts);
+
     // Everything after the body is settled: the per-request params, then the exchange.
     auto launch = [this, x, retry_ok](bool length_known) {
         WorkerState& w = *x->ws;
         w.params_tail.clear();
         append_request_params(w.params_tail, *x->stream, *x->site, *x->loc, w, x->path_info, x->body.size,
                               length_known);
-        x->req = std::make_shared<FcgiRequest>(*x->pool, x->loc->fastcgi.addresses, x->loc->fastcgi.options);
         x->req->hold_script_length(x->stream->request.method == Method::head);
         x->req->start(x->loc->fastcgi.params_prefix, w.params_tail, std::move(x->body), x->loc->priority, retry_ok,
                       [this, x](FcgiResult& r) { finish(*x, r); });

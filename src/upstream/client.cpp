@@ -622,6 +622,10 @@ UpstreamRequest::UpstreamRequest(UpstreamPool& pool, const std::vector<UpstreamA
 UpstreamRequest::~UpstreamRequest() { pool_.unwatch(this); }
 
 void UpstreamRequest::begin(UpstreamBodyInput body, bool priority, bool retry_ok, Completion done) {
+    // Cancelled before it began (its stream was reset or its client left while the request body was
+    // collected): it never begins, takes no slot and runs nothing, and `done`, with what it holds,
+    // goes unused.
+    if (phase_ == Phase::cancelled) return;
     done_ = std::move(done);
     body_ = std::move(body);
     priority_ = priority;
