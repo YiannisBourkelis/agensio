@@ -1421,7 +1421,11 @@ What got us there, in order of impact:
    whose client answers instantly can chain request after request inline and starve every
    other connection on the worker (seen on Linux loopback as 2 s timeouts on all 256
    connections). `Connection::finish_response` yields to the loop with `asio::post` every
-   `kInlineBudget` (8) responses; measured cost on macOS: none.
+   `kInlineBudget` (8) responses; measured cost on macOS: none. Every loop that can chain needs
+   one: since alpha.151 also a request body's reads (`Http1Connection::read_body`), an answer's
+   written pieces (`Http1Writer::on_write`) and an origin's reads (`UpstreamRequest::read_more`),
+   after a body in one-byte TLS records nested a level per record and ran the worker's stack out
+   (the memory-safety review's M16; `tests/tls-small-records.py`).
 2. **Own TLS stream (`src/tls_stream.hpp`) instead of `asio::ssl::stream`.** Writes go
    through a socket BIO: one `SSL_write` pushes all records with back-to-back `send()`
    until EAGAIN. `asio::ssl::stream` uses a 17 KB BIO pair, costing one async write and

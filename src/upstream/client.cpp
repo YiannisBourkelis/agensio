@@ -954,6 +954,15 @@ void UpstreamRequest::read_more() {
         deadline_ = std::chrono::steady_clock::time_point::max();
         return;
     }
+    // A read that completes at once lands here again from inside its own completion (on_data, the
+    // direct and the in-place reads): over TLS to an origin one level for every record, however small.
+    // Every kInlineReads the next read goes through the loop, which bounds the depth (the memory-safety
+    // review's M16, the origin's side); a short answer, read in one or two, never gets that far.
+    if (++inline_reads_ >= kInlineReads) {
+        inline_reads_ = 0;
+        asio::post(pool_.context(), [self = shared_from_this()] { self->read_more(); });
+        return;
+    }
     if (place_left_ != 0) {
         read_into_place();
         return;

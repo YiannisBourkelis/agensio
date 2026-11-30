@@ -465,6 +465,8 @@ private:
     bool sized_ = false;
     bool bodiless_ = false;        // a HEAD's answer, a 204 or 304: nothing for a reader to take
     bool reading_ = false;
+    static constexpr unsigned kInlineReads = 8;  // reads armed in a row before the next goes through the loop (read_more)
+    unsigned inline_reads_ = 0;
     bool in_data_ = false;  // inside on_data(): defers read_more() from re-entrant pulls
     bool direct_ = false;   // the read in flight goes into the waiter's buffer (4.2)
     std::size_t place_left_ = 0;  // bytes of a buffered body still to read into result_.body (4.3)

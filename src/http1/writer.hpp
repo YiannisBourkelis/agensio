@@ -92,6 +92,7 @@ public:
         stream_ = nullptr;
         mem_rest_ = {};
         pulling_ = false;
+        inline_writes_ = 0;
     }
 
 private:
@@ -299,6 +300,23 @@ private:
             return;
         }
         owner_.touch();
+        // A write that completes at once brings the next piece here on the same stack, and a body of
+        // many pieces to a client that keeps taking them nested without end: a file over TLS, a
+        // streamed answer whose origin keeps up (the memory-safety review's M10). Every kInlineBudget
+        // writes the next piece goes through the loop, which bounds the depth and gives the worker's
+        // other connections their turn. An answer in one write, the common one, is never counted twice.
+        if (++inline_writes_ >= kInlineBudget) {
+            inline_writes_ = 0;
+            asio::post(ctx_, [self = self(), this] {
+                if (stream_) next_piece();  // the connection closed meanwhile: nothing is left to send
+            });
+            return;
+        }
+        next_piece();
+    }
+
+    // What follows a completed write: the body's next piece, or the answer's end.
+    void next_piece() {
         if (!mem_rest_.empty()) {  // the next piece of a memory body; the clock moved with the last
             const std::string_view piece = mem_rest_.substr(0, std::max<std::size_t>(cfg_.stream_chunk_size, 16384));
             mem_rest_.remove_prefix(piece.size());
@@ -328,6 +346,7 @@ private:
         sf_file_ = nullptr;
         stream_ = nullptr;
         mem_rest_ = {};
+        inline_writes_ = 0;
         // The answer is whole with the kernel and nothing reads into the piece any more: it goes
         // back to the worker. (Never from reset(): a closing connection may have a read of its
         // source in flight into it, and the piece stays the writer's until the writer goes.)
@@ -529,6 +548,8 @@ private:
     std::string_view mem_rest_;    // what is left of a memory body after the pieces written (view; the response keeps it alive)
     bool chunked_ = false;      // StreamBody of unknown length on HTTP/1.1
     bool source_done_ = false;  // StreamBody reported end of body
+    static constexpr unsigned kInlineBudget = 8;  // writes of one answer completed in a row before the next piece is posted
+    unsigned inline_writes_ = 0;
     bool pulling_ = false;      // a StreamBody read is out (pulling())
     bool source_sized_ = false;         // the StreamBody declared its length
     std::uint64_t source_remaining_ = 0;  // bytes of that length still to send

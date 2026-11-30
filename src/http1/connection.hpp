@@ -369,6 +369,20 @@ public:
                     return;
                 }
                 self->blen_ += n;
+                // A body whose bytes are there already completes read after read at once, each completion
+                // inside the handler of the one before (read_body, the handler, its next read): over TLS
+                // one level for every record, however small, so a body sent in one-byte records ran the
+                // worker's stack out and ended the server (until 0.1.0-alpha.151; the memory-safety
+                // review's M16). Every kInlineBudget reads the next step goes through the loop, which
+                // bounds the depth and gives the worker's other connections their turn.
+                if (++self->inline_body_reads_ >= kInlineBudget) {
+                    self->inline_body_reads_ = 0;
+                    asio::post(self->worker_.ctx, [self, buf, len, h = std::move(h)]() mutable {
+                        if (!self->lowest().is_open()) return h(asio::error::operation_aborted, 0);  // closed meanwhile
+                        self->read_body(buf, len, std::move(h));
+                    });
+                    return;
+                }
                 self->read_body(buf, len, std::move(h));
             }));
     }
@@ -1257,6 +1271,7 @@ private:
     std::uint32_t requests_served_ = 0;
     static constexpr unsigned kInlineBudget = 8;  // responses served inline before yielding to the loop
     unsigned inline_runs_ = 0;
+    unsigned inline_body_reads_ = 0;  // body reads completed since the last one that went through the loop (read_body)
     // Request body state.
     BodySource body_source_;
     bool body_pending_ = false;  // a body exists and has not been fully read

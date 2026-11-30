@@ -36,6 +36,17 @@
   tunnel has one read and one write per direction, and the buffers' counts are checked where they
   were asserted. Found by the same review (M3); two integration rows.
 
+- **A body in very small TLS records no longer ends the server.** A read that finds its bytes already
+  there completes at once, inside the handler of the read before it. Over TLS every record is a read of
+  its own, however small, so a request body sent as one-byte records, all of them in the socket at
+  once, nested one level for every byte: the worker's stack ran out and the process ended with a
+  segmentation fault, every site with it. The body did not have to be wanted (the drain after a `405`
+  or a `421` did it), and an `https://` origin's answer in such records did the same from the other
+  side. Every eighth read of a request body, every eighth read from an origin and every eighth
+  written piece of an answer now goes through the event loop, as HTTP/2's reads and writes already
+  did, which bounds the depth and gives the worker's other connections their turn. Found by the
+  memory-safety review of 2026-11-19 (M16, and M10 for the writer); `tests/tls-small-records.py`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken
