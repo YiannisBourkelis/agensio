@@ -10,8 +10,12 @@
 // HPACK: the status index, the worker's server+date pair refreshed once per second, the
 // response's prebuilt block (a cache entry's, built at insert) or its text block encoded
 // now, and the extra fields. StreamBody sources (FastCGI, proxy, CGI) are pulled one
-// chunk at a time per stream, at most kPullBudget streams at once per connection, so an
-// origin is never read faster than the client takes.
+// chunk at a time per stream, the next only once the one before is framed, which needs
+// the client's window: an origin is never read faster than its client takes. Every
+// answering stream whose chunk is empty has its read out, however many there are: a read
+// that waits on a quiet source takes nothing another stream needs
+// (docs/design-streamed-reads.md; until 0.1.0-alpha.151 eight reads a connection, and the
+// ninth quiet answer was not served).
 //
 // The connection (Owner) provides the socket, its lifetime (shared_from_this), close(),
 // touch() and last_activity() (the clock as of a write's completion: the streams whose
@@ -68,7 +72,6 @@ public:
     // it is. The scatter entries per cycle are bounded: asio hands the kernel 64 per call.
     static constexpr std::size_t kCopyMax = 2048;
     static constexpr std::size_t kMaxExternal = 128;
-    static constexpr unsigned kPullBudget = 8;             // StreamBody reads in flight per connection
     static constexpr unsigned kInlineBudget = 8;           // cycles completed inline before yielding to the loop
 
     Http2Writer(Socket& socket, Owner& owner, asio::io_context& ctx, const Config& cfg)
@@ -102,18 +105,8 @@ public:
         schedule();
     }
     // The stream was reset or closed: forget it (bytes already in flight finish on their own).
-    // The waiting list first: a stream held back by the pull budget is in no ready list. Until
-    // 0.1.0-alpha.151 the list was cleared only for a stream found queued, so one reset while it
-    // waited stayed in the list as its object went back to the pool: the next completed write
-    // queued the pooled object, which sent a blank head on the old stream's id and gave the next
-    // request that took it an answer without a head; after the idle shed the entry was a freed
-    // object's address.
+    // The ready list is the only list a stream is in.
     void dequeue(H2Stream& s) noexcept {
-        if (s.waiting) [[unlikely]] {
-            for (auto& w : waiting_)
-                if (w == &s) w = nullptr;
-            s.waiting = false;
-        }
         if (!s.in_ready) return;
         H2Stream* prev = nullptr;
         for (H2Stream* p = ready_head_; p; prev = p, p = p->next_ready) {
@@ -206,7 +199,6 @@ public:
     // socket does not take from one that completes, without a clock read per write.
     bool writing() const noexcept { return writing_; }
     std::uint64_t writes() const noexcept { return writes_; }
-    unsigned pulls() const noexcept { return pulls_; }
 
     // Idle: the coalescing buffer (up to a cycle's worth) and the scatter list go.
     void shed() noexcept {
@@ -223,7 +215,6 @@ public:
         // late) is not still marked queued (stream.hpp's reset asserts it; fuzz_h2_bodies 2026-11-07).
         while (pop_ready()) {}
         ctl_.clear();
-        forget_waiting();
     }
 
 private:
@@ -305,24 +296,6 @@ private:
         asio::async_write(socket_, bufs_, done);
     }
 
-    void forget_waiting() noexcept {
-        for (H2Stream* w : waiting_)
-            if (w) w->waiting = false;
-        waiting_.clear();
-    }
-
-    // The streams held back by the pull budget, queued again once it has room. True when it queued any.
-    bool requeue_waiting() noexcept {
-        if (pulls_ >= kPullBudget || waiting_.empty()) return false;
-        for (H2Stream* w : waiting_) {
-            if (!w) continue;
-            w->waiting = false;
-            enqueue_silent(*w);
-        }
-        waiting_.clear();
-        return ready_head_ != nullptr;
-    }
-
     void enqueue_silent(H2Stream& s) noexcept {
         if (s.in_ready || s.state == StreamState::closed) return;
         s.in_ready = true;
@@ -371,7 +344,6 @@ private:
             if (p->gen == gen && !p->defer_release) owner_.on_stream_written(*p);
         in_completion_ = false;
         if (closed_) return;
-        requeue_waiting();  // pulls that waited for the budget
         if (again_ || ready_head_ || !ctl_.empty()) {
             // A write that completes inline brings the next cycle here on the same stack:
             // after kInlineBudget of them the continuation is posted, which bounds the depth
@@ -508,25 +480,16 @@ private:
                         // A read in flight: a WINDOW_UPDATE or a SETTINGS change re-queues every
                         // answering stream, this one too, and its completion re-queues it. A second
                         // read on the source, into the same chunk, lost the first one's answer (the
-                        // upstream keeps one waiter: pulls_ never came back down, and the connection's
-                        // next answer got a second HEADERS frame) or mixed two reads' bytes (a source
-                        // answering through the loop: the compressed body's yield).
+                        // upstream keeps one waiter: the read count of the time never came back down,
+                        // and the connection's next answer got a second HEADERS frame) or mixed two
+                        // reads' bytes (a source answering through the loop: the compressed body's yield).
                         if (s.pulling) return Emit::pulling;
                         // The chunk's bytes go out from where they are in this cycle (h2c, above
                         // kCopyMax): the next read waits for the write, which takes them first.
                         if (chunk_referenced) return Emit::more;
-                        if (pulls_ >= kPullBudget) {
-                            // Listed once. A WINDOW_UPDATE for the connection brings every answering
-                            // stream here again, and until 0.1.0-alpha.151 each visit appended the
-                            // stream once more: with the eight reads out on quiet sources nothing
-                            // emptied the list, which grew with every read of the client's socket
-                            // (a hundred streams and 300,000 small writes: 170 MB).
-                            if (!s.waiting) {
-                                s.waiting = true;
-                                waiting_.push_back(&s);
-                            }
-                            return Emit::pulling;
-                        }
+                        // Every stream that has room for a chunk reads, however many are reading
+                        // already: the bound is one chunk a stream (RFC 9113 5.1.2: the streams
+                        // served are the streams announced, SETTINGS_MAX_CONCURRENT_STREAMS).
                         pull(s, *source);
                         return Emit::pulling;
                     }
@@ -577,20 +540,13 @@ private:
         std::size_t want = s.chunk.size();
         if (s.source_sized) want = static_cast<std::size_t>(std::min<std::uint64_t>(s.source_remaining, want));
         s.pulling = true;
-        ++pulls_;
         source.async_read(s.chunk.data(), want,
                           [self = self(), this, sp = &s, gen = s.gen](std::error_code ec, std::size_t n) {
-                              --pulls_;
                               H2Stream& st = *sp;
                               st.pulling = false;
-                              // Reset or closed meanwhile: the stream is only now free. Its place in the
-                              // budget is free too, and no write follows a reset to hand it on: the
-                              // streams that waited are queued here. Until 0.1.0-alpha.151 they waited for
-                              // the connection's next completed write, which with every reading stream
-                              // reset and the client quiet did not come before their timeout.
+                              // Reset or closed meanwhile: the stream is only now free.
                               if (st.gen != gen || st.state == StreamState::closed) {
                                   owner_.release_deferred(st);
-                                  if (!closed_ && requeue_waiting()) schedule();
                                   return;
                               }
                               if (closed_) return;
@@ -725,12 +681,10 @@ private:
     std::vector<std::pair<H2Stream*, unsigned>> finished_;  // END_STREAM queued in this cycle
     std::vector<std::pair<H2Stream*, unsigned>> inflight_;  // streams with bytes in this cycle
     std::vector<std::pair<H2Stream*, unsigned>> done_, flown_;  // the same two, taken over by the completion
-    std::vector<H2Stream*> waiting_;                        // pulls held back by the budget
     H2Stream* ready_head_ = nullptr;
     H2Stream* ready_tail_ = nullptr;
     std::int32_t conn_window_ = static_cast<std::int32_t>(65535);
     std::uint32_t max_frame_ = 16384;
-    unsigned pulls_ = 0;
     unsigned inline_runs_ = 0;
     std::uint64_t writes_ = 0;  // completed writes
     bool writing_ = false;

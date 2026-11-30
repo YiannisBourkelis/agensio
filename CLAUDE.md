@@ -1036,13 +1036,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   buffer each since 2026-09-24: control frames, every stream's head and frame headers
   and payloads up to 2 KB appended, larger payloads on plain sockets and pre-framed file
   blocks on TLS as scatter entries between the buffer's runs, a quantum per ready stream
-  within its windows, so a read's answers are one send; StreamBody pulls bounded per
-  connection, a stream past the bound waiting in `waiting_`, which it leaves when it is reset or closed
-  (`dequeue`, alpha.151, the review's M21: before, its pooled object stayed listed and the next write queued
-  it), listed once (`H2Stream::waiting`: before, once more for every read of the client's socket that held a
-  WINDOW_UPDATE, 170 MB from 4 MB of frames) and queued again by a completed write or by a read that ends
-  with its stream reset (`requeue_waiting`: before, only by a write, so resets alone left the waiting streams
-  to their timeout); the clock read once per socket event), `connection.hpp` (frames, streams, request assembly with the field rules
+  within its windows, so a read's answers are one send; StreamBody pulls one chunk
+  at a time a stream, every answering stream's read out however many a connection has (alpha.151,
+  `docs/design-streamed-reads.md`: before, eight reads a connection, `kPullBudget`, the ninth quiet answer, an
+  event stream, served nothing and reset after idle_timeout as if its client had taken nothing; the list the
+  others waited in held the review's M21 and two more defects, gone with it; the count never bounded the
+  chunks, a read that found bytes gave its place back at once); the clock read once per socket event), `connection.hpp` (frames, streams, request assembly with the field rules
   of `core/fields.hpp` (the pseudo-headers' values and `host` by the HTTP/1 parser's own rules for a request
   line and a Host field, byte for byte, held equal by the unit test: alpha.146, before which they were stored
   unchecked and a line break in a query or in `:authority` reached a proxied origin; every other value by its

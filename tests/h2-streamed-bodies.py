@@ -76,8 +76,10 @@ answered.
 - h2-parked-window-updates: a hundred streamed answers quiet on their origin, 300,000 WINDOW_UPDATE
   frames for the connection, each in a write of its own: the server's memory stays where it was (a
   waiting stream is listed once).
-- h2-parked-after-resets: twelve streamed answers quiet on their origin after a piece each; the eight
-  whose piece arrived are reset, and the four that waited their turn deliver theirs within seconds.
+- h2-parked-after-resets: twelve streamed answers whose origin is quiet for two seconds after a piece;
+  all deliver their piece, eight are reset, and the other four end whole when their origin ends.
+- h2-quiet-streams-all-read: a hundred streamed answers quiet on their origin, on one connection: each
+  delivers its piece, and none is reset while idle_timeout passes (docs/design-streamed-reads.md).
   On 0.1.0-alpha.150 one of them is not.
 
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
@@ -1077,13 +1079,13 @@ def row_h3_reload_under_stream(srv):
     return None if slow["status"] == 200 and bytes(slow["body"]) == want else "the request in flight across the reload: " + h3_text(slow)
 
 
-PARKED_STREAMS = 12  # the writer reads from eight sources at once: with twelve answering, four wait their turn
+PARKED_STREAMS = 12  # more than eight: until 0.1.0-alpha.151 the writer read from eight sources at once and the rest waited
 
 
 def park_then_reset(c):
     """Twelve streamed answers on the connection, each begun, then every stream reset and a PING
-    answered: eight of the streams had a read on their source, four waited in the writer's list.
-    None, or what went wrong."""
+    answered. Each stream has a read on its source (docs/design-streamed-reads.md; before, eight had
+    one and four waited in the writer's list, where a reset left them). None, or what went wrong."""
     sids, answering, gone = [], set(), False
     for _ in range(PARKED_STREAMS):
         sid = c.conn.get_next_available_stream_id()
@@ -1111,7 +1113,7 @@ def park_then_reset(c):
     take(5, lambda: len(answering) == PARKED_STREAMS)  # every answer has begun (each runs for twelve seconds)
     if len(answering) != PARKED_STREAMS:
         return f"only {len(answering)} of {PARKED_STREAMS} streamed answers began"
-    take(0.25)  # eight reads are out now, and the other streams wait in the writer's list
+    take(0.25)  # every stream's read is out now
     gone = True
     for sid in sids:
         c.conn.reset_stream(sid)
@@ -1268,49 +1270,88 @@ def row_h2_parked_window_updates(srv):
     return None
 
 
+class Watched:
+    """Streams opened together on one H2 connection, and what each has received so far."""
+
+    def __init__(self, c, path, count):
+        self.c, self.heads, self.pieces, self.bodies, self.ended, self.reset, self.gone = c, set(), set(), {}, set(), {}, set()
+        self.sids = []
+        for _ in range(count):
+            sid = c.conn.get_next_available_stream_id()
+            c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", path)], end_stream=True)
+            self.sids.append(sid)
+        c.flush()
+
+    def take(self, seconds, until=None):
+        c, end = self.c, time.monotonic() + seconds
+        while time.monotonic() < end and not (until and until()):
+            r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                continue
+            data = c.sock.recv(65536)
+            if not data:
+                return
+            for ev in c.conn.receive_data(data):
+                sid = getattr(ev, "stream_id", None)
+                if isinstance(ev, h2.events.ResponseReceived):
+                    self.heads.add(sid)
+                elif isinstance(ev, h2.events.DataReceived) and sid not in self.gone:
+                    self.pieces.add(sid)
+                    self.bodies[sid] = self.bodies.get(sid, b"") + ev.data
+                    c.conn.acknowledge_received_data(ev.flow_controlled_length, sid)
+                elif isinstance(ev, h2.events.StreamEnded):
+                    self.ended.add(sid)
+                elif isinstance(ev, h2.events.StreamReset):
+                    self.reset[sid] = int(ev.error_code)
+            c.flush()
+
+    def leave(self, sids):
+        self.gone.update(sids)
+        for sid in sids:
+            self.c.conn.reset_stream(sid)
+        self.c.flush()
+
+
+def row_h2_quiet_streams_all_read(srv):
+    streams = 100
+    c = H2(srv.ports["streamed"])
+    try:
+        # Each origin sends its head and a piece and is quiet for twelve seconds. Every answer's piece
+        # must arrive: a stream whose source has nothing yet takes nothing another stream needs.
+        w = Watched(c, "/quiet/12", streams)
+        w.take(4, lambda: len(w.pieces) == streams)
+        if len(w.pieces) != streams:
+            return f"{len(w.heads)} of {streams} quiet answers began and only {len(w.pieces)} delivered their piece within four seconds"
+        # And none is cut for the client's sake while it waits on its origin: idle_timeout is 3 s
+        # here, and a stream that was offered nothing used to be reset at about 4 s.
+        w.take(5.5, lambda: bool(w.reset))
+        if w.reset:
+            sid, code = next(iter(w.reset.items()))
+            return f"{len(w.reset)} of {streams} quiet answers were reset while their origin was quiet (stream {sid}: code {code})"
+    finally:
+        c.close()
+    time.sleep(0.2)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode})"
+    return None
+
+
 def row_h2_parked_after_resets(srv):
     c = H2(srv.ports["streamed"])
     try:
-        heads, pieces, gone = set(), set(), set()
-
-        def take(seconds, until=None):
-            end = time.monotonic() + seconds
-            while time.monotonic() < end and not (until and until()):
-                r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
-                if not r:
-                    continue
-                data = c.sock.recv(65536)
-                if not data:
-                    return
-                for ev in c.conn.receive_data(data):
-                    if isinstance(ev, h2.events.ResponseReceived):
-                        heads.add(ev.stream_id)
-                    elif isinstance(ev, h2.events.DataReceived) and ev.stream_id not in gone:
-                        pieces.add(ev.stream_id)
-                        c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
-                c.flush()
-
-        # Each origin sends its head and a piece, then nothing for forty seconds. The writer reads
-        # from eight sources at once: eight streams deliver their piece, four wait their turn.
-        for _ in range(PARKED_STREAMS):
-            sid = c.conn.get_next_available_stream_id()
-            c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/quiet/40")],
-                                end_stream=True)
-        c.flush()
-        take(6, lambda: len(heads) == PARKED_STREAMS and len(pieces) >= 8)
-        take(0.3)
-        if len(heads) != PARKED_STREAMS or len(pieces) != 8:
-            return f"{len(heads)} of {PARKED_STREAMS} answers began and {len(pieces)} sent their piece; eight are read at once"
-        # The eight leave. Their reads end with them, and nothing is written for a reset: the four
-        # that waited must be given the free places all the same.
-        gone.update(pieces)
-        for sid in sorted(gone):
-            c.conn.reset_stream(sid)
-        c.flush()
-        take(3, lambda: len(pieces) == PARKED_STREAMS)
-        if len(pieces) != PARKED_STREAMS:
-            return (f"only {len(pieces) - 8} of the {PARKED_STREAMS - 8} answers that waited their turn sent their piece "
-                    "within three seconds of the other eight being reset")
+        # Twelve answers whose origin sends a piece, is quiet for two seconds and ends. All deliver
+        # their piece; eight leave; the other four end whole when their origin does.
+        w = Watched(c, "/quiet/2", PARKED_STREAMS)
+        w.take(1.5, lambda: len(w.pieces) == PARKED_STREAMS)
+        if len(w.pieces) != PARKED_STREAMS:
+            return f"{len(w.heads)} of {PARKED_STREAMS} answers began and only {len(w.pieces)} delivered their piece before any reset"
+        left, stay = w.sids[:8], w.sids[8:]
+        w.leave(left)
+        w.take(5, lambda: all(sid in w.ended or sid in w.reset for sid in stay))
+        whole = [sid for sid in stay if sid in w.ended and w.bodies.get(sid) == pause_piece(0)]
+        if len(whole) != len(stay):
+            return (f"only {len(whole)} of the {len(stay)} answers that stayed ended whole after the other eight were reset "
+                    f"({len([s for s in stay if s in w.reset])} reset)")
     finally:
         c.close()
     time.sleep(0.2)
@@ -1760,6 +1801,7 @@ ROWS = {
     "h2-parked-then-shed": row_h2_parked_then_shed,
     "h2-parked-window-updates": row_h2_parked_window_updates,
     "h2-parked-after-resets": row_h2_parked_after_resets,
+    "h2-quiet-streams-all-read": row_h2_quiet_streams_all_read,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

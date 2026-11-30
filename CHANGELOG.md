@@ -129,6 +129,20 @@
   now ends as a cancelled one does. Found while fixing M20; a unit test holds both cases (before the
   fix the write's records reached a socket opened in between).
 
+- **HTTP/2: every streamed answer of a connection is read.** A connection read from at most eight
+  streamed sources at once (a FastCGI, proxied or CGI answer with `buffering = false`). While those
+  eight were quiet, a ninth answer on the same connection got its head and nothing more, and after
+  `idle_timeout` the server reset it, logging that the client had taken nothing. Event streams are
+  such answers: nine tabs of one application share a connection, and the ninth tab's stream never
+  delivered. Every answering stream is now read. What a client can make the server hold is bounded
+  per stream as before (one 64 KB chunk, and an origin read no faster than its client takes), and
+  the streams served are the streams the server announces (RFC 9113 5.1.2). The limit had not
+  bounded memory: with sources that have bytes, or with large files, every stream already held its
+  chunk. A connection with a hundred quiet answers holds 12.6 MB in the server, where it held
+  7.5 MB with eight of them served. The waiting list of the three entries above is gone with the
+  limit. `docs/design-streamed-reads.md`; `tests/h2-streamed-bodies.py` row
+  `h2-quiet-streams-all-read`; `bench/results/quiet-streams-20261201.md`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

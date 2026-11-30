@@ -111,13 +111,12 @@ struct H2Stream {
     std::uint16_t unsent_status = 499;  // that line's status when no HEADERS went out (connection.hpp log_request)
     bool defer_release = false;    // closed while its bytes were in flight: released when the write ends
     bool in_ready = false;         // linked in the writer's ready list
-    bool waiting = false;          // listed by the writer among the streams held back by the pull budget, once
     bool in_cycle = false;         // noted in the writer's cycle in flight (bytes of it are with the kernel)
     H2Stream* next_ready = nullptr;
     std::size_t slot = 0;          // its place in the connection's active table (O(1) release)
 
     void reset() {
-        assert(!in_ready && !in_cycle && !waiting);  // still linked by the writer: the pool would hand out a queued stream
+        assert(!in_ready && !in_cycle);  // still linked by the writer: the pool would hand out a queued stream
         state = StreamState::idle;
         stream.reset();
         arena.clear();
@@ -138,7 +137,7 @@ struct H2Stream {
         ready = head_sent = finished = responded = pulling = source_done = source_sized = false;
         source_remaining = body_sent = body_offset = 0;
         chunk_len = chunk_pos = 0;
-        logged = dispatched = defer_release = in_ready = in_cycle = waiting = false;
+        logged = dispatched = defer_release = in_ready = in_cycle = false;
         unsent_status = 499;
         next_ready = nullptr;
         slot = 0;

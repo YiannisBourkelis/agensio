@@ -3522,15 +3522,15 @@ fi
 # h2c and TLS they decode to the same bytes, and a WINDOW_UPDATE while a pull waits starts no second read.
 # A client that leaves a streamed answer (fuzz_h2_bodies, alpha.140) gives back the location's slot;
 # over HTTP/1 also from a quiet stream, which waits past idle_timeout (alpha.141). Over HTTP/3 the same
-# streamed answers, where aioquic is installed (alpha.142: before, each was reset). A stream reset while
-# it waits for the writer's turn to read from its source is in no list afterwards (alpha.151, M21), a
-# waiting stream is listed once however many WINDOW_UPDATE frames arrive, and waiting streams take the
-# places of reset ones.
+# streamed answers, where aioquic is installed (alpha.142: before, each was reset). Every streamed answer
+# of a connection is read (alpha.151, docs/design-streamed-reads.md): a hundred quiet ones on one HTTP/2
+# connection each deliver, where eight did and the rest were reset; the rows written for the list those
+# waited in (the review's M21) stay.
 if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/h2-streamed-bodies.py "$BIN" > bench/tmp/h2-streamed-bodies.log 2>&1
   h2_streamed_result=$?
   cat bench/tmp/h2-streamed-bodies.log
-  check "HTTP/2 answers pulled from a source: compressed in pieces over h2c and TLS each decodes to what was sent, ten streamed answers on one connection with a WINDOW_UPDATE in every pause each whole, a client leaving an event stream (reset, closed, HTTP/1, HTTP/1 while the origin is quiet) gives back the slot and the origin's connection, an HTTP/1 stream quiet past idle_timeout goes on, a client leaving a CGI answer whose script runs on leaves the server up, a stream its origin or script leaves quiet past read_timeout is cut with an error-log line naming the key over HTTP/1 and HTTP/2; over HTTP/3 streamed answers whole with their length, a quiet event stream kept past the idle timeout, a client reading nothing holding the server's memory flat, the client's STOP_SENDING or close giving the slot back, the cut reset with H3_REQUEST_CANCELLED and logged, answers compressed in pieces decoding to what was sent; streams reset while they waited for their turn to read leave the connection's later answers whole, also after the idle shed, 300,000 WINDOW_UPDATE frames with ninety-two streams waiting leave the server's memory flat, and waiting streams deliver once the reading ones are reset" "0" "$h2_streamed_result"
+  check "HTTP/2 answers pulled from a source: compressed in pieces over h2c and TLS each decodes to what was sent, ten streamed answers on one connection with a WINDOW_UPDATE in every pause each whole, a client leaving an event stream (reset, closed, HTTP/1, HTTP/1 while the origin is quiet) gives back the slot and the origin's connection, an HTTP/1 stream quiet past idle_timeout goes on, a client leaving a CGI answer whose script runs on leaves the server up, a stream its origin or script leaves quiet past read_timeout is cut with an error-log line naming the key over HTTP/1 and HTTP/2; over HTTP/3 streamed answers whole with their length, a quiet event stream kept past the idle timeout, a client reading nothing holding the server's memory flat, the client's STOP_SENDING or close giving the slot back, the cut reset with H3_REQUEST_CANCELLED and logged, answers compressed in pieces decoding to what was sent; twelve streamed answers reset together leave the connection's later answers whole, also after the idle shed, 300,000 WINDOW_UPDATE frames with a hundred answers quiet leave the server's memory flat, a hundred quiet answers on one connection each deliver and none is reset, and the answers that stay end whole after others are reset" "0" "$h2_streamed_result"
 else
   echo "skip HTTP/2 streamed bodies (Linux and python3-h2 required; run in the devbox)"
 fi

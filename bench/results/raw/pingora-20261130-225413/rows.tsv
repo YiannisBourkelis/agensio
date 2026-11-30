@@ -1,0 +1,9 @@
+h2	/json, 64 conns x 1	1	agensio	1	100512.61	633us (mean)	6.59ms (max)	9.95	4	0.00	22.9	-
+h2	/json, 64 conns x 10	1	agensio	1	119824.84	5.31ms (mean)	12.46ms (max)	8.34	217	0.23	33.1	-
+h2	/big 100 KB, 64 conns x 10	1	agensio	1	16395.63	37.90ms (mean)	53.32ms (max)	60.95	221	1.35	78.6	-
+h2	/json, 64 conns x 1	1	agensio	2	97265.89	655us (mean)	5.44ms (max)	10.28	2	0.00	22.9	-
+h2	/json, 64 conns x 10	1	agensio	2	125620.65	5.05ms (mean)	11.37ms (max)	7.95	233	0.19	32.7	-
+h2	/big 100 KB, 64 conns x 10	1	agensio	2	16140.24	38.61ms (mean)	58.30ms (max)	61.89	242	1.48	62.5	-
+h2	/json, 64 conns x 1	1	agensio	3	103033.30	618us (mean)	6.78ms (max)	9.70	7	0.01	23.2	-
+h2	/json, 64 conns x 10	1	agensio	3	118003.87	5.33ms (mean)	11.40ms (max)	8.47	242	0.19	32.7	-
+h2	/big 100 KB, 64 conns x 10	1	agensio	3	16207.35	38.34ms (mean)	51.94ms (max)	61.62	253	1.56	51.8	-

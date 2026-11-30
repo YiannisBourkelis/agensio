@@ -519,16 +519,19 @@ counted one `sendmsg` per 2.4 answers, 61 % of the cycles in the kernel. A conne
 with one stream per read sees no difference, and nothing waits past the loop iteration
 that produced it.
 
-A `StreamBody` (FastCGI, proxy, CGI) is pulled one chunk at a time per stream and at most
-`kPullBudget` (8) streams pull at once per connection, so an origin is never read faster
-than the client takes (Netflix's "internal data buffering", CVE-2019-9517). A stream past
-the budget waits in the writer's list, once (`H2Stream::waiting`), for a completed write
-or a read ended by a reset that leaves a pull free (`Writer::requeue_waiting`), and leaves
-the list when it is reset or closed (`Writer::dequeue`). Until 0.1.0-alpha.151 the list
-kept a reset stream, whose pooled object the next write queued; it took a waiting stream
-once more for every read of the client's socket that held a `WINDOW_UPDATE`, without bound
-while the eight reads stayed out; and only a write emptied it, so the waiting streams of a
-connection whose reading streams were all reset waited for their timeout. A window of
+A `StreamBody` (FastCGI, proxy, CGI) is pulled one chunk at a time per stream, the next
+only once the one before is framed, which needs the client's window: an origin is never
+read faster than its client takes (Netflix's "internal data buffering", CVE-2019-9517),
+and the exchange behind it stops reading at 256 KB pending. Every answering stream whose
+chunk is empty has its read out, however many a connection has: the streams served are
+the streams announced (RFC 9113 5.1.2), and a read that waits on a quiet source takes
+nothing another stream needs (`docs/design-streamed-reads.md`, 2026-12-01). Until then at
+most eight reads were out per connection (`kPullBudget`) and the streams past them waited
+in a list. The ninth quiet answer of a connection, an event stream, was served nothing
+and reset after `idle_timeout`, and the list held three defects of its own (a reset
+stream kept, a waiting stream added again with every `WINDOW_UPDATE`, nothing queued when
+the reading streams were reset). The count never bounded the chunks: a read that found
+bytes was answered at once and gave its place back. A window of
 zero parks the stream until a `WINDOW_UPDATE` of at least 1 KB, or the end of the body;
 smaller updates are not progress (6.9).
 
@@ -723,9 +726,13 @@ rather than assumed; the published comparisons put HTTP/2 within 10 % of HTTP/1 
 | HPACK dynamic table | none | at most 4 KB (the peer decides how much of it to use) |
 | connection object | about 1.5 KB | about 2 KB |
 | per active stream | one Stream embedded (about 1.5 KB) | Stream (the two 100-field header arrays, 6.4 KB) + arena at the request's exact size (decoded in the connection's 16 KB scratch first, 2026-09-24) + body buffer up to its grant |
-| output in flight | one chunk (64 KB) | at most 8 chunks (512 KB) |
+| output in flight | one chunk (64 KB) | one chunk (64 KB) for each stream that sends a large file or a streamed answer |
 | idle connection | about 18 KB | about 22 KB, target 6 KB with lever 10 |
-| worst case at the defaults | 16 KB + 64 KB + body limit | 16 KB + 4 KB + 128 x 18 KB + 1 MB + 512 KB, about 3.8 MB, nothing unbounded |
+| worst case at the defaults | 16 KB + 64 KB + body limit | 16 KB + 4 KB + 128 x (18 KB + 64 KB) + 1 MB, about 11.5 MB, nothing unbounded (until 2026-12-01 this row counted eight chunks, 3.8 MB; the code held one a stream whenever the sources had bytes or the bodies were files) |
+
+Measured 2026-12-01 (`bench/h2/quiet-streams.py`, `bench/results/quiet-streams-20261201.md`): a
+hundred streamed answers quiet on their origins, on one connection, hold 12.6 MB in the
+server, their exchanges included (7.5 MB while only eight of them were read).
 
 Measured in G2 (`bench/h2/memory.sh`, `bench/results/h2-memory-20260923-204605.md`, one
 worker): with lever 10 built (buffers shed two seconds after the last request, the heap
@@ -791,7 +798,7 @@ item 2.10).
 | Frame size, padding, reserved bits | frames larger than advertised, padding longer than the payload | `FRAME_SIZE_ERROR` / `PROTOCOL_ERROR` before buffering | 16 KB | h2spec 4.2, 6.1; `fuzz_h2_conn` |
 | Request smuggling over the HTTP/1.1 downgrade (2021) | CR/LF in values, a space or a line break in `:path`, `:authority` or `:method`, `transfer-encoding`, a `content-length` that disagrees with DATA, `:authority` against `Host`; a control character in a value that one parser trims or reads as whitespace and another keeps | the field rules of 6.4 at decode time, before the request exists; the pseudo-headers by HTTP/1's request-line rules since 0.1.0-alpha.146, every other value by its rule for a value since 0.1.0-alpha.147 | none reaches php-fpm or an origin | unit tests of `fields.hpp` and of the assembly against the HTTP/1 parser; `tests/pseudo-header-bytes.py` (h2c, HTTP/2, HTTP/3 through the proxy to a recording origin); integration through the proxy and FastCGI fixtures |
 | Header list size, table size games | `SETTINGS_HEADER_TABLE_SIZE` above ours, a dynamic table update larger than allowed | `COMPRESSION_ERROR`; our table never exceeds 4 KB; we never use the peer's table for encoding | 4 KB | `fuzz_hpack` differential |
-| Memory as a whole | anything that grows without bound | every buffer belongs to a stream or the connection and has a cap; the sum of the caps is the connection's worst case (7.3) | about 3.8 MB worst case at the defaults, 22 KB idle | the attack suite samples RSS through every run |
+| Memory as a whole | anything that grows without bound | every buffer belongs to a stream or the connection and has a cap; the sum of the caps is the connection's worst case (7.3) | about 11.5 MB worst case at the defaults, 22 KB idle | the attack suite samples RSS through every run |
 
 ### 8.2 Testing the code, not the list
 

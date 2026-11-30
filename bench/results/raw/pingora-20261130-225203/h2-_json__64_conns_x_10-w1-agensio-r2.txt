@@ -1,0 +1,29 @@
+starting benchmark...
+spawning thread #0: 16 total client(s). 303353 total requests
+spawning thread #1: 16 total client(s). 303353 total requests
+spawning thread #2: 16 total client(s). 303352 total requests
+spawning thread #3: 16 total client(s). 303352 total requests
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Application protocol: h2
+progress: 9% done
+progress: 19% done
+progress: 29% done
+progress: 39% done
+progress: 49% done
+progress: 59% done
+progress: 69% done
+progress: 79% done
+progress: 89% done
+progress: 99% done
+
+finished in 11.92s, 101822.07 req/s, 5.83MB/s
+requests: 1213410 total, 1213410 started, 1213410 done, 1213410 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 1213410 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 69.46MB (72830392) total, 11.59MB (12155604) headers (space savings 91.58%), 37.03MB (38829120) data
+                     min         max         mean         sd        +/- sd
+time for request:       23us     11.67ms      6.27ms       579us    74.44%
+time for connect:     1.09ms     61.30ms     24.23ms     19.59ms    50.00%
+time to 1st byte:     2.47ms     67.70ms     28.24ms     21.06ms    50.00%
+req/s           :    1591.07     1598.55     1593.58        2.22    56.25%
