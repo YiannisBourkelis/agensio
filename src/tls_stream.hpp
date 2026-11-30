@@ -301,11 +301,23 @@ private:
                 asio::buffer(rbuf_.get() + rlen_, kReadBufferSize - rlen_),
                 immediate([this, r = std::forward<Retry>(retry)](std::error_code ec, std::size_t n) mutable {
                     rlen_ += n;
-                    r(ec);
+                    r(unless_closed(ec));
                 }));
         } else {
-            socket_.async_wait(socket_type::wait_write, std::forward<Retry>(retry));
+            socket_.async_wait(socket_type::wait_write,
+                               [this, r = std::forward<Retry>(retry)](std::error_code ec) mutable { r(unless_closed(ec)); });
         }
+    }
+
+    // A step's wait may have completed, its completion still queued, when another handler of the
+    // same turn of the loop closes the socket (two operations of one descriptor ready together: the
+    // first one's handler runs, the rest are queued behind it). The step ends there, as a cancelled
+    // one does. Until 0.1.0-alpha.151 it went on: a read decrypted into its caller's buffer, which an
+    // origin's exchange had given back by then, and a write or a handshake sent its records to the
+    // descriptor's number (the write BIO holds the number), which the next socket opened takes.
+    std::error_code unless_closed(std::error_code ec) const noexcept {
+        if (!socket_.is_open()) [[unlikely]] return asio::error::operation_aborted;
+        return ec;
     }
 
     // ---- custom read BIO over rbuf_ ----

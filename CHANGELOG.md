@@ -120,6 +120,15 @@
   `tests/tls-small-records.py` rows `origin-tunnel-timed` and `origin-read-cancelled`, which fail
   under the sanitizer build.
 
+- **TLS: a step that waited on its socket ends when the socket was closed meanwhile.** When two
+  operations of one socket become ready together, the first one's handler runs and the other's
+  completion waits its turn, already successful. If the first handler closed the connection, the TLS
+  step behind it went on regardless: a read decrypted the record into the buffer it had been given,
+  which an origin's exchange may have handed back to the worker by then, and a write or a handshake
+  sent its records to the descriptor's number, which belongs to the next socket opened. Such a step
+  now ends as a cancelled one does. Found while fixing M20; a unit test holds both cases (before the
+  fix the write's records reached a socket opened in between).
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

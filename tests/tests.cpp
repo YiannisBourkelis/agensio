@@ -6539,6 +6539,184 @@ static void test_tls_stream_shed() {
     ::close(fds[1]);
 }
 
+// A TLS step that waits on its socket ends there once the socket was closed (0.1.0-alpha.151). Two
+// operations of one descriptor that become ready together complete together: the first one's handler
+// runs and the other's completion is queued behind it, already successful. When that first handler
+// closes the socket (an owner dropping the connection: a write's failure, a tunnel's end), the queued
+// step went on as if nothing had happened: a read decrypted the record into its caller's buffer, which
+// the caller may have given back by then, and a write sent its records to the descriptor's number,
+// which the next socket opened had taken. A real handshake over a socket pair, the client an SSL on
+// memory BIOs, as in the test above.
+static void test_tls_step_after_close() {
+    struct KeyFree { void operator()(EVP_PKEY* k) const noexcept { EVP_PKEY_free(k); } };
+    struct CertFree { void operator()(X509* x) const noexcept { X509_free(x); } };
+    struct CtxFree { void operator()(SSL_CTX* c) const noexcept { SSL_CTX_free(c); } };
+    struct SslFree { void operator()(SSL* s) const noexcept { SSL_free(s); } };
+    const std::unique_ptr<EVP_PKEY, KeyFree> key(EVP_EC_gen("P-256"));
+    const std::unique_ptr<X509, CertFree> cert(X509_new());
+    CHECK(key && cert);
+    if (!key || !cert) return;
+    X509_set_version(cert.get(), 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1);
+    X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0);
+    X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400);
+    X509_NAME* name = X509_NAME_new();
+    X509_NAME_add_entry_by_NID(name, NID_commonName, V_ASN1_UTF8STRING, reinterpret_cast<const unsigned char*>("step.test"), -1, -1, 0);
+    X509_set_subject_name(cert.get(), name);
+    X509_set_issuer_name(cert.get(), name);
+    X509_NAME_free(name);
+    X509_set_pubkey(cert.get(), key.get());
+    CHECK(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
+    asio::ssl::context server(asio::ssl::context::tls_server);
+    CHECK(SSL_CTX_use_certificate(server.native_handle(), cert.get()) == 1 && SSL_CTX_use_PrivateKey(server.native_handle(), key.get()) == 1);
+    const std::unique_ptr<SSL_CTX, CtxFree> client_ctx(SSL_CTX_new(TLS_client_method()));
+    using Sock = asio::generic::stream_protocol::socket;
+
+    // The server's stream over one end of a socket pair, its handshake done with the client's SSL.
+    struct Peer {
+        asio::io_context ctx;
+        int fds[2] = {-1, -1};
+        std::unique_ptr<BasicTlsStream<Sock>> tls;
+        std::unique_ptr<SSL, SslFree> c;
+        BIO* from_server = nullptr;
+        BIO* to_server = nullptr;
+        bool shook = false;
+        bool up = false;
+        Peer(asio::ssl::context& server_ctx, SSL_CTX* client) {
+            if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return;
+            Sock sock(ctx);
+            sock.assign(asio::generic::stream_protocol(AF_UNIX, SOCK_STREAM), fds[0]);
+            sock.native_non_blocking(true);
+            tls = std::make_unique<BasicTlsStream<Sock>>(std::move(sock), server_ctx);
+            c.reset(SSL_new(client));
+            from_server = BIO_new(BIO_s_mem());
+            to_server = BIO_new(BIO_s_mem());
+            SSL_set_bio(c.get(), from_server, to_server);  // the SSL owns both
+            SSL_set_connect_state(c.get());
+            tls->async_handshake([this](const std::error_code& ec) { shook = !ec; });
+            for (int i = 0; i < 100 && !(shook && SSL_is_init_finished(c.get())); ++i) {
+                SSL_do_handshake(c.get());
+                to_socket();
+                turn();
+                char buf[32768];
+                ssize_t r;
+                while ((r = ::recv(fds[1], buf, sizeof buf, MSG_DONTWAIT)) > 0) BIO_write(from_server, buf, static_cast<int>(r));
+            }
+            up = shook && SSL_is_init_finished(c.get());
+        }
+        ~Peer() {
+            tls.reset();
+            if (fds[1] >= 0) ::close(fds[1]);
+        }
+        Peer(const Peer&) = delete;
+        Peer& operator=(const Peer&) = delete;
+        void to_socket() {  // what the client's SSL wrote, into the socket
+            char buf[32768];
+            int n;
+            while ((n = BIO_read(to_server, buf, sizeof buf)) > 0) {
+                const char* q = buf;
+                while (n > 0) {
+                    const ssize_t w = ::send(fds[1], q, static_cast<std::size_t>(n), 0);
+                    if (w <= 0) return;
+                    q += w;
+                    n -= static_cast<int>(w);
+                }
+            }
+        }
+        void turn() {
+            ctx.poll();
+            ctx.restart();
+        }
+    };
+
+    // A read: the record arrives and, in the same turn of the loop, a handler that was waiting for
+    // the socket closes it. The read's handler, run after the close, is told the read was aborted
+    // and its buffer holds what it held.
+    {
+        Peer p(server, client_ctx.get());
+        CHECK(p.up);
+        if (p.up) {
+            char in[64];
+            std::memset(in, '.', sizeof in);
+            bool closed = false, closed_first = false, done = false;
+            std::error_code got;
+            std::size_t got_n = 0;
+            p.tls->async_read_some(asio::buffer(in), [&](const std::error_code& ec, std::size_t n) {
+                done = true;
+                closed_first = closed;
+                got = ec;
+                got_n = n;
+            });
+            CHECK(!done);  // it waits for the client's bytes
+            CHECK(SSL_write(p.c.get(), "late-record", 11) == 11);
+            p.to_socket();  // in the socket, not yet seen by the loop
+            p.tls->lowest_layer().async_wait(Sock::wait_write, [&](const std::error_code&) {
+                asio::error_code ignored;
+                p.tls->lowest_layer().close(ignored);
+                closed = true;
+            });
+            for (int i = 0; i < 20 && !done; ++i) p.turn();
+            CHECK(done && closed);
+#ifdef __linux__
+            CHECK(closed_first);  // epoll reports both in one event: the wait for writing completes first, the read's completion is queued
+#endif
+            if (closed_first) {  // elsewhere the read may have completed before the close: nothing to hold it to
+                CHECK(got == asio::error::operation_aborted);
+                CHECK_EQ(got_n, std::size_t{0});
+                CHECK(std::string_view(in, sizeof in).find_first_not_of('.') == std::string_view::npos);
+            }
+        }
+    }
+
+    // A write: the socket is full, a megabyte waits for it, and the handler first in line for the
+    // socket closes it and opens another, which takes the descriptor's number. The write's handler
+    // is told the write was aborted, and not a byte reaches the stranger.
+    {
+        Peer p(server, client_ctx.get());
+        CHECK(p.up);
+        if (p.up) {
+            const int old_fd = p.fds[0];
+            int fresh[2] = {-1, -1};
+            bool closed = false, closed_first = false, done = false;
+            std::error_code got;
+            p.tls->lowest_layer().async_wait(Sock::wait_write, [&](const std::error_code&) {
+                asio::error_code ignored;
+                p.tls->lowest_layer().close(ignored);
+                closed = true;
+                if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fresh) != 0) {
+                    fresh[0] = fresh[1] = -1;
+                    return;
+                }
+                ::fcntl(fresh[0], F_SETFL, ::fcntl(fresh[0], F_GETFL) | O_NONBLOCK);
+                ::fcntl(fresh[1], F_SETFL, ::fcntl(fresh[1], F_GETFL) | O_NONBLOCK);
+            });
+            const std::string big(1 << 20, 'w');
+            asio::async_write(*p.tls, asio::buffer(big), [&](const std::error_code& ec, std::size_t) {
+                done = true;
+                closed_first = closed;
+                got = ec;
+            });
+            CHECK(!done && !closed);  // the socket took what it could: the write waits behind the other handler
+            {
+                char buf[65536];
+                while (::recv(p.fds[1], buf, sizeof buf, MSG_DONTWAIT) > 0) {}  // room again
+            }
+            for (int i = 0; i < 20 && !done; ++i) p.turn();
+            CHECK(done && closed && closed_first);
+            CHECK(got == asio::error::operation_aborted);
+            CHECK(fresh[0] >= 0);
+            if (fresh[0] >= 0) {
+                CHECK(fresh[0] == old_fd || fresh[1] == old_fd);  // the lowest free number: the one just closed
+                char buf[64];
+                CHECK(::recv(fresh[0], buf, sizeof buf, MSG_DONTWAIT) < 0);
+                CHECK(::recv(fresh[1], buf, sizeof buf, MSG_DONTWAIT) < 0);
+                ::close(fresh[0]);
+                ::close(fresh[1]);
+            }
+        }
+    }
+}
+
 static void test_acme() {
     using namespace std::chrono;
     // base64url, RFC 4648 section 5 test vectors and no padding.
@@ -18136,6 +18314,7 @@ int main() {
     test_openssl_compat();
     test_certificate_names();
     test_tls_stream_shed();
+    test_tls_step_after_close();
     test_upstream_answer_paths();
     test_spare_buffers();
     test_grow_for_overwrite();
