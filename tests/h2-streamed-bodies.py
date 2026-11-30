@@ -73,6 +73,9 @@ answered.
 - h2-parked-then-shed: the same resets on a server of its own (idle_timeout 15), four idle seconds
   (the connection frees its pooled streams), then two requests: each answered whole and the server
   still there with no sanitizer report (the sanitizer build's row).
+- h2-parked-window-updates: a hundred streamed answers quiet on their origin, 300,000 WINDOW_UPDATE
+  frames for the connection, each in a write of its own: the server's memory stays where it was (a
+  waiting stream is listed once).
   On 0.1.0-alpha.150 one of them is not.
 
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
@@ -213,7 +216,8 @@ def pause_body(k):
 
 
 class Origin(socketserver.BaseRequestHandler):
-    """HTTP/1.1 keep-alive origin: /rnd/N with a length, /pause/K chunked with pauses."""
+    """HTTP/1.1 keep-alive origin: /rnd/N with a length, /pause/K chunked with pauses, /quiet/S chunked,
+    one piece and then S seconds of nothing before its end."""
 
     def handle(self):
         try:
@@ -232,7 +236,7 @@ class Origin(socketserver.BaseRequestHandler):
                 buf += data
             head, buf = buf.split(b"\r\n\r\n", 1)
             target = head.split(b"\r\n", 1)[0].split(b" ")[1].decode()
-            m = re.fullmatch(r"/(rnd|pause)/(\d+)", target)
+            m = re.fullmatch(r"/(rnd|pause|quiet)/(\d+)", target)
             if not m:
                 sock.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
                 continue
@@ -242,12 +246,23 @@ class Origin(socketserver.BaseRequestHandler):
                 sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
                 continue
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
+            if m.group(1) == "quiet":
+                piece = pause_piece(0)
+                sock.sendall(b"%x\r\n" % len(piece) + piece + b"\r\n")
+                time.sleep(n)
+                sock.sendall(b"0\r\n\r\n")
+                continue
             for i in range(n):
                 if i:
                     time.sleep(PAUSE_S)
                 piece = pause_piece(i)
                 sock.sendall(b"%x\r\n" % len(piece) + piece + b"\r\n")
             sock.sendall(b"0\r\n\r\n")
+
+
+class Listener(socketserver.ThreadingTCPServer):
+    request_queue_size = 256  # a hundred exchanges opened at once all connect at once (the default of 5 has the rest retry for seconds)
+    daemon_threads = True
 
 
 HOLD_CLOSED = {}  # /hold/NAME: when the server closed the origin's connection
@@ -519,8 +534,7 @@ class Server:
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                         "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", str(root / "key.pem"),
                         "-out", str(root / "cert.pem")], check=True, capture_output=True)
-        self.origin = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Origin)
-        self.origin.daemon_threads = True
+        self.origin = Listener(("127.0.0.1", 0), Origin)
         threading.Thread(target=self.origin.serve_forever, daemon=True).start()
         upstream = f'upstream = "http://127.0.0.1:{self.origin.server_address[1]}"\napp = "proxy"\n'
         self.slot_origin = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlotOrigin)
@@ -1192,6 +1206,66 @@ def row_h2_parked_then_shed(srv):
     return fail
 
 
+def row_h2_parked_window_updates(srv):
+    streams, frames = 100, 300_000
+    c = H2(srv.ports["streamed"])
+    try:
+        answering, acked = set(), []
+
+        def take(seconds, until):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end and not until():
+                r, _, _ = select.select([c.sock], [], [], max(0.0, end - time.monotonic()))
+                if not r:
+                    continue
+                data = c.sock.recv(65536)
+                if not data:
+                    return
+                for ev in c.conn.receive_data(data):
+                    if isinstance(ev, h2.events.ResponseReceived):
+                        answering.add(ev.stream_id)
+                    elif isinstance(ev, h2.events.DataReceived):
+                        c.conn.acknowledge_received_data(ev.flow_controlled_length, ev.stream_id)
+                    elif isinstance(ev, h2.events.PingAckReceived):
+                        acked.append(ev.ping_data)
+                c.flush()
+
+        # Each origin sends its head and a piece and is quiet for forty seconds: eight streams have a
+        # read on their source and the others, their head sent, wait their turn in the writer's list.
+        for _ in range(streams):
+            sid = c.conn.get_next_available_stream_id()
+            c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/quiet/40")],
+                                end_stream=True)
+        c.flush()
+        take(8, lambda: len(answering) == streams)
+        if len(answering) != streams:
+            return f"only {len(answering)} of {streams} streamed answers began"
+        time.sleep(0.3)
+        before = rss_kb(srv.process.pid)
+        # WINDOW_UPDATE for the connection, 1 KB each (below that it would count against the client),
+        # each in a write of its own: after every read of the socket the writer looks at each
+        # answering stream again, and a stream still waiting was listed once more.
+        c.sock.settimeout(60)
+        c.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        frame = b"\x00\x00\x04\x08\x00\x00\x00\x00\x00" + (1024).to_bytes(4, "big")
+        for _ in range(frames):
+            c.sock.sendall(frame)
+        c.conn.ping(b"updates!")
+        c.flush()
+        take(60, lambda: bool(acked))  # the server has read them all
+        if not acked:
+            return "the PING behind the WINDOW_UPDATE frames was not answered in a minute"
+        grew = rss_kb(srv.process.pid) - before
+        if grew > 8 * 1024:
+            return f"the server's memory grew by {grew // 1024} MB under {frames} WINDOW_UPDATE frames with {streams - 8} streams waiting their turn"
+    finally:
+        c.close()
+    time.sleep(0.2)
+    if srv.process.poll() is not None:
+        return f"the server exited ({srv.process.returncode})"
+    return None
+
+
 def logged(srv, words, seconds=4):
     """The error log's line holding every one of words, waited for; None when none came."""
     end = time.monotonic() + seconds
@@ -1631,6 +1705,7 @@ ROWS = {
     "h3-reload-under-stream": row_h3_reload_under_stream,
     "h2-parked-then-reset": row_h2_parked_then_reset,
     "h2-parked-then-shed": row_h2_parked_then_shed,
+    "h2-parked-window-updates": row_h2_parked_window_updates,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

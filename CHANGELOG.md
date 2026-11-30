@@ -95,6 +95,14 @@
   stream now leaves the list when it is reset or closed. Found by the same review (M21);
   `tests/h2-streamed-bodies.py` rows `h2-parked-then-reset` and `h2-parked-then-shed`.
 
+- **HTTP/2: a stream waiting for its turn to read is listed once.** A `WINDOW_UPDATE` for the
+  connection has the writer look at every answering stream again, and each look at a stream still
+  waiting for one of the eight reads added it to the waiting list once more. While the eight reads
+  stayed out on quiet sources (event streams), nothing emptied the list: it grew with every read of
+  the client's socket, by 170 MB for 4 MB of frames on a connection with a hundred streams, bounded
+  only by the connection's window. A stream is now listed once. Found while fixing M21; row
+  `h2-parked-window-updates`.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

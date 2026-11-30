@@ -109,9 +109,10 @@ public:
     // request that took it an answer without a head; after the idle shed the entry was a freed
     // object's address.
     void dequeue(H2Stream& s) noexcept {
-        if (!waiting_.empty()) [[unlikely]] {
+        if (s.waiting) [[unlikely]] {
             for (auto& w : waiting_)
                 if (w == &s) w = nullptr;
+            s.waiting = false;
         }
         if (!s.in_ready) return;
         H2Stream* prev = nullptr;
@@ -222,7 +223,7 @@ public:
         // late) is not still marked queued (stream.hpp's reset asserts it; fuzz_h2_bodies 2026-11-07).
         while (pop_ready()) {}
         ctl_.clear();
-        waiting_.clear();
+        forget_waiting();
     }
 
 private:
@@ -304,6 +305,12 @@ private:
         asio::async_write(socket_, bufs_, done);
     }
 
+    void forget_waiting() noexcept {
+        for (H2Stream* w : waiting_)
+            if (w) w->waiting = false;
+        waiting_.clear();
+    }
+
     void enqueue_silent(H2Stream& s) noexcept {
         if (s.in_ready || s.state == StreamState::closed) return;
         s.in_ready = true;
@@ -354,8 +361,11 @@ private:
         if (closed_) return;
         // Pulls that waited for the budget.
         if (pulls_ < kPullBudget && !waiting_.empty()) {
-            for (H2Stream* w : waiting_)
-                if (w) enqueue_silent(*w);
+            for (H2Stream* w : waiting_) {
+                if (!w) continue;
+                w->waiting = false;
+                enqueue_silent(*w);
+            }
             waiting_.clear();
         }
         if (again_ || ready_head_ || !ctl_.empty()) {
@@ -502,7 +512,15 @@ private:
                         // kCopyMax): the next read waits for the write, which takes them first.
                         if (chunk_referenced) return Emit::more;
                         if (pulls_ >= kPullBudget) {
-                            waiting_.push_back(&s);
+                            // Listed once. A WINDOW_UPDATE for the connection brings every answering
+                            // stream here again, and until 0.1.0-alpha.151 each visit appended the
+                            // stream once more: with the eight reads out on quiet sources nothing
+                            // emptied the list, which grew with every read of the client's socket
+                            // (a hundred streams and 300,000 small writes: 170 MB).
+                            if (!s.waiting) {
+                                s.waiting = true;
+                                waiting_.push_back(&s);
+                            }
                             return Emit::pulling;
                         }
                         pull(s, *source);

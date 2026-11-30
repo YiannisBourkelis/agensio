@@ -522,9 +522,11 @@ that produced it.
 A `StreamBody` (FastCGI, proxy, CGI) is pulled one chunk at a time per stream and at most
 `kPullBudget` (8) streams pull at once per connection, so an origin is never read faster
 than the client takes (Netflix's "internal data buffering", CVE-2019-9517). A stream past
-the budget waits in the writer's list for a completed write with a pull free, and leaves
-the list when it is reset or closed (`Writer::dequeue`; until 0.1.0-alpha.151 the list kept
-it, and the next write queued its pooled object). A window of
+the budget waits in the writer's list, once (`H2Stream::waiting`), for a completed write
+with a pull free, and leaves the list when it is reset or closed (`Writer::dequeue`). Until
+0.1.0-alpha.151 the list kept a reset stream, whose pooled object the next write queued,
+and it took a waiting stream once more for every read of the client's socket that held a
+`WINDOW_UPDATE`, without bound while the eight reads stayed out. A window of
 zero parks the stream until a `WINDOW_UPDATE` of at least 1 KB, or the end of the body;
 smaller updates are not progress (6.9).
 
