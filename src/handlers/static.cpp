@@ -675,6 +675,13 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         error(s, 404, req.keep_alive);
         return Outcome::done;
     }
+    // The entry's key, taken again: `key` above is a view of ws.path as it was before the lookup,
+    // and a directory's index lookup appends the index's name to that buffer and cuts it back, which
+    // moves the buffer when the name does not fit. The text is the request's path again here; the
+    // view may not be. Until 0.1.0-alpha.151 the inserts below read the old view: freed memory, or
+    // the string's stale inline bytes, so the entry went in under a key no request asks for (the
+    // memory-safety review's M5).
+    const CacheKeyView fill_key{loc.id, ws.path};
 
     // 4. Small enough: load into the cache and serve from there.
     if (fi.size <= cache_.max_file_size()) {
@@ -698,9 +705,9 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         const Codings copies = copies_wanted(*entry, ws, mi, settled);
         fill_entry(*entry, fi, ws.fs_path, mi.type, stored_coding(mi.encoding), entry->has_variants() || copies.mask != 0, now);
 
-        EntryPtr canonical = settled ? cache_.insert(key, entry) : nullptr;
+        EntryPtr canonical = settled ? cache_.insert(fill_key, entry) : nullptr;
         if (canonical) {
-            ws.local.insert(key, canonical);
+            ws.local.insert(fill_key, canonical);
             if (copies.mask != 0 && canonical.get() == entry.get() && copies_->ask(canonical, copies)) canonical->copies_asked = true;
         } else canonical = std::move(entry);  // cache full for this size class, or not settled: serve once, uncached
         response_fields::served_file(s, ws.fs_path);
@@ -721,9 +728,9 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         entry->fd = std::move(f);
         const ServedType mi = type_of(loc, ws);
         fill_entry(*entry, fi, ws.fs_path, mi.type, stored_coding(mi.encoding), false, now);
-        EntryPtr canonical = cache_.insert(key, entry);
+        EntryPtr canonical = cache_.insert(fill_key, entry);
         if (canonical) {
-            ws.local.insert(key, canonical);
+            ws.local.insert(fill_key, canonical);
             response_fields::served_file(s, ws.fs_path);
             serve_entry(s, std::move(canonical));
             add_headers(s, loc, ws.path);

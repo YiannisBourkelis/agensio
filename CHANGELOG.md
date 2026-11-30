@@ -76,6 +76,14 @@
   memory-safety review of 2026-11-19 (M4); `tests/h2-streamed-bodies.py` rows
   `h2-reload-under-stream` and `h3-reload-under-stream`.
 
+- **A directory's index is cached under the directory's path.** The static handler's cache key was a
+  view of the worker's path buffer, taken before the index lookup, which appends the index's name to
+  that buffer and cuts it back. When the name did not fit, the buffer moved and the key pointed at
+  the old one: freed memory, or stale bytes. The entry was stored under whatever lay there, so no
+  later request found it and the directory was read from disk every time, each read leaving an entry
+  nobody asks for in the cache's budget. The key is taken again after the lookup. Found by the same
+  review (M5); a unit test.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken

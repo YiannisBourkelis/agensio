@@ -1438,6 +1438,51 @@ static void test_compressible_type() {
           mime_info("/a/logo.svgz").compressible && mime_info("/a/logo.svgz").encoding == "gzip");  // svgz: a compressible type stored gzip already (D6): nothing to do
 }
 
+// A directory's index is cached under the directory's path (the memory-safety review of 2026-11-19,
+// M5). The cache key is a view of the worker's path buffer, and the index lookup appends the index's
+// name to that buffer and cuts it back: when the append outgrew the buffer, the buffer moved and the
+// key, taken before the lookup, still pointed at the old one, freed or stale, so the entry was stored
+// under whatever lay there (until 0.1.0-alpha.151: a read of freed memory on a plain request for a
+// directory, an entry no later request found, the directory read from disk every time). The worker's
+// buffer is given exactly the path's size here, as the normaliser leaves it for a path longer than
+// any before, in both shapes: a short path (the string's inline buffer) and a long one (the heap).
+static void test_static_directory_key() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-dirkey-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    const std::string deep = "/a-directory-with-a-name-long-enough/and-another-level-below-it/";
+    for (const std::string& d : {std::string("/blog/"), deep}) {
+        fs::create_directories(dir / "www" / d.substr(1));
+        std::ofstream(dir / "www" / d.substr(1) / "index.html") << "index of " << d << "\n";
+        fs::last_write_time(dir / "www" / d.substr(1) / "index.html", fs::file_time_type::clock::now() - std::chrono::seconds(60));
+    }
+    std::ofstream(dir / "agensio.toml") << "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n";
+    Config cfg = load_config(dir / "agensio.toml");
+    FileCache cache(4 << 20, 256 << 20, 0.2, 64);
+    StaticHandler handler(cfg, cache);
+    for (const std::string& d : {std::string("/blog/"), deep}) {
+        WorkerState ws;  // a worker that has seen no longer path: its buffer holds this one and no more
+        ws.now = std::time(nullptr);
+        ws.site = &cfg.sites[0];
+        ws.path = std::string(d);
+        ws.path.shrink_to_fit();
+        Stream s;
+        s.request.method = Method::get;
+        const LocationConfig& loc = Router::location(cfg.sites[0], ws.path);
+        handler.serve_location(s, loc, ws);
+        const auto* m = std::get_if<MemoryBody>(&s.response.body);
+        CHECK(m && m->data == "index of " + d + "\n");
+        CHECK(ws.path == d);  // the lookup leaves the request's path as it found it
+        const EntryPtr stored = cache.find(CacheKeyView{loc.id, d});
+        CHECK(stored != nullptr);  // under the directory's own path
+        CHECK(stored && s.response.entry.get() == stored.get());
+        s.response.reset();  // the next request for it is a hit: the same entry, nothing read again
+        handler.serve_location(s, loc, ws);
+        CHECK(stored && s.response.entry.get() == stored.get());
+    }
+    fs::remove_all(dir);
+}
+
 // The static handler with twins on disk: the chosen representation, its headers and
 // validators, ranges over it, a stale twin ignored, a replaced twin picked up by the
 // revalidation, and the switch.
@@ -18020,6 +18065,7 @@ int main() {
     test_request_assembly_cookies();
     test_request_assembly_field_bytes();
     test_static_tables_match_rfcs();
+    test_static_directory_key();
     test_qpack();
     test_qpack_dynamic();
     test_qpack_encoder();
