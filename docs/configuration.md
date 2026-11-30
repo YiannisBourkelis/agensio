@@ -1426,7 +1426,10 @@ a 502 logged as `short_body` with both lengths when it is whole before anything 
 client, and a cut body (the connection closed, an HTTP/2 or HTTP/3 stream reset) when part of it
 already had; a longer one is cut to the length declared, with a warning, and what it sends past
 that length is read and dropped until it ends. A script that died mid-download is never sent as a
-complete file. A HEAD's answer keeps the length declared; a 204 and a 304 carry none. CGI scripts
+complete file. A HEAD's answer keeps the length declared; a 204 and a 304 carry none. A
+`Content-Length` that is no number (empty, `abc`, `-1`, past 2^64) declares nothing: the body's own
+length is sent when the answer is whole, else none (chunked over HTTP/1.1). Until 0.1.0-alpha.150 a
+streaming location sent a whole answer chunked when the value was there but not a number. CGI scripts
 (section 13) the same. On a streaming location (`buffering = false`) an answer counts as whole
 when its end came in the same read as its head: php-fpm's end of request usually does for a script
 that writes everything at once; a CGI script's end is the close of its output, which comes in a

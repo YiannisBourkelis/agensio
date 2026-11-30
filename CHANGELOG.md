@@ -151,6 +151,15 @@
   4.6). The most a connection's streamed answers hold is 1 MB and one block a stream, 3 MB at 128
   streams, where it was 1 MB. `docs/design-streamed-reads.md`; row `h3-quiet-streams-all-read`.
 
+- **Corrected in alpha.150's entries** (the test VPS's report on alpha.150). A setting's value is
+  named as given when it is sent as a string; a JSON number is read as a double (RFC 8259 6), so one
+  past 2^53 is named by the double's digits and one that rounds to 10^21 in a float's form (the
+  report's F1). And the entry on an origin's chunked answer with a length left out a change of the
+  same commit: a script's whole answer with a `Content-Length` that is no number now goes out with
+  the length counted from a streaming location too, as alpha.149's entry already said; alpha.149
+  sent it chunked over HTTP/1.1 and without a length over HTTP/2 and HTTP/3 (the report's note,
+  measured on both releases). `docs/configuration.md` 7 says what such a length does.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken
@@ -166,7 +175,10 @@
   length before forwarding it. A buffering location did; a streaming one told the client the
   origin's length and cut the body to it, 5 bytes of a 100,000-byte chunked answer, with nothing in
   the error log (found while checking the same report's F1). The client now gets the body whole,
-  chunked or with the length counted, as from a buffering location.
+  chunked or with the length counted, as from a buffering location. A script's length is read the
+  same way: on a streaming location a script's whole answer whose `Content-Length` is no number
+  (`abc`, `-1`, past 2^64) goes out with the length counted over every protocol, as alpha.149's
+  entry said it did; it went out chunked over HTTP/1.1 and without a length over HTTP/2 and HTTP/3.
 
 - **A streamed PHP or CGI answer longer than its `Content-Length` gives its connection back.** On
   a streaming location a script that sends more than the length it set has its answer cut to that
@@ -190,11 +202,14 @@
   line "did not parse" (the same report's note). `docs/configuration.md` 1b describes the form.
 
 - **A setting's value too large to hold is named as given.** A JSON number came back in a float's
-  form (`1e+20 is above the maximum 3600`): a whole number below 10^21 is now written in digits, in
-  the refusal and wherever agensio writes JSON, the MCP bridge relaying an agent's value included.
-  A size past 2^64 bytes (`"17179869185G"`) was "not a size" where the configuration file said
-  "size too large"; it is now above the maximum or the ceiling, named as given (the same report's
-  notes).
+  form (`1e+20 is above the maximum 3600`): a whole number is now written in digits while the double
+  it is read into is below 10^21, in the refusal and wherever agensio writes JSON, the MCP bridge
+  relaying an agent's value included. They are the double's digits: JSON numbers are read as
+  doubles, which RFC 8259 6 allows, and integers are exact only up to 2^53 - 1, so
+  `99999999999999999999` is named `100000000000000000000` and `999999999999999999999` `1e+21`. A
+  value sent as a JSON string, or with `agensio ctl --set`, is named exactly. A size past 2^64 bytes
+  (`"17179869185G"`) was "not a size" where the configuration file said "size too large"; it is now
+  above the maximum or the ceiling, named as given (the same report's notes).
 
 ## 0.1.0-alpha.149 (2026-11-18)
 
