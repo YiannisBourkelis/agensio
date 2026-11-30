@@ -612,7 +612,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   off/on twice, plain 1 KB 2.0 -> 2.0-2.1 us, TLS 1 KB 2.8 -> 2.9-3.0 us, 100 KB rows
   within noise, i.e. 0.1-0.2 us per request, under the 1 us bar the roadmap set. Benchmark
   templates: off, like the nginx and Caddy bench configs.
-- **Client abort** (E9): one client read in flight per connection, routed by state; an
+- **Client abort** (E9): one client read in flight per connection, routed by state (enforced since
+  alpha.151, the memory-safety review's M3: a body read that finds the watch's read still out waits for
+  it, `read_body` parks and `on_read` resumes; only a connection waiting for a request head parses; a
+  tunnel has one read and one write per direction; `settle_read` and the body read check their counts
+  and close, where a release build had only a compiled-out assertion); an
   upstream exchange older than a pool tick registers a slow callback and the connection
   arms an EOF watch, so an abandoned request is cancelled (slot freed, CGI process
   killed) instead of executed; nothing is armed for fast exchanges. A streamed answer whose

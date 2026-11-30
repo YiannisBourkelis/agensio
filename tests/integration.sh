@@ -1607,6 +1607,39 @@ print(" ".join(out))
 PYT
 )
 check "boundaries: every split of the request line on plain and TLS, 240 keep-alive requests, two in one write, a request after a slow exchange" "plain-splits=ok tls-splits=ok keepalive-wrong=0 pipelined=ok after-slow=ok" "$boundary"
+# One read from the client at a time (the memory-safety review of 2026-11-19, M3). A proxied request slow
+# enough for the client watch (a pool tick) and, in the same write, the head of a request the server
+# answers itself without reading its body (OPTIONS *, a 204), whose body comes later: the watch's read was
+# still out when that request was parsed from the buffer and answered, the drain
+# of its body armed a second read beside it, the watch took the body's bytes and they were parsed as a
+# request (and two body reads into one buffer could add their counts past its end). The body must be
+# drained as a body and the next request answered; with a fast first request (no watch) it always was.
+afterbody=$(python3 - <<'PYT'
+import socket
+def run(ms):
+    c = socket.create_connection(("127.0.0.1", 8091)); c.settimeout(3)
+    c.sendall(b"GET /api/slow?ms=%d HTTP/1.1\r\nHost: proxy.test\r\n\r\n" % ms +
+              b"OPTIONS * HTTP/1.1\r\nHost: proxy.test\r\nContent-Length: 40000\r\n\r\n")
+    def some(wait):
+        c.settimeout(wait); out = b""
+        try:
+            while True:
+                d = c.recv(65536)
+                if not d: return out + b"<EOF>"
+                out += d
+        except socket.timeout:
+            return out
+    first = some(2.0)
+    if first.count(b"HTTP/1.1 ") != 2: return "answers-before-the-body=%d" % first.count(b"HTTP/1.1 ")
+    for _ in range(4): c.sendall(b"x" * 10000)   # the body, in four writes: nothing answers it
+    quiet = some(0.5)
+    c.sendall(b"GET /api/json HTTP/1.1\r\nHost: proxy.test\r\n\r\n")
+    last = some(1.5); c.close()
+    return "ok" if not quiet and last.startswith(b"HTTP/1.1 200 ") else "body-answered=%d next=%s" % (len(quiet), last.split(b"\r\n")[0].decode(errors="replace") or "nothing")
+print("after-slow=%s after-fast=%s" % (run(600), run(5)))
+PYT
+)
+check "boundaries: after a slow exchange, a pipelined request's body sent later is drained as a body and the next request answered" "after-slow=ok after-fast=ok" "$afterbody"
 check "boundaries: an unrecognised method is 405 and the line is logged, escaped; a malformed line is 400 and logged" "405 400 yes yes" "$(printf 'GETGET /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(printf 'GET\x01 /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(grep -q "unrecognised method 'GETGET' for /x from 127.0.0.1 (405)" bench/tmp/error.log && echo yes) $(grep -q 'request line did not parse from 127.0.0.1: GET\\x01 /x HTTP/1.1' bench/tmp/error.log && echo yes)"
 
 # The rendered files are grepped as captured strings, never as `ctl ... | grep -q`: under
@@ -4077,6 +4110,34 @@ print(status, fields.get("upgrade"), fields.get("connection"), "content-length" 
 PYT
 )
   check "proxy: Upgrade tunnel: 101, fields, early bytes, 100 KB both ways, close follows" "HTTP/1.1 101 Switching Protocols echo upgrade False early True closed" "$tunnel"
+  # The same tunnel begun late: the origin answers 101 after 600 ms, so the client watch of a slow
+  # exchange is out when the tunnel starts with bytes to forward. One read from the client and one
+  # write to the origin at a time (M3 of the memory-safety review): before 0.1.0-alpha.151 the write's
+  # completion armed a second read beside the watch's, the two shared one offset, and the origin was
+  # sent other bytes of the buffer than the client's (and could be sent bytes beyond it).
+  tunnel_late=$(python3 - <<'PYT'
+import socket
+s = socket.create_connection(("127.0.0.1", 8091)); s.settimeout(5)
+s.sendall(b"GET /tunnel?ms=600 HTTP/1.1\r\nHost: t\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nearly")
+data = b""
+while b"\r\n\r\n" not in data: data += s.recv(4096)
+head, rest = data.split(b"\r\n\r\n", 1)
+while len(rest) < 5: rest += s.recv(4096)
+want = b"ping-" * 20000
+s.sendall(want)
+got = rest[5:]
+try:
+    while len(got) < len(want):
+        d = s.recv(65536)
+        if not d: break
+        got += d
+except socket.timeout:
+    pass
+diff = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+print(head.split(b"\r\n")[0].decode(), rest[:5].decode(), "whole" if got == want else "wrong: %d bytes back, the first difference at %d" % (len(got), diff))
+PYT
+)
+  check "proxy: an Upgrade tunnel whose 101 comes after the client watch was armed: the early bytes once, then 100 KB both ways whole" "HTTP/1.1 101 Switching Protocols early whole" "$tunnel_late"
   check "proxy: Upgrade to an origin path that ignores it is a normal answer" "200" "$(code -H 'Connection: Upgrade' -H 'Upgrade: websocket' $P/json)"
   sleep 1.2
   check "access log: the 101 logged with upstream=upgrade" "yes" "$(grep -q '"target":"/tunnel".*"status":101.*"upstream":"upgrade"' bench/tmp/access.log && echo yes)"

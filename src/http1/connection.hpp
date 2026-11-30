@@ -226,7 +226,9 @@ public:
         // Bytes of a pipelined next request that arrived together with the body go back to
         // the head buffer, which now has room (the body was only read after in_ was drained).
         if (bpos_ < blen_) {
-            const std::size_t n = std::min(blen_ - bpos_, in_.size() - in_len_);
+            // Never into the part of in_ a read that is out was given (from read_at_ on).
+            const std::size_t end = read_pending_ ? std::min(read_at_, in_.size()) : in_.size();
+            const std::size_t n = end > in_len_ ? std::min(blen_ - bpos_, end - in_len_) : 0;
             std::memcpy(in_.data() + in_len_, body_buf_.data() + bpos_, n);
             in_len_ += n;
             bpos_ += n;
@@ -325,6 +327,20 @@ public:
             }
             // Chunked framing consumed without data yet: fall through and read more.
         }
+        if (read_pending_) {
+            // The connection's one read is out already: the client watch of a slow exchange (arm_read),
+            // which stays out after its answer when the client has sent nothing since. It brings the
+            // next bytes, to in_, and on_read() comes back here with them; this read waits for it
+            // under the body timeout. Until 0.1.0-alpha.151 a second read was armed on the socket:
+            // the watch took the body's bytes and on_read() parsed them as a request, and two body
+            // reads into body_buf_ at one offset added their counts past its end.
+            parked_buf_ = buf;
+            parked_len_ = len;
+            parked_handler_ = std::move(handler);
+            rearm(body_timeout_);
+            body_reading_ = true;
+            return;
+        }
         if (body_buf_.empty()) body_buf_.resize(in_.size());
         if (bpos_ == blen_) bpos_ = blen_ = 0;
         if (blen_ >= body_buf_.size()) {  // cannot happen: the decoders always consume or produce
@@ -344,6 +360,12 @@ public:
                 if (ec) {
                     self->close();
                     h(ec, 0);
+                    return;
+                }
+                if (n > self->body_buf_.size() - self->blen_) {  // more than the read was given room for: never, and never trusted
+                    self->body_pending_ = false;
+                    self->close();
+                    h(make_error_code(BodyError::malformed), 0);
                     return;
                 }
                 self->blen_ += n;
@@ -525,6 +547,7 @@ private:
     // request head, a client-abort watch during an upstream exchange, or the tunnel's
     // client side. on_read() routes the completion by state.
     void arm_read() {
+        if (read_pending_) return;  // never a second one: its completion would land at the same offset
         read_pending_ = true;
         read_at_ = in_len_;
         auto self = this->shared_from_this();
@@ -540,11 +563,17 @@ private:
     // stale bytes first (a replayed request) and the tail of the new one after: a live
     // WordPress session logged "GETGET /wp-admin/js/plugin-install.min.js". The bytes are
     // moved down to where the buffer now ends; the invariant is asserted in debug builds.
-    void settle_read(std::size_t n) noexcept {
-        assert(read_at_ >= in_len_);
+    // False when the count does not fit where the read was armed (the buffer must hold
+    // [read_at_, read_at_ + n) and read_at_ never lies below in_len_): the caller closes. One read in
+    // flight makes that impossible; the test costs a compare and keeps a broken invariant from
+    // becoming a read or a write past the buffer (0.1.0-alpha.151: until then an assertion, which a
+    // release build does not have).
+    [[nodiscard]] bool settle_read(std::size_t n) noexcept {
+        if (read_at_ < in_len_ || read_at_ > in_.size() || n > in_.size() - read_at_) return false;
         if (n && read_at_ != in_len_) std::memmove(in_.data() + in_len_, in_.data() + read_at_, n);
         in_len_ += n;
         read_at_ = in_len_;
+        return true;
     }
 
     void on_read(const asio::error_code& ec, std::size_t n) {
@@ -567,18 +596,34 @@ private:
         if (tunnel_) {
             if (ec) return tunnel_client_eof();
             last_activity_ = std::chrono::steady_clock::now();
-            settle_read(n);
-            tunnel_write_peer(in_len_);
+            if (!settle_read(n)) return close();
+            // A write to the origin still out (the bytes that came with the request head, sent as the
+            // tunnel started, while the client watch's read was pending): its completion sends these.
+            if (!tunnel_peer_writing_) tunnel_write_peer(in_len_);
             return;
         }
         if (ec) {
+            StreamBody::ReadHandler parked = std::move(parked_handler_);
+            parked_handler_ = nullptr;
             close();  // also cancels an exchange in flight: the client is gone (E9)
+            if (parked) parked(ec, 0);  // the body read that waited for this one ends as its own read would
             return;
         }
-        settle_read(n);
-        // Bytes that arrive during an exchange or while the response goes out belong to a
-        // pipelined next request: kept, parsed once this response is done.
-        if (upstream_ || responding_) return;
+        if (!settle_read(n)) return close();
+        if (parked_handler_) {  // a body read waited for this read (read_body): the bytes are in in_, where it looks first
+            body_reading_ = false;
+            rearm(idle_timeout_);
+            StreamBody::ReadHandler parked = std::move(parked_handler_);
+            parked_handler_ = nullptr;
+            read_body(parked_buf_, parked_len_, std::move(parked));
+            return;
+        }
+        // Bytes that arrive during an exchange, while a handler works, while the response goes out
+        // or while a body is still owed belong to this request's body or to a pipelined next
+        // request: kept, and read from in_ by whoever is next. Only a connection waiting for a
+        // request head parses them (until 0.1.0-alpha.151 a handler without an exchange and a
+        // body being drained did not hold this back, and the body's bytes were parsed as a request).
+        if (upstream_ || responding_ || handler_busy_ || body_pending_) return;
         process();
     }
 
@@ -593,6 +638,10 @@ private:
         auto* self = static_cast<Http1Connection*>(ctx);
         if (self->request_gen_ != gen || !self->upstream_ || self->body_pending_ || self->read_pending_) return;
         if (self->in_len_ >= self->in_.size()) return;  // no room to notice anything
+        // Bytes of a next request already read with this one's body (they wait in body_buf_ and go to
+        // in_ after the answer): the client is there, and a read out then would be given the room
+        // those bytes need.
+        if (self->bpos_ < self->blen_) return;
         self->arm_read();
     }
 
@@ -732,6 +781,7 @@ private:
     void start_tunnel(std::uint32_t idle_s, std::uint32_t send_ms) {
         tunnel_ = true;
         body_pending_ = false;
+        tunnel_peer_writing_ = false;
         tunnel_idle_ = std::chrono::seconds(idle_s);
         tunnel_send_limit_ = std::chrono::milliseconds(send_ms);
         last_activity_ = std::chrono::steady_clock::now();
@@ -749,11 +799,21 @@ private:
     }
 
     void tunnel_read_client() {
+        if (read_pending_) return;  // the read that is out delivers into the tunnel (on_read)
         in_len_ = 0;
         arm_read();  // completes in on_read(), which routes to tunnel_write_peer while tunnel_ is set
     }
 
+    // in_[0, n) to the origin. One write at a time, and one read from the client at a time: a read
+    // that completes while the write is out (the client watch's, pending when the tunnel started
+    // with bytes to send) leaves its bytes behind these, and this write's completion sends them.
+    // Until 0.1.0-alpha.151 the completion armed a second read beside the pending one, two reads
+    // shared read_at_, in_len_ could pass in_.size(), and a write then sent what lay beyond the
+    // buffer to the origin.
     void tunnel_write_peer(std::size_t n) {
+        if (n > in_len_ || n > in_.size()) return close();
+        tunnel_peer_writing_ = true;
+        tunnel_peer_sent_ = n;
         tunnel_to_peer_since_ = last_activity_;  // the read of these bytes, or the tunnel's start
         tunnel_to_peer_bytes_ = n;
         if (!tunnel_timer_ && tunnel_send_limit_.count() > 0) arm_tunnel_timer(tunnel_send_limit_);
@@ -762,7 +822,16 @@ private:
                           immediate([self](const asio::error_code& ec, std::size_t) {
                               if (!self->tunnel_) return;
                               if (ec) return self->close();
+                              self->tunnel_peer_writing_ = false;
                               self->tunnel_to_peer_since_ = {};
+                              const std::size_t sent = self->tunnel_peer_sent_;
+                              const std::size_t rest = self->in_len_ > sent ? self->in_len_ - sent : 0;
+                              if (rest) {  // what a read brought meanwhile: down to the buffer's start, and out
+                                  std::memmove(self->in_.data(), self->in_.data() + sent, rest);
+                                  self->in_len_ = rest;
+                                  self->tunnel_write_peer(rest);
+                                  return;
+                              }
                               self->in_len_ = 0;
                               self->tunnel_read_client();
                           }));
@@ -950,7 +1019,9 @@ private:
         if constexpr (IsLocalSocket<Socket>::value || IsTlsStream<Socket>::value) {
             return false;
         } else {
-            if (!listener_->h2c || upstream_ || responding_) return false;
+            // Never with a read out (a client watch still pending): the socket would move to the
+            // HTTP/2 connection with this connection's read queued on it.
+            if (!listener_->h2c || upstream_ || responding_ || read_pending_) return false;
             const std::string_view have(in_.data(), std::min(in_len_, h2::kPreface.size()));
             if (h2::kPreface.substr(0, have.size()) != have) return false;
             if (in_len_ < h2::kPreface.size()) {
@@ -1077,6 +1148,7 @@ private:
         consumed_ = in_len_;
         body_pending_ = false;
         head_out_ = true;
+        responding_ = true;  // bytes that arrive while it goes out are not parsed over it (on_read)
         writer_.write(stream_, worker_.state);
     }
 
@@ -1190,6 +1262,13 @@ private:
     bool body_pending_ = false;  // a body exists and has not been fully read
     bool handler_busy_ = false;  // an asynchronous handler (upstream, control) has the request and has not answered yet
     bool body_reading_ = false;  // a read of the request body is out: the body timeout applies, handler or not
+    // A body read that found the connection's one read out already (read_body): where it wants its
+    // bytes and who waits for them, until on_read() brings them.
+    char* parked_buf_ = nullptr;
+    std::size_t parked_len_ = 0;
+    StreamBody::ReadHandler parked_handler_;
+    bool tunnel_peer_writing_ = false;  // a write to the tunnel's origin is out (tunnel_write_peer)
+    std::size_t tunnel_peer_sent_ = 0;  // the bytes of in_ that write carries
     bool read_pending_ = false;  // one client read in flight (head, abort watch or tunnel)
     std::size_t read_at_ = 0;    // where that read delivers (in_len_ when it was armed; settle_read reconciles)
     bool responding_ = false;    // the writer is sending the response

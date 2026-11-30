@@ -14,7 +14,8 @@
 //   /headers        the request head back as text/plain: what the proxy forwarded
 //   /tunnel         with an Upgrade field: 101 with the same Upgrade value, then every byte
 //                   echoed back until the client closes (a WebSocket-shaped tunnel without
-//                   the framing); other paths ignore Upgrade like an application would
+//                   the framing); "?ms=N" sends the 101 after N ms; other paths ignore Upgrade
+//                   like an application would
 //   /redirect       302 to http://127.0.0.1:<port>/json with X-Powered-By: redirect and hide rules
 //   .../to-landing  302 to http://127.0.0.1:<port>/.../landing: the path the origin was asked kept,
 //                   as an application builds its redirects (a proxy's Location rewrite)
@@ -126,7 +127,18 @@ private:
                     // Bytes that came with the head are echoed right behind the 101.
                     echo_.assign(buf_.data() + consumed_, len_ - consumed_);
                     len_ = consumed_ = 0;
-                    return write(echo_, false);
+                    // "/tunnel?ms=N": the 101 after N ms, a tunnel that begins late (a proxy in front
+                    // has had the time to watch its client meanwhile).
+                    unsigned ms = 0;
+                    if (const std::size_t q = target.find("ms="); q != std::string_view::npos)
+                        std::from_chars(target.data() + q + 3, target.data() + target.size(), ms);
+                    if (ms == 0) return write(echo_, false);
+                    auto self = shared_from_this();
+                    timer_.expires_after(std::chrono::milliseconds(ms));
+                    timer_.async_wait([self](const asio::error_code& ec) {
+                        if (!ec) self->write(self->echo_, false);
+                    });
+                    return;
                 }
                 p2 = eol + 2;
             }

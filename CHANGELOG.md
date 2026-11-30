@@ -25,6 +25,17 @@
   HTTP/1 a client that leaves during such a request now cancels the script too. Found by the same
   review (M2); `tests/h2-streamed-bodies.py` rows `h2-cancelled-post` and `h3-cancelled-post`.
 
+- **HTTP/1: one read from the client at a time.** A request to an application that takes longer than
+  a quarter of a second has its client watched (a read that notices the client leaving). When the
+  client sent nothing more, that read was still out after the answer; a pipelined next request was
+  then served from the buffer, and the read of its body was armed beside it. The first read took the
+  body's bytes and they were parsed as a request; two body reads into one buffer could add their
+  counts beyond it, so that bytes past the buffer were handed on as body; and a tunnel begun in that
+  state (a `101` later than the watch) sent its origin other bytes than the client's. A body read
+  now waits for the read that is out, a connection parses only while it waits for a request head, a
+  tunnel has one read and one write per direction, and the buffers' counts are checked where they
+  were asserted. Found by the same review (M3); two integration rows.
+
 ## 0.1.0-alpha.150 (2026-11-19)
 
 - **An origin's empty `Content-Length` is a 502.** A `Content-Length` field with no value was taken
