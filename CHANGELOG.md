@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.151
+## 0.1.0-alpha.151 (2026-12-01)
 
 - **HTTP/3: an Initial cannot take another connection's place in the endpoint's table.** The QUIC
   endpoint finds a connection by the first eight bytes of a packet's destination id. The server's own
