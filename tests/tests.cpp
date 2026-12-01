@@ -14673,7 +14673,9 @@ static void test_rule_cache_fields() {
                                      "[[site.response_headers]]\npath = \"/bare/cdn\"\nwhen = \"success\"\nset = { \"CDN-Cache-Control\" = \"max-age=60\" }\n"
                                      "[[site.response_headers]]\npath = \"/sur\"\nwhen = \"success\"\nset = { \"Surrogate-Control\" = \"max-age=600\", "
                                      "\"Expires\" = \"Thu, 01 Jan 2099 00:00:00 GMT\" }\n"
-                                     "[[site.response_headers]]\npath = \"/cdn\"\nwhen = \"success\"\ndefault = { \"CDN-Cache-Control\" = \"max-age=86400\" }\n";
+                                     "[[site.response_headers]]\npath = \"/cdn\"\nwhen = \"success\"\ndefault = { \"CDN-Cache-Control\" = \"max-age=86400\" }\n"
+                                     "[[site.response_headers]]\npath = \"/odd\"\nwhen = \"success\"\ndefault = { \"Expires\" = \"no-cache\" }\n"
+                                     "[[site.response_headers]]\npath = \"/odd/store\"\nwhen = \"success\"\nset = { \"Expires\" = \"no-store\" }\n";
     const Config c = load_config(dir / "h.toml");
     fs::remove_all(dir);
     const SiteConfig& site = c.sites[0];
@@ -14772,6 +14774,14 @@ static void test_rule_cache_fields() {
              std::string("Expires: Thu, 19 Nov 1981 08:52:00 GMT\r\nCache-Control: no-store\r\n"));  // PHP's session: its own Expires stands
     CHECK_EQ(answer("/sur/a", {{"Cache-Control", "max-age=60"}}),
              std::string("Cache-Control: max-age=60\r\nExpires: Thu, 01 Jan 2099 00:00:00 GMT\r\nSurrogate-Control: max-age=600\r\n"));
+    // An Expires value is a date (RFC 9111 5.3) and holds no directive: a rule's that is not one, here
+    // words a Cache-Control would read as restrictions, gives way all the same. Until 0.1.0-alpha.151 it
+    // was read as directives, `no-cache` covered the application's no-cache and `no-store` everything,
+    // and the rule's line went out over them (fuzz_response_headers, 2026-12-01).
+    CHECK_EQ(answer("/odd/a", {}), std::string("Expires: no-cache\r\n"));
+    CHECK_EQ(answer("/odd/a", {{"Cache-Control", "no-cache"}}), std::string("Cache-Control: no-cache\r\n"));
+    CHECK_EQ(answer("/odd/store/a", {{"Cache-Control", "private"}}), std::string("Cache-Control: private\r\n"));
+    CHECK_EQ(answer("/odd/store/a", {{"CDN-Cache-Control", "no-store"}}), std::string("CDN-Cache-Control: no-store\r\n"));
 }
 
 // Exact rules and the script that runs (2026-10-09, the alpha.58 report, finding 1): an exact rule

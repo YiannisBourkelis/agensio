@@ -753,7 +753,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `settle`): the application's `no-store`, `private`, `no-cache` stand over a rule's cache field whose
   value does not hold them (`private_cache::restrictions`, `covers`; `Upstream::stands`), a restriction
   in any of its CDN fields (`Upstream::cdn`) holds for every CDN field and `Expires` a rule adds
-  (alpha.100), and an answer with `Set-Cookie`, a `Vary` naming `Cookie`, `Authorization` or `*`, or to a
+  (alpha.100; a rule's `Expires` value is a date and restricts nothing, alpha.151: one that named
+  directives, `Expires = "no-cache"`, covered the application's and went out, found by fuzz_response_headers), and an answer with `Set-Cookie`, a `Vary` naming `Cookie`, `Authorization` or `*`, or to a
   request with `Authorization` gets no rule's shared lifetime (`FieldDecision::lifetime`, `private_value`)
   and `Cache-Control: private` where the rules leave it none; `header_cache_set` notes a lifetime `set`
   over an app.

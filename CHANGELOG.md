@@ -151,6 +151,15 @@
   4.6). The most a connection's streamed answers hold is 1 MB and one block a stream, 3 MB at 128
   streams, where it was 1 MB. `docs/design-streamed-reads.md`; row `h3-quiet-streams-all-read`.
 
+- **A response-header rule's `Expires` steps aside over an application's restriction whatever its
+  value.** A rule's `Expires` is left out of an application's answer whose `Cache-Control` or CDN
+  field says `no-store`, `private` or `no-cache` (`docs/headers.md` 2.4). The rule's value was read
+  as cache directives, so one that is not a date but names them (`Expires = "no-cache"`) covered the
+  application's restriction and went out over it. An `Expires` value is a date (RFC 9111 5.3) and
+  restricts nothing; caches take one that is not a date as already expired, so no answer was kept
+  longer than its application allowed. Found by `fuzz_response_headers` in the release check; a
+  unit test and the input as a regression seed.
+
 - **Corrected in alpha.150's entries** (the test VPS's report on alpha.150). A setting's value is
   named as given when it is sent as a string; a JSON number is read as a double (RFC 8259 6), so one
   past 2^53 is named by the double's digits and one that rounds to 10^21 in a float's form (the

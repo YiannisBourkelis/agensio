@@ -6394,8 +6394,11 @@ void build_response_headers(SiteConfig& site, const std::string& where) {
                                 d->own_only = own_only;
                                 // What the value says to caches (docs/headers.md 2.4): a field only shared
                                 // caches read gives a lifetime unless it restricts (Edge-Control's own
-                                // syntax included), Expires unless it is 0.
-                                d->restricts = verb == FieldDecision::Verb::remove ? 0 : private_cache::restrictions(value, false);
+                                // syntax included), Expires unless it is 0. An Expires value is a date (RFC
+                                // 9111 5.3) and restricts nothing: until 0.1.0-alpha.151 it was read as
+                                // directives, so `Expires: no-cache` covered an application's no-cache and
+                                // went out over it (fuzz_response_headers).
+                                d->restricts = verb == FieldDecision::Verb::remove || d->expires ? 0 : private_cache::restrictions(value, false);
                                 d->lifetime = verb != FieldDecision::Verb::remove &&
                                               (d->cache_control ? private_cache::shared_lifetime(value)
                                                : d->cache_field ? d->restricts == 0
