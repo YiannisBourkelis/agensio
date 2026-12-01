@@ -203,6 +203,63 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-01, the release check of 0.1.0-alpha.151, before the tag, on 5e6f5d36 and the fix it led to (the
+series since alpha.150: the memory-safety review's M1 to M5, M10, M16, M20, M21, N1 and N2, with the three
+defects found beside M21 and the TLS step found beside M20; every streamed answer of a connection read,
+`docs/design-streamed-reads.md`; the alpha.150 report's corrections). One finding, fixed before the tag:
+`fuzz_response_headers`, 388,185 runs into its five minutes, had a rule's `Expires` whose value is not a
+date (`no-cache`) go out over an application's `no-cache`, against the property of `docs/headers.md` 2.4
+(the rule's value was read as cache directives; an `Expires` decision now restricts nothing, a unit test
+and the input as a regression seed; caches take such a value as already expired, so nothing was kept
+longer than allowed). On the fixed code: the release build's unit, integration (888, the cookbook,
+isolation, `shared-pool.sh`, `proxy-streaming.sh`, `h3-attacks.py`, `h2-streamed-bodies.py`,
+`tls-small-records.py` and `pseudo-header-bytes.py` inside it), reload (29), shared-pool (13),
+proxy-streaming (20) pass; control (28), pools (26), auth (51, in `agensio-devbox:php`) and Pebble (21),
+run on 5e6f5d36, pass; the builds without OpenSSL, without libxcrypt, without libbrotli and without
+libzstd link and pass their unit tests; the sanitizer build (`build-asan`, GCC 14): unit, integration
+(888), reload, shared-pool, proxy-streaming and Pebble (21, on 5e6f5d36) clean, no sanitizer report in
+the 667 files the runs wrote. The ThreadSanitizer build, on ab22066a: unit, integration 879 and one check
+failing, the run's single report being the cache copies' race the review lists as M13 (open). The
+release workflow's jobs (`scripts/release-check.sh -j 8`, 199 s): packages (Ubuntu 22.04, GCC 12) 8,
+Debian 13 9, Fedora 5, Arch (OpenSSL 4.1.0, GCC 16.2.1) 10, all passing, 87 compiler warnings on Arch as
+for alpha.147. `scripts/fuzz-all.sh -t 300`, every target (twenty-six, twelve at once, one process
+each): 0.99 G runs, the finding above; `fuzz_response_headers` again on the fix, four processes, five
+minutes: 6.55 M runs, clean (its row below). The A/B against alpha.150 in the devbox:
+`bench/ab.sh v0.1.0-alpha.150 -3 -r 4` (`ab-20261201-003300.md`) 0.959 to 1.021; `-2 -P -C -r 3`
+(`ab-20261201-004014.md`) 0.914 to 1.027 but the 20 ms application at 256 connections, 1.067, which with
+six rounds and twelve samples a side (`ab-20261201-005414.md`) reads 1.010, the small JSON row 1.006 and
+the 100 KB row 0.992. The series' own measurements are in its commits (`quiet-streams-20261201.md` and
+the A/Bs of each step).
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 21.30 M | 641 | clean |
+| fuzz_auth_users | 42.28 M | 499 | clean |
+| fuzz_chunked | 206.53 M | 63 | clean |
+| fuzz_compressed_body | 0.89 M | 606 | clean |
+| fuzz_cron_lines | 19.25 M | 120 | clean |
+| fuzz_dotenv | 1.79 M | 2363 | clean |
+| fuzz_fcgi | 103.72 M | 96 | clean |
+| fuzz_fields | 6.58 M | 591 | clean |
+| fuzz_h2_bodies | 0.05 M | 9722 | clean |
+| fuzz_h2_conn | 0.99 M | 12280 | clean |
+| fuzz_hpack | 3.50 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.48 M | 466 | clean |
+| fuzz_http_head | 106.85 M | 152 | clean |
+| fuzz_json | 10.61 M | 557 | clean |
+| fuzz_log_line | 6.13 M | 776 | clean |
+| fuzz_parser | 75.28 M | 281 | clean |
+| fuzz_path | 18.09 M | 236 | clean |
+| fuzz_php_constraint | 21.31 M | 767 | clean |
+| fuzz_qpack | 12.75 M | 646 | clean |
+| fuzz_quic_conn | 0.58 M | 1835 | clean |
+| fuzz_quic_packet | 45.87 M | 217 | clean |
+| fuzz_redirect | 7.05 M | 1248 | clean |
+| fuzz_refuse | 4.73 M | 875 | clean |
+| fuzz_response_headers | 6.55 M | 3433 | clean on the fix (0.39 M before it: the finding above) |
+| fuzz_sql_scan | 5.24 M | 158 | clean |
+| fuzz_transport_params | 270.43 M | 211 | clean |
+
 2026-11-17, the release check of 0.1.0-alpha.147, before the tag, on 0c824ed1 (the series since
 alpha.146: an origin's kept connection without its read buffer, an idle TLS connection's buffers given
 back, `pool = "shared"`, the proxy's answer path, a busy connection's buffers lent per answer, the proxy
