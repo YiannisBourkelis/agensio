@@ -44,6 +44,10 @@ Fs system_fs();
 // with its FPM binary and its configuration file both present.
 std::vector<Runtime> discover(const Config& cfg, const Fs& fs);
 const Runtime* find(const std::vector<Runtime>& runtimes, std::string_view version);
+// Not from a list that ends with the call (find(discover(...), v)): the pointer is into the list. Until
+// 0.1.0-alpha.152 the two callers that ask a runtime what it loads for an install did exactly that, and
+// read the runtime's path from freed memory, in the root helper and in the server.
+const Runtime* find(std::vector<Runtime>&& runtimes, std::string_view version) = delete;
 
 // A runtime's facts, as its own programs report them.
 struct Facts {

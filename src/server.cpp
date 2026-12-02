@@ -2039,7 +2039,8 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
             // The site's PHP as its own php-fpm runs it (docs/design-php-versions.md 7).
             if (const std::string v(req.get("php_version")); !v.empty()) {
                 php::Loaded l;
-                if (const php::Runtime* rt = php::find(php::discover(cfg_, php::system_fs()), v)) l = php::loaded(*rt, php::system_exec());
+                const std::vector<php::Runtime> runtimes = php::discover(cfg_, php::system_fs());  // kept: `rt` points into it
+                if (const php::Runtime* rt = php::find(runtimes, v)) l = php::loaded(*rt, php::system_exec());
                 ir.php_app = std::string(req.get("php_app"));
                 ir.php_version = l.exact.empty() ? v : l.exact;
                 ir.php_modules = l.modules;

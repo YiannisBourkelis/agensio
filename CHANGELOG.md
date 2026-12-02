@@ -107,6 +107,17 @@
   ThreadSanitizer saw nothing in 150 reloads under load; `tests/reload.sh` holds that such a server
   serves every request across them.
 
+- **`site-install`: the PHP runtime it asks is no longer read from freed memory.** Before an
+  install into a PHP site, agensio asks the site's php-fpm for its version and extensions, for the
+  requirements check. Both places that do it, the root helper and the server's own install path,
+  looked the runtime up in a list that ended with the lookup, and then read the path of its program
+  out of the freed list: a use-after-free, in root's helper, of the path of a program the helper
+  then runs. On the released builds the freed bytes were still in place and the check worked;
+  nothing guaranteed it. The list now lasts as long as the question, and a lookup in a list that
+  ends with the call no longer compiles. Found by running `tests/provision.sh` against the sanitizer
+  build with the sanitizer's reports written to files: the helper's own error output goes nowhere,
+  and the release checks ran the root suites on the release build only.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

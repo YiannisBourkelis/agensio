@@ -558,7 +558,8 @@ json::Value app_install(const json::Value& req, const Config& cfg, int helper_fd
     if (const std::string v(req.get("php_version")); !v.empty()) {
         try {
             const Config fresh = load_config(cfg.config_path);
-            if (const php::Runtime* rt = php::find(php::discover(fresh, php::system_fs()), v))
+            const std::vector<php::Runtime> runtimes = php::discover(fresh, php::system_fs());  // kept: `rt` points into it
+            if (const php::Runtime* rt = php::find(runtimes, v))
                 php_loaded = php::loaded(*rt, [&](const std::string& path, const std::vector<std::string>& args, std::string& o) { return run(path.c_str(), args, o, 64 * 1024); });
             if (php_loaded.exact.empty()) php_loaded.exact = v;
         } catch (const std::exception&) {

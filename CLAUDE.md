@@ -609,7 +609,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   constraints, `fuzz_php_constraint`), judged by `check_requirements` against `php::loaded` (php-fpm
   -v, -m) in the switch's preflight (a moving site refused, `ignore_requirements` / `ReloadOptions`
   past it; recommended, untested and extensions lost are warnings; a new site only warnings), in the
-  installer after extraction (taken out again unless `ignore_requirements`, `facts.php`), in health
+  installer after extraction (taken out again unless `ignore_requirements`, `facts.php`; the runtime it
+  asks is one of a list kept while it is asked, and `php::find` on a list that ends with the call is
+  deleted: alpha.152, before which the helper, as root, and the server's install thread read the
+  runtime's program path from the freed list, found by `tests/provision.sh` on the sanitizer build with
+  `ASAN_OPTIONS=log_path`, the helper's own error output being `/dev/null`), in health
   (`php_extensions_missing` error or info, `php_version_unsupported_by_app`, `php_version_eol`), in
   `php_versions` (`presets`) and `presets_list` (`php_requirements`).
 - **Proxy test beds** (D6): `bench/redmine/` (Rails, `docker compose`, admin / admin,
