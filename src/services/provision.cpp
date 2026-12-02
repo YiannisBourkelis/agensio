@@ -2121,12 +2121,22 @@ void close_all_but(int keep) {
     char buf[4096];
     for (;;) {
         const ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;  // a signal is not the server closing its end
         if (n <= 0) break;
         in.append(buf, static_cast<std::size_t>(n));
         std::size_t nl;
         while ((nl = in.find('\n')) != std::string::npos) {
-            const std::string line = in.substr(0, nl);
+            std::string line = in.substr(0, nl);
             in.erase(0, nl + 1);
+            // The server's id for this request, digits and a space in front of it, goes back in
+            // front of the reply (provision::exchange): the server takes a reply only with the id
+            // it sent. A line without one (the unit tests' own) is answered without one.
+            std::string tag;
+            if (const std::size_t sp = line.find(' '); sp != std::string::npos && sp > 0 && sp <= 20 &&
+                                                       line.find_first_not_of("0123456789") == sp) {
+                tag = line.substr(0, sp + 1);
+                line.erase(0, sp + 1);
+            }
             json::Value req, reply = json::Value::object();
             std::string err;
             if (!json::parse(line, req, err)) {
@@ -2275,8 +2285,19 @@ void close_all_but(int keep) {
                     }
                 }
             }
-            const std::string text = reply.dump() + "\n";
-            if (::write(fd, text.data(), text.size()) < 0) break;
+            // The line written whole, the request's id in front of it.
+            const std::string text = tag + reply.dump() + "\n";
+            bool sent = true;
+            for (std::size_t done = 0; done < text.size();) {
+                const ssize_t w = ::write(fd, text.data() + done, text.size() - done);
+                if (w < 0 && errno == EINTR) continue;
+                if (w <= 0) {
+                    sent = false;
+                    break;
+                }
+                done += static_cast<std::size_t>(w);
+            }
+            if (!sent) break;
         }
     }
     ::_exit(0);
@@ -2310,6 +2331,45 @@ bool spawn(const Config& cfg, provision::Role role, bool reader_apart, int& fd, 
 
 namespace provision {
 void serve(int fd, const Config& cfg, Role role, bool reader_apart) { helper_loop(fd, cfg, role, reader_apart); }
+
+json::Value exchange(int fd, const json::Value& req, std::uint64_t id, bool& broken) {
+    const auto lost = [&](const char* why) {
+        broken = true;
+        return json::Value::object().set("ok", false).set("error", why);
+    };
+    // The id goes in front of the request, not into it: it is the channel's, and a request's keys
+    // are checked one by one by the helper's validators.
+    const std::string tag = std::to_string(id) + " ";
+    const std::string text = tag + req.dump() + "\n";
+    // Written whole: a signal may interrupt the call before anything went or after a part of it.
+    for (std::size_t done = 0; done < text.size();) {
+        const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return lost("helper gone");
+        done += static_cast<std::size_t>(n);
+    }
+    // The reply is the next line, however long the helper takes and whatever signal arrives
+    // meanwhile. Until 0.1.0-alpha.152 an interrupted read was "helper gone" with the request
+    // written: its reply stayed in the socket and answered the next request, and so on for every
+    // request after (the memory-safety review of 2026-11-19, N4).
+    std::string in;
+    char buf[4096];
+    while (in.find('\n') == std::string::npos) {
+        const ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return lost("helper gone");
+        in.append(buf, static_cast<std::size_t>(n));
+    }
+    const std::size_t nl = in.find('\n');
+    // One line, with this request's id in front: anything else is a reply to another request or
+    // more than a reply, and neither may be taken for this one's (an approval_check must never
+    // read another request's "ok").
+    if (nl + 1 != in.size() || in.compare(0, tag.size(), tag) != 0) return lost("the helper answered out of step: its channel is closed");
+    json::Value reply;
+    std::string err;
+    if (!json::parse(in.substr(tag.size(), nl - tag.size()), reply, err) || !reply.is_object()) return lost("the helper's reply is not JSON");
+    return reply;
+}
 }  // namespace provision
 
 bool Provisioner::start(const Config& cfg, ErrorLog& log) {
@@ -2357,19 +2417,13 @@ json::Value Provisioner::request(const json::Value& req) {
 json::Value Provisioner::read(const json::Value& req) { return &channel_for(req) == &reader_ ? request(req) : try_request(req); }
 
 json::Value Provisioner::exchange(Channel& c, const json::Value& req) {
-    json::Value reply = json::Value::object();
-    if (c.fd < 0) return reply.set("ok", false).set("error", "no provisioning helper");
-    const std::string text = req.dump() + "\n";
-    if (::write(c.fd, text.data(), text.size()) < 0) return reply.set("ok", false).set("error", "helper gone");
-    std::string in;
-    char buf[4096];
-    while (in.find('\n') == std::string::npos) {
-        const ssize_t n = ::read(c.fd, buf, sizeof buf);
-        if (n <= 0) return reply.set("ok", false).set("error", "helper gone");
-        in.append(buf, static_cast<std::size_t>(n));
+    if (c.fd < 0) return json::Value::object().set("ok", false).set("error", "no provisioning helper");
+    bool broken = false;
+    json::Value reply = provision::exchange(c.fd, req, c.next_id++, broken);
+    if (broken) {  // a helper whose replies can no longer be paired with requests is asked nothing more: its end closed, it exits
+        ::close(c.fd);
+        c.fd = -1;
     }
-    std::string err;
-    if (!json::parse(in.substr(0, in.find('\n')), reply, err)) return json::Value::object().set("ok", false).set("error", "bad reply: " + err);
     return reply;
 }
 

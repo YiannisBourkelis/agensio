@@ -20,6 +20,7 @@
 // Each request is served by one of the two only: the main helper refuses the reader's.
 #pragma once
 
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -55,6 +56,7 @@ private:
     struct Channel {
         int fd = -1;
         int pid = -1;
+        std::uint64_t next_id = 1;  // the id of the next request (provision::exchange), under `mutex`
         std::timed_mutex mutex;
     };
     Channel& channel_for(const json::Value& req) noexcept;
@@ -77,6 +79,14 @@ enum class Role { main, reader };
 // _exit(0). `reader_apart`: for the main helper, that a reader serves the reader's requests.
 // Unit tested over a socketpair; the server forks it in Provisioner::start.
 [[noreturn]] void serve(int fd, const Config& cfg, Role role, bool reader_apart);
+// One request and its reply over a helper's socket, for the caller that holds the channel: the
+// request written whole with `id` in front of it ("<id> <json>"), then the one line that answers it,
+// which must begin with the same id (the helper puts it back). A signal that interrupts the write or
+// the read is waited out.
+// `broken` is set when the socket can no longer pair a request with its reply (it failed or closed,
+// or answered out of step, with another id or more than one line): the caller closes it and asks
+// nothing more of that helper. Unit tested over a socketpair.
+json::Value exchange(int fd, const json::Value& req, std::uint64_t id, bool& broken);
 // The directory every site directory must live under.
 std::string sites_root(const Config& cfg);
 // The directory every per-site log must live under.

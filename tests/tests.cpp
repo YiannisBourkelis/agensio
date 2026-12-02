@@ -4918,6 +4918,83 @@ static void test_tasks() {
         ::close(peer);
         ::close(watch);
         CHECK(::waitpid(pid, &status, 0) == pid);
+        // The server's side of an exchange (the memory-safety review of 2026-11-19, N4). A request is
+        // one line and its reply the next line read, so the two ends stay paired only while every
+        // request's reply is read before the next request is written. Until 0.1.0-alpha.152 a signal
+        // that interrupted the wait for a reply (SIGUSR1 from logrotate, SIGHUP, with handlers that
+        // do not restart the call) was taken for "helper gone" with the request already written: the
+        // helper's reply stayed in the socket, and from then on every request read the reply of the
+        // one before, an approval_check among them. Three things hold now: the interrupted call is
+        // made again, the request carries an id the helper echoes, and a reply with another id ends
+        // the channel instead of being believed.
+        {
+            // 1. The helper puts the id back in front of its reply.
+            pid = run_helper(provision::Role::main, false, peer, watch);
+            CHECK(pid > 0);
+            bool broken = false;
+            const json::Value pong = provision::exchange(peer, js(R"({"op":"ping"})"), 41, broken);
+            CHECK(pong["ok"].boolean() && !broken);  // not broken: the reply began with 41
+            // The id is not a key of the request: a request whose keys are checked one by one passes them.
+            const json::Value strict = provision::exchange(peer, js(R"({"op":"auth_users_write","site":"a.test","user":"anna","delete":true})"), 42, broken);
+            CHECK(!broken && std::string(strict.get("error")).find("unknown key") == std::string::npos);
+            ::close(peer);
+            ::close(watch);
+            CHECK(::waitpid(pid, &status, 0) == pid);
+            // 2. A helper of the test's that takes 300 ms over its first answer, and a signal 100 ms
+            //    into the wait: the first request gets its own answer, and so does the second.
+            int sp[2];
+            CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+            std::atomic<int> skew{0};  // added to the id a reply echoes
+            std::thread helper([&, fd = sp[1]] {
+                std::string in;
+                char buf[512];
+                for (int served = 0;; ++served) {
+                    std::size_t nl;
+                    while ((nl = in.find('\n')) == std::string::npos) {
+                        const ssize_t n = ::read(fd, buf, sizeof buf);
+                        if (n <= 0) return;
+                        in.append(buf, static_cast<std::size_t>(n));
+                    }
+                    json::Value req;
+                    std::string err;
+                    const std::size_t sp = in.find(' ');  // "<id> <json>"
+                    const unsigned long long id = std::strtoull(in.c_str(), nullptr, 10);
+                    json::parse(in.substr(sp + 1, nl - sp - 1), req, err);
+                    in.erase(0, nl + 1);
+                    if (served == 0) std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                    const std::string op(req.get("op"));
+                    const std::string text = std::to_string(id + static_cast<unsigned long long>(skew.load())) + " " +
+                                             json::Value::object().set("ok", op == "first").set("op", op).dump() + "\n";
+                    if (::write(fd, text.data(), text.size()) < 0) return;
+                }
+            });
+            struct sigaction quiet {}, before {};
+            quiet.sa_handler = [](int) {};
+            sigemptyset(&quiet.sa_mask);
+            quiet.sa_flags = 0;  // no SA_RESTART: as Asio installs its handlers
+            ::sigaction(SIGUSR2, &quiet, &before);
+            const pthread_t waiting = ::pthread_self();
+            std::thread interrupt([waiting] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                ::pthread_kill(waiting, SIGUSR2);
+            });
+            const json::Value first = provision::exchange(sp[0], js(R"({"op":"first"})"), 1, broken);
+            interrupt.join();
+            ::sigaction(SIGUSR2, &before, nullptr);
+            const json::Value second = broken ? json::Value::object() : provision::exchange(sp[0], js(R"({"op":"second"})"), 2, broken);
+            if (std::string(first.get("op")) != "first" || std::string(second.get("op")) != "second")
+                std::printf("helper exchange across a signal: the first request read %s, the second %s\n", first.dump().c_str(), second.dump().c_str());
+            CHECK(first["ok"].boolean() && std::string(first.get("op")) == "first" && !broken);
+            CHECK(!second["ok"].boolean() && std::string(second.get("op")) == "second");
+            // 3. A reply with another request's id is not believed, and the channel is given up.
+            skew.store(1);
+            broken = false;
+            const json::Value wrong = provision::exchange(sp[0], js(R"({"op":"first"})"), 3, broken);
+            CHECK(broken && !wrong["ok"].boolean() && std::string(wrong.get("error")).find("out of step") != std::string::npos);
+            ::close(sp[0]);
+            helper.join();
+            ::close(sp[1]);
+        }
         std::signal(SIGPIPE, old_pipe);
     }
     // file_op (F12): the site below sites_root, a clean path, bounded content, the history's bounds.

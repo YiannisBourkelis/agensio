@@ -816,7 +816,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   Provisioning helper (F8, `services/provision.*`): a root child forked before the
   privilege drop, socketpair only, five re-validated operations (account, site layout
   with an `O_NOFOLLOW` walk, log ownership, pools + php-fpm reload, rate-limited restart),
-  execve by absolute path without a shell; `site-create` applies a problem's `fix`
+  execve by absolute path without a shell; one request at a time over the socketpair, each with an
+  id the helper echoes, an interrupted call made again and a reply out of step closing the channel
+  (`provision::exchange`, alpha.152, the memory-safety review's N4: before, a signal during the wait
+  left the reply in the socket and every later request read the one before's); `site-create` applies a problem's `fix`
   through it and reports `done`; `[control] provision = false` hands commands back
   instead. Its threat analysis is in `docs/security-control-plane.md`; every change to it
   updates that section. `tests/provision.sh` runs it as root in the devbox.

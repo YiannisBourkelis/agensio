@@ -130,6 +130,15 @@
   is enough). Found by reading in the memory-safety review of 2026-11-19 (N3); the unit test
   `test_pool_state_links` and, as root, `tests/pools.sh`.
 
+- **A signal can no longer shift the helper's replies.** The server and its root helper exchange a
+  line each way, paired by order. A signal arriving while the server waited for a reply (SIGUSR1
+  from logrotate, SIGHUP) made it give up with "helper gone" although the request was written; the
+  reply stayed in the socket, the next request read it, and every request after read the reply of
+  the one before, the check of an approval code among them. The interrupted call is now made
+  again, each request carries an id the helper echoes, and a reply with another id closes the
+  channel instead of being believed. Found by reading in the same review (N4); a unit test holds
+  the three.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer
