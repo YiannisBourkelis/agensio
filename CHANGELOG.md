@@ -45,6 +45,14 @@
   answer's pieces already did. HTTP/1.1 and HTTP/2 were not affected. Found while writing a test for
   the next entry; `tests/h2-streamed-bodies.py` row `h3-slow-upload`.
 
+- **HTTP/3: a stream's receive buffer gives back what was read.** A stream's buffer let go of the
+  bytes the server had read only once it had read everything it held. A client that kept one byte
+  ahead of the rest, at the edge of the stream's credit, never let that happen, while the server read
+  the rest and gave the credit back: the buffer kept everything sent on the stream, 5 MB for 4 MB in
+  the test. What was read now leaves the buffer once it is at least 4 KB and no less than what is
+  still unread, so a connection's receive buffers hold at most about twice its window. Found by the
+  memory-safety review of 2026-11-19 (M9); `tests/h3-attacks.py` row `receive-buffer-gap`.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the

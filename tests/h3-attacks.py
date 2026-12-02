@@ -16,7 +16,8 @@ selection. What a client can make the server hold (the memory-safety review of 2
 failing on alpha.151 by the server's resident memory): oversized-headers (M6: a HEADERS frame over
 max_header_size and 8 MB of it after the 431), crypto-after-handshake and crypto-old-level (M7:
 4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets),
-never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged)."""
+never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged),
+receive-buffer-gap (M9: 4 MB on a stream whose receive buffer a byte ahead keeps from being read empty)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -1239,6 +1240,51 @@ def row_never_acks(args):
     return True, "PROTOCOL_VIOLATION after %d PINGs; the server's memory grew by %d KB" % (sent, grew)
 
 
+def row_receive_buffer_gap(args):
+    """A stream whose receive buffer is never read empty: one byte sent ahead of the rest, at the
+    edge of the stream's credit, and the rest sent in order behind it, a byte short of it until the
+    next credit lets a new byte go further ahead. The server reads every byte it can (a reserved
+    stream type's bytes are read and dropped, RFC 9114 6.2.3) and gives the credit back. Its buffer
+    let go of what was read only once it had read all it held, which the byte ahead never lets
+    happen: until 0.1.0-alpha.152 it kept everything sent on the stream (M9)."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    c.get("/")
+    sid = c.quic.get_next_available_stream_id(is_unidirectional=True)
+    c.quic.send_stream_data(sid, b"\x21")  # a reserved stream type (0x1f * 0 + 0x21)
+    c.pump(0.2)
+    stream = c.quic._streams[sid]
+    before = rss_kb(args.server.pid)
+    off, ahead, total, piece = 1, 0, 4 << 20, 1000
+    waited = 0.0
+    while off < total and c.terminated is None:
+        credit = stream.max_stream_data_remote
+        if credit - 1 > ahead:  # a new byte at the edge of the credit, before the old one is reached
+            ahead = credit - 1
+            inject_one(c, [(0x0E, varint(sid) + varint(ahead) + varint(1) + b"x")])
+        limit = ahead - 1  # in order up to a byte short of the byte ahead
+        if off >= limit:
+            if waited > 5:
+                return False, "no new credit after %d KB in order" % (off // 1024)
+            c.pump(0.01)
+            waited += 0.01
+            continue
+        waited = 0.0
+        n = min(piece, limit - off)
+        inject_one(c, [(0x0E, varint(sid) + varint(off) + varint(n) + bytes(n))])
+        off += n
+    c.pump(0.3)
+    grew = rss_kb(args.server.pid) - before
+    t = c.terminated
+    c.close()
+    if t is not None:
+        return False, "the connection ended after %d KB: 0x%x %s" % (off // 1024, t.error_code, t.reason_phrase)
+    if grew > 2048:
+        return False, "the server's memory grew by %d MB for %d MB it read as it came, a byte held ahead" % (grew // 1024, off >> 20)
+    return True, "%d MB read as it came, a byte held ahead: the server's memory grew by %d KB" % (off >> 20, grew)
+
+
 def row_reload(args):
     """A reload whose configuration drops h3 from the listener: an open connection gets
     GOAWAY and a close with H3_NO_ERROR at once, a new client finds no QUIC server on the
@@ -1334,6 +1380,7 @@ ROWS = [
     ("crypto-after-handshake", row_crypto_after_handshake),
     ("crypto-old-level", row_crypto_old_level),
     ("never-acks", row_never_acks),
+    ("receive-buffer-gap", row_receive_buffer_gap),
     ("reload", row_reload),
     ("shutdown", row_shutdown),  # last: it stops the server
 ]

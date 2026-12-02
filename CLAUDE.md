@@ -1086,7 +1086,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   reuses an ACK-only packet's slot and stops at 32,768 records, a peer that leaves a packet
   unacknowledged past them closed with PROTOCOL_VIOLATION at its next packet, RFC 9000 13.2.1:
   alpha.152, M8, before which it grew with every ACK sent to a peer that acknowledged nothing), streams and credit
-  (`quic/stream.hpp`), the packetiser that builds and seals packets into the batch, idle
+  (`quic/stream.hpp`; what the application read leaves a stream's receive buffer once it is at least
+  4 KB and no less than the unread part, `QuicStream::compact`: alpha.152, M9, before which only a
+  buffer read empty gave anything back, and a client that kept a byte ahead of the rest had all it sent
+  on the stream held), the packetiser that builds and seals packets into the batch, idle
   and close. `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,
   request streams through `http/request_assembly.hpp` (the one copy HTTP/2 uses too; a HEADERS frame
   over `max_header_size` is 431 with STOP_SENDING and nothing of it kept, alpha.152, M6, before which

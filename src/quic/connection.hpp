@@ -872,6 +872,7 @@ private:
                     len -= static_cast<std::size_t>(consumed - from);
                     from = consumed;
                 }
+                s->compact();
                 const std::size_t rel = static_cast<std::size_t>(from - s->roff);
                 if (s->rbuf.size() < rel + len) s->rbuf.resize(rel + len);
                 std::memcpy(s->rbuf.data() + rel, src, len);

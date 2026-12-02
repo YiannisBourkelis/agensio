@@ -61,6 +61,20 @@ struct QuicStream {
             rpos = 0;
         }
     }
+    // Before bytes are stored: what the application took leaves the front once it is at least
+    // kCompactAt and no less than what is still held unread, so the buffer is at most twice what is
+    // unread (which the windows bound) and kCompactAt, and a byte is moved at most once more: a move
+    // carries no more than was read since the last. consume() empties it only when everything held
+    // was read, which a peer that keeps a byte ahead of the rest never lets happen: until
+    // 0.1.0-alpha.152 such a stream's buffer held every byte since it was last empty, all the peer
+    // sent on the stream (the memory-safety review of 2026-11-19, M9). Never while the application reads: data() moves.
+    static constexpr std::size_t kCompactAt = 4 * 1024;
+    void compact() {
+        if (rpos < kCompactAt || rpos < rbuf.size() - rpos) return;
+        rbuf.erase(0, rpos);
+        roff += rpos;
+        rpos = 0;
+    }
 
     // ---- send ----
     std::string head;             // the first bytes of the stream (a frame header, a field section)
