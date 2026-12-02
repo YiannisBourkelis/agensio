@@ -227,9 +227,13 @@ private:
         // The client of the connection accept(2) returned, written by that call itself (its
         // sockaddr argument): no getpeername later, and an address even after the client reset.
         asio::ip::tcp::endpoint peer;
-        bool open = true;            // accepting (written by the reload thread)
+        // Accepting. Written on worker 0 (a reload that removes the listener), read by the owner at
+        // each accept: an atomic since 0.1.0-alpha.152 (a plain bool across two threads before).
+        std::atomic<bool> open{true};
         bool v6only = false;         // [::] opened IPv6-only: next to an IPv4 listener on its port, without SO_REUSEPORT
-        std::atomic<bool> closed{false};  // the posted close ran on the owner's loop: the slot may be reused
+        // The owner's loop holds nothing of this acceptor any more (its accept and its back-off wait
+        // have ended): the object may be destroyed and its place in the table taken.
+        std::atomic<bool> closed{false};
         Acceptor(asio::io_context& ctx, std::string a, Worker* w)
             : socket(ctx), backoff(ctx), address(std::move(a)), owner(w) {}
     };
@@ -296,7 +300,10 @@ private:
     void build_workers();
     std::size_t open_acceptor(const Listener& listener, Worker& worker, bool reuse_port);
     void open_acceptor_socket(Acceptor& acc, const Listener& listener, bool reuse_port);
-    void start_accept(std::size_t acceptor_index);
+    // The accept loop of one acceptor, on its owner's loop. By the acceptor itself, never by its
+    // place in `acceptors_`: that table is worker 0's alone (a reload grows it there), and the
+    // object stays where it is until `closed`.
+    void start_accept(Acceptor& acc);
     // A connection accepted while its worker is at the ceiling: counted, a plain client told
     // 503 with Retry-After, a TLS one closed before any handshake work, one log line per
     // worker per ten seconds. Runs on the worker's own loop.
@@ -434,6 +441,8 @@ private:
 #ifdef AGENSIO_HAS_AUTH
     std::unique_ptr<auth::Verifier> auth_verifier_;
 #endif
+    // Worker 0's alone, at the start and at every reload. The acceptors' own loops reach an
+    // acceptor through the pointer handed to them (start_accept), which holds until `closed`.
     std::vector<std::unique_ptr<Acceptor>> acceptors_;
     std::unique_ptr<H3Endpoints> h3_;
     std::vector<std::unique_ptr<asio::executor_work_guard<asio::io_context::executor_type>>> guards_;

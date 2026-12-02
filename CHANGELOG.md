@@ -78,6 +78,18 @@
   (unexpected_message, the QUIC error 0x10a). No correct client sends any of these. Rows
   `crypto-old-level` and `crypto-level-change`.
 
+- **A reload that adds a listener no longer grows a table under the other workers.** With
+  SO_REUSEPORT (Linux's default here) every worker has an acceptor per listener, all kept in one
+  table, and each worker looked its acceptor up in that table by index at every accept. A reload
+  that added a listener grew the table on worker 0 at the same time: a worker could read storage the
+  growth had just released and follow whatever it found there. A worker's
+  accept loop now holds its acceptor itself and the table is worker 0's alone; the flag that says an
+  acceptor still accepts is atomic; and a removed acceptor's place is taken only once its own
+  worker's loop holds nothing of it. Found by ThreadSanitizer in the memory-safety review of
+  2026-11-19 (M11); `tests/reload.sh` adds eight listeners while both workers accept a connection
+  per request, removes them and adds them again, which `scripts/tsan-check.sh reload` reports on the
+  code before (three to five reports in each of four runs) and not after.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

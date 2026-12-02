@@ -356,6 +356,53 @@ write_config "$T/v2"; "$BIN" reload -c "$T/agensio.toml" > /dev/null 2>&1; sleep
 check "server_header follows a reload: none, then web, then agensio again; HTTP/1, HTTP/2 and a 404 alike" \
   "- - - | web web web | agensio agensio agensio" "$s1 | $s2 | $s3"
 
+# Listeners added while every worker accepts (the memory-safety review of 2026-11-19, M11). With
+# SO_REUSEPORT every worker has an acceptor per listener, all kept in one table. A reload that adds a
+# listener grows that table on worker 0, and until 0.1.0-alpha.152 every worker looked its acceptor up
+# in the table by index at each accept: a read of storage the growth had just released. Here wrk opens
+# a connection per request (Connection: close), so both workers accept without pause, while eight
+# reloads add a listener each (the table grows from 2 acceptors to 18, moving four times), one reload
+# removes the eight, and one adds them again, into the places the closed acceptors left. What any
+# build holds: every listener answers at once when added, is closed when removed, no request fails,
+# the server lives. The race itself is ThreadSanitizer's to show (scripts/tsan-check.sh reload):
+# Server::open_acceptor against Server::start_accept.
+wrk -t4 -c32 -d10s -H 'Connection: close' $B/ > "$T/wrk-accept.txt" 2>&1 &
+W=$!
+answers_on() { curl -sS --max-time 2 "http://127.0.0.1:$1/" 2>/dev/null | grep -c 'version two'; }
+reload_and_wait() {  # the port that must answer (or, with "closed", refuse) once the reload is in
+  "$BIN" reload -c "$T/agensio.toml" > /dev/null 2>&1
+  for _ in $(seq 1 60); do
+    if nc -z 127.0.0.1 "$1" 2>/dev/null; then [ "${2:-}" = closed ] || break; else [ "${2:-}" = closed ] && break; fi
+    sleep 0.05
+  done
+}
+added=""; answers=""
+for p in 8201 8202 8203 8204 8205 8206 8207 8208; do
+  added="$added
+[[site]]
+server_name = [\"*\"]
+listen = [\"127.0.0.1:$p\"]
+root = \"$T/v2\""
+  sleep 0.4
+  write_config "$T/v2" "$added"
+  reload_and_wait $p
+  answers="$answers$(answers_on $p)"
+done
+write_config "$T/v2"
+reload_and_wait 8208 closed
+gone="$(code --max-time 2 http://127.0.0.1:8201/ 2>/dev/null) $(code --max-time 2 http://127.0.0.1:8208/ 2>/dev/null)"
+sleep 0.3
+write_config "$T/v2" "$added"
+reload_and_wait 8208
+again="$(answers_on 8201)$(answers_on 8208)"
+wait $W
+check "eight listeners added one by one while both workers accept a connection per request, removed, added again: each answers at once, the removed are closed, no request fails" \
+  "11111111 | 000 000 | 11 | yes" \
+  "$answers | $gone | $again | $(grep -qE 'Socket errors|Non-2xx' "$T/wrk-accept.txt" && echo "errors: $(grep -E 'Socket errors|Non-2xx' "$T/wrk-accept.txt" | tr -s ' ' | tr '\n' ' ')" || { awk '/requests in/{print ($1 > 2000) ? "yes" : "too few: " $1}' "$T/wrk-accept.txt"; })"
+write_config "$T/v2"
+reload_and_wait 8208 closed
+check "the site still answers once the eight are removed for good" "version two" "$(curl -sS $B/)"
+
 # Load across reloads: wrk hammers 8097 while the configuration flips between v1 and v2
 # three times; every response is a 2xx and no socket error happens.
 write_config "$T/v2"

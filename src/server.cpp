@@ -1572,12 +1572,15 @@ void Server::build_workers() {
 }
 
 std::size_t Server::open_acceptor(const Listener& listener, Worker& worker, bool reuse_port) {
-    // A closed slot of the same worker is reused so the indexes captured by accept
-    // handlers stay valid.
+    // A closed slot of the same worker is reused, so the table does not grow with every reload
+    // that adds a listener after one that removed some. On worker 0: no other thread reads the
+    // table (start_accept takes the acceptor itself). Until 0.1.0-alpha.152 every worker looked its
+    // acceptor up here by index at each accept, while this function grew the table under it (the
+    // memory-safety review of 2026-11-19, M11).
     auto acc = std::make_unique<Acceptor>(worker.ctx, listener.address, &worker);
     open_acceptor_socket(*acc, listener, reuse_port);  // throws before the table changes
     for (std::size_t i = 0; i < acceptors_.size(); ++i)
-        if (!acceptors_[i]->open && acceptors_[i]->closed.load(std::memory_order_acquire) &&
+        if (!acceptors_[i]->open.load(std::memory_order_relaxed) && acceptors_[i]->closed.load(std::memory_order_acquire) &&
             acceptors_[i]->owner == &worker) {
             acceptors_[i] = std::move(acc);
             return i;
@@ -1686,22 +1689,21 @@ control::RefusalReport Server::refusal_report() const {
     return r;
 }
 
-void Server::start_accept(std::size_t index) {
-    Acceptor& acc = *acceptors_[index];
-    if (!acc.open) return;
+void Server::start_accept(Acceptor& acc) {
+    if (!acc.open.load(std::memory_order_relaxed)) return;
     Worker& target =
         reuse_port_ ? *acc.owner : *workers_[next_worker_.fetch_add(1, std::memory_order_relaxed) % workers_.size()];
     acc.socket.async_accept(
-        target.ctx, acc.peer, [this, index, &acc, &target](const asio::error_code& ec, asio::ip::tcp::socket sock) {
-            if (ec == asio::error::operation_aborted || stopping_.load(std::memory_order_relaxed) || !acc.open) return;
+        target.ctx, acc.peer, [this, &acc, &target](const asio::error_code& ec, asio::ip::tcp::socket sock) {
+            if (ec == asio::error::operation_aborted || stopping_.load(std::memory_order_relaxed) || !acc.open.load(std::memory_order_relaxed)) return;
             if (ec == asio::error::no_descriptors || ec == asio::error::no_buffer_space ||
                 ec == std::errc::too_many_files_open_in_system) {
                 // Out of descriptors: retrying immediately would spin at 100 % CPU while the
                 // clients holding them idle. Pause, let timeouts free some, then resume.
                 error_log_.error("accept: " + ec.message() + "; pausing accepts for 100 ms");
                 acc.backoff.expires_after(std::chrono::milliseconds(100));
-                acc.backoff.async_wait([this, index](const asio::error_code& tec) {
-                    if (!tec) start_accept(index);
+                acc.backoff.async_wait([this, &acc](const asio::error_code& tec) {
+                    if (!tec) start_accept(acc);
                 });
                 return;
             }
@@ -1754,7 +1756,7 @@ void Server::start_accept(std::size_t index) {
                     else asio::post(target.ctx, [c] { c->start(); });
                 }
             }
-            start_accept(index);
+            start_accept(acc);
         });
 }
 
@@ -1830,8 +1832,7 @@ void Server::run() {
         w->state.logs.attach(&logs_, cfg_.log.format);
         arm_flush(*w);  // always: a reload may add the first access log later
     }
-    for (std::size_t i = 0; i < acceptors_.size(); ++i)
-        start_accept(i);
+    for (auto& a : acceptors_) start_accept(*a);  // before the workers' threads run
     start_accept_control();
     start_h3();
 
@@ -2354,13 +2355,13 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
     try {
         for (const auto& l : gen->listeners) {
             bool listening = false;
-            for (const auto& a : acceptors_) listening = listening || (a->open && a->address == l.address);
+            for (const auto& a : acceptors_) listening = listening || (a->open.load(std::memory_order_relaxed) && a->address == l.address);
             if (listening) continue;
             // Without SO_REUSEPORT a [::] socket opened alone takes IPv4 too and cannot be made
             // IPv6-only while it runs: the IPv4 listener on its port waits for a restart.
             if (!reuse_port_ && l.endpoint.address().is_v4())
                 for (const auto& a : acceptors_) {
-                    if (!a->open || a->v6only) continue;
+                    if (!a->open.load(std::memory_order_relaxed) || a->v6only) continue;
                     const auto ep = parse_endpoint(a->address);
                     if (ep.port() == l.port && ep.address().is_v6() && ep.address().to_v6().is_unspecified())
                         throw std::runtime_error("cannot add " + l.address + " by a reload: [::]:" + std::to_string(l.port) +
@@ -2375,7 +2376,7 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
         for (std::size_t i : opened) {  // never accepted: nothing runs on them yet
             asio::error_code ignored;
             acceptors_[i]->socket.close(ignored);
-            acceptors_[i]->open = false;
+            acceptors_[i]->open.store(false, std::memory_order_relaxed);
             acceptors_[i]->closed.store(true, std::memory_order_release);
         }
         error = e.what();
@@ -2386,7 +2387,7 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
     for (const auto& l : gen->listeners) {
         if (l.ipv4_on_port) continue;
         for (const auto& a : acceptors_)
-            if (a->open && a->v6only && a->address == l.address) {
+            if (a->open.load(std::memory_order_relaxed) && a->v6only && a->address == l.address) {
                 const std::string port = std::to_string(l.port);
                 error_log_.warn("[::]:" + port + " stays IPv6-only until a restart: it was opened next to an IPv4 listener on port " + port +
                                 ", which the configuration no longer has, so IPv4 clients of that port are refused until agensio restarts");
@@ -2425,19 +2426,29 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
         });
     reload_h3(gen->cfg);
     sync_h3(gen);
-    for (std::size_t i : opened) asio::post(acceptors_[i]->owner->ctx, [this, i] { start_accept(i); });
+    for (std::size_t i : opened) {
+        Acceptor* acc = acceptors_[i].get();  // the acceptor, not its place: the table is this thread's alone
+        asio::post(acc->owner->ctx, [this, acc] { start_accept(*acc); });
+    }
     // Addresses that left the configuration stop accepting; their open connections finish
     // their current request and are told to close (Connection: close) on the next one.
     std::size_t removed = 0;
     for (auto& a : acceptors_) {
-        if (!a->open || gen->find(a->address)) continue;
-        a->open = false;
+        if (!a->open.load(std::memory_order_relaxed) || gen->find(a->address)) continue;
+        a->open.store(false, std::memory_order_relaxed);
         ++removed;
-        Acceptor* acc = a.get();  // stays alive: its slot is reused only after `closed` is set here
+        // Closed on its owner's loop, where its handlers run. The close and the cancel put what was
+        // pending on the acceptor (its accept, its back-off wait) on that loop's queue as cancelled;
+        // `closed` is set by a handler posted behind them, so when open_acceptor may take the slot,
+        // and destroy this object, nothing on that loop refers to it any more. (Until
+        // 0.1.0-alpha.152 `closed` was set at once, with the cancelled accept still queued, and the
+        // back-off's handler found its acceptor by index, the slot's next one after a reuse.)
+        Acceptor* acc = a.get();
         asio::post(acc->owner->ctx, [acc] {
             asio::error_code ignored;
             acc->socket.close(ignored);
-            acc->closed.store(true, std::memory_order_release);
+            acc->backoff.cancel();
+            asio::post(acc->owner->ctx, [acc] { acc->closed.store(true, std::memory_order_release); });
         });
     }
 #ifdef AGENSIO_HAS_TLS
