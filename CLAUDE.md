@@ -23,10 +23,18 @@ oldest a release meets: alpha.147's did not build there, a library member assume
 only GCC 14 has, and its APT repository was not updated; `debian13`; `fedora` installing the `.rpm`;
 and `arch`, `scripts/arch-check.sh`, the newest: the tag of alpha.144 met OpenSSL 4.1 there), and
 `bench/ab.sh` against the previous tag, never beside the check's builds. Not in that list, and
-never added to `release-check.sh` or `release.sh` (the owner's decision of 2026-12-02: the alpha tags are
-frequent and it takes about ten minutes): `scripts/tsan-check.sh`, the unit tests and the integration and
-reload suites against the ThreadSanitizer build. Before each tag, ask the owner whether to run it first,
-and say so when the changes since the last tag touched what two threads share.
+never added to `release-check.sh` or `release.sh` (the owner's decisions of 2026-12-02 and 2026-12-03: the
+alpha tags are frequent), two checks run by hand. `scripts/tsan-check.sh`: the unit tests and the
+integration and reload suites against the ThreadSanitizer build, about ten minutes.
+`scripts/asan-root-check.sh`: the nine suites that need root (pools, provision, tasks, control, install,
+trash, files, site-user, protection) against the sanitizer build, each as root in its own container on a
+copy of the tree, every report in a file; under a minute on a built tree, about five with the build. The
+list above runs the root suites on the release build only, and the helper's error output is `/dev/null`,
+so a sanitizer's report in it shows nowhere but in a file: the first such run found a use-after-free in
+`site-install` (security page row 63). Before each tag, ask the owner whether to run them first, and say
+so when the changes since the last tag touched what two threads share (the first) or what runs as root
+(the second: the helper, the pool writer, the installer, the site's files, tasks, the trash, the control
+socket).
 
 ## Hard constraints
 
@@ -162,6 +170,7 @@ cmake -S . -B build-noauth -G Ninja -DCMAKE_BUILD_TYPE=Release -DXCRYPT_LIBRARY=
 scripts/release-check.sh                   # the release workflow's build jobs on the working tree, each in its image (docker, ~3 min)
 scripts/arch-check.sh                      # its arch row alone: the package from the working tree as the release job builds it
 scripts/tsan-check.sh                      # by hand, not part of the release check: unit, integration and reload under ThreadSanitizer (docker, ~10 min)
+scripts/asan-root-check.sh                 # by hand, not part of the release check: the nine root suites against the sanitizer build, reports in files (docker, ~1 min once built)
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format

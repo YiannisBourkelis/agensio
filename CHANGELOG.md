@@ -159,6 +159,19 @@
   the unit tests, and the suites under it found two data races within ten minutes (the review's M11
   and M13). It is not a step of the release check: it takes about ten minutes.
 
+- **`scripts/asan-root-check.sh`: the root suites against the sanitizer build, run by hand.** The nine
+  suites that need root (`pools`, `provision`, `tasks`, `control`, `install`, `trash`, `files`,
+  `site-user`, `protection`) against an AddressSanitizer and UndefinedBehaviorSanitizer build of the
+  working tree, each as root in a container of its own on a copy of the tree, every report written to a
+  file and counted by place. The checks before a tag ran these suites on the release build only, and
+  the root helper's error output is `/dev/null`, so a report in it never showed: the first run with the
+  reports in files found the use-after-free in `site-install` above. Under a minute on a built tree,
+  about five with the build; not a step of the release check. Its first run also found a row of
+  `tests/protection.sh` that failed by chance: it searched the rendered jail through
+  `ctl protection --jail | grep -q` under `pipefail`, where the writer is ended by SIGPIPE when grep
+  leaves at its first match (1 run in 40 on the release build for a jail of 10.8 KB, every run on the
+  sanitizer build); the row now searches a file.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the
