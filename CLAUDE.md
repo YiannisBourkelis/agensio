@@ -1102,7 +1102,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   at half the idle timeout while the source pauses, H3_REQUEST_CANCELLED and the error line when it
   fails, `reader_gone` on the client's cancel or close; before, reset with H3_INTERNAL_ERROR after the
   application ran), request bodies
-  pulled from the QUIC stream's buffer so credit returns as the handler reads; QPACK
+  pulled from the QUIC stream's buffer so credit returns as the handler reads (a read outside a
+  wake-up, after a write to the application had to wait, sends it at once, `read_body`: alpha.152,
+  before which it waited for the client's next packet and an upload streamed to a slower application
+  stopped until the connection ended idle); QPACK
   (`http3/qpack.*`; the static table generated from the RFC's text by `tools/gen-hpack-tables.py`
   and held byte for byte to RFC 9204's XML source by `test_static_tables_match_rfcs`, HPACK's to
   python-hpack's: until alpha.116 six QPACK values held a space from the text's line wrapping, so

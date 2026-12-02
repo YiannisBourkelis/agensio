@@ -995,11 +995,21 @@ private:
             H3Stream* sp = &s;
             const unsigned gen = s.gen;
             asio::post(worker_.ctx, [self, sp, gen] {
-                if (sp->gen == gen && !self->closed_) self->pump(*sp);
+                if (sp->gen != gen || self->closed_) return;
+                self->pump(*sp);
+                self->flush_if_outside();
             });
             return;
         }
+        // A read the handler asks for outside a wake-up (its write to the application had to wait)
+        // takes bytes and so gives credit back (RFC 9000 4.1): it goes out now, as an answer made
+        // there does (on_piece). Until 0.1.0-alpha.152 it waited for the client's next packet, which
+        // a client out of credit never sends: an upload streamed to an application that reads it
+        // slower than the client sends stopped there, and the connection ended idle. Sent once, by the
+        // outermost read: a read the handler asks for inside the delivery of another nests here.
+        ++body_reads_;
         pump(s);
+        if (--body_reads_ == 0) flush_if_outside();
     }
 
     void deliver(H3Stream& s, std::size_t n) {
@@ -1381,7 +1391,8 @@ private:
     bool hq_ = false;  // ALPN hq-interop: GET lines and raw bodies (pump_hq, respond)
 #endif
     unsigned inline_reads_ = 0;
-    unsigned streaming_ = 0;         // streams reading a streamed answer's source (the keep-alive while any does)
+    unsigned body_reads_ = 0;        // read_body calls under way, nested (the outermost sends what they freed)
+    unsigned streaming_ = 0;        // streams reading a streamed answer's source (the keep-alive while any does)
     std::size_t blocks_held_ = 0;    // the send blocks its streams hold beyond each one's first (quic/send_blocks.hpp), against kConnBlocks
     std::uint64_t streams_opened_ = 0;
 };

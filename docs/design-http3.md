@@ -675,7 +675,11 @@ not needed: the frame is skipped, nothing of it kept, and STOP_SENDING(H3_NO_ERR
 the client to stop (4.1; 0.1.0-alpha.152, the memory-safety review's M6: before, the frame
 stayed in progress after the 431 and every later byte went into the field section). DATA
 frames feed the `StreamBody` through the shared body source, credit returned as
-MAX_STREAM_DATA and MAX_DATA; a declared `content-length` that disagrees with the DATA total is
+MAX_STREAM_DATA and MAX_DATA; a read the handler asks for outside a wake-up (its write to
+the application had to wait) sends the credit it frees at once, as an answer made there
+does (`Http3Connection::read_body`; 0.1.0-alpha.152: before, it waited for the client's next
+packet, which a client out of credit never sends, and an upload streamed to an application
+slower than the client stopped there until the connection ended idle); a declared `content-length` that disagrees with the DATA total is
 H3_MESSAGE_ERROR; trailers (a second HEADERS after DATA) are decoded, to keep the QPACK
 state in step, and discarded, as HTTP/2 does. A body the handler did not read is
 discarded up to 64 KB, then STOP_SENDING(H3_NO_ERROR), the HTTP/2 rule.

@@ -84,6 +84,14 @@ answered.
   send blocks: each delivers its piece and none is reset.
   On 0.1.0-alpha.150 one of them is not.
 
+An upload over HTTP/3 to an application that reads it slowly (found 2026-12-02 while writing the test
+of the memory-safety review's M9): the server read the next piece of the body once its write to the
+application had finished, outside the handling of a packet, and the credit that read gave back waited
+for the client's next packet, which a client out of credit never sends.
+- h3-slow-upload: 32 MB through a proxy location that streams the request body (request_buffering =
+  false) to an origin reading 8 MB a second: the answer counts every byte. On 0.1.0-alpha.151 the
+  upload stopped after 5 to 7 MB and the connection ended idle.
+
 Run inside the Linux devbox: python3 tests/h2-streamed-bodies.py BINARY [--rows a,b]
 One single-worker server, an origin in this script: /rnd/N answers N bytes of base64 (seeded) with
 its length, /pause/K answers K pieces of 20 KB chunked, 0.3 s apart. Rows:
@@ -264,6 +272,41 @@ class Origin(socketserver.BaseRequestHandler):
                 piece = pause_piece(i)
                 sock.sendall(b"%x\r\n" % len(piece) + piece + b"\r\n")
             sock.sendall(b"0\r\n\r\n")
+
+
+SINK_READ, SINK_PAUSE = 16 * 1024, 0.002  # about 8 MB a second
+
+
+class SinkOrigin(socketserver.BaseRequestHandler):
+    """An application that reads an upload slowly: SINK_READ bytes, then SINK_PAUSE, until the request's
+    Content-Length; then 200 with the count, and the connection closed."""
+
+    def handle(self):
+        sock = self.request
+        buf = b""
+        try:
+            while b"\r\n\r\n" not in buf:
+                data = sock.recv(65536)
+                if not data:
+                    return
+                buf += data
+            head, body = buf.split(b"\r\n\r\n", 1)
+            length = 0
+            for line in head.split(b"\r\n")[1:]:
+                name, _, value = line.partition(b":")
+                if name.strip().lower() == b"content-length":
+                    length = int(value.strip())
+            got = len(body)
+            while got < length:
+                time.sleep(SINK_PAUSE)
+                data = sock.recv(SINK_READ)
+                if not data:
+                    return
+                got += len(data)
+            text = str(got).encode()
+            sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(text) + text)
+        except OSError:
+            pass
 
 
 class Listener(socketserver.ThreadingTCPServer):
@@ -485,6 +528,15 @@ class H3:
         self.h3.send_headers(sid, fields, end_stream=True)
         return self.stream(sid), sid
 
+    def post(self, path, body):
+        """A POST with a Content-Length; aioquic sends the body as the server's credit allows."""
+        sid = self.quic.get_next_available_stream_id()
+        fields = [(b":method", b"POST"), (b":scheme", b"https"), (b":authority", b"localhost"), (b":path", path.encode()),
+                  (b"content-length", str(len(body)).encode())]
+        self.h3.send_headers(sid, fields)
+        self.h3.send_data(sid, body, end_stream=True)
+        return self.stream(sid), sid
+
     def get(self, path, encoding=None, seconds=10):
         """The stream's answer once it ended, was reset or the time ran out (then neither is set)."""
         st, _ = self.request(path, encoding)
@@ -549,6 +601,8 @@ class Server:
         self.cut_origin = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlotOrigin)  # a pool of its own
         self.cut_origin.daemon_threads = True
         threading.Thread(target=self.cut_origin.serve_forever, daemon=True).start()
+        self.sink_origin = Listener(("127.0.0.1", 0), SinkOrigin)
+        threading.Thread(target=self.sink_origin.serve_forever, daemon=True).start()
         slots = (f'upstream = "http://127.0.0.1:{self.slot_origin.server_address[1]}"\napp = "proxy"\n'
                  'proxy = { buffering = false, max_connections = 1, queue_wait = 2 }\n')
         self.ports = {}
@@ -580,6 +634,15 @@ class Server:
                           'proxy = { buffering = false, read_timeout = 1 }\n' + (extra or ""))
                 continue
             sites += f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\n' + upstream + extra
+        # An upload streamed to an application that reads it slowly (the request body is not collected
+        # first): over HTTP/3 the client keeps the stream's window full the whole time.
+        port = free_port()
+        while port in self.ports.values():
+            port = free_port()
+        self.ports["h3-upload"] = port
+        sites += (f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\n' + tls +
+                  f'upstream = "http://127.0.0.1:{self.sink_origin.server_address[1]}"\napp = "proxy"\n'
+                  'max_body_size = "64MB"\nproxy = { request_buffering = false }\n')
         # A CGI script that prints its whole answer, with its length, and runs on for a second with its
         # output still open, on a location that streams: the client has the answer at once, and the
         # exchange's end (the child's exit) comes after the client is gone.
@@ -647,6 +710,7 @@ class Server:
         self.origin.shutdown()
         self.slot_origin.shutdown()
         self.cut_origin.shutdown()
+        self.sink_origin.shutdown()
         self.log.seek(0)
         out = self.log.read()
         assert "Sanitizer" not in out and "runtime error:" not in out, "sanitizer report:\n" + out[-4096:]
@@ -1364,6 +1428,19 @@ def row_h3_quiet_streams_all_read(srv):
     return None
 
 
+def row_h3_slow_upload(srv):
+    size = 32 << 20
+    c = H3(srv.ports["h3-upload"])
+    try:
+        st, _ = c.post("/upload", bytes(size))
+        c.pump(60, lambda: st["ended"] or st["reset"] is not None)
+        if st["status"] != 200 or bytes(st["body"]) != str(size).encode():
+            return f"a {size >> 20} MB upload: {h3_text(st)}, body {bytes(st['body'][:40])!r}"
+    finally:
+        c.close()
+    return None
+
+
 def row_h2_parked_after_resets(srv):
     c = H2(srv.ports["streamed"])
     try:
@@ -1831,6 +1908,7 @@ ROWS = {
     "h2-parked-after-resets": row_h2_parked_after_resets,
     "h2-quiet-streams-all-read": row_h2_quiet_streams_all_read,
     "h3-quiet-streams-all-read": row_h3_quiet_streams_all_read,
+    "h3-slow-upload": row_h3_slow_upload,
     "cut-h1-logged": row_cut_h1_logged,
     "cut-h2-logged": row_cut_h2_logged,
     "h3-streamed": row_h3_streamed,

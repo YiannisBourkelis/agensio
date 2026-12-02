@@ -36,6 +36,15 @@
   unacknowledged while that many more go out breaks RFC 9000 13.2.1, and its connection is closed
   with PROTOCOL_VIOLATION. Found by the memory-safety review of 2026-11-19 (M8); row `never-acks`.
 
+- **HTTP/3: an upload streamed to an application that reads it slowly no longer stops.** When the
+  application took its bytes more slowly than the client sent them (`request_buffering = false`;
+  measured through a proxy, and PHP and CGI read a body the same way), the server read the next piece once its write to the
+  application had finished, outside the handling of a packet, and the credit that read gave back
+  waited for the client's next packet. A client out of credit sends none, so the upload stopped
+  after 5 to 7 MB and the connection ended idle. The credit now goes out at once, as a streamed
+  answer's pieces already did. HTTP/1.1 and HTTP/2 were not affected. Found while writing a test for
+  the next entry; `tests/h2-streamed-bodies.py` row `h3-slow-upload`.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the
