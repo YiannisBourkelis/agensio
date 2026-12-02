@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.152 (unreleased)
+
+- **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
+  that left during a POST to a script already cancelled it when the body came with the request's
+  head: the handler had the whole body at once, made the exchange before it returned, and the
+  connection held it. What alpha.151 changed for HTTP/1 is a body that comes after the head (more
+  than the first read holds, or sent after `100 Continue`): until it was in, the connection held
+  nothing to cancel. The report saw both releases cancel a 100-byte body sent with the head. And the
+  HTTP/2 waiting list grew by one entry per waiting stream for each read of the client's socket that
+  held a connection `WINDOW_UPDATE`, so the 170 MB were for 4 MB of frames sent one to a write; the
+  report's 320,000 frames, sent together, added 1 MB to the server's memory.
+
 ## 0.1.0-alpha.151 (2026-12-01)
 
 - **HTTP/3: an Initial cannot take another connection's place in the endpoint's table.** The QUIC
