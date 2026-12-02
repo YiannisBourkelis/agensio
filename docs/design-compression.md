@@ -203,7 +203,13 @@ has no twin on disk gets its copies made by agensio:
 - **When:** at cache fill, on a background thread of the server (one, low priority, a bounded
   queue of entries), never on a worker: brotli 11 takes 60 ms per 100 KB. Until the copy is made
   the file is served as today; the worker finds the copy on its next hit through the entry's
-  pointer, which the fill thread sets last (a release store the hit path already reads). So the
+  published bits (`CacheEntry::variants`): the maker's thread writes the copy's pointer once, under
+  the cache's lock, and then publishes its bit with a release store, and a hit loads the bits with
+  an acquire, one byte, and reads a pointer only when its bit is set. (Until 0.1.0-alpha.152 the
+  maker stored the pointer itself with `std::atomic_store` and the hit path read the `shared_ptr`
+  plainly, which is a data race on its two words: an answer could take the pointer without its
+  reference and send the copy's bytes holding nothing. The memory-safety review of 2026-11-19,
+  M13; the unit test `test_copies_under_hits` under ThreadSanitizer.) So the
   first answers for a file after a start, or after a reload that changed how its location serves
   (its root, index, try_files, symlinks, content types or compression: `carry_cache_scopes`,
   `docs/configuration.md` 12b), go out uncompressed: the alpha.119 report measured Lighthouse

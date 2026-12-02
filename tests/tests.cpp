@@ -112,6 +112,7 @@
 #include "services/authusers.hpp"
 #endif
 #include "path.hpp"
+#include "services/copy_maker.hpp"
 #include "services/log.hpp"
 #include "upstream/fcgi.hpp"
 #include "core/spare_buffers.hpp"
@@ -1408,14 +1409,14 @@ static void test_compress_whole() {
     a->data.assign(400, 'x');
     const CacheKeyView ka{1, "/a"};
     CHECK(cache.insert(ka, a).get() == a.get());
-    CHECK(cache.attach(*a, copy_of(500), true) && a->br && a->br->data.size() == 500 && bytes_of(*a) == 900);
+    CHECK(cache.attach(*a, copy_of(500), true) && a->variant(CacheEntry::kBr) && a->variant(CacheEntry::kBr)->data.size() == 500 && bytes_of(*a) == 900);
     CHECK(!cache.attach(*a, copy_of(200), false));  // 1100 > 1000 with nothing but a itself to evict
     CHECK(!cache.attach(*a, copy_of(10), true));    // a br is there already
     auto b = std::make_shared<CacheEntry>();
     b->data.assign(50, 'y');
     const CacheKeyView kb{1, "/b"};
     CHECK(cache.insert(kb, b).get() == b.get());  // 950 held
-    CHECK(cache.attach(*b, copy_of(40), false) && b->gzip);  // 990
+    CHECK(cache.attach(*b, copy_of(40), false) && b->variant(CacheEntry::kGzip) && !b->variant(CacheEntry::kBr));  // 990
     cache.erase(ka, a.get());                                 // refunds 900: 90 held
     CHECK(!cache.attach(*a, copy_of(1), false));              // evicted: nothing attached
     CHECK(cache.attach(*b, copy_of(900), true) && bytes_of(*b) == 990 && !cache.attach(*b, copy_of(2000), true));
@@ -1480,6 +1481,89 @@ static void test_static_directory_key() {
         handler.serve_location(s, loc, ws);
         CHECK(stored && s.response.entry.get() == stored.get());
     }
+    fs::remove_all(dir);
+}
+
+// A cached file's copies arrive while workers serve it (the memory-safety review of 2026-11-19, M13).
+// The copy maker attaches a file's brotli and gzip copies from its own thread, some time after the
+// fill, and every hit meanwhile chooses among what the entry has. Until 0.1.0-alpha.152 the maker
+// stored the copy's shared_ptr with std::atomic_store while the hit path read it plainly, a data
+// race: a worker could take the pointer without the reference count's block, and send the copy's
+// bytes holding no reference to them. Four workers (a WorkerState and a Stream each, the server's
+// one handler and one cache between them, as in the server) ask for the same files with a browser's
+// Accept-Encoding while the copies are made. What any build holds: every answer is the file or one
+// of its copies, whole, with a reference of its own, and once the maker is done every worker gets
+// the copy from the entry it had cached before. The race itself is what the ThreadSanitizer build
+// of this test reports (scripts/tsan-check.sh): on the unfixed code, FileCache::attach against
+// StaticHandler::serve_entry.
+static void test_copies_under_hits() {
+    const int per_file = (coding_built(Encoding::br) ? 1 : 0) + (coding_built(Encoding::gzip) ? 1 : 0);
+    if (per_file == 0) return;  // a build with neither coding makes no copy
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-copies-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "www");
+    constexpr int kFiles = 48, kWorkers = 4;
+    std::string css;
+    for (int i = 0; css.size() < 6000; ++i) css += ".rule-" + std::to_string(i) + " { color: #336699; margin: 0 auto; padding: 4px 8px; }\n";
+    for (int i = 0; i < kFiles; ++i) {
+        const fs::path f = dir / "www" / ("f" + std::to_string(i) + ".css");
+        std::ofstream(f, std::ios::binary) << css;
+        fs::last_write_time(f, fs::file_time_type::clock::now() - std::chrono::seconds(60));  // settled: cached, its copies asked
+    }
+    std::ofstream(dir / "agensio.toml") << "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\nresponse_compression = true\n";
+    Config cfg = load_config(dir / "agensio.toml");
+    FileCache cache(4 << 20, 256 << 20, 0.2, 64);
+    StaticHandler handler(cfg, cache);
+    CopyMaker maker(cache);
+    handler.set_copy_maker(&maker);
+    std::atomic<int> wrong{0}, unowned{0}, from_copy{0}, missed{0};
+    std::atomic<bool> made_all{false};
+    const auto worker = [&](int w) {
+        WorkerState ws;
+        ws.site = &cfg.sites[0];
+        Stream s;
+        // One answer, judged: 0 the file itself, 1 a copy, -1 neither as it should be.
+        const auto ask = [&](int file, std::string_view accept) {
+            s.request.reset();
+            s.response.reset();
+            s.request.method = Method::get;
+            s.request.accept_encoding = accept;
+            ws.now = std::time(nullptr);
+            ws.path = "/f" + std::to_string(file) + ".css";
+            handler.serve_location(s, Router::location(cfg.sites[0], ws.path), ws);
+            const auto* m = std::get_if<MemoryBody>(&s.response.body);
+            const CacheEntry* e = s.response.entry.get();
+            if (!m || !e || s.response.status != 200) return -1;
+            if (s.response.entry.use_count() == 0) unowned.fetch_add(1);  // a pointer without its count: nothing holds the bytes
+            if (e->content_encoding.empty()) return m->data == css ? 0 : -1;
+            const bool whole = e->made && m->data.data() == e->data.data() && m->data.size() == e->data.size() && m->data.size() < css.size() &&
+                               (e->content_encoding == "br" || e->content_encoding == "gzip") && accept.find(e->content_encoding) != std::string_view::npos;
+            return whole ? 1 : -1;
+        };
+        for (int round = 0; !made_all.load(std::memory_order_acquire); ++round) {
+            const int got = ask((round + w * 11) % kFiles, (round & 1) != 0 ? "gzip" : "br, gzip");
+            if (got < 0) wrong.fetch_add(1);
+            else from_copy.fetch_add(got);
+        }
+        // Every copy is attached now: this worker's index holds the entries it cached before, and
+        // each must show its copy.
+        for (int i = 0; i < kFiles; ++i)
+            if (ask(i, "br, gzip") != 1) missed.fetch_add(1);
+    };
+    std::vector<std::thread> threads;
+    for (int w = 0; w < kWorkers; ++w) threads.emplace_back(worker, w);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    const std::uint64_t want = static_cast<std::uint64_t>(kFiles) * static_cast<std::uint64_t>(per_file);
+    while (maker.counts().made < want && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    made_all.store(true, std::memory_order_release);
+    for (auto& t : threads) t.join();
+    if (maker.counts().made != want) std::printf("copies made: %llu of %llu\n", static_cast<unsigned long long>(maker.counts().made), static_cast<unsigned long long>(want));
+    CHECK(maker.counts().made == want);
+    if (wrong.load() != 0 || unowned.load() != 0 || missed.load() != 0)
+        std::printf("copies under hits: %d wrong answer(s), %d without a reference, %d file(s) without their copy at the end\n", wrong.load(), unowned.load(), missed.load());
+    CHECK(wrong.load() == 0 && unowned.load() == 0 && missed.load() == 0);
+    CHECK(cache.entry_count() == static_cast<std::size_t>(kFiles));
     fs::remove_all(dir);
 }
 
@@ -1894,9 +1978,16 @@ static void test_cache() {
     {
         FileCache small(100, 400, 0.5, 2);
         auto t = make(100, 1);
-        t->br = make(60, 1);
-        t->gzip = make(70, 1);
-        CHECK(bytes_of(*t) == 230u && t->has_variants());
+        CHECK(!t->has_variants() && t->variants() == 0 && !t->variant(CacheEntry::kBr) && !t->share_variant(CacheEntry::kGzip));
+        CHECK(t->set_variant(CacheEntry::kBr, make(60, 1)) && t->variants() == CacheEntry::kBr && !t->variant(CacheEntry::kGzip));
+        CHECK(t->set_variant(CacheEntry::kGzip, make(70, 1)));
+        CHECK(bytes_of(*t) == 230u && t->has_variants() && t->variants() == (CacheEntry::kBr | CacheEntry::kGzip));
+        // A variant is written once: a second one for the coding, or none at all, changes nothing.
+        const CacheEntry* first = t->variant(CacheEntry::kBr);
+        CHECK(!t->set_variant(CacheEntry::kBr, make(10, 1)) && !t->set_variant(CacheEntry::kGzip, nullptr) && t->variant(CacheEntry::kBr) == first &&
+              bytes_of(*t) == 230u);
+        const EntryPtr mine = t->share_variant(CacheEntry::kBr);  // a reference of its own beside the entry's
+        CHECK(mine.get() == first && mine.use_count() == 2);
         auto stored = small.insert(CacheKeyView{7, "/t"}, t);
         CHECK(stored != nullptr && small.total_bytes() == 230u);
         CHECK(small.insert(CacheKeyView{7, "/u"}, make(100, 2)) != nullptr && small.total_bytes() == 330u);
@@ -1929,7 +2020,7 @@ static void test_cache() {
         FileCache store(100, 1000, 0.5, 4);
         auto kept = make(100, 1);
         auto dead = make(100, 2);
-        dead->br = make(60, 2);
+        dead->set_variant(CacheEntry::kBr, make(60, 2));
         auto dead_fd = make_fd(3);
         CHECK(store.insert(CacheKeyView{11, "/a"}, kept) != nullptr);
         CHECK(store.insert(CacheKeyView{12, "/a"}, dead) != nullptr);
@@ -18235,6 +18326,7 @@ int main() {
     test_compressed_body();
     test_compress_buffered();
     test_precompressed();
+    test_copies_under_hits();
     test_chunked();
     test_core_types();
     test_route_and_etag();

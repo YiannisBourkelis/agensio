@@ -53,6 +53,19 @@
   still unread, so a connection's receive buffers hold at most about twice its window. Found by the
   memory-safety review of 2026-11-19 (M9); `tests/h3-attacks.py` row `receive-buffer-gap`.
 
+- **A cached file's compressed copy is published to the workers, not just stored.** With
+  `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
+  attached to the file's cache entry while workers serve it. That thread stored the copy's pointer
+  with an atomic store, and the workers read it without one: a data race on the pointer's two words
+  (the copy, and the block that counts its references). A worker reading between the two could take
+  the copy without a reference to it, and if the file's entry was then evicted while the answer was
+  sent, the answer read freed memory. The window is a few instructions wide, once per copy; no
+  report of it happening. The pointer is now written once and a bit published after it, and every
+  reader loads the bits first, one byte on a cache hit, where it tested two pointers before. Twins
+  on disk (`name.br`, `name.gz`) were not affected: they are loaded before the entry is shared.
+  Found by ThreadSanitizer in the memory-safety review of 2026-11-19 (M13); the unit test
+  `test_copies_under_hits` reports it under the ThreadSanitizer build.
+
 - **`scripts/tsan-check.sh`: the suites under ThreadSanitizer, run by hand.** The unit tests,
   `tests/integration.sh` and `tests/reload.sh` against a ThreadSanitizer build of the working tree,
   in the devbox image, the build with every core and the three suites at once on copies of the tree;

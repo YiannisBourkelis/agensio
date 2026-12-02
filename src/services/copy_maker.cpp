@@ -61,8 +61,9 @@ void CopyMaker::run() {
 // One copy per coding the site offers and the build has, brotli 11 and gzip 9 (the smallest
 // output: paid once), each an entry of its own as a twin is, with the file's type and dates, its
 // own strong ETag (the file's tag plus the coding, so a copy and a twin never share one), the
-// coding's headers and Vary, no descriptor. Attached with a release store once complete: a worker that sees the
-// pointer sees the entry whole (the hit path reads it with an acquire, as it reads the twins).
+// coding's headers and Vary, no descriptor. Attached once complete, the pointer written and then its bit
+// published with a release (CacheEntry::set_variant): the hit path loads the bits with an acquire and
+// reads a pointer only when its bit is set, so a worker that sees the copy sees it whole.
 void CopyMaker::make(const EntryPtr& entry, Codings codings) {
     if (entry->stale.load(std::memory_order_acquire)) return;  // evicted since it was asked
     struct Copy {
@@ -88,8 +89,8 @@ void CopyMaker::make(const EntryPtr& entry, Codings codings) {
         fi.is_regular = true;
         StaticHandler::fill_copy(*copy, *entry, fi, c.coding);
         const std::size_t n = copy->data.size();
-        // Charged and attached under the cache's lock, the pointer released last: a worker's
-        // acquire of it sees the copy complete, and the budget never disagrees with bytes_of.
+        // Charged and attached under the cache's lock, the copy's bit published last: a worker
+        // that sees it sees the copy complete, and the budget never disagrees with bytes_of.
         if (!cache_.attach(*entry, std::move(copy), c.coding == Encoding::br)) {
             budget_refused_.fetch_add(1, std::memory_order_relaxed);
             return;  // the budget, or the entry evicted meanwhile

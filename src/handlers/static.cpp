@@ -135,16 +135,18 @@ StaticHandler::RangeOutcome StaticHandler::apply_range(Stream& s, std::uint64_t 
 void StaticHandler::serve_entry(Stream& s, EntryPtr e) {
     // A pre-compressed twin when the client takes one: the twin is an entry of its own, so
     // the reference moves to it and eviction of the file cannot free bytes in flight. A file
-    // without twins pays two pointer tests.
-    if (e->has_variants() && !s.request.accept_encoding.empty()) {
-        switch (choose_encoding(s.request.accept_encoding, e->br != nullptr, e->gzip != nullptr)) {
+    // without twins pays one byte's load. The variants are read through the entry's published bits
+    // alone (CacheEntry::variants): a copy may be attached by the copy maker's thread at any moment,
+    // and what was there at the load is what this answer chooses from.
+    if (const std::uint8_t have = e->variants(); have != 0 && !s.request.accept_encoding.empty()) {
+        switch (choose_encoding(s.request.accept_encoding, (have & CacheEntry::kBr) != 0, (have & CacheEntry::kGzip) != 0)) {
             case Encoding::br: {
-                EntryPtr twin = e->br;
+                EntryPtr twin = e->share_variant(CacheEntry::kBr);
                 e = std::move(twin);
                 break;
             }
             case Encoding::gzip: {
-                EntryPtr twin = e->gzip;
+                EntryPtr twin = e->share_variant(CacheEntry::kGzip);
                 e = std::move(twin);
                 break;
             }
@@ -280,7 +282,7 @@ void StaticHandler::load_variants(CacheEntry& parent, const FileInfo& fi, const 
         if (FileInfo after; !f.info(after) || !file_settled(tfi, after, now)) continue;
         if (cfg_.cache_sendfile_min_size > 0 && tfi.size >= cfg_.cache_sendfile_min_size) twin->fd = std::move(f);
         fill_entry(*twin, tfi, ws.fs_path, parent.content_type, t.coding, true, now);
-        (t.coding == Encoding::br ? parent.br : parent.gzip) = std::move(twin);
+        parent.set_variant(t.coding == Encoding::br ? CacheEntry::kBr : CacheEntry::kGzip, std::move(twin));  // the parent is not shared yet
     }
     ws.fs_path.resize(base);
 }
@@ -294,7 +296,7 @@ bool StaticHandler::twins_unchanged(const CacheEntry& e, WorkerState& ws) {
         const CacheEntry* cached;
         Encoding coding;
     };
-    const Twin twins[] = {{".br", e.br.get(), Encoding::br}, {".gz", e.gzip.get(), Encoding::gzip}};
+    const Twin twins[] = {{".br", e.variant(CacheEntry::kBr), Encoding::br}, {".gz", e.variant(CacheEntry::kGzip), Encoding::gzip}};
     const auto* site = static_cast<const SiteConfig*>(ws.site);
     for (const Twin& t : twins) {
         if (t.cached && t.cached->made) continue;  // a copy agensio made: no file to stat; it goes with the entry

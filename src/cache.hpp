@@ -57,7 +57,39 @@ struct CacheEntry {
     // twin's own mtime and size, that the static handler serves exactly as it serves this
     // one once chosen. Never in the map: they live and die with this entry, and a response
     // in flight holds its own reference to the one it sends.
-    std::shared_ptr<CacheEntry> br, gzip;
+    //
+    // Published, never just stored (the memory-safety review of 2026-11-19, M13). A variant's
+    // pointer is written once, by set_variant: before the entry is shared (a twin, at the fill) or
+    // under the cache's lock on the copy maker's thread (a copy, FileCache::attach), and its bit is
+    // then published with a release. Every reader goes through variants(), variant() or
+    // share_variant(), which load the bits with an acquire and touch a pointer only once its bit is
+    // set, so no thread reads a pointer another is writing, and the pointer is never written again
+    // while the entry lives. A hit pays one byte's load. Until 0.1.0-alpha.152 the copy maker
+    // stored the pointer with std::atomic_store while the hit path read the shared_ptr plainly: its
+    // two words, the pointer and the reference count's block, could be taken a store apart, and an
+    // answer then sent the copy's bytes holding no reference to them.
+    static constexpr std::uint8_t kBr = 1, kGzip = 2;
+    // The variants there now, as a mask of kBr and kGzip. On any thread.
+    std::uint8_t variants() const noexcept { return variants_.load(std::memory_order_acquire); }
+    bool has_variants() const noexcept { return variants() != 0; }
+    // The variant `which` (kBr or kGzip), null while it is not there: to look at, for a caller that
+    // holds this entry meanwhile. On any thread.
+    const CacheEntry* variant(std::uint8_t which) const noexcept {
+        return (variants() & which) != 0 ? (which == kBr ? br_ : gzip_).get() : nullptr;
+    }
+    // The same with a reference of its own, for the answer that sends it.
+    std::shared_ptr<CacheEntry> share_variant(std::uint8_t which) const noexcept {
+        if ((variants() & which) == 0) return nullptr;
+        return which == kBr ? br_ : gzip_;
+    }
+    // Sets the variant and publishes it; false, nothing changed, when it is there already or `v` is
+    // null. The caller has the entry to itself (a fill, before the insert) or holds the cache's lock.
+    bool set_variant(std::uint8_t which, std::shared_ptr<CacheEntry> v) noexcept {
+        if (!v || (variants_.load(std::memory_order_relaxed) & which) != 0) return false;
+        (which == kBr ? br_ : gzip_) = std::move(v);
+        variants_.fetch_or(which, std::memory_order_release);
+        return true;
+    }
     // Static text already inside `headers` and `h2_block`, repeated by the 206 and 304
     // paths: "Content-Encoding: br\r\nVary: Accept-Encoding\r\n" on a twin, the Vary line
     // alone on an entry that has twins, "Content-Encoding: gzip\r\n" alone on a file stored
@@ -72,11 +104,14 @@ struct CacheEntry {
     // never queues it twice.
     bool made = false;
     bool copies_asked = false;
-    bool has_variants() const noexcept { return br != nullptr || gzip != nullptr; }
 
     std::atomic<std::int64_t> last_access{0};     // seconds since epoch
     std::atomic<std::int64_t> last_validated{0};  // seconds since epoch
     std::atomic<bool> stale{false};
+
+private:
+    std::atomic<std::uint8_t> variants_{0};  // kBr | kGzip: the pointers below that are written and may be read
+    std::shared_ptr<CacheEntry> br_, gzip_;  // read through the accessors above alone
 };
 
 // The scope is the location's id (`LocationConfig::id`, unique for the life of the
@@ -122,7 +157,9 @@ using EntryPtr = std::shared_ptr<CacheEntry>;
 
 // What an entry holds against the byte budget: its bytes and its twins'.
 inline std::size_t bytes_of(const CacheEntry& e) noexcept {
-    return e.data.size() + (e.br ? e.br->data.size() : 0) + (e.gzip ? e.gzip->data.size() : 0);
+    const CacheEntry* br = e.variant(CacheEntry::kBr);
+    const CacheEntry* gzip = e.variant(CacheEntry::kGzip);
+    return e.data.size() + (br ? br->data.size() : 0) + (gzip ? gzip->data.size() : 0);
 }
 
 using CacheMap = std::unordered_map<CacheKey, EntryPtr, CacheKeyHash, CacheKeyEq>;
@@ -142,8 +179,8 @@ public:
     // charged to the byte budget and attached under the one lock, so the budget and bytes_of never
     // disagree, evicting other entries as insert does, never the file itself. False, nothing
     // charged or attached, when the copy would not fit beside its file or the entry has been
-    // evicted meanwhile. The store is released: a worker's acquire of the pointer sees the copy
-    // whole. Off the request path.
+    // evicted meanwhile. Published as CacheEntry::set_variant does: a worker that sees the copy's
+    // bit sees the pointer and the copy whole. Off the request path.
     bool attach(CacheEntry& entry, EntryPtr copy, bool br);
 
     // Inserts entry unless an entry for the key already exists (then that one is

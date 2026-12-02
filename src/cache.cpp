@@ -42,11 +42,14 @@ bool FileCache::attach(CacheEntry& entry, EntryPtr copy, bool br) {
     if (bytes == 0 || bytes > max_total_size_) return false;
     std::lock_guard<std::mutex> lock(mutex_);
     if (entry.stale.load(std::memory_order_acquire)) return false;  // evicted or invalidated while the copy was made
-    if ((br ? entry.br : entry.gzip) != nullptr) return false;       // a twin or a copy is there already
+    const std::uint8_t which = br ? CacheEntry::kBr : CacheEntry::kGzip;
+    if ((entry.variants() & which) != 0) return false;               // a twin or a copy is there already
     if (total_.load(std::memory_order_relaxed) + bytes > max_total_size_) evict_locked(bytes, 0, &entry);
     if (total_.load(std::memory_order_relaxed) + bytes > max_total_size_) return false;  // only the file itself was left to evict
     total_.fetch_add(bytes, std::memory_order_relaxed);
-    std::atomic_store_explicit(br ? &entry.br : &entry.gzip, std::move(copy), std::memory_order_release);
+    // The pointer, then its bit (CacheEntry::set_variant): the workers serving this entry meanwhile
+    // read the pointer only once they have seen the bit.
+    entry.set_variant(which, std::move(copy));
     return true;
 }
 

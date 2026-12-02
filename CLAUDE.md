@@ -290,9 +290,16 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   beside a file are loaded at fill as entries hanging off the file's entry (own bytes or
   fd, blocks, ETag; `Content-Encoding` and `Vary` prebuilt), counted in the byte budget
   with it, chosen per request by `choose_encoding` (`handlers/encoding.hpp`, RFC 9110 q
-  rules) only when the entry has twins, so a file without them pays two pointer tests; a
+  rules) only when the entry has twins, so a file without them pays one byte's load; a
   twin older than the file is ignored, revalidation stats the twins with the file, and
   `cache.precompressed = false` switches the lookup off. Only memory entries have twins.
+  A twin or a copy is published, never just stored (alpha.152, the memory-safety review's M13):
+  its pointer is written once (`CacheEntry::set_variant`: at the fill before the entry is shared, or
+  by the copy maker's thread under the cache's lock) and its bit then released, and every reader
+  goes through `variants()`, `variant()` or `share_variant()`, which load the bits with an acquire
+  before touching a pointer; before, the copy maker stored the `shared_ptr` with `std::atomic_store`
+  and a hit read it plainly, a race on its two words that could leave an answer sending a copy's
+  bytes without a reference to them.
   A file still being written (alpha.110, `file_settled` in `handlers/static.hpp`: modified in the
   current second or the one before, so one to two seconds after the last write, or changed during
   the read, one `fstat` of the open descriptor on a miss) is served once uncached with `no-store`
