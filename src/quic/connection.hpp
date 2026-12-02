@@ -886,7 +886,19 @@ private:
             offset = ci.delivered;
         }
         const Level level = space == Space::initial ? TlsSession::initial : space == Space::handshake ? TlsSession::handshake : TlsSession::application;
+        // In order or not, a level's bytes wait in TLS's buffer until TLS reads them, and TLS reads a
+        // level only while it receives at that level: what comes past a ClientHello once the server
+        // has moved on, or after the handshake (the TLS state is freed then), is never read. The
+        // level's budget bounds it (RFC 9000 7.5: CRYPTO_BUFFER_EXCEEDED). Until 0.1.0-alpha.152 only
+        // data out of order was bounded, and in order the client set the server's memory (the
+        // memory-safety review of 2026-11-19, M7).
+        auto over_budget = [&](std::size_t n) {
+            if (tls_.room(level, n)) return false;
+            fail(err::crypto_buffer_exceeded, frame::crypto, "CRYPTO data beyond the level's budget", now);
+            return true;
+        };
         if (offset == ci.delivered && ci.ranges.empty()) {
+            if (over_budget(len)) return;
             tls_.received(level, data, len);
             ci.delivered = end;
         } else {
@@ -897,6 +909,7 @@ private:
             const std::uint64_t avail = ci.ranges.contiguous_from(ci.delivered);
             if (avail > ci.delivered) {
                 const std::size_t n = static_cast<std::size_t>(avail - ci.delivered);
+                if (over_budget(n)) return;
                 tls_.received(level, reinterpret_cast<const unsigned char*>(ci.buf.data()), n);
                 ci.buf.erase(0, n);
                 ci.ranges.remove_below(avail);

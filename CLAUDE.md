@@ -1078,7 +1078,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   65,508 to 65,535 bytes was refused and lost whole, which stalled 512 KB answers on loopback); the
   worker's one deadline heap and timer.
   `quic/connection.hpp` is the connection, templated over the application: packets in,
-  the frames of each space, the handshake through `quic/tls.*`, acknowledgements and
+  the frames of each space, the handshake through `quic/tls.*` (a level's CRYPTO data waiting for
+  TLS at most 24 KB, `TlsSession::kLevelBudget`, CRYPTO_BUFFER_EXCEEDED past it: alpha.152, the
+  review's M7, before which data past a ClientHello or after the handshake, which TLS never reads,
+  was kept whatever its size), acknowledgements and
   losses (`quic/recovery.hpp`, RFC 9002 with NewReno), streams and credit
   (`quic/stream.hpp`), the packetiser that builds and seals packets into the batch, idle
   and close. `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,

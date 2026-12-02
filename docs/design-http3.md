@@ -326,7 +326,11 @@ TLS 1.3 only, `SSL_set_accept_state`, `SSL_set_quic_tls_cbs` with our six callba
 appends handshake bytes to the CRYPTO send buffer of the current write level (the level
 of the last write secret yielded), consumed by the packetiser; `crypto_recv_rcd` hands
 OpenSSL the contiguous prefix of the level's received CRYPTO data (a gap map per level,
-16 KB buffered at most, RFC 9000 7.5 requires 4 KB) and `crypto_release_rcd` advances it;
+16 KB buffered at most, RFC 9000 7.5 requires 4 KB; and the data handed to TLS at a level,
+which waits there until TLS reads that level, at most 24 KB, `TlsSession::kLevelBudget`,
+CRYPTO_BUFFER_EXCEEDED past it: TLS never reads a level again once it has moved past it, nor
+anything after the handshake, and until 0.1.0-alpha.152, the memory-safety review's M7, data
+in order there was kept whatever its size) and `crypto_release_rcd` advances it;
 `yield_secret` derives the level's keys for that direction; `got_transport_params` parses
 the peer's; `alert` closes the connection with `0x100 + alert`. `SSL_do_handshake` runs
 whenever CRYPTO data arrived; when it reports the handshake done we send HANDSHAKE_DONE,
@@ -568,7 +572,7 @@ per wake-up, the HTTP/2 rule.
 | connection object: state, ids, windows, recovery, ACK ranges | about 3 KB | the sent-packet ring grows with the congestion window: 64 bytes per packet in flight |
 | `SSL` during the handshake | about 10 KB | freed when the tickets are acknowledged (6.2) |
 | keys and cipher contexts | about 2 KB | two AEAD and two header-protection contexts, the next generation |
-| CRYPTO reassembly | up to 16 KB per level while the handshake lasts | freed with the level |
+| CRYPTO reassembly | up to 16 KB per level while the handshake lasts, and 24 KB a level waiting for TLS | freed with the level; until 0.1.0-alpha.152 the second part had no bound (M7) |
 | QPACK decoder table | at most 4 KB | the peer decides how much of it to use |
 | QPACK encoder table | at most 1 KB | as HTTP/2's |
 | per active stream | Stream (6.4 KB) + arena at the request's exact size + the gap map and body buffer up to its window | pooled at the concurrency limit for the connection's life: HTTP/3 has no idle shed, an idle connection ends at `idle_timeout` (6.9) |
@@ -923,7 +927,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Attack | Mechanism | Defence | Limit | Test |
 |---|---|---|---|---|
 | Amplification with a spoofed source | Initials from a victim's address; the server's answers are several times the size | Initials under 1,200 bytes dropped; three times the bytes received until the address is validated; Retry under load; Version Negotiation only for datagrams of at least 1,200 bytes | 3x, RFC 9000 8.1 | `h3-attacks.py amplification` (a client that never acknowledges); the interop runner's `amplificationlimit` |
-| Handshake flood, half-open exhaustion | Initials that never complete; each costs an `SSL` and keys | the worker's connection ceiling (`server.max_connections`, TCP and QUIC together) asked before anything else: over it a new Initial gets CONNECTION_REFUSED in one Initial packet, no state (RFC 9000 20.1; alpha.116, audit 2026-10-07 item 2.4: before, QUIC never asked); the half-open budget per worker, Retry at half, drop at full; the handshake bounded by `idle_timeout` of its creation (alpha.116, the handshake paragraph above); CRYPTO buffered at most 16 KB per level | the ceiling, 1,024 half-open per worker | `h3-attacks.py handshake-flood`, `connection-ceiling`, `handshake-deadline`, `handshake-authenticated` (`handshake-budget` opt-in); RSS and CPU sampled |
+| Handshake flood, half-open exhaustion | Initials that never complete; each costs an `SSL` and keys | the worker's connection ceiling (`server.max_connections`, TCP and QUIC together) asked before anything else: over it a new Initial gets CONNECTION_REFUSED in one Initial packet, no state (RFC 9000 20.1; alpha.116, audit 2026-10-07 item 2.4: before, QUIC never asked); the half-open budget per worker, Retry at half, drop at full; the handshake bounded by `idle_timeout` of its creation (alpha.116, the handshake paragraph above); CRYPTO buffered at most 16 KB per level out of order, and a level's data waiting for TLS at most 24 KB, CRYPTO_BUFFER_EXCEEDED past it (RFC 9000 7.5; alpha.152, the memory-safety review's M7: in order it was kept whatever its size, past a ClientHello once TLS had moved on and after the handshake) | the ceiling, 1,024 half-open per worker, 24 KB a level | `h3-attacks.py handshake-flood`, `connection-ceiling`, `handshake-deadline`, `handshake-authenticated` (`handshake-budget` opt-in), `crypto-old-level`, `crypto-after-handshake`; RSS and CPU sampled |
 | Retry token forgery or replay | a token from another address or time | AEAD-sealed with the hourly key, bound to the address, the original id and the time; ten seconds of validity | | unit tests of the token |
 | Optimistic ACK | acknowledge packets never received to inflate the window (RFC 9000 21.4) | an ACK of a number never sent is PROTOCOL_ERROR; packet numbers skipped at random | | `h3-attacks.py optimistic-ack` |
 | ACK frame with many ranges | CPU per frame | 32 ranges processed, the rest ignored; frames bounded by the packet | 32 | `fuzz_quic_packet` |

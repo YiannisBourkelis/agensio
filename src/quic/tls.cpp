@@ -14,10 +14,6 @@
 namespace agensio::quic {
 
 namespace {
-constexpr std::size_t kInBuffer = 24 * 1024;  // a level's CRYPTO budget (16 KB) plus room: never reallocated while held
-}
-
-namespace {
 
 TlsSession::Level level_of(std::uint32_t prot) noexcept {
     switch (prot) {
@@ -64,7 +60,7 @@ void TlsSession::free_ssl() noexcept {
 }
 
 void TlsSession::received(Level l, const unsigned char* p, std::size_t n) {
-    if (in_[l].capacity() < kInBuffer) in_[l].reserve(kInBuffer);
+    if (in_[l].capacity() < kLevelBudget) in_[l].reserve(kLevelBudget);
     in_[l].append(reinterpret_cast<const char*>(p), n);
     TLS_TRACE("tls: received level=%u n=%zu total=%zu\n", l, n, in_[l].size());
 }

@@ -14,7 +14,8 @@ server.max_connections, alpha.116 refuses them with CONNECTION_REFUSED) holds th
 and counts the refusals. handshake-budget (1024 half-open clients) requires explicit --rows
 selection. What a client can make the server hold (the memory-safety review of 2026-11-19, each
 failing on alpha.151 by the server's resident memory): oversized-headers (M6: a HEADERS frame over
-max_header_size and 8 MB of it after the 431)."""
+max_header_size and 8 MB of it after the 431), crypto-after-handshake and crypto-old-level (M7:
+4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -1124,6 +1125,80 @@ def row_oversized_headers(args):
     return True, "431 and STOP_SENDING; the server's memory grew by %d KB" % grew
 
 
+def inject_one(c, frames):
+    """inject(), then pumps until the packet carrying the frames has gone (at once, unless aioquic's
+    congestion window waits for the server's acknowledgements)."""
+    c.inject(frames)
+    c.pump(2.0, lambda: getattr(c.quic._write_ping_frame, "__name__", "") != "patched")
+
+
+def row_crypto_after_handshake(args):
+    """CRYPTO frames in 1-RTT packets once the handshake is over: nothing reads them (the TLS state
+    is freed when the handshake completes), so the server buffers only a level's budget and closes
+    the connection with CRYPTO_BUFFER_EXCEEDED past it (RFC 9000 7.5). Until 0.1.0-alpha.152 it kept
+    every byte for the connection's life (M7)."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    c.get("/")
+    before = rss_kb(args.server.pid)
+    off, piece, total = 0, 900, 4 << 20
+    while off < total and c.terminated is None:
+        inject_one(c, [(0x06, varint(off) + varint(piece) + bytes(piece))])
+        off += piece
+    c.pump(1.0, lambda: c.terminated is not None)
+    grew = rss_kb(args.server.pid) - before
+    t = c.terminated
+    c.close()
+    if grew > 2048:
+        return False, "the server's memory grew by %d MB for %d KB of CRYPTO data after the handshake" % (grew // 1024, off // 1024)
+    if t is None or t.error_code != 0x0D:
+        return False, "%d KB of CRYPTO data after the handshake: closed with %s, expected CRYPTO_BUFFER_EXCEEDED (0xd)" % (
+            off // 1024, t and hex(t.error_code))
+    return True, "CRYPTO_BUFFER_EXCEEDED after %d KB; the server's memory grew by %d KB" % (off // 1024, grew)
+
+
+def row_crypto_old_level(args):
+    """During the handshake, Initial packets whose CRYPTO data goes on past the ClientHello: the
+    server has moved to the Handshake level and TLS never reads the Initial level again. The server
+    buffers only a level's budget and closes the connection past it (RFC 9000 7.5; the close goes in
+    a Handshake packet, which this client cannot open, so the row reads the server's memory). Until
+    0.1.0-alpha.152 it kept every byte until the handshake's deadline (M7)."""
+    with half_open_client() as h:
+        crypto = h.quic._cryptos[Epoch.INITIAL]
+        off = h.quic._crypto_streams[Epoch.INITIAL].sender._buffer_stop  # the ClientHello's end
+        before = rss_kb(args.server.pid)
+        piece, total, sent = 1000, 4 << 20, 0
+        while sent < total:
+            builder = QuicPacketBuilder(host_cid=h.quic.host_cid, peer_cid=h.server_cid, version=1, is_client=True,
+                                        max_datagram_size=1200, packet_number=h.packet_number)
+            h.packet_number += 1
+            builder.start_packet(QuicPacketType.INITIAL, crypto)
+            buf = builder.start_frame(0x06, capacity=1 + 8 + 8 + piece)
+            buf.push_uint_var(off + sent)
+            buf.push_uint_var(piece)
+            buf.push_bytes(bytes(piece))
+            datagrams, _ = builder.flush()
+            for d in datagrams:
+                h.sock.sendto(d, SERVER)
+            sent += piece
+            if sent % (64 * piece) == 0:  # the server's answers, read and dropped
+                while readable(h.sock, 0):
+                    h.sock.recvfrom(65536)
+        time.sleep(0.3)
+        grew = rss_kb(args.server.pid) - before
+    c = Client()
+    ok = c.connect()
+    status, _ = c.get("/") if ok else (None, None)
+    c.close()
+    if grew > 2048:
+        return False, "the server's memory grew by %d MB for %d KB of Initial CRYPTO data past the ClientHello" % (
+            grew // 1024, sent // 1024)
+    if status != 200:
+        return False, "a new client afterwards: %s" % (status if ok else "no handshake")
+    return True, "%d KB past the ClientHello: the server's memory grew by %d KB, a new client gets 200" % (sent // 1024, grew)
+
+
 def row_reload(args):
     """A reload whose configuration drops h3 from the listener: an open connection gets
     GOAWAY and a close with H3_NO_ERROR at once, a new client finds no QUIC server on the
@@ -1216,6 +1291,8 @@ ROWS = [
     ("file-windows", row_file_windows),
     ("file-windows-queue", row_file_windows_queue),
     ("oversized-headers", row_oversized_headers),
+    ("crypto-after-handshake", row_crypto_after_handshake),
+    ("crypto-old-level", row_crypto_old_level),
     ("reload", row_reload),
     ("shutdown", row_shutdown),  # last: it stops the server
 ]

@@ -17,6 +17,15 @@
   kept, and STOP_SENDING with H3_NO_ERROR asks the client to stop (RFC 9114 4.2.2 and 4.1). Found
   by the memory-safety review of 2026-11-19 (M6); `tests/h3-attacks.py` row `oversized-headers`.
 
+- **HTTP/3: CRYPTO data that TLS never reads is bounded.** Data in order at a level is handed to TLS
+  and waits there until TLS reads that level, and TLS reads a level only while the handshake is at
+  it: data past a ClientHello once the server had moved on, or any after the handshake, was kept
+  whatever its size, until the handshake's deadline or for the connection's life (4 to 8 MB for 4 MB
+  in the tests). A level now holds at most 24 KB for TLS, the size its buffer is reserved at, and
+  past it the connection closes with CRYPTO_BUFFER_EXCEEDED (RFC 9000 7.5); a real ClientHello is
+  a few KB. Found by the memory-safety review of 2026-11-19 (M7); rows `crypto-after-handshake` and
+  `crypto-old-level`.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the

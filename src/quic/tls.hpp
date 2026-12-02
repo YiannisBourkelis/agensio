@@ -40,7 +40,12 @@ public:
     // parameters (kept here for the session's life).
     bool init(SSL_CTX* ctx, std::string transport_params);
 
-    // CRYPTO bytes received at a level, in order (the connection reassembles).
+    // What a level's CRYPTO bytes may take while TLS holds them: a handshake's own messages and room
+    // (a ClientHello is a few KB). The buffer is reserved at that size once, so the pointer OpenSSL
+    // holds between its recv and release stays valid; the connection refuses bytes past it.
+    static constexpr std::size_t kLevelBudget = 24 * 1024;
+    bool room(Level l, std::size_t n) const noexcept { return in_[l].size() + n <= kLevelBudget; }
+    // CRYPTO bytes received at a level, in order (the connection reassembles), within room().
     void received(Level l, const unsigned char* p, std::size_t n);
     // Runs the handshake: 1 complete (now or before), 0 more input needed, -1 failed
     // (alert() says how; a TLS alert becomes CONNECTION_CLOSE 0x100 + alert).
@@ -76,8 +81,9 @@ private:
 
     SSL* ssl_ = nullptr;
     std::string params_;
-    // Received bytes per level, reserved once for the level's whole budget so that the
-    // pointer OpenSSL holds between recv and release stays valid whatever is appended.
+    // Received bytes per level, reserved once for the level's whole budget (kLevelBudget, which the
+    // connection holds them to) so that the pointer OpenSSL holds between recv and release stays
+    // valid whatever is appended.
     std::string in_[kLevels];
     std::size_t in_pos_[kLevels] = {};
     std::string out_[kLevels];
