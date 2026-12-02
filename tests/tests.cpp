@@ -12586,6 +12586,10 @@ static void test_php_runtimes() {
     CHECK(php::support_status("8.1", at("2026-10-20")) == "eol" && php::support_status("8.2", at("2026-10-20")) == "security");
     CHECK(php::support_status("9.1", at("2026-10-20")) == "unknown" && php::support_status("5.6", at("2026-10-20")) == "eol");
     CHECK(php::release("8.5") && std::string(php::release("8.5")->security_until) == "2029-12-31");
+    // 8.6, released 2026-11-19 (php.net, 2026-12-01): active, not unknown (the alpha.151 report, F1).
+    CHECK(php::support_status("8.6", at("2026-12-01")) == "active" && php::support_status("8.6", at("2028-12-31")) == "active" &&
+          php::support_status("8.6", at("2029-01-01")) == "security" && php::support_status("8.6", at("2031-01-01")) == "eol");
+    CHECK(php::support_status("8.7", at("2026-12-01")) == "unknown");
     // apt-cache policy: a candidate means installable; an unknown package prints nothing.
     CHECK(php::apt_candidate("php8.5-fpm:\n  Installed: (none)\n  Candidate: 8.5.3-1+0~20261001\n  Version table:\n") == "8.5.3-1+0~20261001");
     CHECK(php::apt_candidate("php8.4-fpm:\n  Installed: 8.4.24-1~deb13u1\n  Candidate: 8.4.24-1~deb13u1\n") == "8.4.24-1~deb13u1");
@@ -12651,8 +12655,8 @@ static void test_php_runtimes() {
               r[0]["sites"].items()[0].str() == "wp.test" && r[0]["support"].get("status") == "active" && r[0]["service"].get("active") == "active");
         CHECK(r[1]["config_test"].is_null() && r[1]["sites"].items().empty() && r[1]["support"].get("security_until") == "2029-12-31");
         CHECK(v["installable"].items().size() == 1 && v["installable"].items()[0].get("install") == "as root: apt install php8.3-fpm");
-        CHECK(v["not_offered"]["versions"].items().size() == 1 && v["not_offered"]["versions"].items()[0].str() == "8.2" &&
-              v["not_offered"].get("how").find("packages.sury.org") != std::string::npos && v["note"].is_null());
+        CHECK(v["not_offered"]["versions"].items().size() == 2 && v["not_offered"]["versions"].items()[0].str() == "8.2" &&
+              v["not_offered"]["versions"].items()[1].str() == "8.6" && v["not_offered"].get("how").find("packages.sury.org") != std::string::npos && v["note"].is_null());
         inv.as_root = false;
         inv.distro = "ubuntu";
         const json::Value u = control::php_versions_json(c, inv, at("2026-10-20"));

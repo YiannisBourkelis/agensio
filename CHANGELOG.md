@@ -2,6 +2,14 @@
 
 ## 0.1.0-alpha.152 (unreleased)
 
+- **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the
+  support status `unknown`, the status of a version newer than agensio's copy of PHP's release
+  table. The table now has it as php.net gives it: active support until 2028-12-31, security fixes
+  until 2030-12-31 (the test VPS's report on alpha.151, F1). Where the system's repositories do not
+  offer 8.6, `not_offered` names it with where root gets it, as it does 8.2. What the applications
+  say they support is unchanged: WordPress, Drupal and Laravel name 8.5 as their newest, so a site of
+  theirs on 8.6 is `untested` until their pages say otherwise.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the
