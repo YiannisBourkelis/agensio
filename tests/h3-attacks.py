@@ -20,7 +20,9 @@ never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged),
 receive-buffer-gap (M9: 4 MB on a stream whose receive buffer a byte ahead keeps from being read empty).
 The handshake's rules (0.1.0-alpha.152): close-in-handshake and shutdown (RFC 9000 10.2.3: the close
 of a connection still in its handshake in a packet of every level the client may hold keys for, an
-application's close there as APPLICATION_ERROR without its reason)."""
+application's close there as APPLICATION_ERROR without its reason), crypto-old-level and
+crypto-level-change (RFC 9001 4.1.3: CRYPTO data that extends a level TLS has left, or is left
+unread there when TLS moves on)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -1210,10 +1212,14 @@ def row_crypto_after_handshake(args):
 
 def row_crypto_old_level(args):
     """During the handshake, Initial packets whose CRYPTO data goes on past the ClientHello: the
-    server has moved to the Handshake level and TLS never reads the Initial level again. The server
-    buffers only a level's budget and closes the connection past it (RFC 9000 7.5; the close goes in
-    a Handshake packet, which this client cannot open, so the row reads the server's memory). Until
-    0.1.0-alpha.152 it kept every byte until the handshake's deadline (M7)."""
+    server has moved to the Handshake level, and a packet of a level TLS has left must not extend
+    that flow past what was received (RFC 9001 4.1.3: PROTOCOL_VIOLATION). The first such packet
+    closes the connection, and the close reaches this client, which holds Initial keys alone, in an
+    Initial packet (RFC 9000 10.2.3). The rest of the 4 MB finds no connection. Until
+    0.1.0-alpha.152 the server kept every byte until the handshake's deadline (M7); its first fix
+    kept a level's budget of 24 KB and then closed with CRYPTO_BUFFER_EXCEEDED, in a packet this
+    client could not open."""
+    first = None
     with half_open_client() as h:
         crypto = h.quic._cryptos[Epoch.INITIAL]
         off = h.quic._crypto_streams[Epoch.INITIAL].sender._buffer_stop  # the ClientHello's end
@@ -1232,6 +1238,11 @@ def row_crypto_old_level(args):
             for d in datagrams:
                 h.sock.sendto(d, SERVER)
             sent += piece
+            if sent == piece:  # the answer to the first packet: the close, behind what the server sent before
+                deadline = time.monotonic() + 2
+                while first is None and time.monotonic() < deadline:
+                    if readable(h.sock, 0.2):
+                        first = initial_close(h.quic, h.sock.recvfrom(65536)[0])
             if sent % (64 * piece) == 0:  # the server's answers, read and dropped
                 while readable(h.sock, 0):
                     h.sock.recvfrom(65536)
@@ -1241,12 +1252,100 @@ def row_crypto_old_level(args):
     ok = c.connect()
     status, _ = c.get("/") if ok else (None, None)
     c.close()
+    if first is None:
+        return False, "one Initial packet with CRYPTO data past the ClientHello: no close this client could open"
+    if first[:2] != (0x1C, 0x0A):
+        return False, "one Initial packet with CRYPTO data past the ClientHello: frame 0x%x, code 0x%x; expected PROTOCOL_VIOLATION (0xa)" % first[:2]
     if grew > 2048:
         return False, "the server's memory grew by %d MB for %d KB of Initial CRYPTO data past the ClientHello" % (
             grew // 1024, sent // 1024)
     if status != 200:
         return False, "a new client afterwards: %s" % (status if ok else "no handshake")
-    return True, "%d KB past the ClientHello: the server's memory grew by %d KB, a new client gets 200" % (sent // 1024, grew)
+    return True, "PROTOCOL_VIOLATION at the first packet past the ClientHello; %d KB more: the server's memory grew by %d KB, a new client gets 200" % (
+        sent // 1024, grew)
+
+
+def row_crypto_level_change(args):
+    """When TLS moves to the next level, the level it leaves must have been read whole (RFC 9001
+    4.1.3). Three clients:
+    - bytes ahead of the ClientHello's end, waiting for a gap nothing fills, when it completes: the
+      server's own check, PROTOCOL_VIOLATION (until 0.1.0-alpha.152 they were buffered and forgotten,
+      and the handshake went on);
+    - bytes in order behind the ClientHello, in the same Initial flight, and
+    - bytes in order behind the client's Finished at the Handshake level: TLS meets these itself and
+      refuses them before it gives the next level's keys (OpenSSL: unexpected_message, the QUIC error
+      0x10a, RFC 9001 4.8). Either error ends the connection; the row holds that one of them does,
+      whatever a later OpenSSL makes of such bytes."""
+    wrong = []
+
+    # 1. in order behind the ClientHello
+    c = Client()
+    c.quic.connect(SERVER, c.now())
+    c.quic._crypto_streams[Epoch.INITIAL].sender.write(bytes(32))
+    c.pump(3.0, lambda: c.terminated is not None)
+    t1 = c.terminated
+    c.close()
+    if t1 is None or t1.error_code not in (0x0A, 0x10A):
+        wrong.append("bytes behind the ClientHello: %s, expected PROTOCOL_VIOLATION (0xa) or TLS's unexpected_message (0x10a)" % (
+            "closed with 0x%x" % t1.error_code if t1 else "no close"))
+
+    # 2. ahead of the ClientHello's end, in the packet before the ClientHello's own frame
+    c = Client()
+    q = c.quic
+    q.connect(SERVER, c.now())
+    sender = q._crypto_streams[Epoch.INITIAL].sender
+    hello = bytes(sender._buffer[:sender._buffer_stop])
+    builder = QuicPacketBuilder(host_cid=q.host_cid, peer_cid=q._peer_cid.cid, version=1, is_client=True,
+                                max_datagram_size=1200, packet_number=0)
+    builder.start_packet(QuicPacketType.INITIAL, q._cryptos[Epoch.INITIAL])
+    for offset, data in ((len(hello) + 100, bytes(32)), (0, hello)):
+        buf = builder.start_frame(0x06, capacity=1 + 8 + 8 + len(data))
+        buf.push_uint_var(offset)
+        buf.push_uint_var(len(data))
+        buf.push_bytes(data)
+    datagrams, _ = builder.flush()
+    for d in datagrams:
+        c.sock.sendto(d, SERVER)
+    got2 = None
+    deadline = time.monotonic() + 3
+    while got2 is None and time.monotonic() < deadline:
+        if readable(c.sock, 0.2):
+            got2 = initial_close(q, c.sock.recvfrom(65536)[0])
+    c.sock.close()
+    if got2 is None or got2[:2] != (0x1C, 0x0A):
+        wrong.append("bytes ahead of the ClientHello's end when it completes: %s, expected PROTOCOL_VIOLATION (0xa)" % (
+            "frame 0x%x, code 0x%x" % got2[:2] if got2 else "no close in an Initial packet"))
+
+    # 3. behind the client's Finished
+    c = Client()
+    q = c.quic
+    push = q._push_crypto_data
+    appended = [False]
+
+    def push_and_append():
+        finished = q._crypto_buffers[Epoch.HANDSHAKE].tell() > 0  # the client's Finished is about to be queued
+        push()
+        if finished and not appended[0]:
+            appended[0] = True
+            q._crypto_streams[Epoch.HANDSHAKE].sender.write(bytes(32))
+
+    q._push_crypto_data = push_and_append
+    c.connect(timeout=3.0)
+    c.pump(2.0, lambda: c.terminated is not None)
+    t3 = c.terminated
+    status = None
+    if t3 is None:
+        status, _ = c.get("/")
+    c.close()
+    if not appended[0]:
+        wrong.append("the client's Finished was not seen: nothing was appended")
+    elif t3 is None or t3.error_code not in (0x0A, 0x10A):
+        wrong.append("bytes behind the client's Finished: %s, expected PROTOCOL_VIOLATION (0xa) or TLS's unexpected_message (0x10a)" % (
+            "closed with 0x%x" % t3.error_code if t3 else "no close, and GET / gave %s" % status))
+    if wrong:
+        return False, "; ".join(wrong)
+    return True, "PROTOCOL_VIOLATION for bytes ahead of the ClientHello's end; 0x%x and 0x%x for bytes behind the ClientHello and behind the client's Finished" % (
+        t1.error_code, t3.error_code)
 
 
 def row_never_acks(args):
@@ -1468,6 +1567,7 @@ ROWS = [
     ("oversized-headers", row_oversized_headers),
     ("crypto-after-handshake", row_crypto_after_handshake),
     ("crypto-old-level", row_crypto_old_level),
+    ("crypto-level-change", row_crypto_level_change),
     ("never-acks", row_never_acks),
     ("receive-buffer-gap", row_receive_buffer_gap),
     ("close-in-handshake", row_close_in_handshake),

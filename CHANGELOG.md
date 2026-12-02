@@ -67,6 +67,17 @@
   count toward the three times an unvalidated address may be sent (8.1), which they did not.
   `tests/h3-attacks.py` rows `close-in-handshake` and `shutdown`.
 
+- **HTTP/3: CRYPTO data at a level TLS has left is a protocol violation.** RFC 9001 4.1.3 has two
+  rules for a handshake level TLS has moved on from, both PROTOCOL_VIOLATION. A packet of that
+  level may repeat the level's data and never extend it: data past a ClientHello, once the server
+  had answered it, was buffered up to the level's 24 KB and then closed with
+  CRYPTO_BUFFER_EXCEEDED; it now closes the connection at the first such packet. And nothing of a
+  level may be left unread when TLS takes the next level's keys: data waiting out of order for a
+  gap nothing filled was forgotten there and the handshake went on; it now ends it. Bytes sent in
+  order behind a ClientHello or a client's Finished were and are refused by TLS itself
+  (unexpected_message, the QUIC error 0x10a). No correct client sends any of these. Rows
+  `crypto-old-level` and `crypto-level-change`.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

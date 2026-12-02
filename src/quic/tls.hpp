@@ -47,6 +47,9 @@ public:
     bool room(Level l, std::size_t n) const noexcept { return in_[l].size() + n <= kLevelBudget; }
     // CRYPTO bytes received at a level, in order (the connection reassembles), within room().
     void received(Level l, const unsigned char* p, std::size_t n);
+    // The level TLS receives at now (RFC 9001 4.1.3): the connection holds a level TLS has left to
+    // the data it already received there.
+    Level read_level() const noexcept { return read_level_; }
     // Runs the handshake: 1 complete (now or before), 0 more input needed, -1 failed
     // (alert() says how; a TLS alert becomes CONNECTION_CLOSE 0x100 + alert).
     int advance();

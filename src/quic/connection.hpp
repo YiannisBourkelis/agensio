@@ -886,19 +886,25 @@ private:
         CryptoIn& ci = crypto_in_[static_cast<unsigned>(space)];
         const std::uint64_t end = offset + len;
         if (end <= ci.delivered) return;  // a retransmission of what we have
+        const Level level = space == Space::initial ? TlsSession::initial : space == Space::handshake ? TlsSession::handshake : TlsSession::application;
+        // A packet of a level TLS has left may repeat that flow's data (a retransmission that crossed
+        // our flight), never extend it past what was received (RFC 9001 4.1.3: MUST, PROTOCOL_VIOLATION).
+        // Until 0.1.0-alpha.152 such data was buffered up to the level's budget and never read.
+        if (level < tls_.read_level() && end > (ci.ranges.empty() ? ci.delivered : std::max(ci.delivered, ci.ranges.max() + 1)))
+            return fail(err::protocol_violation, frame::crypto, "CRYPTO data past the end of a level TLS has left", now);
         if (end > ci.delivered + limits_.crypto_buffer) return fail(err::crypto_buffer_exceeded, frame::crypto, "CRYPTO data too far ahead", now);
         if (offset < ci.delivered) {
             data += ci.delivered - offset;
             len -= static_cast<std::size_t>(ci.delivered - offset);
             offset = ci.delivered;
         }
-        const Level level = space == Space::initial ? TlsSession::initial : space == Space::handshake ? TlsSession::handshake : TlsSession::application;
         // In order or not, a level's bytes wait in TLS's buffer until TLS reads them, and TLS reads a
-        // level only while it receives at that level: what comes past a ClientHello once the server
-        // has moved on, or after the handshake (the TLS state is freed then), is never read. The
-        // level's budget bounds it (RFC 9000 7.5: CRYPTO_BUFFER_EXCEEDED). Until 0.1.0-alpha.152 only
-        // data out of order was bounded, and in order the client set the server's memory (the
-        // memory-safety review of 2026-11-19, M7).
+        // level only while it receives at that level: after the handshake (the TLS state is freed
+        // then) nothing is read any more. The level's budget bounds what waits (RFC 9000 7.5:
+        // CRYPTO_BUFFER_EXCEEDED). Until 0.1.0-alpha.152 only data out of order was bounded, and in
+        // order the client set the server's memory (the memory-safety review of 2026-11-19, M7);
+        // data past a ClientHello once the server had moved on waited here too, and is refused
+        // above now.
         auto over_budget = [&](std::size_t n) {
             if (tls_.room(level, n)) return false;
             fail(err::crypto_buffer_exceeded, frame::crypto, "CRYPTO data beyond the level's budget", now);
@@ -928,14 +934,23 @@ private:
 
     void advance_tls(TimePoint now) {
         const int r = tls_.advance();
+        bool left_unread = false;
         for (const TlsSession::Secret& s : tls_.secrets()) {
             const unsigned si = s.level == TlsSession::handshake ? 1 : s.level == TlsSession::application ? 2 : kSpaces;
             if (si == kSpaces) continue;  // early data: not accepted
             Keys& k = s.write ? tx_[si] : rx_[si];
             if (!k.install(s.suite, s.bytes, s.len, s.write)) return fail(err::internal, 0, "key derivation failed", now);
             QUIC_TRACE("quic: keys level=%u write=%d\n", si, s.write ? 1 : 0);
+            // TLS now receives at this level: nothing of the one before may be left that TLS did not
+            // consume (RFC 9001 4.1.3: MUST, PROTOCOL_VIOLATION). Here that is data waiting out of
+            // order for a gap nothing filled. Bytes in order behind the message that changed the keys
+            // never get this far: OpenSSL refuses them itself, unexpected_message, before it gives
+            // the keys (a TLS alert, 4.8; tests/h3-attacks.py row crypto-level-change holds both).
+            if (!s.write && !crypto_in_[si - 1].ranges.empty()) left_unread = true;
         }
         tls_.secrets().clear();
+        // After the keys, so that the close can go at every level the client may read (send_close).
+        if (left_unread) return fail(err::protocol_violation, frame::crypto, "CRYPTO data left unread at the level TLS has left", now);
         if (tls_.have_peer_params() && !peer_params_ok_) {
             if (!decode_transport_params(reinterpret_cast<const unsigned char*>(tls_.peer_params().data()), tls_.peer_params().size(), peer_tp_))
                 return fail(err::transport_parameter, 0, "invalid transport parameters", now);

@@ -1093,7 +1093,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   the frames of each space, the handshake through `quic/tls.*` (a level's CRYPTO data waiting for
   TLS at most 24 KB, `TlsSession::kLevelBudget`, CRYPTO_BUFFER_EXCEEDED past it: alpha.152, the
   review's M7, before which data past a ClientHello or after the handshake, which TLS never reads,
-  was kept whatever its size), acknowledgements and
+  was kept whatever its size; data that extends a level TLS has left, or waits there out of order
+  when TLS moves on, is PROTOCOL_VIOLATION, RFC 9001 4.1.3, alpha.152, `TlsSession::read_level`;
+  bytes in order behind the message that changes the keys OpenSSL refuses itself, 0x10a),
+  acknowledgements and
   losses (`quic/recovery.hpp`, RFC 9002 with NewReno; the sent-packet ring, indexed by packet number,
   reuses an ACK-only packet's slot and stops at 32,768 records, a peer that leaves a packet
   unacknowledged past them closed with PROTOCOL_VIOLATION at its next packet, RFC 9000 13.2.1:
