@@ -307,7 +307,7 @@ private:
     // A connection accepted while its worker is at the ceiling: counted, a plain client told
     // 503 with Retry-After, a TLS one closed before any handshake work, one log line per
     // worker per ten seconds. Runs on the worker's own loop.
-    void refuse_connection(asio::ip::tcp::socket& sock, const asio::ip::tcp::endpoint& peer, const Listener& l, Worker& w);
+    void refuse_connection(asio::ip::tcp::socket& sock, const asio::ip::tcp::endpoint& peer, const Listener& l, Worker& w, const Worker& here);
     // A refusal at the ceiling, TCP or QUIC: counted, sampled with the client and the listener, and
     // one error-log line per worker per ten seconds. Runs on the worker's own loop.
     void note_refusal(Worker& w, const asio::ip::address& peer, const std::string& listener);

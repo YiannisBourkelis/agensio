@@ -407,6 +407,45 @@ write_config "$T/v2"
 reload_and_wait 8208 closed
 check "the site still answers once the eight are removed for good" "version two" "$(curl -sS $B/)"
 
+# Without SO_REUSEPORT (reuse_port = "off", what macOS and the BSDs have by default) one acceptor on
+# worker 0 hands each connection to the workers in turn. Until 0.1.0-alpha.152 its handler, on worker
+# 0's loop, read the other worker's configuration pointer, which that worker replaces on its own loop
+# at every reload (the memory-safety review of 2026-11-19, M15). A server of its own with two workers,
+# a connection per request, a reload every 30 ms that flips the root (the two accesses meet only when
+# an accept is being handled while the other worker switches, a window of microseconds a reload). What
+# any build holds: no request fails and the last root answers; the race is ThreadSanitizer's to show
+# (Server::start_accept's handler against the switch in Server::switch_to).
+N=$T/noreuse; mkdir -p "$N"
+noreuse_config() {  # root
+  cat > "$N/agensio.toml" <<EOF
+[server]
+workers = 2
+reuse_port = "off"
+pid_file = "$N/agensio.pid"
+[log]
+access = "off"
+error = "$N/error.log"
+level = "info"
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8297"]
+root = "$1"
+EOF
+}
+noreuse_config "$T/v1"
+"$BIN" -c "$N/agensio.toml" > "$N/server.out" 2>&1 & NSRV=$!
+for _ in $(seq 1 50); do nc -z 127.0.0.1 8297 2>/dev/null && break; sleep 0.1; done
+wrk -t2 -c16 -d6s -H 'Connection: close' http://127.0.0.1:8297/ > "$N/wrk.txt" 2>&1 &
+W=$!
+for i in $(seq 1 75); do noreuse_config "$T/v2"; kill -HUP $NSRV; sleep 0.03; noreuse_config "$T/v1"; kill -HUP $NSRV; sleep 0.03; done
+noreuse_config "$T/v2"; kill -HUP $NSRV
+wait $W
+for _ in $(seq 1 40); do [ "$(curl -sS http://127.0.0.1:8297/ 2>/dev/null)" = "version two" ] && break; sleep 0.05; done
+check "a shared acceptor across reloads, a connection per request: no request fails, the last root answers" "yes version two" \
+  "$(grep -qE 'Socket errors|Non-2xx' "$N/wrk.txt" && echo "errors: $(grep -E 'Socket errors|Non-2xx' "$N/wrk.txt" | tr -s ' ' | tr '\n' ' ')" || { awk '/requests in/{print ($1 > 1000) ? "yes" : "too few: " $1}' "$N/wrk.txt"; }) $(curl -sS http://127.0.0.1:8297/)"
+kill $NSRV; wait $NSRV 2>/dev/null
+check "the shared-acceptor server stops on SIGTERM" "0" "$?"
+
 # Load across reloads: wrk hammers 8097 while the configuration flips between v1 and v2
 # three times; every response is a 2xx and no socket error happens.
 write_config "$T/v2"

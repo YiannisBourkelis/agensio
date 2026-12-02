@@ -1611,11 +1611,15 @@ void Server::open_acceptor_socket(Acceptor& acc, const Listener& listener, bool 
     if (ec) throw std::runtime_error("cannot listen on " + listener.address + ": " + ec.message());
 }
 
-void Server::refuse_connection(asio::ip::tcp::socket& sock, const asio::ip::tcp::endpoint& peer, const Listener& l, Worker& w) {
+// `w`: the worker the connection was for, whose ceiling it met and whose counters take it (atomics and
+// a mutex). `here`: the worker whose loop this runs on, the acceptor's, whose prebuilt answer is sent:
+// with a shared acceptor that is worker 0 whoever `w` is, and `w` rewrites its own on its own loop
+// at a reload (M15, see start_accept).
+void Server::refuse_connection(asio::ip::tcp::socket& sock, const asio::ip::tcp::endpoint& peer, const Listener& l, Worker& w, const Worker& here) {
     asio::error_code ignored;
     if (!l.tls) {  // a TLS client is closed before the handshake: a flood must not buy CPU with it
         sock.non_blocking(true, ignored);
-        sock.send(asio::buffer(w.state.limit_answer), 0, ignored);  // this handler runs on w's loop
+        sock.send(asio::buffer(here.state.limit_answer), 0, ignored);
     }
     sock.close(ignored);
     note_refusal(w, peer.address(), l.address);  // the client, as accept(2) gave it
@@ -1722,14 +1726,22 @@ void Server::start_accept(Acceptor& acc) {
                 asio::error_code ignored;
                 sock.native_non_blocking(true, ignored);
                 if (cfg_.tcp_nodelay) sock.set_option(asio::ip::tcp::no_delay(true), ignored);
-                // This handler runs on `target`'s loop, so its generation is safe to read.
-                std::shared_ptr<const Generation> gen = target.gen;
+                // The generation of the acceptor's own worker: this handler runs on the acceptor's
+                // loop, and a worker's generation pointer is its loop's alone (the switch replaces it
+                // there at a reload). With SO_REUSEPORT the acceptor's worker is `target`. With a
+                // shared acceptor it is worker 0 whoever the connection goes to, and until
+                // 0.1.0-alpha.152 `target.gen` was copied here, on worker 0's loop, while `target`
+                // could be replacing it on its own (the memory-safety review of 2026-11-19, M15: a
+                // shared_ptr copied during its assignment can come out as one generation's pointer
+                // with another's count). A connection handed to another worker takes that worker's
+                // generation at its first request, as it does after any reload.
+                std::shared_ptr<const Generation> gen = acc.owner->gen;
                 const Listener* l = gen ? gen->find(acc.address) : nullptr;
                 if (!l) {  // the address left the configuration a moment ago: nothing to serve
                     asio::error_code ignored;
                     sock.close(ignored);
                 } else if (target.connections.load(std::memory_order_relaxed) >= max_connections_.load(std::memory_order_relaxed)) {
-                    refuse_connection(sock, acc.peer, *l, target);  // the ceiling: the descriptor budget's guard (hardening item 5)
+                    refuse_connection(sock, acc.peer, *l, target, *acc.owner);  // the ceiling: the descriptor budget's guard (hardening item 5)
                 } else if (l->tls) {
 #ifdef AGENSIO_HAS_TLS
                     if (!l->ssl) {

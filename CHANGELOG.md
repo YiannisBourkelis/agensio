@@ -96,6 +96,17 @@
   The lookup now reads a table that never moves. Found by reading in the same review (M12); the
   unit test `test_log_table_grows_under_writers` reports it under ThreadSanitizer on the code before.
 
+- **With a shared acceptor, a connection's first configuration is read on the right thread.**
+  Without SO_REUSEPORT (`reuse_port = "off"`, the default on macOS and the BSDs) worker 0 accepts
+  for every worker, and its accept handler copied the target worker's configuration pointer while
+  that worker could be replacing it at a reload: a copy made during the assignment can pair one
+  configuration with another's reference count. The handler now reads its own worker's, and the
+  connection takes its worker's at its first request, as after any reload; the prebuilt 503 of the
+  connection ceiling is read the same way. Found by reading in the same review (M15). No test shows
+  the race itself: the two accesses meet only within microseconds of a reload, and
+  ThreadSanitizer saw nothing in 150 reloads under load; `tests/reload.sh` holds that such a server
+  serves every request across them.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

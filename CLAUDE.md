@@ -225,12 +225,15 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   Otherwise: one acceptor on worker 0 accepts into the workers' contexts round-robin and
   posts `start()`. A connection never leaves its worker: no strands, no locks on the
   per-connection path. What a reload changes under the workers is handed to each worker's own loop,
-  never read across threads (alpha.152, the memory-safety review's M11, found by
+  never read across threads (alpha.152, the memory-safety review's M11 and M15, found by
   ThreadSanitizer): the table of acceptors is worker 0's alone and an accept loop holds its acceptor
   itself (`Server::start_accept(Acceptor&)`; before, each worker indexed the table at every accept
   while a reload that added a listener grew it), `Acceptor::open` is an atomic, a removed acceptor is
   closed on its owner's loop and its slot reused only once that loop holds nothing of it (`closed`,
-  set behind the cancelled accept and back-off wait).
+  set behind the cancelled accept and back-off wait); and an accept handler reads the generation and
+  the prebuilt 503 of the acceptor's own worker (`acc.owner`), which with a shared acceptor is worker
+  0 whoever the connection goes to (before, it copied the target worker's `shared_ptr` while that
+  worker could be replacing it), the connection taking its worker's generation at its first request.
 - **Session**: `std::shared_ptr<Connection>` with `enable_shared_from_this`, handlers as
   lambdas capturing `self`. Receive buffer reused across keep-alive requests; hard cap on
   header size (default 16 KB) and an idle timeout (default 15 s) via `asio::steady_timer`;
