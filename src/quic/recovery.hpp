@@ -77,9 +77,33 @@ public:
 
     PnSpace() { ring_.resize(64); }
 
-    // A slot for the packet about to be sent (pn = next_pn).
+    // The ring is indexed by packet number, so it spans from the oldest packet awaiting its
+    // acknowledgement to the newest. A peer must acknowledge an ack-eliciting packet within its
+    // max_ack_delay (RFC 9000 13.2.1); one that leaves a packet unacknowledged while this many more
+    // go out is not doing so, and the ring stops there (1.5 MB) rather than grow to span them.
+    static constexpr std::size_t kMaxRecords = 1 << 15;
+    bool overrun = false;  // a packet was not sent for that reason: the connection closes (QuicConnection::receive)
+
+    // Whether the packet about to be sent (pn = next_pn) has a slot; false sets `overrun`. Until
+    // 0.1.0-alpha.152 the ring grew without bound instead (the memory-safety review of 2026-11-19, M8).
+    bool can_record(std::uint64_t pn) noexcept {
+        const SentPacket& s = ring_[pn & mask()];
+        if (!s.used || (!s.ack_eliciting && !s.in_flight) || ring_.size() < kMaxRecords) return true;
+        overrun = true;
+        return false;
+    }
+
+    // A slot for the packet about to be sent (pn = next_pn), after can_record().
     SentPacket& record(std::uint64_t pn) {
         SentPacket* s = &ring_[pn & mask()];
+        if (s->used && !s->ack_eliciting && !s->in_flight) {
+            // An ACK-only packet a ring's length back: it carries nothing to send again and counts in
+            // neither the bytes in flight nor the window (RFC 9002 2, A.1), so nothing waits for its
+            // acknowledgement and its slot is taken; one acknowledged later is simply not found. A
+            // receiver sending only ACK frames may never see them acknowledged (RFC 9000 13.2.4): an
+            // upload's ACKs doubled the ring like packets in flight until 0.1.0-alpha.152.
+            forget(*s);
+        }
         if (s->used) {  // the ring wrapped onto a packet still in flight: double it
             grow();
             s = &ring_[pn & mask()];

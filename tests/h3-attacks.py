@@ -15,7 +15,8 @@ and counts the refusals. handshake-budget (1024 half-open clients) requires expl
 selection. What a client can make the server hold (the memory-safety review of 2026-11-19, each
 failing on alpha.151 by the server's resident memory): oversized-headers (M6: a HEADERS frame over
 max_header_size and 8 MB of it after the 431), crypto-after-handshake and crypto-old-level (M7:
-4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets)."""
+4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets),
+never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -1199,6 +1200,45 @@ def row_crypto_old_level(args):
     return True, "%d KB past the ClientHello: the server's memory grew by %d KB, a new client gets 200" % (sent // 1024, grew)
 
 
+def row_never_acks(args):
+    """A client that sends PINGs and never acknowledges the server's packets. The server answers
+    each pair with an ACK, a packet nothing waits for, and its record of sent packets, indexed by
+    packet number, spans from the oldest packet awaiting acknowledgement to the newest: the client
+    held that span open for as long as it went on (M8: until 0.1.0-alpha.152 the record grew by
+    48 bytes a packet). A peer must acknowledge within its max_ack_delay (RFC 9000 13.2.1):
+    past 32,768 packets with one unacknowledged the server closes with PROTOCOL_VIOLATION."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    c.get("/")
+    c.pump(0.3)
+    c.quic._write_ack_frame = lambda *a, **k: None  # from here aioquic acknowledges nothing
+    before = rss_kb(args.server.pid)
+    sent, end = 0, time.monotonic() + 8
+    while sent < 200000 and time.monotonic() < end and c.terminated is None:
+        c.quic.send_ping(sent)
+        c.send_all()
+        sent += 1
+        if sent % 16 == 0:  # the server's ACKs free aioquic's congestion window
+            while readable(c.sock, 0):
+                try:
+                    data, addr = c.sock.recvfrom(65536)
+                except BlockingIOError:
+                    break
+                c.quic.receive_datagram(data, addr, c.now())
+            c.drain_events()
+    c.pump(0.5, lambda: c.terminated is not None)
+    grew = rss_kb(args.server.pid) - before
+    t = c.terminated
+    c.close()
+    if grew > 6 * 1024:  # the ring at its cap is 1.5 MB, 2.3 while it doubles to it; 4 to 5 under the sanitizers
+        return False, "the server's memory grew by %d MB for %d PINGs it acknowledged and never saw acknowledged" % (grew // 1024, sent)
+    if t is None or t.error_code != 0x0A:
+        return False, "%d PINGs, none of the server's packets acknowledged: %s, expected PROTOCOL_VIOLATION (0xa)" % (
+            sent, "closed with 0x%x" % t.error_code if t else "the connection goes on")
+    return True, "PROTOCOL_VIOLATION after %d PINGs; the server's memory grew by %d KB" % (sent, grew)
+
+
 def row_reload(args):
     """A reload whose configuration drops h3 from the listener: an open connection gets
     GOAWAY and a close with H3_NO_ERROR at once, a new client finds no QUIC server on the
@@ -1293,6 +1333,7 @@ ROWS = [
     ("oversized-headers", row_oversized_headers),
     ("crypto-after-handshake", row_crypto_after_handshake),
     ("crypto-old-level", row_crypto_old_level),
+    ("never-acks", row_never_acks),
     ("reload", row_reload),
     ("shutdown", row_shutdown),  # last: it stops the server
 ]

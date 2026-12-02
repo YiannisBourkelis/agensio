@@ -26,6 +26,16 @@
   a few KB. Found by the memory-safety review of 2026-11-19 (M7); rows `crypto-after-handshake` and
   `crypto-old-level`.
 
+- **HTTP/3: a client that acknowledges nothing no longer grows the server's record of sent
+  packets.** The record is a ring indexed by packet number, so it spans from the oldest packet
+  waiting for its acknowledgement to the newest. To a client that kept sending and acknowledged
+  nothing, the server answered with an ACK for every two packets, and with an earlier packet of its
+  own still waiting the ring grew with each, 8 MB for 200,000 PINGs in the test. An ACK-only packet's record now gives up its slot (nothing waits for
+  its acknowledgement, RFC 9002 A.1; a receiver that only sends ACKs may never see them acknowledged,
+  RFC 9000 13.2.4), and the ring stops at 32,768 records, 1.5 MB: a client that leaves a packet
+  unacknowledged while that many more go out breaks RFC 9000 13.2.1, and its connection is closed
+  with PROTOCOL_VIOLATION. Found by the memory-safety review of 2026-11-19 (M8); row `never-acks`.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the

@@ -1082,7 +1082,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   TLS at most 24 KB, `TlsSession::kLevelBudget`, CRYPTO_BUFFER_EXCEEDED past it: alpha.152, the
   review's M7, before which data past a ClientHello or after the handshake, which TLS never reads,
   was kept whatever its size), acknowledgements and
-  losses (`quic/recovery.hpp`, RFC 9002 with NewReno), streams and credit
+  losses (`quic/recovery.hpp`, RFC 9002 with NewReno; the sent-packet ring, indexed by packet number,
+  reuses an ACK-only packet's slot and stops at 32,768 records, a peer that leaves a packet
+  unacknowledged past them closed with PROTOCOL_VIOLATION at its next packet, RFC 9000 13.2.1:
+  alpha.152, M8, before which it grew with every ACK sent to a peer that acknowledged nothing), streams and credit
   (`quic/stream.hpp`), the packetiser that builds and seals packets into the batch, idle
   and close. `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,
   request streams through `http/request_assembly.hpp` (the one copy HTTP/2 uses too; a HEADERS frame

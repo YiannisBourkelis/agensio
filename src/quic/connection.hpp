@@ -290,6 +290,12 @@ public:
             if (++close_packets_ % 3 == 1) close_due_ = true;  // the close again, at a limited rate (RFC 9000 10.2.1)
             return;
         }
+        // A packet went unsent because the peer leaves one unacknowledged while PnSpace::kMaxRecords
+        // more went out (RFC 9000 13.2.1; RFC 9002 6.2.1 bounds such a stretch by the idle timeout,
+        // which a peer that keeps sending never reaches): the connection ends here, where errors are
+        // raised, never inside a send.
+        for (const PnSpace& s : rec_.spaces)
+            if (s.overrun) return fail(err::protocol_violation, 0, "the peer acknowledges none of our packets", now);
         std::size_t pos = 0;
         while (pos < len && state_ != State::closing) {
             PacketHeader h;
@@ -1306,6 +1312,7 @@ private:
         unsigned char* payload = buf + pos;
         if (cap < pos + kAeadTagLen) return 0;
         const std::size_t room = cap - pos - kAeadTagLen;
+        if (!ps.can_record(pn)) return 0;  // the peer acknowledges nothing: closed at its next packet (receive)
         SentPacket& rec = ps.record(pn);
         std::size_t w = 0;
         bool eliciting = false, in_flight = false, ack_written = false;

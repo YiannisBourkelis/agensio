@@ -416,7 +416,15 @@ RFC 9002 as written, per packet-number space (Initial, Handshake, application):
   and what it carried in a compact form: stream ranges as id, offset, length, FIN;
   CRYPTO ranges per level; flags for the control frames, which are regenerated from
   current state on loss rather than replayed), in a per-connection ring recycled without
-  allocation; the ring's size follows the congestion window.
+  allocation; the ring's size follows the congestion window. The ring is indexed by packet
+  number, so it spans from the oldest packet awaiting acknowledgement to the newest: an
+  ACK-only packet's record gives up its slot when the ring comes round to it (nothing
+  waits for its acknowledgement, RFC 9002 A.1, and a receiver sending only ACKs may never
+  see them acknowledged, RFC 9000 13.2.4), and the ring stops at 32,768 records (48 bytes
+  each, 1.5 MB): a peer that leaves a packet unacknowledged while that many more go out
+  breaks RFC 9000 13.2.1 and the connection closes with PROTOCOL_VIOLATION at its next
+  packet (0.1.0-alpha.152, the memory-safety review's M8: before, the ring grew with every
+  ACK sent to a peer that acknowledged nothing).
 - **Received packets**: ranges of packet numbers, at most 32 kept (older ones dropped;
   an ACK with more ranges than that is processed for the first 32); an ACK frame goes
   out after the second ack-eliciting packet, at once on a gap, or when `max_ack_delay`
@@ -569,7 +577,7 @@ per wake-up, the HTTP/2 rule.
 
 | Part | Amount | Note |
 |---|---|---|
-| connection object: state, ids, windows, recovery, ACK ranges | about 3 KB | the sent-packet ring grows with the congestion window: 64 bytes per packet in flight |
+| connection object: state, ids, windows, recovery, ACK ranges | about 3 KB | the sent-packet ring grows with the congestion window: 48 bytes a packet awaiting acknowledgement, at most 32,768 (1.5 MB), the connection closed past it (6.5's recovery paragraph, M8) |
 | `SSL` during the handshake | about 10 KB | freed when the tickets are acknowledged (6.2) |
 | keys and cipher contexts | about 2 KB | two AEAD and two header-protection contexts, the next generation |
 | CRYPTO reassembly | up to 16 KB per level while the handshake lasts, and 24 KB a level waiting for TLS | freed with the level; until 0.1.0-alpha.152 the second part had no bound (M7) |
@@ -578,7 +586,7 @@ per wake-up, the HTTP/2 rule.
 | per active stream | Stream (6.4 KB) + arena at the request's exact size + the gap map and body buffer up to its window | pooled at the concurrency limit for the connection's life: HTTP/3 has no idle shed, an idle connection ends at `idle_timeout` (6.9) |
 | output in flight | memory bodies nothing; a file body's window, at most 64 KB, at most sixteen per connection (1 MB), freed with its stream (0.1.0-alpha.143; before, one per stream reading a file, kept with the pooled stream: up to 8 MB at 128 streams); streamed bodies' blocks at most 512 KB a stream and, beyond each stream's first block, 1 MB a connection: 3 MB at 128 streams (2026-12-01, `docs/design-streamed-reads.md`; before, the first blocks counted, sixty-four quiet answers held the connection's 64 and the next was not served) | 6.6 |
 | idle connection, target | under 12 KB after the shed | HTTP/2 today 19 KB, of which 8 KB is the HPACK ring a client fills; the QPACK table is bounded at 4 KB |
-| worst case at the defaults | 16 KB + 4 KB + 128 x 18 KB + 1 MB of request bodies, the file windows' 1 MB and the streamed answers' blocks, 1 MB and one block a stream (3 MB at 128 streams): about 7.3 MB | nothing unbounded (before 0.1.0-alpha.143 the windows were not capped and this row left them out; until 2026-12-01 it carried HTTP/2's eight chunks, which HTTP/3 never had, and the blocks' 1 MB) |
+| worst case at the defaults | 16 KB + 4 KB + 128 x 18 KB + 1 MB of request bodies, the file windows' 1 MB, the streamed answers' blocks, 1 MB and one block a stream (3 MB at 128 streams), and the sent-packet ring's 1.5 MB: about 8.8 MB | nothing unbounded (before 0.1.0-alpha.143 the windows were not capped and this row left them out; until 2026-12-01 it carried HTTP/2's eight chunks, which HTTP/3 never had, and the blocks' 1 MB; until 0.1.0-alpha.152 it left out the sent-packet ring, which had no bound (M8)) |
 
 The datagram buffers are the worker's, not the connection's: 2 MB for receiving and
 2 MB for the send batch per worker, allocated once.
@@ -930,6 +938,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Handshake flood, half-open exhaustion | Initials that never complete; each costs an `SSL` and keys | the worker's connection ceiling (`server.max_connections`, TCP and QUIC together) asked before anything else: over it a new Initial gets CONNECTION_REFUSED in one Initial packet, no state (RFC 9000 20.1; alpha.116, audit 2026-10-07 item 2.4: before, QUIC never asked); the half-open budget per worker, Retry at half, drop at full; the handshake bounded by `idle_timeout` of its creation (alpha.116, the handshake paragraph above); CRYPTO buffered at most 16 KB per level out of order, and a level's data waiting for TLS at most 24 KB, CRYPTO_BUFFER_EXCEEDED past it (RFC 9000 7.5; alpha.152, the memory-safety review's M7: in order it was kept whatever its size, past a ClientHello once TLS had moved on and after the handshake) | the ceiling, 1,024 half-open per worker, 24 KB a level | `h3-attacks.py handshake-flood`, `connection-ceiling`, `handshake-deadline`, `handshake-authenticated` (`handshake-budget` opt-in), `crypto-old-level`, `crypto-after-handshake`; RSS and CPU sampled |
 | Retry token forgery or replay | a token from another address or time | AEAD-sealed with the hourly key, bound to the address, the original id and the time; ten seconds of validity | | unit tests of the token |
 | Optimistic ACK | acknowledge packets never received to inflate the window (RFC 9000 21.4) | an ACK of a number never sent is PROTOCOL_ERROR; packet numbers skipped at random | | `h3-attacks.py optimistic-ack` |
+| Acknowledgements withheld | a peer that keeps sending and acknowledges nothing: the server answers with ACKs, and its sent-packet record, indexed by packet number, must span from the oldest packet awaiting acknowledgement to the newest | an ACK-only packet's record gives up its slot (RFC 9002 A.1, RFC 9000 13.2.4); at 32,768 records with a packet unacknowledged the connection closes with PROTOCOL_VIOLATION (RFC 9000 13.2.1; RFC 9002 6.2.1 bounds consecutive PTOs by the idle timeout, which such a peer never reaches); alpha.152, the memory-safety review's M8: before, the record grew with every ACK | 32,768 records, 1.5 MB | `h3-attacks.py never-acks` |
 | ACK frame with many ranges | CPU per frame | 32 ranges processed, the rest ignored; frames bounded by the packet | 32 | `fuzz_quic_packet` |
 | Connection id games (the 2024 quic-go class) | NEW_CONNECTION_ID with `Retire Prior To` floods, RETIRE floods | at most four active ids from the peer, CONNECTION_ID_LIMIT_ERROR beyond; the retirements a `Retire Prior To` demands are queued as one range, never one frame each; a retirement of an id we never issued is PROTOCOL_ERROR; retirements beyond the ids issued are glitches | 4 ids | `h3-attacks.py cid-flood` |
 | An id that shares its table key with another connection's | the endpoint finds a connection by an id's first eight bytes, ours are eight bytes long, and a client's original destination id may be twenty: an Initial whose id shares those bytes with a live connection's was accepted as a new connection, which took the entry; the connection that lost its last entry was freed while the timer heap still pointed at it (the memory-safety review of 2026-11-19, M1) | such an Initial is dropped (`Endpoint::dispatch`); `add_cid` never replaces an entry, and a connection whose id meets one is not made; a connection leaves the timer heap in its destructor too, and with its endpoint | one entry per key | `h3-attacks.py id-table` |
@@ -945,7 +954,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Spoofed stateless reset, Version Negotiation or CONNECTION_CLOSE | tear down a connection from outside | a reset must end in a token we issued (HMAC under the server secret); Version Negotiation answered only for unknown versions and ignored after the handshake; CONNECTION_CLOSE only from a packet that decrypts | | unit tests; the interop runner |
 | Slow handshake, slowloris | a client that dribbles | `max_idle_timeout` = `idle_timeout`; the handshake finishes within `idle_timeout` of the connection's creation, and only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
 | 0-RTT replay | a replayed early request | early data refused in phase I (`SSL_set_quic_tls_early_data_enabled` off); later opt-in for GET and HEAD only, with `Early-Data: 1` to upstreams | | unit |
-| Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 4.8 MB per connection at the defaults | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
+| Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 8.8 MB per connection at the defaults (6.10) | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
 
 ### 9.2 Testing the code, not the list
 
