@@ -22,7 +22,11 @@ three minutes, nothing on GitHub; `packages` on Ubuntu 22.04 with GCC 12 and Ope
 oldest a release meets: alpha.147's did not build there, a library member assumed from GCC 12 that
 only GCC 14 has, and its APT repository was not updated; `debian13`; `fedora` installing the `.rpm`;
 and `arch`, `scripts/arch-check.sh`, the newest: the tag of alpha.144 met OpenSSL 4.1 there), and
-`bench/ab.sh` against the previous tag, never beside the check's builds.
+`bench/ab.sh` against the previous tag, never beside the check's builds. Not in that list, and
+never added to `release-check.sh` or `release.sh` (the owner's decision of 2026-12-02: the alpha tags are
+frequent and it takes about ten minutes): `scripts/tsan-check.sh`, the unit tests and the integration and
+reload suites against the ThreadSanitizer build. Before each tag, ask the owner whether to run it first,
+and say so when the changes since the last tag touched what two threads share.
 
 ## Hard constraints
 
@@ -157,6 +161,7 @@ cmake -S . -B build-noauth -G Ninja -DCMAKE_BUILD_TYPE=Release -DXCRYPT_LIBRARY=
 (cd build && cpack -G DEB)                 # the .deb (packaging/, tests/package.sh runs it in the root devbox)
 scripts/release-check.sh                   # the release workflow's build jobs on the working tree, each in its image (docker, ~3 min)
 scripts/arch-check.sh                      # its arch row alone: the package from the working tree as the release job builds it
+scripts/tsan-check.sh                      # by hand, not part of the release check: unit, integration and reload under ThreadSanitizer (docker, ~10 min)
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format

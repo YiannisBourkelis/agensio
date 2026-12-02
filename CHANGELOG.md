@@ -53,6 +53,13 @@
   still unread, so a connection's receive buffers hold at most about twice its window. Found by the
   memory-safety review of 2026-11-19 (M9); `tests/h3-attacks.py` row `receive-buffer-gap`.
 
+- **`scripts/tsan-check.sh`: the suites under ThreadSanitizer, run by hand.** The unit tests,
+  `tests/integration.sh` and `tests/reload.sh` against a ThreadSanitizer build of the working tree,
+  in the devbox image, the build with every core and the three suites at once on copies of the tree;
+  each report goes to a file and the script counts them by place. ThreadSanitizer had only ever run
+  the unit tests, and the suites under it found two data races within ten minutes (the review's M11
+  and M13). It is not a step of the release check: it takes about ten minutes.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the
