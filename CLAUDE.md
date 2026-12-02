@@ -1102,7 +1102,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   4 KB and no less than the unread part, `QuicStream::compact`: alpha.152, M9, before which only a
   buffer read empty gave anything back, and a client that kept a byte ahead of the rest had all it sent
   on the stream held), the packetiser that builds and seals packets into the batch, idle
-  and close. `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,
+  and close (`send_close`, RFC 9000 10.2.3: once the handshake is confirmed the CONNECTION_CLOSE
+  goes in a 1-RTT packet; before, in one packet of every level the server has send keys for,
+  Initial, Handshake and 1-RTT, coalesced, unpadded, within the three times of an unvalidated path,
+  an application's close below 1-RTT as APPLICATION_ERROR without its reason: alpha.152, before
+  which it went in one packet of the highest level, a 1-RTT packet as soon as the server had
+  written its flight, so a client refused during its handshake could open nothing and waited for
+  its own timeout). `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,
   request streams through `http/request_assembly.hpp` (the one copy HTTP/2 uses too; a HEADERS frame
   over `max_header_size` is 431 with STOP_SENDING and nothing of it kept, alpha.152, M6, before which
   every later byte of the frame went into the field section) and

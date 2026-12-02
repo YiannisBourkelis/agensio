@@ -1654,20 +1654,56 @@ private:
         app_.on_closed(false, code);
     }
 
-    // One datagram with the CONNECTION_CLOSE frame in the highest space we have keys for
-    // (an application close before the handshake is complete travels as the transport
-    // form with APPLICATION_ERROR, RFC 9000 10.2.3).
+    // One datagram with the CONNECTION_CLOSE frame, in the packets the peer can open (RFC 9000 10.2.3).
+    // Once the handshake is confirmed that is a 1-RTT packet and nothing else. Before, a server cannot
+    // know which keys the client has: the frame goes in a packet of every level we hold send keys for,
+    // Initial, Handshake and 1-RTT, coalesced in that order (12.2), so that at least one is the
+    // client's to read. The Initial keys go when the client's first Handshake packet is processed
+    // (RFC 9001 4.9.1), which is also when the client is known to hold Handshake keys. Until
+    // 0.1.0-alpha.152 the frame went in one packet of the highest level, a 1-RTT packet as soon as the
+    // server had written its own flight: a client whose handshake failed after that (a transport
+    // parameter refused, say) was sent nothing it could open and waited for its own timeout.
+    //
+    // An application's close below 1-RTT travels as the transport form with APPLICATION_ERROR and no
+    // reason phrase (10.2.3: MUST, the reason and the code are the application's state; before, the
+    // reason went with it). No padding: a CONNECTION_CLOSE asks for no acknowledgement, and a server
+    // expands only its ack-eliciting Initial datagrams (14.1). On a path not yet validated the
+    // datagram counts toward the three times of 8.1 and holds only the packets that fit, the lowest
+    // level first, the one any client reads.
     void send_close(SendBatch& batch, TimePoint now) {
         (void)now;
-        unsigned si = tx_[2].valid() && state_ != State::handshaking ? 2 : tx_[1].valid() ? 1 : tx_[0].valid() ? 0 : kSpaces;
-        if (si == kSpaces) return;
+        std::size_t cap = max_datagram_;
+        if (!address_validated_) {
+            const std::uint64_t left = 3 * bytes_received_ > bytes_sent_ ? 3 * bytes_received_ - bytes_sent_ : 0;
+            cap = static_cast<std::size_t>(std::min<std::uint64_t>(cap, left));
+        }
         unsigned char* buf = batch.reserve(max_datagram_);
         if (!buf) return;
+        std::size_t used = 0;
+        for (unsigned si = rec_.handshake_confirmed ? 2 : 0; si < kSpaces; ++si) {
+            if (!tx_[si].valid()) continue;
+            used += close_packet(si, buf + used, cap - used);
+        }
+        if (used == 0) return;
+        batch.commit(used, peer_, peer_len_);
+        bytes_sent_ += used;
+    }
+
+    // One packet of space `si` holding the CONNECTION_CLOSE frame alone, written at `buf`: its
+    // length, or 0 when `room` does not hold it.
+    std::size_t close_packet(unsigned si, unsigned char* buf, std::size_t room) {
         const bool app = close_app_ && si == 2;
-        const std::uint64_t code = close_app_ && si != 2 ? err::application_error : close_code_;
-        PnSpace& ps = rec_.spaces[si];
-        const std::uint64_t pn = ps.next_pn++;
+        const bool converted = close_app_ && si != 2;
+        const std::uint64_t code = converted ? err::application_error : close_code_;
+        const std::string_view reason = converted ? std::string_view{} : std::string_view(close_reason_);
         const unsigned pn_len = 4;
+        // The header (a long one: flags, version, both ids with their lengths, the token's length in
+        // an Initial, the two bytes of Length), the packet number, the frame, the tag.
+        const std::size_t header = si == 2 ? 1 + std::size_t{peer_cid_.len}
+                                           : 7 + std::size_t{peer_cid_.len} + std::size_t{initial_scid_.len} + (si == 0 ? 1 : 0) + 2;
+        const std::size_t frame_len = 1 + varint_size(code) + (app ? 0 : varint_size(close_frame_type_)) + varint_size(reason.size()) + reason.size();
+        if (room < header + pn_len + frame_len + kAeadTagLen) return 0;
+        PnSpace& ps = rec_.spaces[si];
         std::size_t pos = 0, len_pos = 0;
         if (si == 2) {
             buf[pos++] = static_cast<unsigned char>(0x40 | (key_phase_ ? 0x04 : 0) | (pn_len - 1));
@@ -1688,22 +1724,18 @@ private:
             pos += 2;
         }
         const std::size_t pn_offset = pos;
+        const std::uint64_t pn = ps.next_pn;
         write_pn(buf + pos, pn, pn_len);
         pos += pn_len;
-        const std::size_t room = max_datagram_ - pos - kAeadTagLen;
-        std::size_t w = put_connection_close(buf + pos, room, app, code, close_frame_type_, close_reason_);
-        if (!w) return;
-        if (si == 0 && pos + w + kAeadTagLen < kMinInitialDatagram) {
-            const std::size_t fill = kMinInitialDatagram - (pos + w + kAeadTagLen);
-            std::memset(buf + pos + w, 0, fill);
-            w += fill;
-        }
+        const std::size_t w = put_connection_close(buf + pos, room - pos - kAeadTagLen, app, code, close_frame_type_, reason);
+        if (!w) return 0;
         if (len_pos) write_varint_fixed(buf + len_pos, pn_len + w + kAeadTagLen, 2);
-        if (!tx_[si].seal(pn, buf, pn_offset + pn_len, w)) return;
+        if (!tx_[si].seal(pn, buf, pn_offset + pn_len, w)) return 0;
         unsigned char mask[5];
-        if (!tx_[si].mask(buf + pn_offset + 4, mask)) return;
+        if (!tx_[si].mask(buf + pn_offset + 4, mask)) return 0;
         protect_header(buf, pn_offset, pn_len, si != 2, mask);
-        batch.commit(pn_offset + pn_len + w + kAeadTagLen, peer_, peer_len_);
+        ++ps.next_pn;
+        return pn_offset + pn_len + w + kAeadTagLen;
     }
 
     void finish() {

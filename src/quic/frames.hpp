@@ -201,7 +201,7 @@ inline std::size_t put_connection_close(unsigned char* p, std::size_t cap, bool 
     unsigned char* q = write_varint(p + 1, code);
     if (!app) q = write_varint(q, frame_type);
     q = write_varint(q, reason.size());
-    std::memcpy(q, reason.data(), reason.size());
+    if (!reason.empty()) std::memcpy(q, reason.data(), reason.size());  // an empty view's data may be null, which memcpy may not be given
     q += reason.size();
     return static_cast<std::size_t>(q - p);
 }

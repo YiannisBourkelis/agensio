@@ -53,6 +53,20 @@
   still unread, so a connection's receive buffers hold at most about twice its window. Found by the
   memory-safety review of 2026-11-19 (M9); `tests/h3-attacks.py` row `receive-buffer-gap`.
 
+- **HTTP/3: a client refused during its handshake is told so.** When a connection failed after
+  the server had written its own handshake flight, the CONNECTION_CLOSE went in a 1-RTT packet
+  alone, which a client still in its handshake cannot open: it learned nothing and waited for its
+  own timeout. That was every failure the server finds in the ClientHello after TLS has answered
+  it, an invalid transport parameter for one, and every connection still in its handshake when the
+  server shut down or a reload dropped `h3`. Before the handshake is confirmed the frame now goes in
+  one packet of every level the server has keys for, Initial, Handshake and 1-RTT, in one datagram
+  (RFC 9000 10.2.3, 12.2), and in a 1-RTT packet alone after it, as the RFC requires. An
+  application's close sent below 1-RTT is the transport form with APPLICATION_ERROR and no reason
+  phrase (the same section: MUST; the reason went with it before). The close packets are no longer
+  padded to 1,200 bytes (nothing requires it of a packet that asks for no acknowledgement, 14.1) and
+  count toward the three times an unvalidated address may be sent (8.1), which they did not.
+  `tests/h3-attacks.py` rows `close-in-handshake` and `shutdown`.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

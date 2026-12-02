@@ -17,7 +17,10 @@ failing on alpha.151 by the server's resident memory): oversized-headers (M6: a 
 max_header_size and 8 MB of it after the 431), crypto-after-handshake and crypto-old-level (M7:
 4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets),
 never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged),
-receive-buffer-gap (M9: 4 MB on a stream whose receive buffer a byte ahead keeps from being read empty)."""
+receive-buffer-gap (M9: 4 MB on a stream whose receive buffer a byte ahead keeps from being read empty).
+The handshake's rules (0.1.0-alpha.152): close-in-handshake and shutdown (RFC 9000 10.2.3: the close
+of a connection still in its handshake in a packet of every level the client may hold keys for, an
+application's close there as APPLICATION_ERROR without its reason)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -80,6 +83,7 @@ class Client:
         self.terminated = None
         self.ids_issued = 0
         self.received_on = {}  # socket -> datagrams
+        self.kept = None  # a list: every datagram received, as it came
         self.drop_until = 0.0  # datagrams that arrive before this time are read and lost
 
     def now(self):
@@ -126,6 +130,8 @@ class Client:
                     except BlockingIOError:
                         break
                     self.received_on[self.sock] = self.received_on.get(self.sock, 0) + 1
+                    if self.kept is not None:
+                        self.kept.append(data)
                     if self.now() < self.drop_until:
                         continue
                     self.quic.receive_datagram(data, addr, self.now())
@@ -209,6 +215,48 @@ class Client:
         self.sock.bind(("127.0.0.1", 0))
         self.sock.setblocking(False)
         old.close()
+
+
+def packet_types(datagram):
+    """The packets coalesced in a datagram, in order (RFC 9000 12.2): "initial", "handshake", "1rtt"."""
+    out = []
+    pos = 0
+    while pos < len(datagram):
+        if not datagram[pos] & 0x80:
+            out.append("1rtt")  # a short header: the packet runs to the datagram's end
+            break
+        try:
+            header = pull_quic_header(Buffer(data=datagram[pos:]), host_cid_length=8)
+        except Exception:
+            out.append("?")
+            break
+        out.append({QuicPacketType.INITIAL: "initial", QuicPacketType.HANDSHAKE: "handshake"}.get(header.packet_type, "?"))
+        if header.packet_length <= 0:
+            break
+        pos += header.packet_length
+    return out
+
+
+def initial_close(quic, datagram):
+    """The CONNECTION_CLOSE frame of the datagram's first packet when that is an Initial packet the
+    client opens with its Initial keys and the frame is the packet's first: (frame type, error code,
+    reason phrase), else None. For a client that never took the server's flight, so holds no other keys."""
+    try:
+        buf = Buffer(data=datagram)
+        header = pull_quic_header(buf, host_cid_length=len(quic.host_cid))
+        if header.packet_type != QuicPacketType.INITIAL:
+            return None
+        payload = quic._cryptos[Epoch.INITIAL].decrypt_packet(datagram[:header.packet_length], buf.tell(), 0)[1]
+        frame = Buffer(data=payload)
+        ftype = frame.pull_uint_var()
+        if ftype not in (0x1C, 0x1D):
+            return None
+        code = frame.pull_uint_var()
+        if ftype == 0x1C:
+            frame.pull_uint_var()  # the type of the frame that failed
+        return ftype, code, frame.pull_bytes(frame.pull_uint_var())
+    except Exception:
+        return None
 
 
 # ---- rows ----
@@ -1285,6 +1333,33 @@ def row_receive_buffer_gap(args):
     return True, "%d MB read as it came, a byte held ahead: the server's memory grew by %d KB" % (off >> 20, grew)
 
 
+def row_close_in_handshake(args):
+    """A handshake that fails once the server has written its own flight: here the client's transport
+    parameters are invalid (ack_delay_exponent above 20, RFC 9000 18.2), which the server learns from
+    the ClientHello, in the step that also gives it its Handshake and 1-RTT send keys. The client
+    holds Initial keys alone at that moment. The server cannot know which keys a client has, so the
+    CONNECTION_CLOSE goes in an Initial, a Handshake and a 1-RTT packet of one datagram (RFC 9000
+    10.2.3, 12.2). Until 0.1.0-alpha.152 it went in a 1-RTT packet alone: the client could open
+    nothing and waited for its own timeout."""
+    c = Client()
+    c.quic._local_ack_delay_exponent = 21
+    c.kept = []
+    done = c.connect(timeout=3.0)
+    t = c.terminated
+    layouts = [packet_types(d) for d in c.kept]
+    c.close()
+    if done:
+        return False, "the handshake completed with ack_delay_exponent 21"
+    if t is None:
+        return False, "no close the client could open: it would wait for its own timeout (the server's datagrams: %s)" % layouts
+    if t.error_code != 0x08:
+        return False, "closed with 0x%x, expected TRANSPORT_PARAMETER_ERROR (0x8)" % t.error_code
+    if ["initial", "handshake", "1rtt"] not in layouts:
+        return False, "the close did not come in an Initial, a Handshake and a 1-RTT packet of one datagram: %s" % layouts
+    small = min(len(d) for d in c.kept)
+    return True, "TRANSPORT_PARAMETER_ERROR in an Initial, a Handshake and a 1-RTT packet of one datagram (%d bytes)" % small
+
+
 def row_reload(args):
     """A reload whose configuration drops h3 from the listener: an open connection gets
     GOAWAY and a close with H3_NO_ERROR at once, a new client finds no QUIC server on the
@@ -1323,15 +1398,24 @@ def row_reload(args):
 
 def row_shutdown(args):
     """The last row: a connection is open when the server gets SIGINT; it must see the
-    GOAWAY and a close with H3_NO_ERROR at once, not an idle timeout."""
+    GOAWAY and a close with H3_NO_ERROR at once, not an idle timeout. A second client is still in
+    its handshake, with Initial keys alone: the application's close reaches it in an Initial packet
+    as the transport form, APPLICATION_ERROR, with no reason phrase (RFC 9000 10.2.3: MUST; until
+    0.1.0-alpha.152 the close went in a 1-RTT packet alone, which that client cannot open)."""
     c = Client()
     if not c.connect():
         return False, "handshake did not complete"
     s, _ = c.get("/")
-    args.server.send_signal(2)
-    c.pump(3.0, lambda: c.terminated is not None)
-    t = c.terminated
-    c.close()
+    with half_open_client() as h:
+        args.server.send_signal(2)
+        c.pump(3.0, lambda: c.terminated is not None)
+        t = c.terminated
+        c.close()
+        half = None
+        deadline = time.monotonic() + 2
+        while half is None and time.monotonic() < deadline:
+            if readable(h.sock, 0.2):
+                half = initial_close(h.quic, h.sock.recvfrom(65536)[0])
     try:
         args.server.wait(5)
     except subprocess.TimeoutExpired:
@@ -1342,7 +1426,12 @@ def row_shutdown(args):
         return False, "no close arrived after SIGINT (the client would wait for its idle timeout)"
     if t.error_code != 0x100:
         return False, "closed with 0x%x, expected H3_NO_ERROR" % t.error_code
-    return True, "H3_NO_ERROR close within %s" % (t.reason_phrase or "the shutdown")
+    if half is None:
+        return False, "the client still in its handshake got no close it could open"
+    if half != (0x1C, 0x0C, b""):
+        return False, "the client still in its handshake got frame 0x%x, code 0x%x, reason %r; expected 0x1c, APPLICATION_ERROR (0xc), none" % half
+    return True, "H3_NO_ERROR close within %s; a client in its handshake gets APPLICATION_ERROR in an Initial packet, no reason" % (
+        t.reason_phrase or "the shutdown")
 
 
 ROWS = [
@@ -1381,6 +1470,7 @@ ROWS = [
     ("crypto-old-level", row_crypto_old_level),
     ("never-acks", row_never_acks),
     ("receive-buffer-gap", row_receive_buffer_gap),
+    ("close-in-handshake", row_close_in_handshake),
     ("reload", row_reload),
     ("shutdown", row_shutdown),  # last: it stops the server
 ]
