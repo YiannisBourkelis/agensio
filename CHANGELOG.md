@@ -10,6 +10,13 @@
   say they support is unchanged: WordPress, Drupal and Laravel name 8.5 as their newest, so a site of
   theirs on 8.6 is `untested` until their pages say otherwise.
 
+- **HTTP/3: a header section refused with 431 is not kept.** A HEADERS frame longer than
+  `max_header_size` was answered 431, but the frame stayed in progress: every later byte of it went
+  into the stream's field section, and the credit for it went back to the client, so the server held
+  as much as the client sent, 10 MB for 8 MB in the test. The frame is now skipped and nothing of it
+  kept, and STOP_SENDING with H3_NO_ERROR asks the client to stop (RFC 9114 4.2.2 and 4.1). Found
+  by the memory-safety review of 2026-11-19 (M6); `tests/h3-attacks.py` row `oversized-headers`.
+
 - **Corrected in alpha.151's entries** (the test VPS's report on alpha.151). Over HTTP/1 a client
   that left during a POST to a script already cancelled it when the body came with the request's
   head: the handler had the whole body at once, made the exchange before it returned, and the

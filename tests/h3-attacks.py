@@ -12,7 +12,9 @@ alpha.116) check lifetimes via status connection-count deltas on isolated server
 control sockets. connection-ceiling (audit 2.4: alpha.115 accepted QUIC handshakes past
 server.max_connections, alpha.116 refuses them with CONNECTION_REFUSED) holds the TCP slots
 and counts the refusals. handshake-budget (1024 half-open clients) requires explicit --rows
-selection."""
+selection. What a client can make the server hold (the memory-safety review of 2026-11-19, each
+failing on alpha.151 by the server's resident memory): oversized-headers (M6: a HEADERS frame over
+max_header_size and 8 MB of it after the 431)."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import json
@@ -1068,6 +1070,60 @@ def row_file_windows_queue(args):
     return True, "20 ranges of 100 KB through 16 windows, all whole"
 
 
+# ---- what a client can make the server hold (the memory-safety review of 2026-11-19, M6 to M8) ----
+
+def rss_kb(pid):
+    with open("/proc/%d/status" % pid) as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1])
+    return 0
+
+
+def stop_sending_arrived(c, sid):
+    return any(isinstance(e, qe.StopSendingReceived) and e.stream_id == sid for e in c.events)
+
+
+def stream_sent(c, sid):
+    """Every byte given to aioquic for the stream has gone into packets."""
+    st = c.quic._streams.get(sid)
+    return st is None or st.sender.buffer_is_empty
+
+
+def row_oversized_headers(args):
+    """A HEADERS frame longer than max_header_size gets a 431 (RFC 9114 4.2.2), and the server needs
+    nothing more of that request: it asks the client to stop sending (4.1, H3_NO_ERROR) and keeps
+    none of the frame. Until 0.1.0-alpha.152 the frame stayed in progress after the 431 and every
+    later byte of it went into the stream's field section, its credit given back: the server held
+    as much as the client sent (M6)."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    c.get("/")
+    before = rss_kb(args.server.pid)
+    sid = c.quic.get_next_available_stream_id()
+    sent = 8 << 20
+    # A HEADERS frame (type 0x01) that says 1 GB, and 8 MB of it.
+    c.quic.send_stream_data(sid, varint(0x01) + varint(1 << 30) + bytes(sent))
+    c.pump(30.0, lambda: stop_sending_arrived(c, sid) or stream_sent(c, sid))
+    c.pump(0.5)
+    grew = rss_kb(args.server.pid) - before
+    status = None
+    for ev in c.h3_events:
+        if isinstance(ev, HeadersReceived) and ev.stream_id == sid:
+            status = dict(ev.headers).get(b":status")
+    stopped = stop_sending_arrived(c, sid)
+    c.close()
+    if grew > 3 * 1024:
+        return False, "the server's memory grew by %d MB for a header section it refused (%s)" % (
+            grew // 1024, "status " + status.decode() if status else "no answer")
+    if status != b"431":
+        return False, "the answer to an oversized HEADERS frame: %s" % status
+    if not stopped:
+        return False, "a 431 without STOP_SENDING: the server goes on taking the frame"
+    return True, "431 and STOP_SENDING; the server's memory grew by %d KB" % grew
+
+
 def row_reload(args):
     """A reload whose configuration drops h3 from the listener: an open connection gets
     GOAWAY and a close with H3_NO_ERROR at once, a new client finds no QUIC server on the
@@ -1159,6 +1215,7 @@ ROWS = [
     ("reset-then-credit", row_reset_then_credit),
     ("file-windows", row_file_windows),
     ("file-windows-queue", row_file_windows_queue),
+    ("oversized-headers", row_oversized_headers),
     ("reload", row_reload),
     ("shutdown", row_shutdown),  # last: it stops the server
 ]

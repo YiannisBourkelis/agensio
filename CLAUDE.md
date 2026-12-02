@@ -1082,7 +1082,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   losses (`quic/recovery.hpp`, RFC 9002 with NewReno), streams and credit
   (`quic/stream.hpp`), the packetiser that builds and seals packets into the batch, idle
   and close. `http3/connection.hpp` is HTTP/3 over it: the control and QPACK streams,
-  request streams through `http/request_assembly.hpp` (the one copy HTTP/2 uses too) and
+  request streams through `http/request_assembly.hpp` (the one copy HTTP/2 uses too; a HEADERS frame
+  over `max_header_size` is 431 with STOP_SENDING and nothing of it kept, alpha.152, M6, before which
+  every later byte of the frame went into the field section) and
   `http/stream_pool.hpp`, the same dispatch as HTTP/2, answers as HEADERS and DATA frames
   with the body referenced (a cache entry, a file read through a 64 KB window, at most sixteen a
   connection and freed with the stream, alpha.143: `take_window`, `drop_window`; before, one per stream

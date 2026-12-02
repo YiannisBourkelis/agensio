@@ -346,7 +346,7 @@ private:
                 s.frame_remaining = len;
                 if (type == frame::headers) {
                     if (len > live_->max_header_size) {
-                        if (!s.headers_done) return fail_stream(s, 431);
+                        if (!s.headers_done) return refuse_header_section(s);
                         s.frame_type = ~std::uint64_t{0};  // oversized trailers: skipped, not decoded
                     } else if (s.headers_done) {
                         s.trailers = true;  // decoded and discarded, so the QPACK state and the acknowledgements stay in step
@@ -787,6 +787,22 @@ private:
         dispatcher_.static_handler().error(s.stream, status, true);
         s.headers_done = true;
         respond(s);
+    }
+
+    // A HEADERS frame longer than max_header_size: 431 (RFC 9114 4.2.2), and nothing more of the
+    // request is needed, so the frame is skipped, not kept, and the client is asked to stop sending
+    // (4.1: H3_NO_ERROR). Until 0.1.0-alpha.152 the frame stayed in progress after the 431, and every
+    // later byte of it went into the field section with its credit given back: the server held as
+    // much as the client sent (the memory-safety review of 2026-11-19, M6).
+    void refuse_header_section(H3Stream& s) {
+        s.frame_type = ~std::uint64_t{0};
+        fail_stream(s, 431);
+        quic::QuicStream& q = s.q;
+        if (s.closed || closed_) return;
+        if (!q.stop_sending_received && !q.at_end()) quic_.stream_stop_sending(q, err::no_error);
+        q.fin_delivered = true;
+        s.body_done = true;
+        maybe_close(s);
     }
 
     // A malformed request (RFC 9114 4.1.2): the stream is reset with H3_MESSAGE_ERROR.
