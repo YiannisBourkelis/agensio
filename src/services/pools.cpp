@@ -10,6 +10,7 @@
 #include <sstream>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -591,38 +592,86 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         const struct group* srv = ::getgrnam(agensio_group.c_str());
         const std::string account = cfg.state_dir + "/" + p.user;
         bool dirs_failed = false;
-        for (const std::string& d : {account, account + "/php", p.state_dir, p.state_dir + "/tmp", p.state_dir + "/sessions"}) {
-            const bool tmp = d == p.state_dir + "/tmp";
+        // Each directory is opened below the one before and changed through that descriptor, never
+        // by its path. <state_dir>/<user> is an entry of our own directory; everything below it
+        // stands in a directory the site's account owns, where a name is the account's to replace,
+        // so those steps follow no link: a link or a file where a directory belongs refuses the
+        // site's pool, alone. Until 0.1.0-alpha.152 this was is_directory, stat, chown and chmod by
+        // path: as root (the helper's pools_apply) a link in place of tmp/ had the directory behind
+        // it given to the account, and one in place of php/ had the site's directories made there
+        // (the memory-safety review of 2026-11-19, N3).
+        struct Fd {  // a directory's descriptor, closed with its scope
+            int fd = -1;
+            ~Fd() {
+                if (fd >= 0) ::close(fd);
+            }
+        };
+        enum class Step { entered, absent, refused };
+        const auto refuse = [&](const std::string& d, const std::string& why) {
+            out << "error: " << d << why << "; site " << p.site << "'s pool is not written\n";
+            failed = dirs_failed = true;
+            return Step::refused;
+        };
+        // `d` (`leaf` below `parent`): made when missing, opened into `into`, given to the account
+        // when this call made it; an existing tmp/ of the wrong mode or group (made by hand) repaired.
+        const auto enter = [&](int parent, const std::string& leaf, const std::string& d, bool tmp, bool follow, Fd& into) {
             const mode_t mode = tmp ? 02750 : 0700;
             const gid_t gid = tmp && srv ? srv->gr_gid : (gr ? gr->gr_gid : 0);
             struct stat st {};
-            if (fs::is_directory(d, ec)) {
-                // An existing tmp/ of the wrong mode or group (made by hand) is repaired here.
-                if (tmp && pw && srv && ::stat(d.c_str(), &st) == 0 && ((st.st_mode & 07777) != mode || st.st_gid != gid) && ::geteuid() == 0) {
-                    if (dry_run) out << "would repair " << d << " to 2750 " << p.user << ":" << agensio_group << "\n";
-                    else if (::chown(d.c_str(), pw->pw_uid, gid) == 0 && ::chmod(d.c_str(), mode) == 0)
-                        out << "repaired " << d << " to 2750 " << p.user << ":" << agensio_group << " (uploads created there carry the server's group)\n";
+            bool created = false;
+            if (::fstatat(parent, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+                if (errno != ENOENT) return refuse(d, std::string(": ") + std::strerror(errno));
+                if (dry_run) {
+                    out << "would create " << d << "\n";
+                    return Step::absent;
                 }
-                continue;
+                if (::mkdirat(parent, leaf.c_str(), 0700) != 0 && errno != EEXIST) return refuse(d, std::string(": cannot create it: ") + std::strerror(errno));
+                created = true;
             }
-            if (dry_run) {
-                out << "would create " << d << "\n";
-                continue;
+            into.fd = ::openat(parent, leaf.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+            if (into.fd < 0) {
+                if (errno == ELOOP || errno == ENOTDIR)
+                    return refuse(d, " is a symbolic link or not a directory (the state directories are " + p.user + "'s own: nothing is made or changed through a link there; remove it and run this again)");
+                return refuse(d, std::string(": ") + std::strerror(errno));
             }
-            if (!fs::create_directory(d, ec) && ec) {
-                out << "error: cannot create " << d << ": " << ec.message() << "; site " << p.site << "'s pool is not written\n";
-                failed = dirs_failed = true;
-                break;
+            if (created) {
+                const bool owned = pw && gr && (!tmp || srv) && ::fchown(into.fd, pw->pw_uid, gid) == 0;
+                ::fchmod(into.fd, mode);
+                if (!owned && !own_warned) {
+                    own_warned = true;
+                    if (!pw || !gr) out << "warning: user " << p.user << " or group " << p.group << " does not exist; ";
+                    else out << "warning: not root, cannot chown; ";
+                    out << p.state_dir << " stays owned by us and PHP cannot write there until it is " << p.user << ":" << p.group << "\n";
+                }
+                out << "created " << d << "\n";
+            } else if (tmp && pw && srv && ::fstat(into.fd, &st) == 0 && ((st.st_mode & 07777) != mode || st.st_gid != gid) && ::geteuid() == 0) {
+                if (dry_run) out << "would repair " << d << " to 2750 " << p.user << ":" << agensio_group << "\n";
+                else if (::fchown(into.fd, pw->pw_uid, gid) == 0 && ::fchmod(into.fd, mode) == 0)
+                    out << "repaired " << d << " to 2750 " << p.user << ":" << agensio_group << " (uploads created there carry the server's group)\n";
             }
-            const bool owned = pw && gr && (!tmp || srv) && ::chown(d.c_str(), pw->pw_uid, gid) == 0;
-            ::chmod(d.c_str(), mode);
-            if (!owned && !own_warned) {
-                own_warned = true;
-                if (!pw || !gr) out << "warning: user " << p.user << " or group " << p.group << " does not exist; ";
-                else out << "warning: not root, cannot chown; ";
-                out << p.state_dir << " stays owned by us and PHP cannot write there until it is " << p.user << ":" << p.group << "\n";
-            }
-            out << "created " << d << "\n";
+            return Step::entered;
+        };
+        const fs::path site_dir(p.state_dir);
+        if (site_dir.parent_path() != fs::path(account) / "php") {
+            refuse(p.state_dir, " is not <state_dir>/<user>/php/<site>");
+            continue;
+        }
+        // The chain: our state directory (as configured, a link of root's own allowed), the account's
+        // (an entry of ours), then php/ and the site's, in the account's own directories.
+        Fd chain[4];
+        chain[0].fd = ::open(cfg.state_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        Step step = chain[0].fd >= 0 ? Step::entered : dry_run ? Step::absent : refuse(cfg.state_dir, std::string(": ") + std::strerror(errno));
+        const std::pair<std::string, std::string> below[3] = {{p.user, account}, {"php", account + "/php"}, {site_dir.filename().string(), p.state_dir}};
+        for (int i = 0; i < 3 && step != Step::refused; ++i) {
+            if (step == Step::absent) out << "would create " << below[i].second << "\n";  // a dry run below a directory not there yet
+            else step = enter(chain[i].fd, below[i].first, below[i].second, false, i == 0, chain[i + 1]);
+        }
+        for (const char* leaf : {"tmp", "sessions"}) {
+            if (step == Step::refused) break;
+            Fd dir_fd;
+            const bool tmp = std::string_view(leaf) == "tmp";
+            if (step == Step::absent) out << "would create " << p.state_dir << "/" << leaf << "\n";
+            else if (enter(chain[3].fd, leaf, p.state_dir + "/" + leaf, tmp, false, dir_fd) == Step::refused) break;
         }
         if (dirs_failed) continue;
         const fs::path file = dir / (p.name + ".conf");

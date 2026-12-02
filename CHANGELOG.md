@@ -118,6 +118,18 @@
   build with the sanitizer's reports written to files: the helper's own error output goes nowhere,
   and the release checks ran the root suites on the release build only.
 
+- **The pool writer follows no link in a site's state directories.** `<state_dir>/<user>` and what
+  lies below it (`php/`, the site's directory, `tmp/`, `sessions/`) belong to the site's account,
+  and the pool writer, which the helper runs as root at every reload, tested, created and repaired
+  them by path. A link the account put in place of its `tmp/` was followed, and the repair meant for
+  `tmp/` (the account as owner, the server's group, mode 2750) was applied to the directory behind
+  the link, whatever it was; a link in place of `php/` had the site's directories created behind
+  it. Each directory is now opened below the one before without following a link and changed
+  through that descriptor, and a link or a file where a directory belongs refuses that one site's
+  pool, naming it. This needs a site account that acts against the host (a compromised application
+  is enough). Found by reading in the memory-safety review of 2026-11-19 (N3); the unit test
+  `test_pool_state_links` and, as root, `tests/pools.sh`.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

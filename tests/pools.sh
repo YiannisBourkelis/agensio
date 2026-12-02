@@ -73,6 +73,24 @@ rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools.out || rc=$?
 check "agensio pools writes two files, one per site (exit 3), and tests them" "$rc $(ls $POOLD | grep -c '^agensio-web') $(grep -c 'error' $T/pools.out)" "3 2 0"
 check "state directories owned by the user, the site's own below the account's" "$(stat -c '%U %a' $T/state/web1/php/one/sessions) $(stat -c '%U %a' $T/state/web1)" "web1 700 web1 700"
 rc=0; "$BIN" pools -c $T/agensio.toml > /dev/null || rc=$?; check "second run changes nothing (exit 0)" "$rc" "0"
+# The state directories are the account's own, so what stands in them is the account's choice, and
+# root must not be led anywhere by it (the memory-safety review of 2026-11-19, N3). web1 puts a link to
+# a directory of root's in place of its tmp/, then in place of its php/. Until 0.1.0-alpha.152 the
+# first had root give that directory to web1 (chown and chmod by path, to repair "tmp"), the second had
+# root create the site's directories inside it.
+mkdir -p $T/victim; chmod 755 $T/victim
+su -s /bin/sh web1 -c "rm -rf $T/state/web1/php/one/tmp && ln -s $T/victim $T/state/web1/php/one/tmp"
+rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools-link.out 2>&1 || rc=$?
+check "a link in place of a site's tmp/: the directory behind it keeps its owner and mode, the run names the link and refuses that site's pool alone" \
+  "$(stat -c '%U %G %a' $T/victim) $rc $(grep -c 'php/one/tmp is a symbolic link or not a directory.*site one.s pool is not written' $T/pools-link.out) $(grep -c 'site two' $T/pools-link.out)" "root root 755 1 1 0"
+su -s /bin/sh web1 -c "rm $T/state/web1/php/one/tmp && mv $T/state/web1/php $T/state/web1/php.real && ln -s $T/victim $T/state/web1/php"
+rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools-link.out 2>&1 || rc=$?
+check "a link in place of the account's php/: nothing is created behind it" \
+  "$(ls -A $T/victim | wc -l) $(stat -c '%U %G %a' $T/victim) $rc $(grep -c 'web1/php is a symbolic link or not a directory' $T/pools-link.out)" "0 root root 755 1 1"
+su -s /bin/sh web1 -c "rm $T/state/web1/php && mv $T/state/web1/php.real $T/state/web1/php"
+rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools-link.out 2>&1 || rc=$?
+check "the links gone: tmp/ is made again as the account's, with the server's group and the set-gid bit" \
+  "$(stat -c '%U %G %a' $T/state/web1/php/one/tmp) $rc $(grep -c "created $T/state/web1/php/one/tmp" $T/pools-link.out)" "web1 agensio 2750 0 1"
 $FPM -y $T/fpm.conf -D
 for i in $(seq 1 50); do [ -S $S1 ] && [ -S $S2 ] && break; sleep 0.1; done
 check "sockets owned by the user, group agensio, 0660" "$(stat -c '%U %G %a' $S1)" "web1 agensio 660"

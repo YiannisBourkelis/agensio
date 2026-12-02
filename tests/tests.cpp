@@ -3593,6 +3593,72 @@ static void test_security_regressions() {
 
 // C3b-1: `user` on a site derives a php-fpm pool; `agensio pools` writes it. A pool per site in the
 // pool directory of its PHP version (docs/design-php-versions.md 5).
+// A pool's state directories lie in a directory the site's account owns, so what stands there is the
+// account's choice, and the pool writer, root when the helper runs it, must not be led anywhere by it
+// (the memory-safety review of 2026-11-19, N3). Until 0.1.0-alpha.152 it tested, created and changed
+// those directories by path: a link in place of tmp/ was followed, and as root the directory behind
+// it was given to the account (the root devbox shows that half, tests/pools.sh); a link in place of
+// php/ had the site's directories created behind it, which this test sees without privilege. Each
+// step below the account's own directory is now taken without following a link, and a site whose
+// directories are not its own is refused, alone.
+static void test_pool_state_links() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-pool-links-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* sub : {"app", "other", "pool.d", "elsewhere", "outside"}) fs::create_directories(dir / sub);
+    const std::string d = dir.string();
+    std::ofstream(dir / "a.toml") << "[server]\nworkers = 2\ngroup = \"www\"\npools_run = \"" + d + "/run\"\nstate_dir = \"" + d + "/state\"\n"
+                                     "[php.runtimes.\"9.9\"]\nfpm = \"" + d + "/fpm99\"\nconf = \"" + d + "/fpm99.conf\"\npools = \"" + d + "/pool.d\"\n"
+                                     "[[site]]\nserver_name = [\"shop\"]\nlisten = [\"127.0.0.1:18090\"]\nroot = \"app\"\nuser = \"web1\"\napp = \"php\"\n"
+                                     "[[site]]\nserver_name = [\"other\"]\nlisten = [\"127.0.0.1:18091\"]\nroot = \"other\"\nuser = \"web2\"\napp = \"php\"\n";
+    const Config cfg = load_config(dir / "a.toml");
+    php::Fs nothing;
+    nothing.is_file = nothing.is_dir = [](const std::string&) { return false; };
+    nothing.list = [](const std::string&) { return std::vector<std::string>{}; };
+    const auto rts = php::discover(cfg, nothing);
+    const fs::path site = dir / "state" / "web1" / "php" / "shop";
+    const fs::path shop_pool = dir / "pool.d" / (cfg.sites[0].pool.name + ".conf"), other_pool = dir / "pool.d" / (cfg.sites[1].pool.name + ".conf");
+    std::ostringstream first;
+    CHECK(write_pools(cfg, rts, false, first).rc == 3 && fs::is_directory(site / "tmp") && fs::is_directory(site / "sessions") && fs::is_regular_file(shop_pool));
+    const auto mode_of = [](const fs::path& p) { return static_cast<unsigned>(fs::status(p).permissions()) & 07777u; };
+    fs::permissions(dir / "elsewhere", fs::perms(0755));
+    // tmp/ replaced by a link: refused by name, the directory behind it as it was, the other site's pool unaffected.
+    fs::remove_all(site / "tmp");
+    fs::create_directory_symlink(dir / "elsewhere", site / "tmp");
+    fs::remove(other_pool);
+    std::ostringstream linked;
+    const PoolsOutcome r1 = write_pools(cfg, rts, false, linked);
+    if (linked.str().find("/php/shop/tmp is a symbolic link or not a directory") == std::string::npos) std::printf("a link for tmp/: rc %d, said: %s\n", r1.rc, linked.str().c_str());
+    CHECK(r1.rc == 1 && linked.str().find("/php/shop/tmp is a symbolic link or not a directory") != std::string::npos &&
+          linked.str().find("site shop's pool is not written") != std::string::npos);
+    CHECK(mode_of(dir / "elsewhere") == 0755u && fs::is_empty(dir / "elsewhere"));
+    CHECK(fs::is_regular_file(other_pool));  // a refused site is refused alone
+    // The same asked without writing: the dry run names it too.
+    std::ostringstream dry;
+    CHECK(write_pools(cfg, rts, true, dry).rc == 1 && dry.str().find("/php/shop/tmp is a symbolic link or not a directory") != std::string::npos);
+    fs::remove(site / "tmp");
+    // php/ replaced by a link: nothing is made behind it.
+    fs::rename(dir / "state" / "web1" / "php", dir / "state" / "web1" / "php.real");
+    fs::create_directory_symlink(dir / "outside", dir / "state" / "web1" / "php");
+    std::ostringstream behind;
+    const PoolsOutcome r2 = write_pools(cfg, rts, false, behind);
+    if (!fs::is_empty(dir / "outside")) std::printf("a link for php/: rc %d, the directory behind it now holds entries; said: %s\n", r2.rc, behind.str().c_str());
+    CHECK(r2.rc == 1 && behind.str().find("/web1/php is a symbolic link or not a directory") != std::string::npos);
+    CHECK(fs::is_empty(dir / "outside"));
+    // A file where a directory belongs is refused the same way; the links gone, the directories are made again.
+    fs::remove(dir / "state" / "web1" / "php");
+    fs::rename(dir / "state" / "web1" / "php.real", dir / "state" / "web1" / "php");
+    std::ofstream(site / "tmp") << "not a directory\n";
+    std::ostringstream file;
+    CHECK(write_pools(cfg, rts, false, file).rc == 1 && file.str().find("/php/shop/tmp is a symbolic link or not a directory") != std::string::npos);
+    fs::remove(site / "tmp");
+    std::ostringstream again;
+    const PoolsOutcome r3 = write_pools(cfg, rts, false, again);
+    CHECK(r3.rc == 0 && fs::is_directory(site / "tmp") && !fs::is_symlink(site / "tmp") && again.str().find("created " + (site / "tmp").string()) != std::string::npos);
+    CHECK(mode_of(site / "tmp") == 02750u && mode_of(site / "sessions") == 0700u);
+    fs::remove_all(dir);
+}
+
 static void test_pools() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-pools-" + std::to_string(::getpid()));
@@ -18403,6 +18469,7 @@ int main() {
     test_log_table_grows_under_writers();
     test_fcgi_codec();
     test_pools();
+    test_pool_state_links();
     test_served_dir();
     test_dotenv();
     test_build_protocols();

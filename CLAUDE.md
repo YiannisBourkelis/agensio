@@ -553,7 +553,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   preset or a `fastcgi` location; a proxy or static site with a user gets no pool,
   2026-09-26) derives a php-fpm pool of the site's own
   (socket `<pools_run>/agensio-web1-<8 hex of the domain>-<version>.sock`, state dir
-  `<state_dir>/web1/php/<domain>`, `open_basedir`, sizing from
+  `<state_dir>/web1/php/<domain>`, whose directories below the account's the pool writer opens one
+  under the other without following a link and changes by descriptor, refusing the site's pool for a
+  link or a file there: alpha.152, the memory-safety review's N3, before which root followed what
+  the account put in place of its `tmp/` or `php/`; `open_basedir`, sizing from
   `php = { children, pm, ... }`; `pm` is `ondemand` by default since 2026-09-21 with a
   60 s child idle timeout, because static pools kept 150-200 MB resident per idle site,
   and `static` is what a PHP benchmark must set), sets `max_connections = children / workers`
