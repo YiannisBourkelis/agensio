@@ -2980,6 +2980,71 @@ static void test_log_format() {
     fs::remove_all(dir);
 }
 
+// The table of log files grows while workers write through it (the memory-safety review of
+// 2026-11-19, M12). A reload that names a new log path adds a file to the registry on worker 0, and
+// until 0.1.0-alpha.152 every worker found its file in the registry's table at each flush, and any
+// thread at each error-log line: a read of the table's storage while the growth released it. Three
+// writers, each with a worker's log buffers attached before it starts as the server attaches them,
+// and an error log, write while the registry gets 2,000 more files. What any build holds: every
+// line arrives whole, in the file it was meant for. The race is what the ThreadSanitizer build of
+// this test reports (scripts/tsan-check.sh unit): LogRegistry::add against LogRegistry::sink.
+static void test_log_table_grows_under_writers() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-logtable-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    LogRegistry reg;
+    const int access = reg.add((dir / "access.log").string());
+    const int errors = reg.add((dir / "error.log").string());
+    std::string err;
+    CHECK(reg.open_all(err));
+    ErrorLog el;
+    el.configure(&reg, errors, LogLevel::info);
+    constexpr int kWriters = 3;
+    WorkerLogs logs[kWriters];
+    for (WorkerLogs& l : logs) l.attach(&reg, AccessLogFormat::combined);
+    std::atomic<bool> stop{false};
+    std::atomic<int> lines{0}, error_lines{0};
+    std::vector<std::thread> threads;
+    for (int w = 0; w < kWriters; ++w)
+        threads.emplace_back([&, w] {
+            AccessRecord r;
+            r.remote = "203.0.113.7";
+            r.method = "GET";
+            r.target = "/table";
+            r.status = 200;
+            r.bytes = 12;
+            for (int i = 0; !stop.load(std::memory_order_acquire); ++i) {
+                logs[w].log(access, 1'000'000, r);
+                logs[w].flush();
+                lines.fetch_add(1, std::memory_order_relaxed);
+                if (i % 64 == 0) {
+                    el.info("writer " + std::to_string(w) + " goes on");
+                    error_lines.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        });
+    for (int i = 0; i < 2000; ++i) {
+        reg.add((dir / ("site-" + std::to_string(i) + ".log")).string());  // not opened: the table alone grows
+        if (i % 100 == 0) std::this_thread::yield();
+    }
+    while (lines.load(std::memory_order_relaxed) < 2000) std::this_thread::yield();
+    stop.store(true, std::memory_order_release);
+    for (auto& t : threads) t.join();
+    CHECK(reg.size() == 2002u);
+    int got = 0, whole = 0, got_errors = 0, whole_errors = 0;
+    std::ifstream a(dir / "access.log"), e(dir / "error.log");
+    for (std::string l; std::getline(a, l); ++got)
+        if (l.starts_with("203.0.113.7 - - [") && l.ends_with("\"GET /table HTTP/1.1\" 200 12 \"-\" \"-\"")) ++whole;
+    for (std::string l; std::getline(e, l); ++got_errors)
+        if (l.find(" [info] writer ") != std::string::npos && l.ends_with(" goes on")) ++whole_errors;
+    if (got != lines.load() || whole != got || got_errors != error_lines.load() || whole_errors != got_errors)
+        std::printf("log table: %d of %d access lines, %d whole; %d of %d error lines, %d whole\n", got, lines.load(), whole, got_errors, error_lines.load(), whole_errors);
+    CHECK(got == lines.load() && whole == got);
+    CHECK(got_errors == error_lines.load() && whole_errors == got_errors);
+    fs::remove_all(dir);
+}
+
 // Loads a configuration with locations from a temporary directory.
 // Decodes FCGI_PARAMS pairs back into name=value lines for assertions.
 static std::string decode_params(std::string_view p) {
@@ -18335,6 +18400,7 @@ int main() {
     test_presets();
     test_fcgi_http_params();
     test_log_format();
+    test_log_table_grows_under_writers();
     test_fcgi_codec();
     test_pools();
     test_served_dir();

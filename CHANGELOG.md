@@ -90,6 +90,12 @@
   per request, removes them and adds them again, which `scripts/tsan-check.sh reload` reports on the
   code before (three to five reports in each of four runs) and not after.
 
+- **A reload that adds a log file no longer grows a table under the writers.** The same flaw in the
+  table of log files: a worker found its file there at each flush of its access-log buffer, and any
+  thread at each error-log line, while a reload that named a new log path grew the table on worker 0.
+  The lookup now reads a table that never moves. Found by reading in the same review (M12); the
+  unit test `test_log_table_grows_under_writers` reports it under ThreadSanitizer on the code before.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

@@ -626,7 +626,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   (`WorkerLogs::set_format` from the worker's switch handler); one descriptor per path opened `O_APPEND`, per-worker buffers
   flushed at 32 KB or by a 1 s timer, `SIGUSR1` reopens every file (the replaced
   descriptor is kept until the next reopen so a racing worker never writes to a recycled
-  fd). A line goes to the request's own site: HTTP/1 keeps it per connection (until
+  fd). A sink id is looked up from any thread (`LogRegistry::sink`: a worker's flush, any thread's
+  error-log line) in a table that never moves, blocks of 1,024 pointers published with a release
+  before `add` returns the id (alpha.152, the review's M12: before, in the vector a reload grows on
+  worker 0); the rest of the registry is worker 0's. A line goes to the request's own site: HTTP/1 keeps it per connection (until
   2026-09-27 it took the worker's last routed site, so an answer that waited on an origin
   was logged in another site's file), HTTP/2 and HTTP/3 per stream; a 413 too; a request no site
   took (a 421 on a listener without a catch-all) to `[log] access` (`Listener::access_sink`,

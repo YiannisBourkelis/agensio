@@ -124,7 +124,16 @@ public:
     // Returns the sink id for `path` (adding it if new); "" and "off" give -1 (no logging).
     int add(const std::string& path);  // marks the sink wanted
     void unmark_all() noexcept;        // before a configuration's sinks are added again
-    LogFile& sink(int id) noexcept { return *sinks_[static_cast<std::size_t>(id)]; }
+    // The file of an id `add` returned. On any thread: a worker writes its buffers through it, any
+    // thread an error-log line, while a reload on worker 0 adds files. So it reads a table that never
+    // moves, blocks of kBlock pointers reached through a fixed array, each block and each pointer
+    // published with a release before `add` returns its id. Until 0.1.0-alpha.152 it indexed
+    // `sinks_`, the vector `add` grows: a read of storage the growth released (the memory-safety
+    // review of 2026-11-19, M12). Everything else here is worker 0's alone.
+    LogFile& sink(int id) noexcept {
+        const std::size_t i = static_cast<std::size_t>(id);
+        return *table_[i / kBlock].load(std::memory_order_acquire)->files[i % kBlock].load(std::memory_order_acquire);
+    }
     std::size_t size() const noexcept { return sinks_.size(); }
     // Opens every wanted sink not open yet (a reload opens what it added; a file opened before stays
     // as it is until a SIGUSR1 reopens it), each failure appended to `failed`.
@@ -139,7 +148,14 @@ public:
     bool is_open(const std::string& path) const noexcept;
 
 private:
-    std::vector<std::unique_ptr<LogFile>> sinks_;
+    // 1,024 blocks of 1,024: more files than a process may have descriptors for.
+    static constexpr std::size_t kBlock = 1024, kBlocks = 1024;
+    struct Block {
+        std::atomic<LogFile*> files[kBlock] = {};
+    };
+    std::vector<std::unique_ptr<LogFile>> sinks_;  // the files, in id order: owned here, never removed
+    std::vector<std::unique_ptr<Block>> blocks_;   // the table's blocks, owned here
+    std::atomic<Block*> table_[kBlocks] = {};      // what sink() reads
     LogPlacement where_;
 };
 

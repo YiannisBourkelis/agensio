@@ -438,8 +438,17 @@ int LogRegistry::add(const std::string& path) {
             sinks_[i]->set_wanted(true);
             return static_cast<int>(i);
         }
+    const std::size_t id = sinks_.size();
+    if (id >= kBlock * kBlocks) return -1;  // not reached: every file is a descriptor, and a process has fewer
     sinks_.push_back(std::make_unique<LogFile>(path));
-    return static_cast<int>(sinks_.size() - 1);
+    // Into the table sink() reads, before the id leaves this function: the block first when the id
+    // opens one, then the file's pointer.
+    if (id % kBlock == 0) {
+        blocks_.push_back(std::make_unique<Block>());
+        table_[id / kBlock].store(blocks_.back().get(), std::memory_order_release);
+    }
+    blocks_.back()->files[id % kBlock].store(sinks_.back().get(), std::memory_order_release);
+    return static_cast<int>(id);
 }
 
 void LogRegistry::unmark_all() noexcept {

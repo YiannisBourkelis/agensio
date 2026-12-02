@@ -366,6 +366,9 @@ check "server_header follows a reload: none, then web, then agensio again; HTTP/
 # build holds: every listener answers at once when added, is closed when removed, no request fails,
 # the server lives. The race itself is ThreadSanitizer's to show (scripts/tsan-check.sh reload):
 # Server::open_acceptor against Server::start_accept.
+# Each added site has an access log of its own, so each reload also adds a file to the table of log
+# files while both workers write their lines of the load through it: the same flaw there (M12,
+# LogRegistry::add against LogRegistry::sink), shown the same way.
 wrk -t4 -c32 -d10s -H 'Connection: close' $B/ > "$T/wrk-accept.txt" 2>&1 &
 W=$!
 answers_on() { curl -sS --max-time 2 "http://127.0.0.1:$1/" 2>/dev/null | grep -c 'version two'; }
@@ -382,7 +385,8 @@ for p in 8201 8202 8203 8204 8205 8206 8207 8208; do
 [[site]]
 server_name = [\"*\"]
 listen = [\"127.0.0.1:$p\"]
-root = \"$T/v2\""
+root = \"$T/v2\"
+access_log = \"$T/logs/added-$p.log\""
   sleep 0.4
   write_config "$T/v2" "$added"
   reload_and_wait $p
