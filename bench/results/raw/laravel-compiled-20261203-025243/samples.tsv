@@ -1,0 +1,19 @@
+app	front	row	round	req_s	p50	p99	front_us	app_us	bytes	app_conns	errors
+rust	agensio	h1 /api/version c=64	1	130720.39	472.00us	1.11ms	7.39	10.30	422	1	-
+rust	agensio	h1z / c=64	1	50147.29	1.31ms	1.94ms	15.37	39.85	2097	1	-
+rust	agensio	h2 /api/version c=64 m=10	1	119710.17	5.28ms	9.54ms	7.92	10.40	453	0	-
+rust	caddy	h1 /api/version c=64	1	27839.47	1.91ms	4.94ms	35.92	10.72	354	2	-
+rust	caddy	h1z / c=64	1	21042.63	2.58ms	6.43ms	47.47	43.45	2053	33	-
+rust	caddy	h2 /api/version c=64 m=10	1	13624.83	45.16ms	86.59ms	73.27	15.41	85	4828	-
+rust	agensio	h1 /api/version c=64	2	126029.03	510.00us	0.93ms	7.62	10.41	422	1	-
+rust	agensio	h1z / c=64	2	49683.35	1.31ms	2.09ms	14.52	40.12	2097	1	-
+rust	agensio	h2 /api/version c=64 m=10	2	127238.33	5.02ms	9.36ms	7.34	10.61	453	0	-
+rust	caddy	h1 /api/version c=64	2	28068.36	1.88ms	5.06ms	35.61	11.04	354	1	-
+rust	caddy	h1z / c=64	2	20879.69	2.61ms	6.40ms	47.93	42.61	2053	1	-
+rust	caddy	h2 /api/version c=64 m=10	2	13780.17	44.51ms	81.87ms	72.45	16.33	85	4584	-
+rust	agensio	h1 /api/version c=64	3	118594.29	578.00us	1.36ms	7.73	9.95	422	1	-
+rust	agensio	h1z / c=64	3	50894.36	1.28ms	1.95ms	14.46	39.10	2097	1	-
+rust	agensio	h2 /api/version c=64 m=10	3	116503.83	5.76ms	9.82ms	7.64	10.17	453	0	-
+rust	caddy	h1 /api/version c=64	3	27476.60	1.95ms	5.14ms	36.40	10.74	354	5	-
+rust	caddy	h1z / c=64	3	21039.66	2.59ms	6.35ms	47.57	43.24	2053	1	-
+rust	caddy	h2 /api/version c=64 m=10	3	13772.67	44.43ms	86.32ms	72.12	15.01	85	3718	-

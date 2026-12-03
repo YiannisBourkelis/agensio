@@ -1,0 +1,9 @@
+app	front	front_peak	app_peak	front_rest	front_idle	app_rest	app_idle	held
+rust	direct	-	141.4	-	-	138.6	184.3	2000
+rust	agensio	46.4	48.6	22.1	47.5	47.6	47.6	2000
+rust	nginx	53.8	64.5	51.1	51.1	50.3	45.2	2000
+rust	caddy	869.3	62.0	226.0	267.7	51.1	48.9	2000
+go	direct	-	44.5	-	-	37.5	72.0	2000
+go	agensio	44.9	50.7	22.1	47.7	42.4	35.6	2000
+go	nginx	52.9	123.1	50.1	50.1	58.1	54.4	2000
+go	caddy	866.2	85.6	223.1	232.8	72.9	67.7	2000

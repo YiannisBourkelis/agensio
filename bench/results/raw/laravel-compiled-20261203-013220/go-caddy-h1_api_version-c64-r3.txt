@@ -1,0 +1,13 @@
+Running 6s test @ http://127.0.0.1:8100/api/version
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     2.56ms    1.23ms  10.76ms   76.91%
+    Req/Sec     6.37k     1.04k   21.30k    97.51%
+  Latency Distribution
+     50%    1.97ms
+     75%    3.28ms
+     90%    4.45ms
+     99%    6.23ms
+  152706 requests in 6.10s, 38.89MB read
+Requests/sec:  25037.33
+Transfer/sec:      6.38MB

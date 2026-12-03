@@ -1,0 +1,187 @@
+app	front	row	round	req_s	p50	p99	front_us	app_us	bytes	errors
+rust	direct	h1 /up c=64	1	339619.77	181.00us	376.00us	-	5.67	377	-
+rust	direct	h1 /api/version c=64	1	182746.95	346.00us	560.00us	-	10.86	338	-
+rust	direct	h1z / c=64	1	49730.49	1.32ms	1.97ms	-	40.02	2533	-
+rust	direct	h1z /build/assets/app-CGjcm8qN.js c=64	1	16091.16	3.79ms	8.35ms	-	115.75	345172	-
+rust	agensio	h1 /up c=64	1	153640.68	390.00us	759.00us	6.46	5.09	467	-
+rust	agensio	h1 /api/version c=64	1	134776.15	436.00us	0.87ms	7.08	10.38	422	-
+rust	agensio	h1z / c=64	1	50379.06	1.29ms	2.01ms	14.55	39.57	2097	-
+rust	agensio	h1z /build/assets/app-CGjcm8qN.js c=64	1	72987.40	692.00us	1.88ms	13.70	0.00	92352	-
+rust	agensio	tls /api/version c=64	1	110548.72	592.00us	1.42ms	8.66	9.89	453	-
+rust	agensio	tlsz / c=64	1	50078.37	1.30ms	1.98ms	16.14	39.78	2128	-
+rust	agensio	h2 /api/version c=64 m=10	1	117986.00	5.27ms	8.38ms	8.29	10.69	453	-
+rust	agensio	h2z / c=64 m=10	1	47003.83	13.02ms	26.45ms	15.46	40.60	2128	-
+rust	agensio	h3 /api/version c=64 m=10	1	105171.33	5.05ms	30.42ms	9.44	11.35	181	-
+rust	nginx	h1 /up c=64	1	169432.44	356.00us	522.00us	5.90	5.01	454	-
+rust	nginx	h1 /api/version c=64	1	156798.26	361.00us	743.00us	5.94	10.22	415	-
+rust	nginx	h1z / c=64	1	50112.21	1.27ms	2.45ms	18.78	38.80	2096	-
+rust	nginx	h1z /build/assets/app-CGjcm8qN.js c=64	1	477.02	134.08ms	135.33ms	2098.68	0.00	126405	-
+rust	nginx	tls /api/version c=64	1	112258.47	584.00us	1.00ms	8.67	10.19	415	-
+rust	nginx	tlsz / c=64	1	50577.32	1.26ms	2.19ms	19.03	39.22	2096	-
+rust	nginx	h2 /api/version c=64 m=10	1	101595.50	5.09ms	24.65ms	9.86	11.12	277	-
+rust	nginx	h2z / c=64 m=10	1	48981.67	10.75ms	35.40ms	20.31	40.46	1738	-
+rust	nginx	h3 /api/version c=64 m=10	1	46574.67	4.41ms	208.21ms	20.40	13.85	260	-
+rust	caddy	h1 /up c=64	1	25559.21	1.99ms	5.98ms	39.06	9.36	393	-
+rust	caddy	h1 /api/version c=64	1	24489.96	2.02ms	6.25ms	40.85	14.90	354	-
+rust	caddy	h1z / c=64	1	19778.98	2.65ms	7.18ms	50.59	46.23	2053	-
+rust	caddy	h1z /build/assets/app-CGjcm8qN.js c=64	1	614.11	105.51ms	125.26ms	1627.59	0.00	112662	-
+rust	caddy	tls /api/version c=64	1	24010.60	2.07ms	6.40ms	41.58	14.89	387	-
+rust	caddy	tlsz / c=64	1	18832.96	2.73ms	7.61ms	53.08	47.53	2086	-
+rust	caddy	h2 /api/version c=64 m=10	1	10987.17	58.14ms	111.00ms	89.95	27.91	85	-
+rust	caddy	h2z / c=64 m=10	1	9233.00	68.15ms	120.79ms	109.57	63.36	1611	-
+rust	caddy	h3 /api/version c=64 m=10	1	10282.83	57.60ms	120.04ms	98.06	32.42	162	-
+rust	direct	h1 /up c=64	2	357855.99	171.00us	378.00us	-	5.39	377	-
+rust	direct	h1 /api/version c=64	2	195708.58	327.00us	555.00us	-	10.14	338	-
+rust	direct	h1z / c=64	2	50093.54	1.30ms	1.94ms	-	39.83	2533	-
+rust	direct	h1z /build/assets/app-CGjcm8qN.js c=64	2	17532.53	3.39ms	8.76ms	-	101.73	345170	-
+rust	agensio	h1 /up c=64	2	123565.35	513.00us	713.00us	8.05	5.17	467	-
+rust	agensio	h1 /api/version c=64	2	136977.91	429.00us	837.00us	7.05	10.42	422	-
+rust	agensio	h1z / c=64	2	50366.36	1.30ms	2.02ms	15.14	39.58	2097	-
+rust	agensio	h1z /build/assets/app-CGjcm8qN.js c=64	2	92517.35	628.00us	1.77ms	10.79	0.00	92356	-
+rust	agensio	tls /api/version c=64	2	110309.93	590.00us	1.05ms	8.71	10.11	453	-
+rust	agensio	tlsz / c=64	2	50779.43	1.29ms	1.92ms	15.95	39.29	2128	-
+rust	agensio	h2 /api/version c=64 m=10	2	123997.67	5.23ms	9.59ms	7.34	10.26	453	-
+rust	agensio	h2z / c=64 m=10	2	50819.83	12.61ms	15.01ms	14.56	39.58	2128	-
+rust	agensio	h3 /api/version c=64 m=10	2	103325.50	5.14ms	15.11ms	9.61	11.37	181	-
+rust	nginx	h1 /up c=64	2	132697.38	490.00us	644.00us	7.49	5.26	454	-
+rust	nginx	h1 /api/version c=64	2	148785.58	377.00us	772.00us	6.33	10.25	415	-
+rust	nginx	h1z / c=64	2	49715.70	1.30ms	1.92ms	19.29	39.80	2096	-
+rust	nginx	h1z /build/assets/app-CGjcm8qN.js c=64	2	471.69	133.28ms	155.62ms	2120.26	0.00	126416	-
+rust	nginx	tls /api/version c=64	2	110672.05	593.00us	1.08ms	8.96	10.09	415	-
+rust	nginx	tlsz / c=64	2	50198.21	1.28ms	2.03ms	19.01	39.65	2096	-
+rust	nginx	h2 /api/version c=64 m=10	2	107542.67	5.31ms	13.90ms	9.33	11.16	277	-
+rust	nginx	h2z / c=64 m=10	2	47884.83	10.62ms	37.54ms	20.12	41.94	1738	-
+rust	nginx	h3 /api/version c=64 m=10	2	48269.67	4.70ms	202.14ms	19.13	14.12	260	-
+rust	caddy	h1 /up c=64	2	27743.72	1.82ms	5.47ms	35.99	9.45	393	-
+rust	caddy	h1 /api/version c=64	2	24595.83	2.02ms	6.08ms	40.66	14.60	354	-
+rust	caddy	h1z / c=64	2	19467.66	2.65ms	7.23ms	51.39	45.60	2053	-
+rust	caddy	h1z /build/assets/app-CGjcm8qN.js c=64	2	604.81	107.79ms	126.38ms	1656.64	0.00	112689	-
+rust	caddy	tls /api/version c=64	2	25054.71	1.98ms	6.16ms	39.93	14.74	387	-
+rust	caddy	tlsz / c=64	2	19197.34	2.69ms	7.46ms	52.10	46.83	2086	-
+rust	caddy	h2 /api/version c=64 m=10	2	10823.83	59.12ms	108.57ms	92.08	28.79	85	-
+rust	caddy	h2z / c=64 m=10	2	9538.67	66.59ms	110.42ms	105.88	60.28	1609	-
+rust	caddy	h3 /api/version c=64 m=10	2	10418.83	56.51ms	120.12ms	96.78	31.83	162	-
+rust	direct	h1 /up c=64	3	396771.93	153.00us	347.00us	-	4.60	377	-
+rust	direct	h1 /api/version c=64	3	173763.56	363.00us	577.00us	-	11.36	338	-
+rust	direct	h1z / c=64	3	49971.87	1.32ms	1.94ms	-	39.79	2533	-
+rust	direct	h1z /build/assets/app-CGjcm8qN.js c=64	3	17792.20	3.42ms	7.89ms	-	104.49	345191	-
+rust	agensio	h1 /up c=64	3	125120.61	514.00us	736.00us	7.95	5.16	467	-
+rust	agensio	h1 /api/version c=64	3	144679.48	405.00us	846.00us	6.53	10.56	422	-
+rust	agensio	h1z / c=64	3	49859.88	1.31ms	2.01ms	13.78	40.12	2097	-
+rust	agensio	h1z /build/assets/app-CGjcm8qN.js c=64	3	103663.50	588.00us	1.56ms	9.63	0.00	92343	-
+rust	agensio	tls /api/version c=64	3	123121.13	481.00us	1.35ms	7.56	10.21	453	-
+rust	agensio	tlsz / c=64	3	49743.09	1.31ms	1.98ms	15.33	40.04	2128	-
+rust	agensio	h2 /api/version c=64 m=10	3	136759.33	4.23ms	8.32ms	7.00	10.49	453	-
+rust	agensio	h2z / c=64 m=10	3	49407.50	12.91ms	16.99ms	14.30	40.55	2128	-
+rust	agensio	h3 /api/version c=64 m=10	3	110020.50	4.92ms	12.87ms	9.06	11.77	181	-
+rust	nginx	h1 /up c=64	3	129718.95	490.00us	584.00us	7.67	5.32	454	-
+rust	nginx	h1 /api/version c=64	3	121624.28	503.00us	0.87ms	8.10	10.30	415	-
+rust	nginx	h1z / c=64	3	50251.51	1.28ms	2.23ms	17.72	39.54	2096	-
+rust	nginx	h1z /build/assets/app-CGjcm8qN.js c=64	3	473.41	133.62ms	138.79ms	2119.11	0.00	126396	-
+rust	nginx	tls /api/version c=64	3	119833.77	528.00us	1.04ms	8.08	10.18	415	-
+rust	nginx	tlsz / c=64	3	48299.00	1.29ms	2.57ms	19.11	38.59	2096	-
+rust	nginx	h2 /api/version c=64 m=10	3	106310.67	5.41ms	18.66ms	9.44	10.97	277	-
+rust	nginx	h2z / c=64 m=10	3	48220.50	10.24ms	36.43ms	19.98	41.48	1738	-
+rust	nginx	h3 /api/version c=64 m=10	3	46898.83	5.01ms	189.13ms	21.11	14.39	260	-
+rust	caddy	h1 /up c=64	3	25796.48	1.99ms	5.76ms	38.77	9.41	393	-
+rust	caddy	h1 /api/version c=64	3	26142.72	1.88ms	5.79ms	38.25	14.65	354	-
+rust	caddy	h1z / c=64	3	19768.16	2.63ms	7.23ms	50.59	46.61	2053	-
+rust	caddy	h1z /build/assets/app-CGjcm8qN.js c=64	3	616.20	105.24ms	126.43ms	1624.53	0.00	112650	-
+rust	caddy	tls /api/version c=64	3	24556.35	1.98ms	6.34ms	40.66	14.75	387	-
+rust	caddy	tlsz / c=64	3	19877.80	2.58ms	7.19ms	50.39	47.42	2086	-
+rust	caddy	h2 /api/version c=64 m=10	3	10765.17	58.90ms	122.84ms	91.81	28.49	85	-
+rust	caddy	h2z / c=64 m=10	3	9190.17	68.94ms	119.81ms	110.26	65.65	1608	-
+rust	caddy	h3 /api/version c=64 m=10	3	10522.33	56.26ms	120.86ms	96.30	32.31	162	-
+go	direct	h1 /up c=64	1	157147.34	373.00us	3.03ms	-	11.05	377	-
+go	direct	h1 /api/version c=64	1	102659.13	444.00us	10.92ms	-	17.36	251	-
+go	direct	h1z / c=64	1	29640.51	1.72ms	29.79ms	-	63.94	2577	-
+go	direct	h1z /build/assets/app-CXFMMH4r.js c=64	1	26417.38	2.27ms	11.00ms	-	67.77	357614	-
+go	agensio	h1 /up c=64	1	140601.28	405.00us	2.28ms	6.54	9.95	467	-
+go	agensio	h1 /api/version c=64	1	106256.23	506.00us	5.25ms	7.48	16.80	335	-
+go	agensio	h1z / c=64	1	30872.63	1.68ms	23.88ms	15.45	62.40	2116	-
+go	agensio	h1z /build/assets/app-CXFMMH4r.js c=64	1	73521.40	724.00us	1.89ms	13.58	0.00	95411	-
+go	agensio	tls /api/version c=64	1	111958.15	495.00us	5.49ms	7.41	16.49	366	-
+go	agensio	tlsz / c=64	1	29138.35	1.74ms	26.43ms	15.87	65.27	2163	-
+go	agensio	h2 /api/version c=64 m=10	1	113378.67	5.50ms	13.63ms	7.13	16.70	366	-
+go	agensio	h2z / c=64 m=10	1	29846.83	19.07ms	64.38ms	15.97	63.83	2163	-
+go	agensio	h3 /api/version c=64 m=10	1	108507.00	5.14ms	31.13ms	9.06	17.63	142	-
+go	nginx	h1 /up c=64	1	137821.06	461.00us	1.92ms	6.82	9.73	454	-
+go	nginx	h1 /api/version c=64	1	116006.48	475.00us	4.10ms	6.94	16.01	328	-
+go	nginx	h1z / c=64	1	29785.64	1.73ms	26.93ms	19.81	64.67	2105	-
+go	nginx	h1z /build/assets/app-CXFMMH4r.js c=64	1	463.99	136.97ms	138.13ms	2153.30	0.00	130614	-
+go	nginx	tls /api/version c=64	1	106847.03	515.00us	4.48ms	8.03	16.57	328	-
+go	nginx	tlsz / c=64	1	30434.62	1.75ms	21.73ms	21.65	63.40	2121	-
+go	nginx	h2 /api/version c=64 m=10	1	87602.17	6.82ms	25.55ms	11.21	20.91	217	-
+go	nginx	h2z / c=64 m=10	1	30742.00	8.43ms	294.93ms	22.34	65.06	1759	-
+go	nginx	h3 /api/version c=64 m=10	1	72066.67	5.19ms	57.17ms	13.25	22.90	200	-
+go	caddy	h1 /up c=64	1	24962.84	2.01ms	6.44ms	39.87	18.26	393	-
+go	caddy	h1 /api/version c=64	1	25653.04	1.93ms	6.02ms	38.92	24.48	267	-
+go	caddy	h1z / c=64	1	18197.40	2.98ms	9.33ms	54.32	77.21	2064	-
+go	caddy	h1z /build/assets/app-CXFMMH4r.js c=64	1	585.65	110.90ms	131.08ms	1710.01	0.00	116111	-
+go	caddy	tls /api/version c=64	1	23649.24	2.09ms	6.65ms	42.15	26.67	300	-
+go	caddy	tlsz / c=64	1	18253.95	2.94ms	8.45ms	54.51	75.62	2113	-
+go	caddy	h2 /api/version c=64 m=10	1	11035.67	58.29ms	104.60ms	90.77	40.78	83	-
+go	caddy	h2z / c=64 m=10	1	8357.50	75.54ms	134.38ms	121.05	98.51	1631	-
+go	caddy	h3 /api/version c=64 m=10	1	9855.67	60.18ms	127.49ms	102.48	46.67	124	-
+go	direct	h1 /up c=64	2	171068.83	337.00us	2.85ms	-	10.37	377	-
+go	direct	h1 /api/version c=64	2	116739.50	425.00us	8.54ms	-	16.16	251	-
+go	direct	h1z / c=64	2	29257.68	1.72ms	26.74ms	-	65.17	2577	-
+go	direct	h1z /build/assets/app-CXFMMH4r.js c=64	2	24063.94	2.48ms	11.47ms	-	73.03	357568	-
+go	agensio	h1 /up c=64	2	128441.00	479.00us	2.35ms	7.31	10.25	467	-
+go	agensio	h1 /api/version c=64	2	111407.24	487.00us	4.80ms	6.90	16.67	335	-
+go	agensio	h1z / c=64	2	29221.92	1.72ms	27.18ms	16.04	64.06	2116	-
+go	agensio	h1z /build/assets/app-CXFMMH4r.js c=64	2	93795.99	620.00us	1.61ms	10.66	0.00	95398	-
+go	agensio	tls /api/version c=64	2	99834.97	575.00us	3.14ms	9.00	17.17	366	-
+go	agensio	tlsz / c=64	2	29484.56	1.71ms	25.19ms	15.57	65.34	2163	-
+go	agensio	h2 /api/version c=64 m=10	2	107275.33	5.63ms	16.62ms	7.52	17.14	366	-
+go	agensio	h2z / c=64 m=10	2	29310.67	19.57ms	63.09ms	16.04	65.05	2163	-
+go	agensio	h3 /api/version c=64 m=10	2	105081.50	5.46ms	20.66ms	9.37	18.26	142	-
+go	nginx	h1 /up c=64	2	137789.01	443.00us	2.93ms	6.63	9.80	454	-
+go	nginx	h1 /api/version c=64	2	113908.79	478.00us	4.73ms	7.07	16.22	328	-
+go	nginx	h1z / c=64	2	30522.48	1.74ms	21.79ms	21.75	63.01	2105	-
+go	nginx	h1z /build/assets/app-CXFMMH4r.js c=64	2	457.63	137.72ms	155.14ms	2188.07	0.00	130615	-
+go	nginx	tls /api/version c=64	2	104201.15	551.00us	3.24ms	8.73	16.55	328	-
+go	nginx	tlsz / c=64	2	29939.95	1.77ms	22.34ms	20.92	64.23	2121	-
+go	nginx	h2 /api/version c=64 m=10	2	85100.83	6.93ms	30.44ms	11.52	21.48	217	-
+go	nginx	h2z / c=64 m=10	2	29244.83	7.42ms	282.49ms	24.39	67.99	1759	-
+go	nginx	h3 /api/version c=64 m=10	2	70113.50	5.85ms	68.24ms	13.95	22.68	200	-
+go	caddy	h1 /up c=64	2	26183.31	1.90ms	6.02ms	38.13	17.97	393	-
+go	caddy	h1 /api/version c=64	2	24433.48	2.07ms	6.38ms	40.79	26.10	267	-
+go	caddy	h1z / c=64	2	18910.67	2.89ms	9.55ms	52.28	77.15	2064	-
+go	caddy	h1z /build/assets/app-CXFMMH4r.js c=64	2	589.91	111.28ms	132.92ms	1695.20	0.00	116111	-
+go	caddy	tls /api/version c=64	2	24137.43	2.02ms	6.47ms	41.37	26.97	300	-
+go	caddy	tlsz / c=64	2	17941.24	3.02ms	8.67ms	55.52	79.41	2113	-
+go	caddy	h2 /api/version c=64 m=10	2	10404.83	61.03ms	121.58ms	96.11	41.65	83	-
+go	caddy	h2z / c=64 m=10	2	8755.17	72.28ms	121.54ms	115.74	93.66	1633	-
+go	caddy	h3 /api/version c=64 m=10	2	10145.50	58.14ms	125.95ms	99.72	45.34	124	-
+go	direct	h1 /up c=64	3	170101.72	342.00us	2.65ms	-	10.56	377	-
+go	direct	h1 /api/version c=64	3	114265.51	438.00us	8.58ms	-	16.44	251	-
+go	direct	h1z / c=64	3	29870.14	1.74ms	30.59ms	-	63.70	2577	-
+go	direct	h1z /build/assets/app-CXFMMH4r.js c=64	3	25106.14	2.40ms	10.80ms	-	72.74	357573	-
+go	agensio	h1 /up c=64	3	133460.19	438.00us	2.76ms	6.90	10.18	467	-
+go	agensio	h1 /api/version c=64	3	106337.52	520.00us	3.88ms	8.06	16.74	335	-
+go	agensio	h1z / c=64	3	29464.14	1.72ms	25.98ms	14.91	64.93	2116	-
+go	agensio	h1z /build/assets/app-CXFMMH4r.js c=64	3	84765.11	649.00us	1.83ms	11.76	0.00	95410	-
+go	agensio	tls /api/version c=64	3	107559.16	545.00us	3.44ms	8.22	16.45	366	-
+go	agensio	tlsz / c=64	3	29591.33	1.79ms	22.71ms	16.89	64.60	2163	-
+go	agensio	h2 /api/version c=64 m=10	3	114026.67	5.49ms	13.85ms	6.88	16.81	366	-
+go	agensio	h2z / c=64 m=10	3	28973.17	19.37ms	67.07ms	17.20	65.52	2163	-
+go	agensio	h3 /api/version c=64 m=10	3	102500.33	5.48ms	29.76ms	9.61	18.78	142	-
+go	nginx	h1 /up c=64	3	149938.60	367.00us	1.99ms	6.01	9.58	454	-
+go	nginx	h1 /api/version c=64	3	113853.66	481.00us	4.15ms	7.06	16.34	328	-
+go	nginx	h1z / c=64	3	29345.86	1.76ms	20.86ms	21.84	64.30	2105	-
+go	nginx	h1z /build/assets/app-CXFMMH4r.js c=64	3	459.79	137.65ms	145.66ms	2176.26	0.00	130627	-
+go	nginx	tls /api/version c=64	3	103291.42	554.00us	4.23ms	8.55	16.68	328	-
+go	nginx	tlsz / c=64	3	29264.37	1.79ms	23.92ms	21.63	64.54	2121	-
+go	nginx	h2 /api/version c=64 m=10	3	85220.83	6.35ms	39.75ms	11.44	21.59	217	-
+go	nginx	h2z / c=64 m=10	3	29341.00	6.76ms	238.18ms	22.83	68.11	1759	-
+go	nginx	h3 /api/version c=64 m=10	3	66087.50	6.04ms	62.75ms	14.88	24.36	200	-
+go	caddy	h1 /up c=64	3	23750.79	2.13ms	6.44ms	42.04	18.64	393	-
+go	caddy	h1 /api/version c=64	3	25037.33	1.97ms	6.23ms	39.88	26.33	267	-
+go	caddy	h1z / c=64	3	17250.19	3.16ms	8.97ms	57.69	80.03	2064	-
+go	caddy	h1z /build/assets/app-CXFMMH4r.js c=64	3	580.61	112.38ms	141.56ms	1721.87	0.00	116110	-
+go	caddy	tls /api/version c=64	3	23365.09	2.12ms	6.76ms	42.66	26.59	300	-
+go	caddy	tlsz / c=64	3	17976.66	2.98ms	8.92ms	55.36	75.79	2113	-
+go	caddy	h2 /api/version c=64 m=10	3	10875.00	58.77ms	109.52ms	91.80	41.69	83	-
+go	caddy	h2z / c=64 m=10	3	9162.17	69.26ms	121.69ms	110.42	88.77	1632	-
+go	caddy	h3 /api/version c=64 m=10	3	10263.83	57.56ms	124.58ms	98.40	46.44	124	-

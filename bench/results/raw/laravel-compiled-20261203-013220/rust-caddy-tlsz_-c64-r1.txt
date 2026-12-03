@@ -1,0 +1,13 @@
+Running 6s test @ https://127.0.0.1:8143/
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     3.40ms    1.34ms  15.71ms   75.67%
+    Req/Sec     4.76k   271.80     6.22k    81.67%
+  Latency Distribution
+     50%    2.73ms
+     75%    4.44ms
+     90%    5.43ms
+     99%    7.61ms
+  113602 requests in 6.03s, 226.00MB read
+Requests/sec:  18832.96
+Transfer/sec:     37.47MB

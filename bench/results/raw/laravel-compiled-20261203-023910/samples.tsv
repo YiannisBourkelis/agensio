@@ -1,0 +1,37 @@
+app	front	row	round	req_s	p50	p99	front_us	app_us	bytes	app_conns	errors
+rust	agensio	h1 /up c=64	1	163629.77	385.00us	559.00us	6.10	5.15	467	1	-
+rust	agensio	h1 /api/version c=64	1	113498.40	580.00us	1.32ms	8.62	10.04	422	1	-
+rust	agensio	tls /api/version c=64	1	113016.43	587.00us	823.00us	8.77	10.38	453	1	-
+rust	agensio	h2 /api/version c=64 m=10	1	116513.83	5.47ms	9.72ms	7.84	10.30	453	0	-
+rust	agensio2	h1 /up c=64	1	152112.17	386.00us	590.00us	6.56	5.09	467	1	-
+rust	agensio2	h1 /api/version c=64	1	135509.58	444.00us	753.00us	7.07	10.32	422	1	-
+rust	agensio2	tls /api/version c=64	1	115561.15	581.00us	1.27ms	8.36	10.27	453	1	-
+rust	agensio2	h2 /api/version c=64 m=10	1	121518.83	5.21ms	9.45ms	7.94	10.55	453	0	-
+rust	nginx	h1 /up c=64	1	147422.21	456.00us	543.00us	6.78	5.19	454	1	-
+rust	nginx	h1 /api/version c=64	1	153686.39	367.00us	727.00us	6.25	10.48	415	1	-
+rust	nginx	tls /api/version c=64	1	106254.62	605.00us	1.08ms	9.27	10.58	415	1	-
+rust	nginx	h2 /api/version c=64 m=10	1	101975.00	5.32ms	21.21ms	9.79	11.42	277	32597	-
+rust	agensio	h1 /up c=64	2	135553.89	494.00us	681.00us	7.35	5.25	467	1	-
+rust	agensio	h1 /api/version c=64	2	114229.55	577.00us	1.52ms	8.34	10.12	422	1	-
+rust	agensio	tls /api/version c=64	2	114450.75	585.00us	1.09ms	8.55	10.03	453	1	-
+rust	agensio	h2 /api/version c=64 m=10	2	119494.67	5.75ms	9.81ms	7.31	10.11	453	0	-
+rust	agensio2	h1 /up c=64	2	153167.60	386.00us	631.00us	6.51	5.18	467	1	-
+rust	agensio2	h1 /api/version c=64	2	144518.85	401.00us	780.00us	6.50	10.39	422	1	-
+rust	agensio2	tls /api/version c=64	2	118114.15	577.00us	1.15ms	8.09	10.19	453	1	-
+rust	agensio2	h2 /api/version c=64 m=10	2	111268.67	5.91ms	9.86ms	8.27	9.74	453	0	-
+rust	nginx	h1 /up c=64	2	156026.97	357.00us	531.00us	6.38	5.17	454	1	-
+rust	nginx	h1 /api/version c=64	2	125078.77	504.00us	0.96ms	7.72	10.11	415	1	-
+rust	nginx	tls /api/version c=64	2	121187.91	473.00us	1.10ms	7.83	10.13	415	1	-
+rust	nginx	h2 /api/version c=64 m=10	2	104813.83	5.74ms	11.91ms	9.59	11.24	277	25557	-
+rust	agensio	h1 /up c=64	3	161390.96	384.00us	559.00us	6.19	5.14	467	1	-
+rust	agensio	h1 /api/version c=64	3	119765.86	587.00us	1.40ms	7.31	9.99	422	1	-
+rust	agensio	tls /api/version c=64	3	119592.19	541.00us	1.39ms	7.66	10.17	453	1	-
+rust	agensio	h2 /api/version c=64 m=10	3	117818.50	5.48ms	9.80ms	7.68	10.28	453	0	-
+rust	agensio2	h1 /up c=64	3	148537.04	412.00us	674.00us	6.70	5.15	467	1	-
+rust	agensio2	h1 /api/version c=64	3	127949.93	496.00us	0.90ms	7.56	10.49	422	1	-
+rust	agensio2	tls /api/version c=64	3	114332.74	582.00us	1.40ms	8.36	10.25	453	1	-
+rust	agensio2	h2 /api/version c=64 m=10	3	131340.67	4.19ms	9.50ms	6.83	10.35	453	0	-
+rust	nginx	h1 /up c=64	3	134145.80	489.00us	1.04ms	7.37	5.37	454	1	-
+rust	nginx	h1 /api/version c=64	3	147531.88	372.00us	765.00us	6.39	10.28	415	1	-
+rust	nginx	tls /api/version c=64	3	116314.08	578.00us	736.00us	8.49	10.43	415	1	-
+rust	nginx	h2 /api/version c=64 m=10	3	95551.83	5.79ms	12.09ms	10.50	11.58	277	32062	-

@@ -1,0 +1,4 @@
+app	front	front_peak	app_peak	front_rest	front_idle	app_rest	app_idle	held
+rust	agensio	35.9	42.1	-	-	-	-	-
+rust	agensio2	34.2	42.3	-	-	-	-	-
+rust	nginx	30.4	55.3	-	-	-	-	-

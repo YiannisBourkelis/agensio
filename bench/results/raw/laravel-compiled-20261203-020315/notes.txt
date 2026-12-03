@@ -1,0 +1,2 @@
+rust: the script is /build/assets/app-CGjcm8qN.js, 344827 bytes
+go: the script is /build/assets/app-CXFMMH4r.js, 357283 bytes

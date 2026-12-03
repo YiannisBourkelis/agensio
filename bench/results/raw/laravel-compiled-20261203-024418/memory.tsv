@@ -1,0 +1,7 @@
+app	front	front_peak	app_peak	front_rest	front_idle	app_rest	app_idle	held
+rust	agensio	46.0	49.1	-	-	-	-	-
+rust	agensio2	46.7	47.6	-	-	-	-	-
+rust	nginx	52.5	62.7	-	-	-	-	-
+go	agensio	44.8	62.6	-	-	-	-	-
+go	agensio2	45.2	60.7	-	-	-	-	-
+go	nginx	53.2	110.1	-	-	-	-	-

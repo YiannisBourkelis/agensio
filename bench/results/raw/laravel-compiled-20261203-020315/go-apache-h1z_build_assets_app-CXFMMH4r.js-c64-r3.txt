@@ -1,0 +1,13 @@
+Running 6s test @ http://127.0.0.1:8100/build/assets/app-CXFMMH4r.js
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   226.19ms  233.44ms   1.36s    83.35%
+    Req/Sec    89.94     41.06   222.00     70.56%
+  Latency Distribution
+     50%   93.55ms
+     75%  386.90ms
+     90%  536.40ms
+     99%  967.62ms
+  2083 requests in 6.03s, 208.42MB read
+Requests/sec:    345.44
+Transfer/sec:     34.56MB

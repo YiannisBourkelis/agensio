@@ -1,0 +1,1 @@
+rust: the script is /build/assets/app-CGjcm8qN.js, 344827 bytes

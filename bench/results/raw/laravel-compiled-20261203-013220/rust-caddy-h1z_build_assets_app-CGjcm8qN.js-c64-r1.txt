@@ -1,0 +1,13 @@
+Running 6s test @ http://127.0.0.1:8100/build/assets/app-CGjcm8qN.js
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   102.58ms   17.68ms 149.98ms   91.70%
+    Req/Sec   155.05     12.27   222.00     72.50%
+  Latency Distribution
+     50%  105.51ms
+     75%  110.94ms
+     90%  114.18ms
+     99%  125.26ms
+  3711 requests in 6.04s, 398.72MB read
+Requests/sec:    614.11
+Transfer/sec:     65.98MB
