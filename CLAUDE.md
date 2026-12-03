@@ -183,7 +183,7 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - `core/`: `result.hpp` (`Result<T>`, to become `std::expected`), `headers.hpp` (fixed-capacity
   name/value views), `request.hpp`, `response.hpp` (status, prebuilt header block, extra
   fields, `Body`), `body.hpp` (`MemoryBody`, `FileBody`, `StreamBody` for later phases),
-  `stream.hpp` (one request/response exchange), `worker_state.hpp`,
+  `stream.hpp` (one request/response exchange; `StreamSpares`, the worker's Streams for HTTP/1), `worker_state.hpp`,
   `worker_context.hpp` (what a worker's io_context is made from, and why Asio's `reset_edge_on_partial_read` stays off), `strings.hpp`, `spare_buffers.hpp` (a worker's buffers lent per answer, alpha.147),
   `openssl_compat.hpp` (the OpenSSL calls whose spelling differs between 3.0 and 4.1, each
   behind one function held to the old call by the unit tests, and `asn1_utf8`, an ASN.1 string as
@@ -258,7 +258,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   whose pending read is cancelled and replaced by `async_wait(wait_read)`; the buffer
   comes back with the next bytes), and each worker calls `malloc_trim(0)` at most once a
   second after sheds or closes, because glibc keeps freed 16 KB chunks mapped. Measured:
-  an idle HTTP/1 connection 13 KB (25 before), HTTP/2 19 KB (40 before), nginx 7.5 KB.
+  an idle HTTP/1 connection 13 KB (25 before), HTTP/2 19 KB (40 before), nginx 7.5 KB. Since alpha.153 an
+  HTTP/1 connection gives its `Stream` (7,200 bytes, two 100-field `Headers`) back to its worker at the shed
+  and takes one in `start()` and when it wakes, on its own thread only, a shared acceptor building connections
+  for other workers (`StreamSpares` in `core/stream.hpp`, `Worker::streams`, declared before the io_context;
+  `docs/design-proxy-cost.md` step 4): 13.8 to 6.7 KB an idle connection on the Laravel bed.
   Over TLS the stream's own buffers go at the same shed (alpha.147, `BasicTlsStream::shed`: the 17 KB
   staging buffer and OpenSSL's read and write buffers through `SSL_free_buffers`, only on a library
   numbered at or above the fix of CVE-2024-4741, `tls::free_buffers_safe`, `docs/third-party-bugs.md`;

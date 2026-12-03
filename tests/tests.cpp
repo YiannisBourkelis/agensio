@@ -18605,6 +18605,32 @@ static void test_worker_context() {
     }
 }
 
+// A worker's spare Streams (core/stream.hpp, docs/design-proxy-cost.md step 4): a Stream given back is
+// taken again before a new one is made, at most kKept are kept, and one comes back without the facts of
+// the connection that gave it (its next connection copies its own in).
+static void test_stream_spares() {
+    StreamSpares spares;
+    CHECK_EQ(spares.kept(), std::size_t{0});
+    std::unique_ptr<Stream> a = spares.take();
+    CHECK(a != nullptr);
+    a->conn.tls = true;
+    a->conn.peer_uid = 1000;
+    Stream* const where = a.get();
+    spares.give(std::move(a));
+    CHECK(a == nullptr && spares.kept() == 1);
+    std::unique_ptr<Stream> b = spares.take();
+    CHECK(b.get() == where && spares.kept() == 0);
+    CHECK(!b->conn.tls && b->conn.peer_uid == -1);
+    spares.give(nullptr);
+    CHECK_EQ(spares.kept(), std::size_t{0});
+    std::vector<std::unique_ptr<Stream>> many;
+    for (std::size_t i = 0; i < StreamSpares::kKept + 5; ++i) many.push_back(spares.take());
+    for (auto& s : many) spares.give(std::move(s));
+    CHECK_EQ(spares.kept(), StreamSpares::kKept);  // the rest freed
+    spares.give(std::move(b));
+    CHECK_EQ(spares.kept(), StreamSpares::kKept);
+}
+
 static void test_upstream_answer_paths() {
     // Every exchange here runs on a worker's own loop configuration (core/worker_context.hpp): the
     // origin's answers come in pieces with pauses between them, so a read that waits for epoll after
@@ -19019,6 +19045,7 @@ int main() {
     test_tls_stream_shed();
     test_tls_step_after_close();
     test_worker_context();
+    test_stream_spares();
     test_upstream_answer_paths();
     test_upstream_split_heads();
     test_spare_buffers();

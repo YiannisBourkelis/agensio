@@ -109,6 +109,10 @@ inline int sni_refused_index() {
 struct Worker {
     explicit Worker(unsigned id_) : id(id_) {}
     unsigned id;
+    // The Streams this worker's HTTP/1 connections hold while not idle (core/stream.hpp). Before ctx:
+    // destroyed after it, so a connection the io_context destroys at shutdown gives its Stream to a
+    // list that is still there.
+    StreamSpares streams;
     asio::io_context ctx{worker_context_config()};  // one thread, Asio's defaults (core/worker_context.hpp says why)
     WorkerState state;
     asio::steady_timer flush_timer{ctx};  // access log buffers, once per second

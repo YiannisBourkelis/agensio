@@ -1,11 +1,13 @@
-// One request/response exchange. HTTP/1 embeds exactly one Stream in its connection;
-// HTTP/2 and HTTP/3 own one per stream id. Handlers see only this.
+// One request/response exchange. An HTTP/1 connection holds one Stream while it is not idle (lent by
+// its worker's StreamSpares, below); HTTP/2 and HTTP/3 own one per stream id. Handlers see only this.
 #pragma once
 
 #include <string>
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 #include <asio/ip/address.hpp>
 
@@ -127,6 +129,38 @@ struct Stream {
         site_compression = nullptr;
         access_admitted = false;
     }
+};
+
+// A worker's Streams for its HTTP/1 connections (docs/design-proxy-cost.md, step 4). A connection idle
+// for two seconds gives its Stream back with its other buffers and takes one when the client sends again,
+// so an idle connection holds none of the Stream's 7,200 bytes (two Headers of 3,208); before
+// 0.1.0-alpha.153 each connection held its own for its whole life, 13.8 KB an idle connection where nginx
+// holds 0.2. A few are kept for the next wake or the next connection, the rest freed. One worker's, used
+// on its thread only, and declared in Worker before its io_context, so the connections the io_context
+// destroys at shutdown still have it to give their Streams to.
+class StreamSpares {
+public:
+    static constexpr std::size_t kKept = 16;
+    StreamSpares() { kept_.reserve(kKept); }
+    StreamSpares(const StreamSpares&) = delete;
+    StreamSpares& operator=(const StreamSpares&) = delete;
+
+    std::unique_ptr<Stream> take() {
+        if (kept_.empty()) return std::make_unique<Stream>();
+        std::unique_ptr<Stream> s = std::move(kept_.back());
+        kept_.pop_back();
+        return s;
+    }
+    // Takes a Stream with no request in it (reset after its last one); kept, or freed.
+    void give(std::unique_ptr<Stream> s) noexcept {
+        if (!s || kept_.size() >= kKept) return;
+        s->conn = ConnectionInfo{};  // its next connection's facts are copied in at the lend
+        kept_.push_back(std::move(s));  // within the reserved capacity: no allocation
+    }
+    std::size_t kept() const noexcept { return kept_.size(); }
+
+private:
+    std::vector<std::unique_ptr<Stream>> kept_;
 };
 
 }  // namespace agensio

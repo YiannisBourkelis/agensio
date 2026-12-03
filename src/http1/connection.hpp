@@ -73,11 +73,14 @@ public:
           body_source_(*this),
           writer_(socket_, *this, worker.ctx, cfg) {
         if constexpr (kCounted) worker_.connections.fetch_add(1, std::memory_order_relaxed);
-        stream_.conn.peer = this;
-        stream_.conn.auth_memo = &auth_memo_;  // [[site.auth]]: this connection's last verified login
+        // The connection's own facts, copied into its Stream when it takes one (start(), and on waking
+        // from the shed). A shared acceptor builds a connection on its own thread for another worker, so
+        // the Stream is taken in start(), which runs on the owner's.
+        conn_info_.peer = this;
+        conn_info_.auth_memo = &auth_memo_;  // [[site.auth]]: this connection's last verified login
         // Known from the socket's type: set before the first request, since routing reads it (a
         // site's hsts on TLS answers) and the rest of the connection's info is filled only on need.
-        stream_.conn.tls = IsTlsStream<Socket>::value;
+        conn_info_.tls = IsTlsStream<Socket>::value;
     }
 
     // An access rule asks for the peer's address (core/stream.hpp PeerSource): the socket is
@@ -109,9 +112,9 @@ public:
 
     // Control socket: the peer's credentials and role, decided at accept (F0).
     void set_peer(long uid, long gid, std::uint8_t role) noexcept {
-        stream_.conn.peer_uid = uid;
-        stream_.conn.peer_gid = gid;
-        stream_.conn.role = role;
+        conn_info_.peer_uid = uid;  // before start(): its Stream takes them there
+        conn_info_.peer_gid = gid;
+        conn_info_.role = role;
     }
 
     Http1Connection(const Http1Connection&) = delete;
@@ -121,6 +124,14 @@ public:
             worker_.connections.fetch_sub(1, std::memory_order_relaxed);
             if (shed_) worker_.idle.fetch_sub(1, std::memory_order_relaxed);
         }
+        // An empty stream (close() reset it, the usual end) goes back for the next connection to take without
+        // an allocation, on the worker's own thread only: the last owner may be a shared acceptor's thread,
+        // or the main thread at shutdown. Otherwise, or with an answer still in it, it is destroyed in member
+        // order, after the writer, as the stream built into the connection was before 0.1.0-alpha.153 (a
+        // body's source may reach for the exchange as it goes).
+        if (stream_ && worker_.ctx.get_executor().running_in_this_thread() &&
+            std::holds_alternative<NoBody>(stream_->response.body) && stream_->request.length == 0)
+            worker_.streams.give(std::move(stream_));
         ++worker_.sheds;  // freed buffers: the worker's next trim gives the pages back
     }
 
@@ -131,6 +142,7 @@ public:
     static constexpr bool kCounted = !IsLocalSocket<Socket>::value;
 
     void start() {
+        lend_stream();  // on the owner's thread (a shared acceptor posts start() there)
         last_activity_ = std::chrono::steady_clock::now();
         arm_timer(next_tick(std::chrono::steady_clock::duration::zero()));
         if constexpr (IsTlsStream<Socket>::value) {
@@ -152,7 +164,7 @@ public:
                 // proxies are configured, so without them a connection's requests were held to the
                 // certificate only after something else had filled the info (a proxied request, a log
                 // line): the test VPS's report on alpha.146, F2.
-                self->stream_.conn.cert = self->cert_names_.get();
+                self->stream_->conn.cert = self->cert_names_.get();
                 // ALPN chose HTTP/2: the connection is an Http2Connection from here (phase G).
                 const unsigned char* alpn = nullptr;
                 unsigned alpn_len = 0;
@@ -184,7 +196,7 @@ public:
         if (ec == asio::error::operation_aborted) return;
         ErrorLog* log = dispatcher_.error_log();
         if (!log) return;
-        const auto* body = std::get_if<std::unique_ptr<StreamBody>>(&stream_.response.body);
+        const auto* body = std::get_if<std::unique_ptr<StreamBody>>(&stream_->response.body);
         const std::string why = body && *body ? (*body)->failure() : std::string();
         if (!log->enabled(why.empty() ? LogLevel::info : LogLevel::error)) return;
         const std::string line = request_text() + ": the answer was cut mid-stream: " + (why.empty() ? ec.message() : why);
@@ -196,7 +208,7 @@ public:
     // the client's address too on a path the site keeps out of its logs.
     std::string request_text() {
         fill_connection_info();
-        const Request& req = stream_.request;
+        const Request& req = stream_->request;
         const bool unlogged = log_exclude::excluded(site_, req.target, worker_.state.log_path);
         return "http1 " + (unlogged ? std::string("-") : remote_) + " (" +
                (site_ && !site_->server_names.empty() ? site_->server_names.front() : std::string("-")) + " " +
@@ -208,20 +220,20 @@ public:
     void on_response_written() {
         responding_ = false;
         release_upstream();
-        const bool keep_alive = stream_.response.keep_alive;
+        const bool keep_alive = stream_->response.keep_alive;
         log_request();
         if (peer_) {
             // Judged while the upgrade's request is still there: the tunnel's error-log line names
             // no client for a path the site keeps out of its logs.
-            tunnel_unlogged_ = log_exclude::excluded(site_, stream_.request.target, worker_.state.log_path);
-            const std::uint32_t idle_s = stream_.response.tunnel_timeout_s;
-            const std::uint32_t send_ms = stream_.response.tunnel_send_ms;
-            stream_.reset();
+            tunnel_unlogged_ = log_exclude::excluded(site_, stream_->request.target, worker_.state.log_path);
+            const std::uint32_t idle_s = stream_->response.tunnel_timeout_s;
+            const std::uint32_t send_ms = stream_->response.tunnel_send_ms;
+            stream_->reset();
             compact();
             start_tunnel(idle_s, send_ms);
             return;
         }
-        stream_.reset();
+        stream_->reset();
         compact();
         // Bytes of a pipelined next request that arrived together with the body go back to
         // the head buffer, which now has room (the body was only read after in_ was drained).
@@ -254,7 +266,7 @@ public:
             if (!responding_) upstream_->cancel();  // a streamed answer's source ends it below (reader_gone)
             release_upstream();
         }
-        if (!request_logged_ && stream_.request.length > 0) log_request();  // client went away mid-response
+        if (stream_ && !request_logged_ && stream_->request.length > 0) log_request();  // client went away mid-response
         tunnel_ = false;
         responding_ = false;
         if (peer_) {
@@ -269,7 +281,7 @@ public:
             lowest().shutdown(asio::ip::tcp::socket::shutdown_both, ec);
             lowest().close(ec);
         }
-        stream_.reset();
+        if (stream_) stream_->reset();  // none on a connection closed while idle and shed
     }
 
     // ---- request body: the pull source behind Request::body ----
@@ -422,11 +434,11 @@ private:
         if (sink < 0) return;
         // A path the site keeps out of its log (access_log_exclude_paths): a site without one pays the
         // test of an empty list, a site that logs nothing never gets here.
-        if (log_exclude::excluded(site, stream_.request.target, worker_.state.log_path)) return;
+        if (log_exclude::excluded(site, stream_->request.target, worker_.state.log_path)) return;
         ensure_remote();
-        const Request& req = stream_.request;
+        const Request& req = stream_->request;
         AccessRecord rec;
-        rec.remote = stream_.conn.client_address.empty() ? std::string_view(remote_) : stream_.conn.client_address;
+        rec.remote = stream_->conn.client_address.empty() ? std::string_view(remote_) : stream_->conn.client_address;
         rec.host = req.host;
         rec.port = listener_->port;
         rec.method = req.method_name;
@@ -436,12 +448,12 @@ private:
         // without one (unsent_status_: 499 the client left, as nginx logs it, 408 its body stopped
         // arriving, 400 its body's framing was broken). Before 0.1.0-alpha.119 such a request was
         // logged with the default 200 (the test VPS's report: an abandoned long-poll as "200 0").
-        rec.status = head_out_ ? stream_.response.status : unsent_status_;
+        rec.status = head_out_ ? stream_->response.status : unsent_status_;
         rec.bytes = writer_.body_bytes_sent();
         rec.referer = req.headers.get("referer");
         rec.user_agent = req.headers.get("user-agent");
-        rec.user = stream_.auth.user;  // verified by [[site.auth]], never the name a refused request claimed
-        if (stream_.response.upstream) rec.upstream = stream_.response.upstream;
+        rec.user = stream_->auth.user;  // verified by [[site.auth]], never the name a refused request claimed
+        if (stream_->response.upstream) rec.upstream = stream_->response.upstream;
         worker_.state.logs.log(sink, worker_.state.now, rec);
     }
     static constexpr std::size_t kDrainChunk = 8192;
@@ -529,6 +541,7 @@ private:
                 return;
             }
             self->in_.resize(self->live_->max_header_size);
+            if (!self->stream_) self->lend_stream();
             if (self->shed_) {
                 self->shed_ = false;
                 if constexpr (kCounted) self->worker_.idle.fetch_sub(1, std::memory_order_relaxed);
@@ -536,6 +549,22 @@ private:
             self->last_activity_ = std::chrono::steady_clock::now();
             self->arm_read();
         });
+    }
+
+    // The Stream goes back to the worker while the connection is idle and shed, and comes back when the
+    // client sends again (docs/design-proxy-cost.md, step 4). Given back only where the shed read
+    // completed aborted: a read that brought bytes before the cancel landed is served with the stream
+    // still here. Its conn (this connection's own facts, not reset between requests) stays with the
+    // connection meanwhile.
+    void give_stream() {
+        if (!stream_) return;
+        conn_info_ = stream_->conn;
+        stream_->reset();
+        worker_.streams.give(std::move(stream_));
+    }
+    void lend_stream() {
+        stream_ = worker_.streams.take();
+        stream_->conn = conn_info_;
     }
 
     // Switches between the idle and the body timeout (only around body reads).
@@ -596,6 +625,7 @@ private:
             shedding_ = false;
             if (ec == asio::error::operation_aborted) {
                 std::vector<char>().swap(in_);
+                give_stream();
                 // Over TLS the stream's own buffers too (the staging buffer, OpenSSL's read and write
                 // buffers): 51 KB of the 71 an idle TLS connection held (0.1.0-alpha.147).
                 if constexpr (requires { socket_.shed(); }) socket_.shed();
@@ -686,9 +716,9 @@ private:
         // last request's forwarded address does not outlive a list that is now empty (the
         // forwarded step, which clears it, runs only while the list has entries).
         trusted_checked_ = false;
-        stream_.conn.client_address = {};
-        stream_.conn.forwarded_https = false;
-        stream_.conn.trusted_peer = false;
+        stream_->conn.client_address = {};
+        stream_->conn.forwarded_https = false;
+        stream_->conn.trusted_peer = false;
         // The timeouts follow the reload from the next request on; the receive buffer's size
         // follows at the next idle shed, when the buffer is empty.
         const bool idle_in_effect = timeout_ == idle_timeout_;
@@ -710,7 +740,7 @@ private:
 
     void process() {
         refresh_generation();
-        Request& req = stream_.request;
+        Request& req = stream_->request;
         switch (parse_request(std::string_view(in_.data(), in_len_), req)) {
             case ParseStatus::complete:
                 break;
@@ -769,16 +799,16 @@ private:
     // Behind a trusted proxy: the client is the rightmost X-Forwarded-For entry that is not
     // itself a trusted proxy, and X-Forwarded-Proto says whether it used TLS.
     void apply_forwarded() {
-        stream_.conn.client_address = {};
-        stream_.conn.forwarded_https = false;
+        stream_->conn.client_address = {};
+        stream_->conn.forwarded_https = false;
         fill_connection_info();
         if (!trusted_checked_) {
             trusted_peer_ = in_any(live_->trusted_proxies, remote_addr_);
             trusted_checked_ = true;
         }
-        stream_.conn.trusted_peer = trusted_peer_;
+        stream_->conn.trusted_peer = trusted_peer_;
         if (!trusted_peer_) return;
-        resolve_forwarded(stream_.request, live_->trusted_proxies, stream_.conn, client_addr_);  // core/forwarded.hpp
+        resolve_forwarded(stream_->request, live_->trusted_proxies, stream_->conn, client_addr_);  // core/forwarded.hpp
     }
 
     // ---- tunnel (D3): after a 101 the connection is two byte pumps ----
@@ -940,7 +970,7 @@ private:
     // Routes the request and runs its handler; static completes inline, FastCGI later.
     void dispatch() {
         WorkerState& ws = worker_.state;
-        const LocationConfig* loc = dispatcher_.route(stream_, listener_->router, ws);
+        const LocationConfig* loc = dispatcher_.route(*stream_, listener_->router, ws);
         site_ = static_cast<const SiteConfig*>(ws.site);
         int hops = 0;
         while (loc) {
@@ -950,7 +980,7 @@ private:
                 auto self = this->shared_from_this();
                 dispatcher_.start_auth(ws, worker_.ctx, [self, gen](AuthState::Result result) {
                     if (self->request_gen_ != gen) return;  // connection closed meanwhile
-                    self->stream_.auth.result = result;
+                    self->stream_->auth.result = result;
                     self->handler_busy_ = false;
                     self->dispatch();
                 });
@@ -961,7 +991,7 @@ private:
                 handler_busy_ = true;
                 const unsigned gen = ++request_gen_;
                 auto self = this->shared_from_this();
-                dispatcher_.control().start(stream_, ws, [self, gen] {
+                dispatcher_.control().start(*stream_, ws, [self, gen] {
                     if (self->request_gen_ == gen) self->respond();
                 });
                 return;
@@ -975,10 +1005,10 @@ private:
                     if (self->request_gen_ != gen) return;  // connection closed meanwhile
                     // A 101: the origin connection becomes the other end of a tunnel once
                     // the head is out (on_response_written).
-                    if (self->stream_.response.upgrade && self->upstream_) self->peer_ = self->upstream_->take_connection();
+                    if (self->stream_->response.upgrade && self->upstream_) self->peer_ = self->upstream_->take_connection();
                     // A streamed answer keeps its exchange until it is written: the slow tick then
                     // watches the client while it streams, and the idle timer sees it wait on the origin.
-                    if (!std::holds_alternative<std::unique_ptr<StreamBody>>(self->stream_.response.body)) self->release_upstream();
+                    if (!std::holds_alternative<std::unique_ptr<StreamBody>>(self->stream_->response.body)) self->release_upstream();
                     self->respond();
                 };
                 if (loc->kind == HandlerKind::httparena) {
@@ -986,7 +1016,7 @@ private:
                     // that this connection itself completes (or cancels at close, while it
                     // is alive): the continuation needs no owning reference and, trivially
                     // copyable, sits in the std::function's own storage. No allocation.
-                    dispatcher_.httparena().start(stream_, *loc, ws, [this, gen] {
+                    dispatcher_.httparena().start(*stream_, *loc, ws, [this, gen] {
                         if (request_gen_ == gen) respond();
                     });
                     return;
@@ -994,17 +1024,17 @@ private:
                 const auto* site = static_cast<const SiteConfig*>(ws.site);
                 std::shared_ptr<UpstreamRequest> req =
                     loc->kind == HandlerKind::fastcgi
-                        ? dispatcher_.fcgi().start(stream_, *site, *loc, ws, worker_.upstream_pool, std::move(done))
+                        ? dispatcher_.fcgi().start(*stream_, *site, *loc, ws, worker_.upstream_pool, std::move(done))
                     : loc->kind == HandlerKind::cgi
-                        ? dispatcher_.cgi().start(stream_, *site, *loc, ws, worker_.upstream_pool, std::move(done))
-                        : dispatcher_.proxy().start(stream_, *loc, ws, worker_.upstream_pool, std::move(done));
+                        ? dispatcher_.cgi().start(*stream_, *site, *loc, ws, worker_.upstream_pool, std::move(done))
+                        : dispatcher_.proxy().start(*stream_, *loc, ws, worker_.upstream_pool, std::move(done));
                 if (req && request_gen_ == gen) {
                     upstream_ = std::move(req);
                     upstream_->on_slow(&Http1Connection::on_slow_exchange, this, gen);
                 }
                 return;
             }
-            loc = dispatcher_.serve_static(stream_, *loc, ws, hops);
+            loc = dispatcher_.serve_static(*stream_, *loc, ws, hops);
         }
         respond();
     }
@@ -1012,7 +1042,7 @@ private:
     // The response is filled in: apply connection policy and hand it to the writer.
     void respond() {
         handler_busy_ = false;
-        Response& r = stream_.response;
+        Response& r = stream_->response;
         if (live_->max_requests_per_connection != 0 && ++requests_served_ >= live_->max_requests_per_connection)
             r.keep_alive = false;  // cap reached: this is the last response
         if (retire_) r.keep_alive = false;  // the listener left the configuration
@@ -1022,7 +1052,7 @@ private:
         r.alt_svc_line = listener_->alt_svc_line;  // the way to HTTP/3 (design-http3 7.4), prebuilt for the writer
         responding_ = true;
         head_out_ = true;
-        writer_.write(stream_, worker_.state);
+        writer_.write(*stream_, worker_.state);
     }
 
     // "PRI * HTTP/2.0" is the only request line that parses as an unsupported version: with
@@ -1064,15 +1094,15 @@ private:
 
     // Client address and listener for handlers that need them (FastCGI params), once.
     void fill_connection_info() {
-        if (!stream_.conn.local_port) {
-            stream_.conn.local_address = listener_->address_text;
-            stream_.conn.local_port = listener_->port;
-            stream_.conn.tls = IsTlsStream<Socket>::value;
-            stream_.conn.cert = cert_names_.get();
+        if (!stream_->conn.local_port) {
+            stream_->conn.local_address = listener_->address_text;
+            stream_->conn.local_port = listener_->port;
+            stream_->conn.tls = IsTlsStream<Socket>::value;
+            stream_->conn.cert = cert_names_.get();
         }
         ensure_remote();
-        stream_.conn.remote_address = remote_;
-        stream_.conn.remote_port = remote_port_;
+        stream_->conn.remote_address = remote_;
+        stream_->conn.remote_port = remote_port_;
     }
 
     // The peer, once per connection: its text for the logs, its port and its parsed address
@@ -1108,7 +1138,7 @@ private:
         if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn)) {
             fill_connection_info();
             // No client address for a path the site keeps out of its logs (access_log_exclude_paths).
-            const bool unlogged = log_exclude::excluded(site, stream_.request.target, worker_.state.log_path);
+            const bool unlogged = log_exclude::excluded(site, stream_->request.target, worker_.state.log_path);
             log->warn(body_refused_text(site, unlogged ? std::string_view("-") : std::string_view(remote_), bytes, body_limit_, at_least));
         }
     }
@@ -1134,10 +1164,10 @@ private:
         }
         handler_busy_ = false;
         worker_.state.now = std::time(nullptr);
-        dispatcher_.static_handler().error(stream_, status, false);
+        dispatcher_.static_handler().error(*stream_, status, false);
         responding_ = true;
         head_out_ = true;
-        writer_.write(stream_, worker_.state);
+        writer_.write(*stream_, worker_.state);
     }
     static std::string escape_line(std::string_view bytes) {
         std::string out;
@@ -1158,12 +1188,12 @@ private:
         request_logged_ = false;
         worker_.state.site = site;
         site_ = site;
-        dispatcher_.static_handler().error(stream_, status, false);
+        dispatcher_.static_handler().error(*stream_, status, false);
         consumed_ = in_len_;
         body_pending_ = false;
         head_out_ = true;
         responding_ = true;  // bytes that arrive while it goes out are not parsed over it (on_read)
-        writer_.write(stream_, worker_.state);
+        writer_.write(*stream_, worker_.state);
     }
 
     // Decodes body bytes from `avail` into buf. Sets used/produced; returns true at the end
@@ -1323,7 +1353,8 @@ private:
     std::size_t tunnel_to_client_bytes_ = 0, tunnel_to_peer_bytes_ = 0;
     bool tunnel_timer_ = false;  // the timer waits for one of the tunnel's limits
     bool tunnel_unlogged_ = false;  // the upgrade's path is one the site keeps out of its logs
-    Stream stream_;
+    std::unique_ptr<Stream> stream_;  // lent by the worker; none while idle and shed (docs/design-proxy-cost.md, step 4)
+    ConnectionInfo conn_info_;        // the stream's conn while it is given back
     Http1Writer<Socket, Http1Connection> writer_;  // last: it references socket_ and *this
 };
 

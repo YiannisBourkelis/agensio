@@ -1,0 +1,7 @@
+# started on Thu Dec  3 12:58:41 2026
+
+6015.64,msec,task-clock,6015642158,100.00,0.859,CPUs utilized
+32393894996,,cycles,6015632880,100.00,5.385,GHz
+38697005514,,instructions,6015623773,100.00,1.19,insn per cycle
+26430,,context-switches,6015612803,100.00,4.394,K/sec
+503158938,,L1-icache-load-misses,6015607042,100.00,,

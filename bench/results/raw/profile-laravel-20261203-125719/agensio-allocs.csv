@@ -1,0 +1,4 @@
+# started on Thu Dec  3 12:59:08 2026
+
+2784282,,probe_libc:malloc,5890371215,100.00,,
+2784947,,probe_libc:free,5890354745,100.00,,

@@ -28,6 +28,15 @@
   (nginx 48,900), 8.8 to 7.8 heap allocations. The A/B against alpha.152: proxied JSON 0.975, the
   proxied 100 KB body 0.990, a slow origin 0.985, every other row 0.977 to 1.019.
 
+- **An idle HTTP/1 connection holds half the memory.** Every HTTP/1 connection carried its request and
+  answer state, 7,200 bytes (two tables of 100 header fields), for its whole life. A connection idle for
+  two seconds already gave its buffers back; it now gives that state back to its worker too and takes it
+  again when the client sends, keeping its own facts meanwhile (its addresses, TLS, the certificate's
+  names, the control socket's credentials). With 2,000 idle kept connections on one worker: 13.8 KB a
+  connection to 6.7 (nginx, which sets its connection slots aside at start, grows by 0.2). No request
+  does more work: the A/B against the step before is flat, every row 0.967 to 1.019, the proxied rows
+  0.990 to 1.009 in six rounds.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

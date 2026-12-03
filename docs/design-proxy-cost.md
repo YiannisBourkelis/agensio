@@ -188,3 +188,19 @@ instruction-cache misses 724 to 810; the A/B, three alternated rounds, settles i
 the 100 KB body 0.990, a 20 ms origin 0.985, every other row 0.977 to 1.019, the h2c ten-stream row
 0.979.
 
+**Step 4** (`profile-laravel-20261203-125719.md`: step 2's build, step 4, nginx): an idle connection 13.8
+KB to 6.7 (nginx 0.2), 2,000 kept connections that each made one request, read 3 s after the last;
+instructions per request 50,200 and 50,300, allocations 7.84 and 7.77, system calls 6.0 both. The freed
+streams came back to the kernel whole enough that no page-aligned allocation was needed. The A/B against
+step 2's tree (`ab-20261203-124605.md`, the base the commit object `0c7a0e09`): every row 0.967 to 1.019
+but the 20 ms origin at 256 connections, 1.050; six rounds of the proxied rows alone
+(`ab-20261203-125303.md`) read it 1.009, and JSON 0.990, the 100 KB body 1.008: that row moves 5 % between
+rounds of one binary. `tests/integration.sh` holds a TLS connection idle past the shed to answering 421 for
+a name its certificate does not cover, the fact most worth losing least. The reload suite's
+shared-acceptor rows found the first version wrong: it took the Stream in the constructor, which a shared
+acceptor runs on its own thread, from the target worker's list, while that worker's thread used the list
+too; the server aborted at SIGTERM and a run of one connection per request had 8,815 write errors. The
+Stream is now taken in `start()` and given back in the destructor only on the owner's thread; the reload
+suite passes, and ThreadSanitizer (`scripts/tsan-check.sh`: the unit tests, the integration and reload
+suites) reports nothing. The final version's A/B against step 2's tree (`ab-20261203-133857.md`): every
+row 0.976 to 1.012.

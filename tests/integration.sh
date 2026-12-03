@@ -692,6 +692,28 @@ abstls() { printf "GET $3 HTTP/1.1\r\nHost: $2\r\nConnection: close\r\n\r\n" | o
 check "authority: an absolute-form target's host is the one the certificate must cover (SNI b, Host b, target a.test: 421; SNI a, whose SAN covers b: 200)" "421 200" \
   "$(abstls b.test b.test https://a.test/) $(abstls a.test a.test https://b.test/)"
 check "authority: case, a trailing dot and a port in Host match as before" "200 200 200" "$(hostcode b.test B.TEST 8446) $(hostcode b.test b.test. 8446) $(hostcode b.test b.test:8446 8446)"
+# A connection idle past the shed point (2 s) gives its request state back to its worker and takes it
+# again when the client sends (docs/design-proxy-cost.md, step 4); the connection's own facts come back
+# with it, among them its certificate's names: the next request for a name they do not cover is still 421.
+idle_authority() {
+  python3 - <<'PY2'
+import socket, ssl, time
+s = socket.create_connection(("127.0.0.1", 8446)); s.settimeout(5)
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE
+c.set_alpn_protocols(["http/1.1"]); s = c.wrap_socket(s, server_hostname="b.test")
+def get(host):
+    s.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+    d = b""
+    while b"\r\n\r\n" not in d: d += s.recv(65536)
+    head, body = d.split(b"\r\n\r\n", 1)
+    n = int([l for l in head.decode().split("\r\n") if l.lower().startswith("content-length:")][0].split(":")[1])
+    while len(body) < n: body += s.recv(65536)
+    return head.split(b" ")[1].decode()
+a = get("b.test"); time.sleep(2.6); b = get("a.test")
+print(a, b)
+PY2
+}
+check "authority: after 2.6 s idle (the shed) the same TLS connection still answers 421 for a name its certificate does not cover" "200 421" "$(idle_authority)"
 # One reader for a certificate's names (the alpha.145 report's O3): the CN counts only when the
 # subjectAltName holds no DNS name, as a client's check has it (b.test's certificate above has no
 # subjectAltName and is served for its CN), an IPv6 address there covers a Host written in brackets
