@@ -635,6 +635,28 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   live checks and skip when the bed is down. `app = "proxy"` with a site-level `upstream`
   is the preset both use; recipes for Node, Rails, Django, Rocket.Chat and ThingsBoard in
   `docs/examples/proxy.md` (the cookbook, `docs/examples.md`).
+- **Laravel Rust and Laravel Go test bed** (2026-12-03, `bench/laravel-compiled/`, research and results in
+  `reports/Laravel Rust and Laravel Go.md`): Laravel's two compiled frameworks (betas of 2026-12-01 and
+  -02: one binary serving plain HTTP/1.1 on `127.0.0.1:8000`, whose deployment guides ask for "a load
+  balancer that handles HTTPS" and name none). `setup.sh` creates one application of each with Laravel's
+  own CLI in a toolchain image (`Dockerfile`: Rust, Go 1.27, Node, the CLI pinned by checksum; nothing
+  vendored, `apps/` and `cache/` ignored) and gives it SQLite, cookie sessions, the proxy trusted at
+  127.0.0.1 and the production environment; `run.sh` (in the devbox; `agensio-devbox:apache` from
+  `Dockerfile.apache` adds Apache) measures each alone and behind agensio, nginx, Apache and Caddy on the
+  `proxy` preset's site of the report's section 7: three alternating rounds, the CPU of the front and of
+  the application apart, bytes, the connections the application accepted during a row
+  (`/proc/net/snmp`), memory at rest, at its peak and with 2,000 idle connections; `agensio2` is a second
+  agensio with other site lines. No preset is built. Measured (`laravel-compiled-20261203-020315.md`,
+  front us/req, Rust / Go application): the compressed 345 KB script 11.7 / 17.5 against nginx 2,114 /
+  2,163, Apache 5,679 / 5,791, Caddy 1,672 / 1,719 (they compress per request, agensio once); HTTP/2 at
+  ten streams 6.9 / 6.9 against nginx 9.9 / 10.9 with no connection to the application opened (nginx
+  28,000 to 40,000 a row); HTTP/3 9.5 / 9.3 against nginx 22.9 / 13.6; 22 MB at rest (nginx 49 to 53,
+  Apache 131, Caddy 220); plain HTTP/1.1 and TLS with small answers level with nginx. Rules learned:
+  `max_idle` (64) below a burst's size closes and reopens origin connections, 54,000 in a six-second
+  HTTP/3 row and 300 with `max_idle = 256`, worth 17 % (`-024418.md`; the default is the owner's to
+  decide); single rows on this machine differ by 10 % between runs of one binary, so alternate and take
+  medians; Caddy's default of 32 kept connections costs it a fifth; a site of this kind needs
+  `max_body_size = "16MB"`, `proxy = { buffering = false }` and `response_compression = true`.
 - **Logging** (A5, `src/services/log.*`): access log in Apache's `vhost_combined` format by
   default (2026-11-02: `host:port ` in front of the combined line, the requested host lower case
   without its port and the listener's port, `format_vhost_combined`; the parser in

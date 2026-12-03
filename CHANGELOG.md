@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-alpha.153 (unreleased)
+
+- **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two
+  compiled frameworks on 2026-12-01 and 2026-12-02: an application is one binary that serves plain
+  HTTP/1.1 on loopback, and its deployment guide asks for a load balancer that handles HTTPS without
+  naming one. `bench/laravel-compiled/` creates one application of each with Laravel's own tool,
+  builds it as its guide says, and measures it alone and behind agensio, nginx, Apache and Caddy:
+  the CPU of the server and of the application apart, bytes, connections opened to the application,
+  memory. The research and the results are in `reports/Laravel Rust and Laravel Go.md`. In short:
+  agensio serves the compressed frontend for a hundredth of the others' CPU or less (it compresses
+  a file once, they compress it for every request), carries HTTP/2 at two thirds of nginx's CPU and
+  HTTP/3 at 40 to 70 %, and rests at 22 MB; on plain HTTP/1.1 and TLS with small answers it is level
+  with nginx. Nothing in the server changed, and no preset for these frameworks exists yet. One
+  setting matters for them: `proxy = { max_idle = 256 }`, because HTTP/3 brings requests in bursts
+  larger than the 64 idle connections agensio keeps to an origin by default.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

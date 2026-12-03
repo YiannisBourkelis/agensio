@@ -1,0 +1,7 @@
+# The devbox with Apache httpd, for the `apache` front of bench/laravel-compiled/run.sh:
+#   docker build -t agensio-devbox:apache -f bench/laravel-compiled/Dockerfile.apache bench/laravel-compiled
+# Debian's apache2 (the event MPM, mod_proxy_http, mod_deflate, mod_brotli, mod_ssl, mod_http2).
+FROM agensio-devbox
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends apache2 && rm -rf /var/lib/apt/lists/*
+USER dev
