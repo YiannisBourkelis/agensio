@@ -193,9 +193,8 @@ rollback.
    `sudo apt remove agensio` keeps configuration, logs, certificates and content;
    `sudo apt purge agensio` also removes `/etc/agensio` and `/var/log/agensio`.
 
-   **Debian, Ubuntu, from the APT repository** (available once the release signing key is
-   set up, `packaging/README.md`; then `sudo apt update && sudo apt upgrade` follows new
-   releases). Two suites, the same two builds as the release page: `trixie` on Debian 13 and
+   **Debian, Ubuntu, from the APT repository** (`sudo apt update && sudo apt upgrade` then
+   follows new releases). Two suites, the same two builds as the release page: `trixie` on Debian 13 and
    later, with HTTP/3, and `stable` on Debian 12 and Ubuntu 22.04 and later, without it:
 
    ```sh
