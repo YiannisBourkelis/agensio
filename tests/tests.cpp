@@ -70,6 +70,7 @@
 #include <zlib.h>
 #endif
 #include <sys/stat.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/resource.h>
@@ -4451,6 +4452,73 @@ static void test_site_binary() {
 #endif
         tr.ctx.entry.clear();
         CHECK(tasks::execute(tr).get("error").find("names no entry") != std::string::npos);
+    }
+    // A release installed (docs/design-site-operations.md 28.6): its binary found, checked and hashed as the account; a release
+    // with no program for this machine refused.
+    if (!root) {
+        const fs::path rel = dir / "release";
+        auto fresh_release = [&] {
+            fs::remove_all(rel);
+            fs::create_directories(rel / "public" / "build");
+        };
+        auto program = [&](const fs::path& p) {
+            fs::create_directories(p.parent_path());
+            fs::copy_file(echo, p, fs::copy_options::overwrite_existing);
+            fs::permissions(p, fs::perms::owner_all);
+        };
+        auto release = [&](const char* app, const std::string& entry, std::string& refused) {
+            const int fd2 = ::open(rel.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            // Read to its end first, as the installer's own look at the tree leaves a descriptor it shares (a dup).
+            if (DIR* walked = ::fdopendir(::dup(fd2))) {
+                while (::readdir(walked)) {
+                }
+                ::closedir(walked);
+            }
+            refused.clear();
+            json::Value f = install::binary_release(fd2, rel.string(), app, entry, refused);
+            ::close(fd2);
+            return f;
+        };
+        std::string refused;
+        fresh_release();
+        program(rel / "app");
+        std::ofstream(rel / "public" / "build" / "manifest.json") << "{}";
+        std::ofstream(rel / ".env") << "APP_NAME=Shop\nAPP_KEY=base64:aGVsbG8=\n";
+        json::Value f2 = release("laravel-go", "", refused);
+        CHECK(refused.empty() && f2.get("entry_guess") == "app" && f2["binary"].get("entry") == "app" && f2["binary"].get("machine") == sitebinary::machine_name(host) &&
+              f2["frontend_built"].boolean() && f2["storage_created"].boolean() && fs::is_directory(rel / "storage") && f2["dotenv_app_key"].boolean() && f2["views"].is_null());
+#ifdef AGENSIO_HAS_TLS
+        CHECK(sitebinary::valid_sha256(f2["binary"].get("sha256")));
+#endif
+        // A Rust build where Cargo leaves it, no views, no frontend, a .env without a key: found, said.
+        fresh_release();
+        program(rel / "target" / "release" / "shop");
+        std::ofstream(rel / ".env") << "APP_KEY=\n";
+        f2 = release("laravel-rust", "", refused);
+        CHECK(refused.empty() && f2.get("entry_guess") == "target/release/shop" && !f2["views"].boolean() && !f2["frontend_built"].boolean() && !f2["dotenv_app_key"].boolean());
+        f2 = release("laravel-rust", "target/release/shop", refused);
+        CHECK(refused.empty() && f2.get("entry_guess").empty() && f2["binary"].get("entry") == "target/release/shop");
+        // Two programs and no entry: the site's entry decides, nothing refused.
+        program(rel / "shop");
+        f2 = release("laravel-rust", "", refused);
+        CHECK(refused.empty() && f2["binary"].is_null() && f2["binary_candidates"].items().size() == 2);
+        // No program at all, a script in its place, an entry the release does not hold, a binary for another machine: refused.
+        fresh_release();
+        CHECK((release("laravel-go", "", refused), refused.find("the archive holds no program for this site to run") == 0));
+        std::ofstream(rel / "app") << "#!/bin/sh\n";
+        fs::permissions(rel / "app", fs::perms::owner_all);
+        CHECK((release("laravel-go", "", refused), refused.find("the archive holds no program") == 0));
+        CHECK((release("laravel-go", "bin/app", refused), refused.find("the release's binary") == 0));
+        if (host) {
+            std::string other = header(2, 1, 2, host == 62 ? 183 : 62);
+            std::ofstream(rel / "app", std::ios::binary | std::ios::trunc) << other;
+            fs::permissions(rel / "app", fs::perms::owner_all);
+            CHECK((release("laravel-go", "", refused), refused.find("built for " + sitebinary::machine_name(host == 62 ? 183 : 62)) != std::string::npos));
+        }
+        json::Value iv;
+        std::string ierr;
+        CHECK(json::parse(R"({"op":"app_install","site_root":"/var/www/s/app","target":"/var/www/s/app","upload":"x.tgz","binary_app":"node"})", iv, ierr) &&
+              provision::validate(iv, Config{}).find("binary_app is laravel-rust or laravel-go") != std::string::npos);
     }
     // The helper takes an approved checksum of 64 hex digits, or none.
     json::Value v;

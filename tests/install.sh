@@ -13,7 +13,7 @@ ROOT=$(pwd)
 T=$(mktemp -d /tmp/agensio-install.XXXXXX); chmod 755 "$T"
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; for u in t7 t6; do userdel $u 2>/dev/null; done; rm -rf "$T"; }
+cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; for u in t7 t6 t8; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www $T/pub $T/certs; chown agensio:agensio $T/sites.d $T/logs $T/state; chmod 751 $T/state
@@ -101,6 +101,24 @@ useradd -M -s /bin/sh t6login 2>/dev/null; mkdir -p $T/www/t5.test/web; chown t6
 ctl site-create --domain t5.test --app static --root "$T/www/t5.test/web" --no-user --https none --listen-plain 127.0.0.1:18299 --yes --reason t5 > /dev/null
 check "a target owned by a login account is refused (only site accounts and the server's)" "1 yes" "$(ctl site-install t5.test --file wp.tgz --yes --reason t5 > $T/out; echo -n "$? "; grep -q 'login shell' $T/out && echo yes)"
 userdel t6login 2>/dev/null
+# A Laravel Go release (docs/design-site-operations.md 28.6): its binary found, checked and hashed as the site's account,
+# recorded as approved with the install, APP_KEY generated in Laravel's form; a release for another machine refused.
+LGR=$T/pub/lg-release; mkdir -p $LGR/public/build; cp /bin/echo $LGR/app; chmod 755 $LGR/app; echo '{}' > $LGR/public/build/manifest.json
+tar -C $LGR -czf $T/pub/lg.tgz .
+ctl site-create --domain t8.test --app laravel-go --root $T/www/t8.test/app --user t8 --upstream http://127.0.0.1:18296 --https none --listen-plain 127.0.0.1:18299 --yes --reason lg > /dev/null
+ctl upload lg.tgz $T/pub/lg.tgz > /dev/null
+ctl site-install t8.test --file lg.tgz --yes --reason lg > $T/out; rc=$?
+LGSHA=$(sha256sum /bin/echo | cut -d' ' -f1)
+check "a Laravel Go release: installed as t8, its binary found (app), hashed, made the site's approved one; storage/ made; APP_KEY generated" "0 app $LGSHA True True yes yes" \
+  "$rc $(python3 -c "import json; d = json.load(open('$T/out')); f = d['facts']; print(f['entry_guess'], f['binary']['sha256'], f['frontend_built'], f['storage_created'])") $(python3 -c "import json; print('yes' if json.load(open('$T/state/.server/approved-binaries'))['t8.test']['sha256'] == '$LGSHA' else 'no')") $(grep -qE '^APP_KEY="?base64:[A-Za-z0-9+/]{43}="?$' $T/env/t8.test.env 2>/dev/null && echo yes || echo no)"
+ctl site-update t8.test --entry app --yes --reason lg > /dev/null
+OUT=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"migrate_status","confirm":true,"reason":"lg"}' http://control/v1/sites/t8.test/task)
+check "its first task runs at once: the install's approval covers the binary it put there" "200 migrate:status --no-interaction" "$OUT $(python3 -c "import json; print(json.load(open('$T/out'))['output'].strip())")"
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000' > $LGR/app; head -c 2000 /dev/zero >> $LGR/app; chmod 755 $LGR/app
+[ "$(uname -m)" = aarch64 ] && printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\076\000' | dd of=$LGR/app conv=notrunc 2>/dev/null
+tar -C $LGR -czf $T/pub/lg-arm.tgz .; ctl upload lg-arm.tgz $T/pub/lg-arm.tgz > /dev/null
+rm -rf $T/www/t8.test/app; mkdir -p $T/www/t8.test/app; chown t8:agensio $T/www/t8.test/app; chmod 2750 $T/www/t8.test/app
+check "a release built for another machine is refused with the build line, nothing installed" "1 yes yes 0" "$(ctl site-install t8.test --file lg-arm.tgz --yes --reason lg > $T/out; echo -n "$? "; grep -q 'built for ' $T/out && echo -n yes; echo -n ' '; grep -q 'GOARCH=' $T/out && echo -n yes; echo " $(ls -A $T/www/t8.test/app | wc -l | tr -d ' ')")"
 check "uploads-delete works and every upload action is audited" "0 yes yes" "$(ctl uploads-delete wp.tgz --yes --reason done > /dev/null; echo -n "$? "; grep -q 'uploads/wp.tgz: stored' $T/logs/audit.log && echo -n yes; echo " $(grep -q 'uploads/wp.tgz/delete (done): deleted' $T/logs/audit.log && echo yes)")"
 check "the helper process is still a single root child holding one socket" "root 1" "$(HP=$(pgrep -P $(cat $T/agensio.pid) | head -1); ps -o user= -p $HP | tr -d ' ') $(ls -l /proc/$(pgrep -P $(cat $T/agensio.pid) | head -1)/fd | grep -c 'socket:')"
 echo "install: $pass passed, $fail failed"

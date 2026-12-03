@@ -150,8 +150,10 @@ second unit for the binary's `queue:work`, and with `scheduler = true` the timer
 
 ```sh
 agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --queue-worker --scheduler --yes --reason "shop application"
+agensio ctl upload shop-release.tgz < shop-release.tgz      # the binary, public/, storage/ (and resources/views/ for Rust)
+agensio ctl site-install shop.example.com --file shop-release.tgz --yes --reason "shop application"   # finds and checks the binary, generates APP_KEY
 agensio ctl site-update shop.example.com --entry app --yes --reason "shop application"
-agensio ctl site-env-set shop.example.com --generate APP_KEY --set DATABASE_URL=postgres://shop@127.0.0.1/shop --yes --reason "shop application"
+agensio ctl site-env-set shop.example.com --set DATABASE_URL=postgres://shop@127.0.0.1/shop --yes --reason "shop application"
 agensio ctl site-task shop.example.com migrate_force --yes --reason "shop application"   # the first run of a new binary asks for its approval
 agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-app-shop.service     # as root
 agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-queue-shop.service   # as root
@@ -165,7 +167,7 @@ for the code from the authenticator app (`agensio ctl approve`), and later tasks
 run at once.
 
 **MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user`, `upstream`,
-`queue_worker` and `scheduler`; `site_update` with `entry`; `site_env_set` for `APP_KEY` and
+`queue_worker` and `scheduler`; `site_install` with the uploaded release; `site_update` with `entry`; `site_env_set` for `APP_KEY` and
 `DATABASE_URL`; `site_task` with `task` "migrate_force", then `approvals_ask`; `site_service_unit`
 for root's units, `site_service_status` for whether they run.
 

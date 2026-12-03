@@ -657,7 +657,9 @@ struct SiteFacts {
     bool rails_root = false;
     bool python_root = false;  // a Django or Wagtail site's whole project (2026-09-28)
     bool node_root = false;    // a Node site's whole application (2026-09-28)
+    bool binary_root = false;  // a Laravel Rust or Go site's whole release (docs/design-site-operations.md 28.6)
     std::string key, ruby_dir, node_dir, body_step, app, project, entry, home;
+    std::string approver;      // who approved the install (its binary becomes the site's approved one)
     std::string served_sub;    // the served root's path below the project directory (Laravel's public), "" when they are one
 };
 
@@ -1446,6 +1448,8 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     if (!body["strip"].is_null()) req.set("strip", body["strip"]);
     if (rails_app(app) && target == site_root) req.set("ruby_check", true);  // the pinned Ruby against the runtime's (next steps)
     if (node_app(app) && target == site_root) req.set("node_check", true);   // engines.node against the runtime's node
+    // A Laravel Rust or Go release (docs/design-site-operations.md 28.6): its binary checked and hashed by the installing account.
+    if (binary_app(app) && target == site_root) req.set("binary_app", app).set("entry", site->entry);
     // The application itself into a PHP site with its own pool: what the release declares is judged
     // against the site's PHP (docs/design-php-versions.md 7), whose php-fpm the installing side asks.
     if (target == site_root && site->pool.generated && !site->pool.version.empty())
@@ -1460,6 +1464,8 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     sf.python_root = python_app(app) && target == site_root;
     sf.project = site->project;
     sf.node_root = node_app(app) && target == site_root;
+    sf.binary_root = binary_app(app) && target == site_root;
+    if (approving_) sf.approver = approving_->approver + " (approval " + approving_->id + ")";  // set only around this synchronous call
     if (site->root.size() > site_root.size() && site->root.starts_with(site_root + "/")) sf.served_sub = site->root.substr(site_root.size() + 1);
     sf.entry = site->entry;
     sf.node_dir = runtime_dir(cfg.control, "node");
@@ -1497,7 +1503,37 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
             json::Value steps = json::Value::array();
             if (!url.empty()) steps.push("the files came from " + std::string(r.get("url").empty() ? url : std::string(r.get("url"))) + "; sha256 " + std::string(r.get("sha256")));
             const json::Value facts = r["facts"];  // a copy: r.set below may move r's members
-            if (sf.rails_root) {
+            if (sf.binary_root) {
+                // A Laravel Rust or Go release (docs/design-site-operations.md 28.6): its binary is the site's approved one, a person
+                // having approved the install; then its environment, its migrations and its units.
+                if (facts["binary"].is_object() && !sf.approver.empty()) {
+                    remember_binary(sf.key, facts["binary"], sf.approver, "site_install");
+                    steps.push("the binary " + std::string(facts["binary"].get("path")) + " (" + std::string(facts["binary"].get("machine")) + ", SHA-256 " +
+                               std::string(facts["binary"].get("sha256")) + ") is the site's approved one: its tasks run it without asking again; another "
+                               "binary in its place waits for a person's approval");
+                }
+                if (const std::string guess(facts.get("entry_guess")); !guess.empty())
+                    steps.push("site_update " + sf.key + " with entry \"" + guess + "\", the release's binary, which the units and tasks run");
+                if (facts["binary_candidates"].is_array()) {
+                    std::string list;
+                    for (const auto& c : facts["binary_candidates"].items()) list += (list.empty() ? "" : ", ") + std::string(c.str());
+                    steps.push("the release holds several programs (" + list + "): site_update with entry names the application's binary");
+                }
+                if (!facts["frontend_built"].boolean())
+                    warnings.push("public/build/manifest.json is missing: the frontend was not built (npm run build) before the archive was made, so pages "
+                                  "load without their scripts and styles");
+                if (sf.app == "laravel-rust" && !facts["views"].boolean())
+                    warnings.push("resources/views/ is missing: Laravel Rust reads its views at run time, so every page fails until a release brings it");
+                if (facts["dotenv_app_key"].boolean())
+                    warnings.push("the archive's .env holds an APP_KEY, perhaps the one of the machine it was built on (the deployment guides ask for a "
+                                  "production key of its own): site_env_set with unset and generate [\"APP_KEY\"] writes a new one, which wins over .env; "
+                                  "do it before any data is encrypted, since a new key makes the old ciphertext unreadable");
+                steps.push("site_env_set with set: {\"DATABASE_URL\": ...} for the application's database; then site_task migrate_force");
+                steps.push("the application must trust 127.0.0.1 as its proxy (trust_proxies in src/app.rs, Proxies in bootstrap/app.go) and APP_URL is "
+                           "the site's https:// name (the unit sets it from the site's names)");
+                steps.push("then the units: site_service_unit gives them for root to install (the server's, and the queue worker's and the scheduler's "
+                           "with queue_worker and scheduler)");
+            } else if (sf.rails_root) {
                 if (const std::string pin(facts.get("ruby_version")); !pin.empty()) {
                     const std::string have(facts.get("runtime_ruby"));
                     // Bundler reads `ruby file: ".ruby-version"` as exact; a pin of fewer parts
@@ -1629,12 +1665,16 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
             // A Django project's secret key likewise: agensio_settings.py reads DJANGO_SECRET_KEY.
             const bool rails_secret = sf.rails_root && facts["gemfile"].boolean() && !facts["credentials"].boolean();
             const bool django_secret = sf.python_root && facts["manage_py"].boolean();
-            if (rails_secret || django_secret) {
-                const std::string name = rails_secret ? "SECRET_KEY_BASE" : "DJANGO_SECRET_KEY";
-                const std::string before_task = rails_secret ? "db_prepare" : "django_settings";
-                const std::string why = rails_secret ? "the application came without Rails credentials, so it reads its secret from the environment"
-                                                     : "agensio_settings.py (django_settings) reads the project's secret key from there";
-                const json::Value change = json::Value::object().set("op", "env_write").set("site", sf.key).set("generate", json::Value::array().push(name));
+            // A Laravel Rust or Go release without its own key gets a production one (its guides: never the build machine's).
+            const bool laravel_key = sf.binary_root && facts["binary"].is_object() && !facts["dotenv_app_key"].boolean();
+            if (rails_secret || django_secret || laravel_key) {
+                const std::string name = rails_secret ? "SECRET_KEY_BASE" : django_secret ? "DJANGO_SECRET_KEY" : "APP_KEY";
+                const std::string before_task = rails_secret ? "db_prepare" : django_secret ? "django_settings" : "migrate_force";
+                const std::string why = rails_secret    ? "the application came without Rails credentials, so it reads its secret from the environment"
+                                        : django_secret ? "agensio_settings.py (django_settings) reads the project's secret key from there"
+                                                        : "the release brings no APP_KEY, and the application encrypts its cookies with it (Laravel's form, base64: and 32 "
+                                                          "random bytes); the units and tasks read it from there";
+                const json::Value change = json::Value::object().set("op", "env_write").set("site", sf.key).set("app", sf.app).set("generate", json::Value::array().push(name));
                 backend_->env_async(change, [this, &s, what, r, warnings, name, before_task, why, done](json::Value e) mutable {
                     json::Value made = json::Value::array();
                     if (!e["ok"].boolean()) {

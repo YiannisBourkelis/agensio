@@ -2038,6 +2038,8 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
                 if (tasks::trusted_program(node_dir + "/node", provision::sites_root(cfg_), canonical, missing).empty()) ir.node = canonical;
             }
             for (const auto& sec : req["secrets"].items()) ir.secrets.push_back(sec.str());
+            ir.binary_app = std::string(req.get("binary_app"));  // a Laravel Rust or Go release (docs/design-site-operations.md 28.6)
+            ir.entry = std::string(req.get("entry"));
             // The site's PHP as its own php-fpm runs it (docs/design-php-versions.md 7).
             if (const std::string v(req.get("php_version")); !v.empty()) {
                 php::Loaded l;

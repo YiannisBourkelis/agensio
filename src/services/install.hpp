@@ -44,6 +44,14 @@ struct Request {
     // version.php) and the preset's table are judged against it after extraction; a release it
     // cannot run (outside its range, a required extension missing) is taken out again unless
     // ignore_requirements, and facts.php says what was judged. Nothing judged without php_version.
+    // A Laravel Rust or Laravel Go release into site_root (docs/design-site-operations.md 28.6): the preset, and the
+    // site's entry when it names one. After extraction the binary is found (the entry, else Go's app, else the one
+    // ELF program at the top or in target/release/), checked as a task would run it (sitebinary::open_binary) and
+    // hashed; one for another machine, or none at all, takes the release out again. facts then carry `binary`
+    // ({path, entry, sha256, size, machine, identity}), `frontend_built`, `views` (Rust), `storage_created`,
+    // `dotenv_app_key`.
+    std::string binary_app;
+    std::string entry;
     std::string php_app;
     std::string php_version;  // the exact version the site's php-fpm runs ("8.4.24")
     std::vector<std::string> php_modules;
@@ -89,6 +97,10 @@ json::Value copy_file(const CopyRequest& req);
 // site account's path for the history); its descriptor, or -1 with `error`, `missing` set when a
 // component does not exist.
 int walk_dirs(int root_fd, const std::string& root_path, const std::string& rel, std::string& error, bool& missing);
+// A Laravel Rust or Laravel Go release extracted under `dir_fd` (its path `root`), as the executing account: its binary
+// (`entry`, or a guess), checked and hashed (sitebinary), and what else its guide puts on the server. The facts, or
+// `refused` set when the release cannot run here (no program, one for another machine, a link, no execute bit).
+json::Value binary_release(int dir_fd, const std::string& root, const std::string& app, const std::string& entry, std::string& refused);
 int walk_dirs_owned(int root_fd, const std::string& root_path, const std::string& rel, uid_t owner, std::string& error, bool& missing);
 // "a/b/c" into "a/b" and "c"; "c" into "" and "c".
 void split_leaf(const std::string& rel, std::string& dir, std::string& leaf);

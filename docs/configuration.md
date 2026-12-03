@@ -1265,6 +1265,20 @@ tasks of that binary run at once. A binary `site-install` put in place is approv
 The scheduler's own runs of a binary not approved are refused, never left waiting, and health reports
 `site_binary_unapproved` while the binary on disk is not the approved one.
 
+**Installing a release.** The application is built elsewhere and uploaded as one archive of what the
+guides put on the server: the binary, `public/` (with `public/build/` from `npm run build`), `storage/`
+and, for Laravel Rust, `resources/views/` (`agensio ctl upload NAME < release.tgz`, then `site-install
+NAME --file NAME`, MCP `site_install`). As the site's account the install finds the binary (the site's
+`entry`, else `app`, else the one ELF program at the top or in `target/release/`; several leave the
+choice to `entry`), checks it as a task would run it, and refuses a release with no program or one
+built for another machine, with the build line (`GOOS=linux GOARCH=amd64 go build -o app .`, the Rust
+target), leaving the directory empty. The binary's SHA-256 becomes the site's approved one, since the
+install itself waited for a person's code. The answer's facts say whether the frontend was built
+(`public/build/manifest.json`) and, for Rust, whether `resources/views/` came; `storage/` is made when
+missing. `APP_KEY` is generated into the site's environment when the release's `.env` brings none; one
+it brings is used, with a warning that it may be the build machine's key. A second release goes in by
+the developer's own copy, the binary replaced by a rename; its first task asks for its approval.
+
 **The scheduler.** With `scheduler = true` (site field, `ctl --scheduler`) `site-unit` renders the timer
 Laravel PHP sites get, `agensio-schedule-SITE.timer`, which every minute has agensio run the
 `schedule_run` task, in place of the guides' cron line; `site-service` says whether one runs, a cron

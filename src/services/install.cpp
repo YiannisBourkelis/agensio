@@ -20,15 +20,12 @@
 #include <unistd.h>
 #endif
 
-#ifdef AGENSIO_HAS_TLS
-#include <openssl/evp.h>
-#endif
-
 #include "services/archive.hpp"
 #include "services/fetch.hpp"
 #include "services/pools.hpp"
 #include "services/tasks.hpp"
 #include "config.hpp"
+#include "services/sitebinary.hpp"
 
 namespace agensio::install {
 
@@ -216,39 +213,6 @@ namespace {
 
 json::Value failure(const std::string& what) { return json::Value::object().set("ok", false).set("error", what); }
 
-// The digest of a descriptor's whole content, hex; "" without OpenSSL.
-std::string digest_of(int fd) {
-#ifdef AGENSIO_HAS_TLS
-    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-    if (!ctx || EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) != 1) {
-        if (ctx) EVP_MD_CTX_free(ctx);
-        return "";
-    }
-    std::vector<char> buf(64 * 1024);
-    off_t off = 0;
-    for (;;) {
-        const ssize_t n = ::pread(fd, buf.data(), buf.size(), off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        EVP_DigestUpdate(ctx, buf.data(), static_cast<std::size_t>(n));
-        off += n;
-    }
-    unsigned char out[EVP_MAX_MD_SIZE];
-    unsigned len = 0;
-    EVP_DigestFinal_ex(ctx, out, &len);
-    EVP_MD_CTX_free(ctx);
-    static const char hex[] = "0123456789abcdef";
-    std::string s;
-    for (unsigned i = 0; i < len; ++i) {
-        s.push_back(hex[out[i] >> 4]);
-        s.push_back(hex[out[i] & 15]);
-    }
-    return s;
-#else
-    (void)fd;
-    return "";
-#endif
-}
 
 // Removes everything below an open directory (not the directory itself), never following
 // a symlink: what a failed extraction left behind.
@@ -708,7 +672,7 @@ json::Value execute(const Request& req) {
         downloaded = r.bytes;
         final_url = r.final_url;
     }
-    const std::string digest = digest_of(archive_fd);
+    const std::string digest = sitebinary::digest(archive_fd);
     if (!req.sha256.empty()) {
         std::string want = req.sha256;
         for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -797,10 +761,127 @@ json::Value execute(const Request& req) {
                                     "that meets it, or have root install what is missing; ignore_requirements installs it anyway)");
             }
         }
+        // A Laravel Rust or Laravel Go release (docs/design-site-operations.md 28.6): its binary, checked and hashed as this
+        // account; a release with no program for this machine is taken out again.
+        if (!req.binary_app.empty()) {
+            std::string refused;
+            const json::Value release = binary_release(dir_fd, req.target, req.binary_app, req.entry, refused);
+            if (!refused.empty()) return fail_install(refused + "; nothing installed");
+            for (const auto& [k, v] : release.members()) facts.set(k, v);
+        }
         result.set("facts", facts);
     }
     ::close(dir_fd);
     return result;
+}
+
+namespace {
+// Whether `rel` below `dir_fd` is a program a site could run: a regular file with its owner's execute bit whose first
+// bytes are an ELF header, opened without following a link and without waiting.
+bool elf_program(int dir_fd, const std::string& rel) {
+    const int fd = ::openat(dir_fd, rel.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st {};
+    char head[4];
+    const bool ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IXUSR) && ::pread(fd, head, 4, 0) == 4 &&
+                    std::string_view(head, 4) == std::string_view("\x7f" "ELF", 4);
+    ::close(fd);
+    return ok;
+}
+
+// The programs of a release: at its top and in target/release/ (where Cargo writes one), names only, at most 16.
+std::vector<std::string> release_programs(int dir_fd) {
+    std::vector<std::string> out;
+    for (const char* sub : {"", "target/release"}) {
+        // Opened anew, never a dup: a duplicate shares the directory's read position, which an earlier walk left at its end.
+        const int d = ::openat(dir_fd, *sub ? sub : ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (d < 0) continue;
+        DIR* dir = ::fdopendir(d);
+        if (!dir) {
+            ::close(d);
+            continue;
+        }
+        std::size_t seen = 0;
+        while (const struct dirent* e = ::readdir(dir)) {
+            const std::string n = e->d_name;
+            if (++seen > 4096 || out.size() >= 16) break;
+            if (n.empty() || n[0] == '.') continue;
+            const std::string rel = *sub ? std::string(sub) + "/" + n : n;
+            if (check_entry(rel, "laravel-go").empty() && elf_program(dir_fd, rel)) out.push_back(rel);
+        }
+        ::closedir(dir);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+}  // namespace
+
+json::Value binary_release(int dir_fd, const std::string& root, const std::string& app, const std::string& entry, std::string& refused) {
+    json::Value f = json::Value::object();
+    auto regular = [&](const char* rel) {
+        struct stat st {};
+        return ::fstatat(dir_fd, rel, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode);
+    };
+    auto directory = [&](const char* rel) {
+        struct stat st {};
+        return ::fstatat(dir_fd, rel, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode);
+    };
+    // The binary: the site's entry, else Go's own name, else the one program the release holds.
+    std::string chosen = entry;
+    if (chosen.empty()) {
+        const std::vector<std::string> found = release_programs(dir_fd);
+        if (app == "laravel-go" && std::find(found.begin(), found.end(), "app") != found.end()) chosen = "app";
+        else if (found.size() == 1) chosen = found.front();
+        if (chosen.empty() && !found.empty()) {
+            json::Value c = json::Value::array();
+            for (const auto& p : found) c.push(p);
+            f.set("binary_candidates", std::move(c));  // several: the site's entry decides (site_update with entry)
+        }
+        if (chosen.empty() && found.empty()) {
+            refused = "the archive holds no program for this site to run: a " + std::string(app == "laravel-rust" ? "Laravel Rust" : "Laravel Go") +
+                      " release is the binary (" + (app == "laravel-rust" ? "target/release/NAME, or at the top" : "app") + "), public/ and storage/" +
+                      (app == "laravel-rust" ? std::string(", resources/views/") : std::string()) + ", built for this machine";
+            return f;
+        }
+    }
+    if (!chosen.empty()) {
+        sitebinary::Facts b;
+        std::string why;
+        const int fd = sitebinary::open_binary(dir_fd, root, chosen, b, why);
+        if (fd < 0) {
+            refused = "the release's binary: " + why;
+            return f;
+        }
+        b.sha256 = sitebinary::digest(fd);
+        ::close(fd);
+        f.set("binary", json::Value::object().set("path", b.path).set("entry", chosen).set("sha256", b.sha256).set("size", static_cast<double>(b.size))
+                            .set("machine", b.machine).set("identity", b.identity));
+        if (entry.empty()) f.set("entry_guess", chosen);
+    }
+    f.set("frontend_built", regular("public/build/manifest.json"));
+    if (app == "laravel-rust") f.set("views", directory("resources/views"));
+    // What the application writes (uploads, its files): made here when the archive brought none, the account's own.
+    if (!directory("storage")) f.set("storage_created", ::mkdirat(dir_fd, "storage", 0750) == 0);
+    // A key the archive's .env brings: perhaps the build machine's (the guides: a production key of its own).
+    bool key = false;
+    if (regular(".env")) {
+        const int ef = ::openat(dir_fd, ".env", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        std::string text;
+        if (ef >= 0) {
+            char buf[8192];
+            for (ssize_t n; text.size() < 64 * 1024 && (n = ::read(ef, buf, sizeof buf)) > 0;) text.append(buf, static_cast<std::size_t>(n));
+            ::close(ef);
+        }
+        for (std::size_t p = 0; p < text.size();) {
+            const std::size_t end = std::min(text.find('\n', p), text.size());
+            std::string_view line(text.data() + p, end - p);
+            if (line.starts_with("export ")) line.remove_prefix(7);
+            if (line.starts_with("APP_KEY=") && line.size() > 8 && line.substr(8) != "\"\"" && line.substr(8) != "''") key = true;
+            p = end + 1;
+        }
+    }
+    f.set("dotenv_app_key", key);
+    return f;
 }
 
 int walk_dirs(int root_fd, const std::string& root_path, const std::string& rel, std::string& error, bool& missing) {

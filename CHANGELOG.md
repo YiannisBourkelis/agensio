@@ -77,6 +77,17 @@
   running `schedule_run` every minute. A task's `PATH` no longer starts with an empty entry when its
   row has no interpreter directory (none did before these rows).
 
+- **A Laravel Rust or Laravel Go release is installed from one archive.** `site-install` (MCP
+  `site_install`) of a release the developer built elsewhere (the binary, `public/`, `storage/`, and
+  `resources/views/` for Rust) finds its binary as the site's account (the site's `entry`, else `app`,
+  else the one program at the top or in `target/release/`), checks it as a task would run it, and refuses
+  a release with no program or one built for another machine, with the build line, leaving nothing
+  behind. Since the install itself waited for a person's code, its binary becomes the site's approved
+  one, and its first task runs at once. The answer says whether the frontend was built and the views
+  came; `storage/` is made when missing; `APP_KEY` is generated into the site's environment when the
+  release's `.env` brings none, with a warning when it brings one. The installer's own file digest is
+  now the binary module's.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

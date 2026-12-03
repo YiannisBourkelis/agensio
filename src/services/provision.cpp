@@ -137,6 +137,10 @@ std::string validate(const json::Value& req, const Config& cfg) {
         if (!php_version.empty() && (php_version.size() > 8 || php_version.find_first_not_of("0123456789.") != std::string::npos))
             return "app_install: php_version must be a PHP version as major.minor";
         if (php_app.size() > 32 || php_app.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos) return "app_install: php_app must be a preset's name";
+        // A Laravel Rust or Go release (docs/design-site-operations.md 28.6): the preset and the site's entry, both checked.
+        const std::string binary_app_name(req.get("binary_app")), entry(req.get("entry"));
+        if (!binary_app_name.empty() && !binary_app(binary_app_name)) return "app_install: binary_app is laravel-rust or laravel-go";
+        if (!entry.empty() && (binary_app_name.empty() || !check_entry(entry, binary_app_name).empty())) return "app_install: entry is a binary_app's plain relative path";
         if (!user.empty() && !control::valid_account(user, why)) return "app_install: user " + why;
         if (url.empty() == upload.empty()) return "app_install: exactly one of url and upload";
         std::string h, p, path;
@@ -589,6 +593,8 @@ json::Value app_install(const json::Value& req, const Config& cfg, int helper_fd
         r.ca_file = cfg.control.install_ca;
         r.ruby = ruby;
         r.node = node;
+        r.binary_app = std::string(req.get("binary_app"));
+        r.entry = std::string(req.get("entry"));
         for (const auto& sec : req["secrets"].items()) r.secrets.push_back(sec.str());
         return install::execute(r);
     });
