@@ -1864,3 +1864,272 @@ the reasons approval would be needed, and stores nothing.
 4. History of five versions for 30 days, configurable in root's file.
 5. At most 180 KB of content a call, inside the 256 KB body cap.
 6. One code approves a batch; no time window in which changes pass unapproved.
+
+## 28. Laravel Rust and Laravel Go (2026-12-03, agreed with the owner the same day; building)
+
+Laravel's two compiled frameworks (`reports/Laravel Rust and Laravel Go.md`; the test bed
+`bench/laravel-compiled/`, which created one application of each with Laravel's own tool and measured
+them behind agensio, nginx, Apache and Caddy). The owner asked for a preset for each, tested against
+the frameworks' own deployment guides, before a letter to Laravel. Today `app = "proxy"` serves such an
+application (the report's section 7); what it cannot do is install one, run its commands, write its
+units and hold its settings to the guides. That is what a preset adds, as `node` did for Node (section
+17).
+
+### 28.1 What the guides prescribe
+
+The deployment guide of each framework (`laravel.com/rust/docs/deployment`, `laravel.com/go/docs/deployment`,
+read 2026-12-03; the two are one page with the language swapped), its queues, middleware and filesystem
+guides, and the binaries' own `list`:
+
+- **On the server**: the binary, `public/` (with `public/build/` from `npm run build`), `storage/`
+  (what the application writes), `resources/views/` for Rust only (Go compiles its views in), and
+  `bootstrap/ssr/` with Inertia's server rendering. The binary is started from that directory, or
+  `APP_BASE_PATH` names it. Migrations are compiled in.
+- **Environment**: `APP_ENV=production`, `APP_DEBUG=false`, `APP_KEY` (a production key of its own,
+  `base64:` and 32 random bytes for the default AES-256-CBC; `key:generate --show` prints one),
+  `APP_URL`, `DATABASE_URL`; from a `.env` in the directory or the process's environment, the
+  environment winning.
+- **Listening**: `SERVER_HOST` and `SERVER_PORT`, `127.0.0.1:8000` by default; plain HTTP/1.1 on TCP.
+- **Process manager**: systemd or similar, restart when it stops; on `SIGTERM` the server stops
+  accepting, lets requests finish for `SERVER_SHUTDOWN_TIMEOUT` (20 s), then answers `503`; "keep this
+  value shorter than your process manager's kill grace period". Event streams are closed at once so
+  browsers reconnect.
+- **Behind a load balancer**: the proxy's address listed in code (`trust_proxies` in `src/app.rs`,
+  `Proxies` in `bootstrap/app.go`), else the client's address is the proxy's and URLs start with
+  `http://`. No variable sets it; on Laravel Cloud every proxy is trusted by a flag of its own.
+- **Hosts**: in production only `APP_URL`'s host and its subdomains are answered, any other `400`.
+- **Health**: `GET /up`, `200` once started.
+- **Connections**: `SERVER_MAX_CONNECTIONS`, 8,192, idle ones and event streams included.
+- **Each deploy**: `migrate --force` before the new version serves; replace the binary and restart;
+  `queue:restart` so workers exit after their job; `schedule:interrupt` with sub-minute tasks.
+- **Queue workers**: `queue:work` under the process manager; the queues guide's unit has
+  `Restart=always`, `KillSignal=SIGTERM`, `TimeoutStopSec=150`.
+- **Scheduler**: `schedule:run` every minute.
+- **Files**: the `public` disk (`storage/app/public`) is served by the application at `/storage`; other
+  disks only through their own mounts.
+- **Bodies**: 2 MB read into memory, 16 MB for a form with files; `413` above.
+- **WebSockets**: `reverb:start` "is for local development"; production is Laravel Cloud's.
+
+### 28.2 Two presets, one family
+
+`app = "laravel-rust"` and `app = "laravel-go"`, built on `proxy` as `node` is: every request to the
+site's `upstream`, which is required and must be `http://127.0.0.1:PORT` for the unit. They differ only
+where the frameworks do: the binary's usual place (Go: `app`; Rust: `target/release/NAME`, or wherever
+the archive puts it), `resources/views/` (Rust needs it on the server), and how a project is recognised
+(`Cargo.toml` naming `laravel-rust`, `go.mod` naming `go.laravel.com`; `detect_app` reads them before
+`package.json`, which both projects also have and which says `node` today).
+
+What the preset expands into, each overridable by a hand-written location or key as for every preset:
+
+- `/` to the upstream.
+- `/build/` from `<root>/public/build`: a year and `immutable`, as Laravel PHP's `/build/` (Vite names
+  every file a browser asks for by its content, `app-BxZ0Ws1p.js`; its `manifest.json` is read by the
+  binary from disk, never by a browser); a file that is not there is a `404` from agensio. The
+  application never sees these requests. The rest of `public/` (`favicon.ico`, `robots.txt`) stays the
+  application's, since its routes come before its files and agensio cannot know them.
+- Refused at the edge, never forwarded: `/.env`, `/.git/`, and the SQLite endings (`.sqlite`,
+  `.sqlite3`, `.db` and their journals) as for `node`. Nothing under `/storage/`: that is the public disk.
+- Defaults the site may change: `max_body_size = "16MB"` (the framework's limit for a form with
+  files; agensio's own is 1 MB) and `proxy = { buffering = false }` (28.8.2). Compression stays off
+  as on every site (28.8.1); the install answer and the recipe say how to turn it on.
+- Response headers: nothing new. The application sends `X-Frame-Options` and `nosniff`; agensio's
+  baseline adds `Referrer-Policy` and keeps an application's fields.
+
+### 28.3 The site's fields and environment
+
+- **`entry`**, the field `node` has: here the binary, a plain relative path inside the project (letters,
+  digits, `. _ - /`, no `..`), no ending required. Optional in the file; `site_install` guesses it and
+  the unit is refused without it.
+- **`queue_worker`** and **`scheduler`** (booleans, false by default): whether the site has the queue
+  worker's unit and the scheduler's timer (28.5). Laravel PHP's scheduler stays as it is: a Laravel PHP
+  site's unit is its scheduler.
+- **`upstream`** optional on a managed site of these presets and of every preset with a unit: when the
+  call names none, agensio assigns a port (28.11).
+- **The environment file** (`<config dir>/env/<site>.env`, section 13, root's and read by the unit's
+  `EnvironmentFile`) holds `APP_KEY`, `DATABASE_URL` and the rest. Refused there, because the unit sets
+  them: `SERVER_HOST` and `SERVER_PORT` (from the upstream, so the binary listens where agensio
+  forwards, as `HOST` and `PORT` for Node) and `APP_BASE_PATH` (the unit's working directory).
+- **Set by the unit, overridable in the file**: `APP_ENV=production`, `APP_DEBUG=false`,
+  `LOG_CHANNEL=stderr` (the journal), and `APP_URL=https://NAME` from the site's canonical name, else
+  its first, over `http://` for a site without TLS. `site_env_set` warns on `APP_DEBUG=true`.
+- **`APP_KEY`**: `site_install` writes a new one into the environment when neither the environment nor
+  the archive's `.env` holds one, as it writes `SECRET_KEY_BASE` for Rails; a key the archive's `.env`
+  brings is used, and the answer says to replace it if it is the development machine's.
+- **Notes in the answers** of `site_create` and `site_update`: a name of the site that is neither
+  `APP_URL`'s host nor a subdomain of it, with no `canonical`, is answered `400` by the application.
+
+### 28.4 Tasks: the binary's own commands
+
+`site_task` rows whose program is the site's binary (`{entry}`), run as the site's account in the
+project directory with the unit's environment, a fixed argument list each, no parameters:
+`migrate` (`migrate --force`), `migrate_status`, `queue_restart`, `schedule_run`,
+`schedule_interrupt`, `schedule_clear_cache`, `cache_clear`. The same as Laravel PHP's rows, where the
+program is root's `php` and the script the account's `artisan`.
+
+What is new in the runner: a program that is the account's own file. It is opened and checked after the
+drop to the account, never as root: below the site's directory through the install's no-link walk, a
+regular file the account owns, executable, its ELF header for this machine, then hashed and run from that
+same descriptor (`fexecve`), so a link or a swap between the check and the run reaches nothing the
+account could not already run. A person approves each binary once, by its checksum (28.10). The security
+page gets a row for it.
+
+### 28.5 Units
+
+Three, rendered by one renderer, put in place and started by the helper (28.9), or handed to root as
+text on a host without the helper (`site_service_unit`, as today):
+
+- **The server**, `agensio-app-USER.service` as every service preset's: `ExecStart=ROOT/ENTRY`, the
+  account and its group, `WorkingDirectory=ROOT`, the variables of 28.3, the environment file,
+  `KillSignal=SIGTERM`, `TimeoutStopSec=30` (above the 20 s of `SERVER_SHUTDOWN_TIMEOUT`;
+  `site_env_set` refuses a value of 30 or more), `Restart=on-failure`, and the hardening block the
+  other units carry.
+- **The queue worker**, `agensio-queue-USER.service`: `ROOT/ENTRY queue:work`, `Restart=always`,
+  `KillSignal=SIGTERM`, `TimeoutStopSec=150`, as the queues guide writes it; with `queue_worker = true`.
+- **The scheduler**: the timer Laravel PHP sites get (`agensio-schedule-SITE.timer` running the
+  `schedule_run` task each minute); with `scheduler = true`.
+
+`site_service_unit` lists the site's units with their commands; `site_service_status` and health read
+each of them.
+
+### 28.6 Install: a release archive
+
+`site_install --file` or `--url` with what the guide puts on the server: the binary, `public/`,
+`storage/`, and for Rust `resources/views/` (`bootstrap/ssr/` when used). Built elsewhere: a Rust build
+needs the 1.99 toolchain and minutes, a Go build Go 1.27. After extraction, the facts:
+
+- the binary: `entry` guessed (Go `app`; else the one executable at the top or in `target/release/`),
+  executable, and its ELF header read: 64-bit, the host's machine (x86-64 or AArch64), not a script.
+  A binary for another machine is refused with the build line (`GOOS=linux GOARCH=amd64`, the target
+  triple), as an archive that is not one is;
+- `public/build/manifest.json` (else the frontend was not built: a warning), `resources/views/` for
+  Rust (else every page fails: a warning), `storage/` (made when missing);
+- the archive's `.env`: whether it has `APP_KEY` (28.3), and that the unit's variables win over it.
+
+Not in this step: a second release through the control plane (`site_install` fills an empty directory;
+the release directories of `docs/design-releases.md` are deferred), so a new version is copied by the
+developer and the binary replaced by a rename, then the tasks and the restart (each asking a person once
+for the new binary, 28.10); building on the server.
+
+The binary `site_install` put in place is approved with the install, which a person approved (27.2).
+
+### 28.7 Not in this step
+
+A restart without a gap (one instance restarted leaves a moment of `502`), an active health check of
+`/up`, the rest of F14 (the `service = { ... }` key with its runtimes, workers and limits; a unix socket
+for the runtimes that bind one), Reverb (left to the administrator, against the guide's
+advice: a hand-written location in the cookbook), the SSR process, serving `/storage/` from disk (the
+application's mounts are its own configuration), and any change to the request path.
+
+### 28.8 The owner's decisions
+
+1. Compression: off, like every site (2026-12-03). The answers suggest it, with the bed's numbers.
+2. Answers streamed by default, `buffering = false` for the whole site unless it sets otherwise
+   (2026-12-03).
+3. Install from a release archive only, built elsewhere (2026-12-03).
+4. One family with two names (the owner asked for both, 2026-12-03).
+5. The design reviewed by the owner (2026-12-03), and with it:
+6. F14 now, for every preset whose unit agensio renders: the helper installs the units and starts,
+   stops and restarts them (28.9).
+7. Ports assigned from `[control] app_ports` when a site names no upstream, with one firewall rule for
+   the range (28.11).
+8. A binary approved once by its checksum (28.10).
+9. The names of 28.12.
+
+### 28.9 F14 for the units agensio renders
+
+The part of section 5 these presets need, for every preset whose unit agensio renders today (`rails`,
+`redmine`, `django`, `wagtail`, `node`, `laravel-rust`, `laravel-go`, and a Laravel PHP site's
+scheduler); the `service = { ... }` key and its runtimes stay to be built.
+
+- **The helper's operation `service`** (`site`, `action`: `install`, `start`, `stop`, `restart` or
+  `remove`). It takes the site from the configuration on disk and renders the units itself with the same
+  renderer as `site_service_unit`; no unit name, text or program comes from the server. `install` writes
+  each unit whole into `/etc/systemd/system/` (`0644`, root's), runs `systemctl daemon-reload`, `enable
+  --now` a new unit and `restart` a changed one. It never replaces or removes a file that is not
+  agensio's: the first line of every rendered unit names agensio and the site, and a file without it, or
+  naming another site (one application unit per account, section 5), is refused with the path. `start`,
+  `stop` and `restart` act on the site's installed units only. `remove` stops, disables and deletes them;
+  `site_delete` calls it.
+- **The control API**: `POST /v1/sites/NAME/service` `{action}`; MCP `site_service`; `agensio ctl
+  site-service NAME install|start|stop|restart` (`site-service NAME` alone stays the status). `install`
+  is the admin's and waits for a person's code ("installs the site's units: its application starts now
+  and at every boot as ACCOUNT"); `start`, `stop` and `restart` are the operator's (decision 7) and wait
+  only for the binary of 28.10. Each is audited.
+- **Without the helper or systemd**, the answer is the units as text and root's commands, as
+  `site_service_unit` gives today.
+- **Tests**: `tests/services.sh` in `agensio-devbox:systemd` (the devbox with systemd as PID 1 and
+  nftables, run `--privileged` in its own network namespace): a Node site and a Laravel PHP site's
+  scheduler installed, started, restarted, stopped and removed through the control plane, a unit file
+  root wrote refused, the state read back.
+
+### 28.10 A binary approved by its checksum
+
+A site's binary runs only once a person has approved that exact file.
+
+- **The ledger**: `<state_dir>/.server/approved-binaries`, the server's own file (JSON: per site the
+  SHA-256, the size, the file's identity on disk, when, by whom, how). A binary is approved by an
+  approved `site_install` that left it, or by a person's code for a task or a service action that runs
+  it.
+- **The check is where the binary runs**: the helper, as the site's account, opens the binary
+  (28.4), hashes that descriptor, and runs it, or starts its unit, only when the hash is the one the
+  server sent as approved. Else it refuses with the binary's facts (path, SHA-256, size, machine) and
+  nothing runs. A swap between the check and an approved run is refused the same way.
+- **The server** then stores the request for approval as every gated change (27.3), bound to that hash,
+  with the reason "runs the site's binary ENTRY, which no person has approved (SHA-256 …, N bytes)" or
+  "… which changed since a person approved it". Once approved, the run passes that hash, and the ledger
+  records it when the run succeeded. The scheduler's own runs are refused, never queued, so a changed
+  binary does not leave a pending approval every minute.
+- **What systemd starts itself** (a crash's restart, a boot) runs what is on disk. So health reports
+  `site_binary_unapproved` when the binary's identity on disk (device, inode, size, modification time,
+  read by the helper without opening it) differs from the ledger's: a binary changed outside agensio, by
+  the developer's copy or by anyone else with the account, shows before anyone runs a task.
+
+### 28.11 Ports: `[control] app_ports`
+
+- Root's key, `app_ports = "8100-8999"` by default (two ports from 1024 to 65535; `""` turns the
+  assignment off). A reload applies it.
+- **Assignment**: `site_create` of a preset with a unit and no `upstream` takes the lowest port of the
+  range that no site of the running configuration forwards to and nothing on the host listens on
+  (`/proc/net/tcp` and `tcp6`), and writes `upstream = "http://127.0.0.1:PORT"` into the managed file.
+  The answer names it. A port written by hand stays as written.
+- **The firewall**: the binaries listen on loopback TCP, which every account of the host can reach,
+  past agensio's limits, address rules and passwords, and with the forwarded fields the application
+  trusts from 127.0.0.1. The ruleset `protection_show` renders (section 21, `inet agensio`) gains one
+  rule: a connection to `127.0.0.1` or `::1` on a port of the range is refused unless it comes from
+  agensio's account or root (`meta skuid`). One rule for the range, so root applies it once and a new
+  site needs nothing. Health reports `firewall_app_ports_open` while the ruleset in place lacks it and a
+  site forwards into the range. An application that calls itself through its loopback port is refused
+  too; it calls its public name.
+
+### 28.12 The names (agreed 2026-12-03)
+
+| What | Name |
+|---|---|
+| Presets | `app = "laravel-rust"`, `app = "laravel-go"` |
+| The binary | `entry` |
+| The extra units | `queue_worker = true`, `scheduler = true` |
+| Port range | `[control] app_ports` |
+| Tasks as Laravel PHP's | `migrate_force`, `queue_restart`, `queue_work_once`, `schedule_run`, `schedule_clear_cache` |
+| Tasks of their own | `migrate_status`, `schedule_interrupt`, `cache_clear` |
+| Units | `agensio-app-USER.service`, `agensio-queue-USER.service`, `agensio-schedule-SITE.service` and `.timer` |
+| Service control | MCP `site_service`; `agensio ctl site-service NAME install\|start\|stop\|restart` |
+| Refused in the site's environment | `SERVER_HOST`, `SERVER_PORT`, `APP_BASE_PATH` |
+| Install facts | `binary`, `frontend_built`, `views` |
+| Health | `site_binary_unapproved`; `firewall_app_ports_open` (added in 28.11) |
+| Test bed | routes `/bed/ip`, `/bed/slow`, `/bed/events`, `/bed/upload`; `tests/laravel-compiled.sh`; image `agensio-devbox:systemd` |
+
+### 28.13 Tests
+
+- Unit: the expansion and its defaults, `entry`'s check and guess, the ELF reader (headers made in the
+  test), the units, the environment's refusals, the rows' argument lists, `detect_app`.
+- `tests/laravel-compiled.sh` (root devbox, the bed's applications; skipped when `setup.sh` has not
+  made them): release archives made as the guide lists, installed through the control plane as two sites
+  with accounts of their own; `DATABASE_URL` set, `migrate` run, the server started as the unit says
+  (the container has no systemd), then through agensio over HTTP/1.1, HTTP/2 and HTTP/3 with TLS: `/up`,
+  the welcome page, `/build/` served by agensio (no `X-Frame-Options`, which only the application
+  sends) with its compressed copies, the client's address and `https://` as the application sees them,
+  a 10 MB form not refused, an event stream passed as written, `SIGTERM` letting a request finish; the
+  queue worker and the scheduler's task; a new binary in place and the restart.
+- The bed's applications get a few routes of the bed's own (`/bed/ip`, `/bed/slow`, `/bed/events`,
+  `/bed/upload` on the stateless `api` group) so those checks have something to ask; `run.sh`'s rows do
+  not use them.
