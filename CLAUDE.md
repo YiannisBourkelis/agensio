@@ -1717,6 +1717,20 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    bugs not yet written. A monitor or load balancer probing the sites detects a hung server
    whatever the cause; revisit if a stall is ever seen or docroots move to network storage.
 
+8. **A file of a site's account is opened without waiting** (2026-12-03, alpha.152, the memory-safety
+   review's N5, found by reading: a path item 7 did not know). `open(2)` of a FIFO waits for a writer.
+   The static handler opened what a request names, a directory's index and a file's pre-compressed
+   twin, and tested for a regular file once it held the descriptor, so a FIFO in a document root,
+   which the site's account can make, stopped the worker and every connection on it. `File::open`
+   now passes `O_NONBLOCK`, as nginx does for what it serves (`ngx_open_and_stat_file`): the FIFO
+   opens at once and the test refuses it; a regular file is read and sent as before (checked on
+   Linux 6.12 with the pages out of the cache: `pread` and `sendfile` return the bytes either way).
+   Rule: a path a site's account can write is opened with `O_NONBLOCK` and judged by `fstat` on the
+   descriptor, never by a `stat` before the open.
+   `tests/integration.sh` holds the three static cases with one worker, the unit test
+   `test_files_never_wait` the open itself. A/B `ab-20261202-233332.md`: 0.990 to 1.011, the plain 10 MB
+   stream, sent from such a descriptor, 0.995 (its baseline, HEAD against itself: `ab-20261202-230627.md`).
+
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,
 nosniff), TLS ticket key rotation and OCSP, access log with fail2ban-friendly format,

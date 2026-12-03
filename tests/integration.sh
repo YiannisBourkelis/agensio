@@ -4553,5 +4553,32 @@ if python3 -c 'import socket; socket.socket(socket.AF_INET6).bind(("::1", 0))' 2
 else
   echo "skip IPv4 and IPv6 on one port (no IPv6 here)"
 fi
+# ---- A FIFO where a file is expected (the memory-safety review of 2026-11-19, N5) ----
+# A site's account can make a FIFO in its document root. A plain open(2) of one waits for a writer,
+# and the static handler tested for a regular file only after the open, so one request for it
+# stopped the worker: with one worker, the server. Three places open a path the request did not
+# even name as a FIFO's: the file itself, a directory's index, and the pre-compressed twin beside a
+# file. Each must answer at once, and the next request must be served. One worker, so a stopped
+# worker shows as a request not answered; after each row a writer is opened on the FIFO for a
+# moment, which lets a worker stuck in open(2) go on (the code before) and is refused otherwise.
+rm -rf bench/tmp/fifo; mkdir -p bench/tmp/fifo/www/dir
+printf 'home\n' > bench/tmp/fifo/www/index.html; printf 'body { color: red }\n' > bench/tmp/fifo/www/page.css
+touch -d '-1 hour' bench/tmp/fifo/www/index.html bench/tmp/fifo/www/page.css
+mkfifo bench/tmp/fifo/www/pipe.txt bench/tmp/fifo/www/dir/index.html bench/tmp/fifo/www/page.css.br
+printf '[server]\nworkers = 1\n[log]\naccess = "off"\nerror = "%s/bench/tmp/fifo/error.log"\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:8066"]\nroot = "%s/bench/tmp/fifo/www"\n' "$ROOT" "$ROOT" > bench/tmp/fifo/agensio.toml
+"$BIN" -c bench/tmp/fifo/agensio.toml > bench/tmp/fifo/server.out 2>&1 & FIFO_PID=$!
+for _ in $(seq 1 50); do nc -z 127.0.0.1 8066 2>/dev/null && break; sleep 0.1; done
+fifo_release() { python3 -c 'import os, sys
+try: os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK))
+except OSError: pass' "$1"; }
+fifo_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$@"; true; }
+check "a FIFO in a document root: requested by name it is 404 at once, and the next request is served" "404 200" "$(fifo_code http://127.0.0.1:8066/pipe.txt) $(fifo_code http://127.0.0.1:8066/)"
+fifo_release bench/tmp/fifo/www/pipe.txt
+check "a FIFO as a directory's index: passed over like any file that is not one (403: the directory has no index), and the next request is served" "403 200" "$(fifo_code http://127.0.0.1:8066/dir/) $(fifo_code http://127.0.0.1:8066/)"
+fifo_release bench/tmp/fifo/www/dir/index.html
+check "a FIFO as a file's pre-compressed twin: the file is served without it, and the next request is served" "200 identity same 200" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -D bench/tmp/fifo/h.txt -H 'Accept-Encoding: br' http://127.0.0.1:8066/page.css; true) $(grep -qi '^content-encoding' bench/tmp/fifo/h.txt 2>/dev/null && echo encoded || echo identity) $(curl -s --max-time 3 -H 'Accept-Encoding: br' http://127.0.0.1:8066/page.css | cmp -s - bench/tmp/fifo/www/page.css && echo same || echo differs) $(fifo_code http://127.0.0.1:8066/)"
+fifo_release bench/tmp/fifo/www/page.css.br
+kill $FIFO_PID 2>/dev/null; wait $FIFO_PID 2>/dev/null
+rm -rf bench/tmp/fifo/www
 kill $PID; wait $PID 2>/dev/null
 [ $fails -eq 0 ] && echo "integration: all passed" || { echo "integration: $fails failure(s):$failed_names"; exit 1; }

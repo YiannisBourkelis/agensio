@@ -131,7 +131,16 @@ bool stat_path(const char* path, FileInfo& out) noexcept {
 
 File File::open(const char* path) noexcept {
     File f;
-    f.fd_ = ::open(path, O_RDONLY | O_CLOEXEC);
+    // O_NONBLOCK: the open never waits. A plain open of a FIFO waits until some process opens it
+    // for writing, and the callers test for a regular file only once they hold the descriptor
+    // (File::info), so a FIFO in a document root, which the site's account can make, stopped the
+    // worker at this line, and every connection on it (the memory-safety review of 2026-11-19, N5).
+    // With the flag the FIFO opens at once and is refused by that test, like any other special
+    // file. For a regular file or a directory the flag changes nothing: a read of a regular file
+    // never waits on it, and neither does sendfile(2) from one (Linux 6.12, the pages out of the
+    // cache: both return the bytes). nginx opens what it serves the same way, for the same reason
+    // (ngx_open_and_stat_file: NGX_FILE_RDONLY|NGX_FILE_NONBLOCK).
+    f.fd_ = ::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     return f;
 }
 

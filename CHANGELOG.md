@@ -139,6 +139,17 @@
   channel instead of being believed. Found by reading in the same review (N4); a unit test holds
   the three.
 
+- **A FIFO in a document root no longer stops a worker.** The static handler opened the file a
+  request names and tested for a regular file once it held the descriptor. Opening a FIFO waits
+  until some process opens it for writing, so a FIFO in a document root, which the site's own
+  account can make, stopped the worker at that open with every connection it served; with one
+  worker, the server. The same open is made for a directory's index and for the pre-compressed twin
+  beside a file (`name.br`, `name.gz`), so the request did not even have to name the FIFO. Files
+  are now opened without waiting (`O_NONBLOCK`, as nginx opens what it serves): the FIFO opens at
+  once and the test that follows refuses it like any other special file, 404 by name, passed over
+  as an index or a twin. A regular file is opened, read and sent as before. Found by reading in the
+  memory-safety review of 2026-11-19 (N5); a unit test and three rows of the integration suite.
+
 - **HTTP/3: a stopped endpoint forgets its descriptor's number.** When a listener's HTTP/3 is taken
   away the endpoint closes its UDP socket, and it kept the number the descriptor had, which the
   kernel gives to the next socket the process opens. Nothing sends after the stop today, so nothing

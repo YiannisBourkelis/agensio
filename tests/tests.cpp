@@ -14,11 +14,14 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <condition_variable>
+#include <mutex>
 #include <string_view>
 #include <unistd.h>
 #include <fnmatch.h>
 
 #include "cache.hpp"
+#include "file.hpp"
 #include "compress.hpp"
 #include "handlers/compress_answer.hpp"
 #include "handlers/compressed_body.hpp"
@@ -8747,6 +8750,74 @@ struct ZipBuilder {
         return body + cd + e;
     }
 };
+
+// A file a site's account may have written is never waited for (the memory-safety review of
+// 2026-11-19, N5). A plain open(2) of a FIFO waits for a writer: the static handler opened what a
+// request named and tested for a regular file afterwards, and health read a Django project's
+// requirements.txt through an ifstream and getline, so a FIFO in either place stopped a worker, and a
+// requirements.txt without a line end was read into memory whole.
+//
+// `beside_fifo` runs f and returns how long it took. Should f still be running after 1.5 s, a writer
+// is opened on the FIFO for a moment, which lets an open(2) stuck on it return: the code before then
+// fails these checks by its time and the test goes on.
+template <class F>
+static std::chrono::milliseconds beside_fifo(const std::string& fifo, F&& f) {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    std::thread watcher([&] {
+        std::unique_lock lock(m);
+        if (cv.wait_for(lock, std::chrono::milliseconds(1500), [&] { return done; })) return;
+        lock.unlock();
+        const int w = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (w >= 0) ::close(w);
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    f();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+    {
+        std::lock_guard lock(m);
+        done = true;
+    }
+    cv.notify_one();
+    watcher.join();
+    return took;
+}
+
+static void test_files_never_wait() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-nowait-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "dj");
+    const std::string fifo = (dir / "pipe").string();
+    CHECK(::mkfifo(fifo.c_str(), 0600) == 0);
+    const auto limit = std::chrono::milliseconds(1000);
+
+    // What the static handler opens: at once, and the test that follows refuses it.
+    {
+        bool open = false, regular = true;
+        const auto took = beside_fifo(fifo, [&] {
+            const File f = File::open(fifo.c_str());
+            FileInfo fi;
+            open = f.is_open();
+            regular = f.info(fi) && fi.is_regular;
+        });
+        if (took >= limit) std::printf("File::open of a FIFO took %lld ms\n", static_cast<long long>(took.count()));
+        CHECK(took < limit && open && !regular);
+    }
+    // A regular file and a directory open as they always did, and a file is read as before.
+    {
+        std::ofstream(dir / "plain.txt") << "hello";
+        const File f = File::open((dir / "plain.txt").c_str());
+        FileInfo fi;
+        char buf[8] = {};
+        CHECK(f.is_open() && f.info(fi) && fi.is_regular && fi.size == 5 && f.read_all(buf, 5) && std::string_view(buf, 5) == "hello");
+        const File d = File::open(dir.c_str());
+        CHECK(d.is_open() && d.info(fi) && fi.is_directory);
+    }
+
+    fs::remove_all(dir);
+}
 
 static void test_install() {
     namespace fs = std::filesystem;
@@ -18696,6 +18767,7 @@ int main() {
     test_protection();
     test_access_log_privacy();
     test_log_placement();
+    test_files_never_wait();
     test_install();
 #ifdef AGENSIO_HAS_TLS
     test_openssl_compat();
