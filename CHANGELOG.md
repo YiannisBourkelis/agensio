@@ -12,9 +12,11 @@
   agensio serves the compressed frontend for a hundredth of the others' CPU or less (it compresses
   a file once, they compress it for every request), carries HTTP/2 at two thirds of nginx's CPU and
   HTTP/3 at 40 to 70 %, and rests at 22 MB; on plain HTTP/1.1 and TLS with small answers it is level
-  with nginx. Nothing in the server changed, and no preset for these frameworks exists yet. One
-  setting matters for them: `proxy = { max_idle = 256 }`, because HTTP/3 brings requests in bursts
-  larger than the 64 idle connections agensio keeps to an origin by default.
+  with nginx. The bed changes nothing in the server, and no preset for these frameworks exists yet.
+  One setting matters for them: `proxy = { max_idle = 256 }`, because HTTP/3 brings requests in
+  bursts larger than the 64 idle connections agensio keeps to an origin by default. The two rows where
+  agensio was behind nginx are what the entries below take on (`docs/design-proxy-cost.md`), counted
+  per request by `bench/laravel-compiled/profile.sh`.
 
 ## 0.1.0-alpha.152 (2026-12-03)
 
