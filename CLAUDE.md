@@ -646,7 +646,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `proxy` preset's site of the report's section 7: three alternating rounds, the CPU of the front and of
   the application apart, bytes, the connections the application accepted during a row
   (`/proc/net/snmp`), memory at rest, at its peak and with 2,000 idle connections; `agensio2` is a second
-  agensio with other site lines. No preset is built. Measured (`laravel-compiled-20261203-020315.md`,
+  agensio with other site lines. No preset is built. `profile.sh` (perf devbox, privileged) counts one
+  row per request for agensio, an earlier agensio binary (`AGENSIO_BASE`) and nginx: CPU, cycles,
+  instructions, system calls by name, heap allocations (uprobes), memory per idle connection; the
+  steps of `docs/design-proxy-cost.md` are measured with it. Measured (`laravel-compiled-20261203-020315.md`,
   front us/req, Rust / Go application): the compressed 345 KB script 11.7 / 17.5 against nginx 2,114 /
   2,163, Apache 5,679 / 5,791, Caddy 1,672 / 1,719 (they compress per request, agensio once); HTTP/2 at
   ten streams 6.9 / 6.9 against nginx 9.9 / 10.9 with no connection to the application opened (nginx

@@ -74,6 +74,27 @@ must have the machine to itself.
 - **Memory.** Peak resident memory of the front and of the application over the last round, and
   both again with 2,000 idle kept connections held open.
 
+## Counting one request: profile.sh
+
+`run.sh` compares the servers; `profile.sh` says where one request's cost goes, for one row of the bed,
+which is what a change to agensio is judged by (`docs/design-proxy-cost.md`):
+
+```sh
+docker run --rm --privileged --init --ulimit nofile=65536:65536 --user root \
+  -e AGENSIO_BASE=$PWD/path/to/an/earlier/agensio \
+  -v "$PWD:$PWD" -w "$PWD" agensio-devbox-perf bench/laravel-compiled/profile.sh
+```
+
+Per request on the front's worker: CPU time, cycles, instructions, context switches and L1
+instruction-cache misses (perf stat, three runs, the median), system calls by name (tracepoints), heap
+allocations (uprobes on libc's `malloc` and `free`, removed at the end), and the memory one idle kept
+connection holds (2,000 of them). The fronts are agensio (`build/agensio`), nginx, and with
+`AGENSIO_BASE` an earlier agensio binary called `base`; the row is `h1 /api/version` at 64 connections
+unless `-u` names another. It needs perf with tracepoints, hence the privileged container; the
+application and the servers run as the owner of the tree. Instructions and system calls are steady
+from one session to the next; CPU time is not (the same binary read 6.70 and 7.67 us an hour apart), so a
+change's CPU is the A/B's to settle (`bench/ab.sh`).
+
 ## What it does not measure
 
 - **The database.** Every row is free of it on purpose: the fronts differ by microseconds, and a
