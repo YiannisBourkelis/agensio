@@ -185,17 +185,24 @@ inline void for_each_param(std::string_view params, F&& f) {
 // section 6). Status defaults to 200, or 302 when only Location is present (absolute or
 // local URL). Views point into `in`; the caller owns that buffer for the response's life.
 
-struct CgiHead {
+// What a CGI head says besides its fields.
+struct CgiHeadInfo {
     int status = 200;
-    Headers headers;      // every field except Status (Location and the rest are passed through)
     std::size_t length = 0;  // bytes of the head including the blank line
+};
+
+// The head with its fields in one object: the form the fuzzer and the tests use.
+struct CgiHead : CgiHeadInfo {
+    Headers headers;  // every field except Status (Location and the rest are passed through)
 };
 
 enum class HeadStatus { complete, incomplete, error };
 
-inline HeadStatus parse_cgi_head(std::string_view in, CgiHead& out) noexcept {
+// The fields go to `headers`, which the caller owns: the FastCGI and CGI clients parse a script's head
+// straight into the exchange's result (docs/design-proxy-cost.md, step 2).
+inline HeadStatus parse_cgi_head(std::string_view in, CgiHeadInfo& out, Headers& headers) noexcept {
     out.status = 200;
-    out.headers.clear();
+    headers.clear();
     out.length = 0;
     std::size_t pos = 0;
     bool seen_status = false, seen_location = false;
@@ -229,11 +236,15 @@ inline HeadStatus parse_cgi_head(std::string_view in, CgiHead& out) noexcept {
             continue;
         }
         if (Headers::iequals(name, "location")) seen_location = true;
-        if (!out.headers.add(name, value)) return HeadStatus::error;
+        if (!headers.add(name, value)) return HeadStatus::error;
     }
     if (!seen_status && seen_location) out.status = 302;
     out.length = pos;
     return HeadStatus::complete;
+}
+
+inline HeadStatus parse_cgi_head(std::string_view in, CgiHead& out) noexcept {
+    return parse_cgi_head(in, static_cast<CgiHeadInfo&>(out), out.headers);
 }
 
 }  // namespace agensio::fcgi

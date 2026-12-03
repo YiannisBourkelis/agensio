@@ -18,6 +18,16 @@
   agensio was behind nginx are what the entries below take on (`docs/design-proxy-cost.md`), counted
   per request by `bench/laravel-compiled/profile.sh`.
 
+- **An application's answer head is parsed once, where it lies.** For each answer from an
+  application (a proxied origin, php-fpm, a CGI script) the head was parsed twice through two
+  temporary tables of 100 fields, 3,208 bytes each, zeroed and copied, and the whole read, body bytes
+  included, was copied into a buffer that was freed again for every answer: about 16 KB zeroed or
+  copied for a head of 338 bytes. The head is now parsed once into the answer's own fields, and only
+  its own bytes are copied. A head that comes in pieces is gathered and refused as soon as it shows
+  itself malformed, as before. Per proxied request on the bed's row: 55,400 to 50,100 instructions
+  (nginx 48,900), 8.8 to 7.8 heap allocations. The A/B against alpha.152: proxied JSON 0.975, the
+  proxied 100 KB body 0.990, a slow origin 0.985, every other row 0.977 to 1.019.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

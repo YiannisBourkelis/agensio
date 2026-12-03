@@ -1489,8 +1489,10 @@ Profiled there (perf, `proxy-body-techniques-20261114.md`): a small proxied requ
 20 % (the 33 KB a waiting read holds and OpenSSL's 33 KB), memory with 2,000 sites (the configuration
 is held twice, `Server::cfg_` and the generation, 6.5 KB a `SiteConfig` and 2.6 KB a `LocationConfig`
 each; nothing reads the boot copy's sites; not changed), 5 % of the cold connections. Seen in the user
-space of a small request and not taken: the origin's head parsed twice (`feed_head`, 2.5 %), three or
-four clock reads (1.6 %).
+space of a small request and not taken: the origin's head parsed twice (`feed_head`, 2.5 %; parsed once
+where it lies since alpha.153, `docs/design-proxy-cost.md` step 2: two 3,208-byte `Headers` made, zeroed
+and copied per answer were the cost, more than the parse), three or four clock reads (1.6 %; eight, by
+the code).
 
 HTTP/2 (G0, 2026-09-23, `bench/results/ab-20260923-171228.md`, `h2-20260923-164706.md`
 for nginx and Caddy, `h2-20260923-171144.md` for agensio's final rows; one worker, h2load

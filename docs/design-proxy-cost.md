@@ -170,3 +170,21 @@ answer delimited by its origin's close waiting out curl's 20 s; a run of those a
 three times over: alpha.152 hung none, step 1 eight, four and eight, steps 1 and 2 five, five and six.
 The switch was taken out and the gain with it.
 
+**Step 2.** On top of step 1, before it was withdrawn (`profile-laravel-20261203-115120.md`, against step
+1's build): instructions per request 52,700 to 47,500, heap allocations 8.75 to 7.80, system calls
+unchanged; the A/B against step 1's tree (`ab-20261203-115509.md`, the base the commit object `67845665`,
+on no branch): proxied JSON 0.972, the proxied 100 KB body 0.985, a 20 ms origin 0.980, the static rows
+0.988 to 1.001. HTTP/2 with ten streams read 1.038 (h2c) and 1.029 (TLS), and 1.057 and 1.017 again in six
+rounds of those rows alone (`ab-20261203-120204.md`), though step 2 changes no HTTP/2 code. Callgrind
+counts the h2c row's work the same, 4,621 and 4,622 instructions a request; perf counts L1
+instruction-cache misses 35.6 and 39.2 a request: where the hot code lies after the upstream files changed
+size, not what it does (CLAUDE.md's "cold helpers" rule, the same effect). Checked again after the last
+step, whose changes move the code once more. The fuzzers of the two parsers ran five minutes each on every
+core after the change, 1.50 billion inputs for `fuzz_http_head` and 1.15 billion for `fuzz_fcgi`, clean.
+Without step 1, against alpha.152 (`profile-laravel-20261203-130034.md`, `ab-20261203-130348.md`):
+instructions per request 55,400 to 50,100 (nginx 48,900), heap allocations 8.80 to 7.84, system calls
+unchanged at 6.0. That profile's CPU reading went the other way (6.75 to 7.67 us, one run 6.16) with L1
+instruction-cache misses 724 to 810; the A/B, three alternated rounds, settles it: proxied JSON 0.975,
+the 100 KB body 0.990, a 20 ms origin 0.985, every other row 0.977 to 1.019, the h2c ten-stream row
+0.979.
+

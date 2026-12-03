@@ -469,7 +469,6 @@ private:
     SurplusFn surplus_fn_;        // on_surplus()
     bool head_request_ = false;   // hold_script_length(head)
     bool head_delivered_ = false;
-    std::string head_buf_;  // response bytes until the head is complete (grows up to head_max)
     // Streaming mode (from the start, or after the temp-file cap switched to it).
     std::uint64_t spilled_ = 0;      // bytes in result_.spill
     std::uint64_t spill_read_ = 0;   // bytes of result_.spill already handed to a pull

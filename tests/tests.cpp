@@ -18343,6 +18343,8 @@ struct ExchangeOutcome {
     std::error_code read_error;
     int pulls = 0;
     std::chrono::steady_clock::time_point delivered_at{}, ended_at{};
+    std::string head;    // the result's head bytes
+    std::string fields;  // its fields, "name: value\n" each, as the result's views read them
 };
 struct ExchangeRun {
     std::size_t pull_size = 64 * 1024;
@@ -18406,6 +18408,8 @@ ExchangeOutcome run_exchange(asio::io_context& ctx, UpstreamPool& pool, const st
         out.failure = res.failure;
         out.status = res.status;
         out.streamed = res.streamed;
+        out.head = res.head;
+        for (const auto& f : res.headers) out.fields.append(f.name).append(": ").append(f.value).append("\n");
         if (res.failure != UpstreamFailure::none || !res.streamed) {
             out.body = res.body;
             out.body_capacity = res.body.capacity();
@@ -18828,6 +18832,56 @@ static void test_upstream_answer_paths() {
     }
 }
 
+// An origin's head that comes in pieces (docs/design-proxy-cost.md, step 2): gathered and parsed where
+// it is gathered, the same status, fields, head bytes and body as a head that came whole, whatever the
+// split, the blank line's own bytes included; and a head malformed in its first piece is refused at
+// once, not when the rest comes.
+static void test_upstream_split_heads() {
+    UpstreamOptions streaming;
+    streaming.buffering = false;
+    streaming.keep_conn = true;
+    UpstreamOptions buffered = streaming;
+    buffered.buffering = true;
+    const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Long: " + std::string(300, 'v') +
+                             "\r\nContent-Length: 11\r\n\r\n";
+    const std::string answer = head + "hello world";
+    std::string whole_fields;
+    {
+        asio::io_context ctx{worker_context_config()};
+        UpstreamPool pool(ctx);
+        ScriptedOrigin origin(ctx, {{answer, 0}});
+        const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), buffered);
+        CHECK(o.delivered && o.failure == UpstreamFailure::none && o.status == 200 && o.body == "hello world");
+        CHECK(o.head == head);  // the head's bytes only, never the body's
+        whole_fields = o.fields;
+        CHECK(whole_fields.find("x-long: " + std::string(300, 'v')) != std::string::npos ||
+              whole_fields.find("X-Long: " + std::string(300, 'v')) != std::string::npos);
+    }
+    const std::size_t end = head.size();
+    for (const std::size_t cut : {std::size_t{5}, std::size_t{20}, std::size_t{200}, end - 3, end - 2, end - 1, end}) {
+        for (const UpstreamOptions* opts : {&buffered, &streaming}) {
+            asio::io_context ctx{worker_context_config()};
+            UpstreamPool pool(ctx);
+            ScriptedOrigin origin(ctx, {{answer.substr(0, cut), 0}, {answer.substr(cut), 15}});
+            const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), *opts);
+            CHECK(o.delivered && o.failure == UpstreamFailure::none && o.status == 200);
+            CHECK(o.head == head && o.fields == whole_fields);
+            if (!o.streamed) CHECK(o.body == "hello world");
+            else CHECK(o.ended && o.body == "hello world");
+        }
+    }
+    {
+        asio::io_context ctx{worker_context_config()};
+        UpstreamPool pool(ctx);
+        ScriptedOrigin origin(ctx, {{"XTTP/1.1 200 OK\r\nContent-Ty", 0}, {"pe: text/plain\r\n\r\n", 400}});
+        const auto start = std::chrono::steady_clock::now();
+        const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), buffered);
+        CHECK(o.delivered && o.failure == UpstreamFailure::bad_response_head);
+        CHECK(o.delivered_at - start < std::chrono::milliseconds(300));
+        CHECK(o.head.empty() && o.fields.empty());
+    }
+}
+
 int main() {
     test_path();
     test_parser();
@@ -18966,6 +19020,7 @@ int main() {
     test_tls_step_after_close();
     test_worker_context();
     test_upstream_answer_paths();
+    test_upstream_split_heads();
     test_spare_buffers();
     test_grow_for_overwrite();
     test_acme();

@@ -47,12 +47,11 @@ void HttpRequest::encode_body_chunk(std::string& out, std::string_view bytes, bo
 
 UpstreamRequest::HeadStatus HttpRequest::parse_head(std::string_view in, int& status, Headers& headers,
                                                      std::size_t& length) {
-    http::ResponseHead head;
-    const auto hs = http::parse_response_head(in, head);
+    http::HeadInfo head;
+    const auto hs = http::parse_response_head(in, head, headers);
     if (hs == http::HeadStatus::incomplete) return HeadStatus::incomplete;
     if (hs == http::HeadStatus::error) return HeadStatus::error;
     status = head.status;
-    headers = head.headers;
     length = head.length;
     keep_alive_ = head.version_minor >= 1;  // refined by on_head_complete from the Connection field
     return HeadStatus::complete;

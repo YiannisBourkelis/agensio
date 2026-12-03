@@ -1113,23 +1113,45 @@ void UpstreamRequest::consume(std::size_t n) noexcept {
     conn_->in_len -= n;
 }
 
+// The head is parsed once, into the result (docs/design-proxy-cost.md, step 2). One that came whole in
+// these bytes is parsed where it lies, and only its own bytes are copied into result_.head, the fields'
+// views moved onto the copy; one that spans reads is gathered in result_.head and parsed there each time
+// more comes, so a malformed head is refused as soon as it shows, as before. Until 0.1.0-alpha.153 every
+// read was copied whole (an answer's body bytes with it) into a buffer freed again per answer, and the head
+// was parsed twice through two Headers of 3,208 bytes made, zeroed and copied: about 16 KB per answer.
 UpstreamRequest::HeadStatus UpstreamRequest::feed_head(std::string_view bytes, std::size_t& used) {
     used = bytes.size();
     result_.head_bytes += bytes.size();
-    const std::size_t before = head_buf_.size();
-    head_buf_.append(bytes);  // grows as needed, bounded by head_max below
+    std::string& head = result_.head;
+    const std::size_t before = head.size();
     int status = 200;
-    Headers headers;
     std::size_t length = 0;
-    const HeadStatus hs = parse_head(head_buf_, status, headers, length);
+    HeadStatus hs;
+    if (before == 0) {
+        hs = parse_head(bytes, status, result_.headers, length);
+        if (hs == HeadStatus::complete && length <= options_.head_max) {
+            head.assign(bytes.data(), length);
+            result_.headers.rebase(bytes.data(), length, head.data());
+        } else if (hs == HeadStatus::incomplete) {
+            head.assign(bytes);  // grows as more comes, bounded by head_max below
+        }
+    } else {
+        head.append(bytes);
+        hs = parse_head(head, status, result_.headers, length);
+        if (hs == HeadStatus::complete && length <= head.size()) head.resize(length);  // the views stay: shrinking keeps the bytes in place
+    }
     if (hs == HeadStatus::incomplete) {
-        if (head_buf_.size() > options_.head_max) {
+        result_.headers.clear();  // views into bytes the caller consumes
+        if (head.size() > options_.head_max) {
+            head.clear();
             fail(UpstreamFailure::head_too_large, std::error_code());
             return HeadStatus::error;
         }
         return hs;
     }
     if (hs == HeadStatus::error || length > options_.head_max) {
+        head.clear();
+        result_.headers.clear();
         fail(hs == HeadStatus::error ? UpstreamFailure::bad_response_head : UpstreamFailure::head_too_large,
              std::error_code());
         return HeadStatus::error;
@@ -1137,11 +1159,6 @@ UpstreamRequest::HeadStatus UpstreamRequest::feed_head(std::string_view bytes, s
     used = length - before;  // the rest of `bytes` is body
     head_done_ = true;
     result_.status = status;
-    result_.head = head_buf_.substr(0, length);
-    // Re-parse over the owned copy so the views point into result_.head.
-    (void)parse_head(result_.head, status, result_.headers, length);
-    head_buf_.clear();
-    head_buf_.shrink_to_fit();
     out_.clear();  // no retry once the head arrived
     out_.shrink_to_fit();
     // A streamed answer's head is not delivered here: the read that brought it is decoded to its end
@@ -1155,7 +1172,6 @@ void UpstreamRequest::reset_head() {
     head_done_ = false;
     result_.head.clear();
     result_.headers.clear();
-    head_buf_.clear();
 }
 
 bool UpstreamRequest::store_body(std::string_view bytes) {

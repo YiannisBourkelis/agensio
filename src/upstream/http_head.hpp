@@ -11,17 +11,25 @@
 
 namespace agensio::http {
 
-struct ResponseHead {
+// What a response head says besides its fields.
+struct HeadInfo {
     int version_minor = 1;   // HTTP/1.0 -> 0, HTTP/1.1 -> 1
     int status = 200;
-    Headers headers;         // every field, in order
     std::size_t length = 0;  // bytes of the head including the blank line
+};
+
+// The head with its fields in one object: the form the fuzzer and the tests use.
+struct ResponseHead : HeadInfo {
+    Headers headers;  // every field, in order
 };
 
 enum class HeadStatus { complete, incomplete, error };
 
-inline HeadStatus parse_response_head(std::string_view in, ResponseHead& out) noexcept {
-    out.headers.clear();
+// The fields go to `headers`, which the caller owns: the proxy parses an origin's head straight into its
+// exchange's result, with no Headers of 3,208 bytes made, zeroed and copied per answer
+// (docs/design-proxy-cost.md, step 2).
+inline HeadStatus parse_response_head(std::string_view in, HeadInfo& out, Headers& headers) noexcept {
+    headers.clear();
     out.length = 0;
     std::size_t nl = in.find("\r\n");
     if (nl == std::string_view::npos) return in.size() > 8192 ? HeadStatus::error : HeadStatus::incomplete;
@@ -62,10 +70,14 @@ inline HeadStatus parse_response_head(std::string_view in, ResponseHead& out) no
                 return HeadStatus::error;
         for (unsigned char c : value)
             if ((c < 0x20 && c != '\t') || c == 0x7f) return HeadStatus::error;
-        if (!out.headers.add(name, value)) return HeadStatus::error;
+        if (!headers.add(name, value)) return HeadStatus::error;
     }
     out.length = pos;
     return HeadStatus::complete;
+}
+
+inline HeadStatus parse_response_head(std::string_view in, ResponseHead& out) noexcept {
+    return parse_response_head(in, static_cast<HeadInfo&>(out), out.headers);
 }
 
 // Hop-by-hop fields never forwarded in either direction (RFC 9110 section 7.6.1), plus

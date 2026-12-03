@@ -115,12 +115,11 @@ void CgiRequest::on_body_sent() {
 
 UpstreamRequest::HeadStatus CgiRequest::parse_head(std::string_view in, int& status, Headers& headers,
                                                     std::size_t& length) {
-    fcgi::CgiHead head;
-    const auto hs = fcgi::parse_cgi_head(in, head);
+    fcgi::CgiHeadInfo head;
+    const auto hs = fcgi::parse_cgi_head(in, head, headers);
     if (hs == fcgi::HeadStatus::incomplete) return HeadStatus::incomplete;
     if (hs == fcgi::HeadStatus::error) return HeadStatus::error;
     status = head.status;
-    headers = head.headers;
     length = head.length;
     return HeadStatus::complete;
 }
