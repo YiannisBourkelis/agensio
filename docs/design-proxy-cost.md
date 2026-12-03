@@ -158,4 +158,15 @@ Single profiles differ between sessions on this machine (the same alpha.152 bina
 7.67 us a request on the row in two sessions an hour apart): instructions and system calls per request
 are what a profile settles; CPU time is the A/B's to settle, three alternating rounds.
 
-Filled in as the steps are built.
+**Step 1, measured and withdrawn** (`profile-laravel-20261203-113905.md`: alpha.152's build, step 1, nginx): system calls per
+request 6.12 to 4.13 (`recvfrom` 3.87 to 1.99; nginx 5.11), instructions 55,400 to 52,400, CPU 6.70 to
+5.80 us (nginx 6.88), 142,000 to 171,000 requests a second (nginx 141,000). The A/B against alpha.152
+(`ab-20261203-114304.md`, three rounds) improved every row: the 1 KB file 0.895 plain and 0.898 over TLS,
+the 100 KB file 0.932 and 0.987, the 10 MB stream 0.997 and 0.986, proxied JSON 0.886, the proxied 100 KB
+body 0.974, a 20 ms origin at 256 connections 0.857, HTTP/2 0.924 and 0.957 (h2c, one and ten streams),
+0.932 and 0.972 (TLS). The static rows gained too: after an answer the next request's read waited for
+epoll instead of trying first. Then the integration suite stopped in `tests/proxy-streaming.sh`, every
+answer delimited by its origin's close waiting out curl's 20 s; a run of those answers alone, 24 a binary
+three times over: alpha.152 hung none, step 1 eight, four and eight, steps 1 and 2 five, five and six.
+The switch was taken out and the gain with it.
+

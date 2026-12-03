@@ -41,6 +41,7 @@
 #include "control/protection.hpp"
 #include "control/sql_scan.hpp"
 #include "core/strings.hpp"
+#include "core/worker_context.hpp"
 #include "core/log_exclude.hpp"
 #include "control/reference.hpp"
 #include "control/mcp.hpp"
@@ -18516,7 +18517,94 @@ static void test_grow_for_overwrite() {
 #endif
 }
 
+// A worker's event loop (core/worker_context.hpp, docs/design-proxy-cost.md step 1): a read that follows a
+// short read completes when the next bytes come, before or after it is armed, and a peer's end is seen
+// whether its FIN came in the same edge as its last bytes or after them. Asio's
+// reactor.reset_edge_on_partial_read, tried and withdrawn on 2026-12-03, failed the case of the FIN that came
+// with the last bytes: the read after them waited for an edge that never came (an origin's answer
+// delimited by its close hung).
+static void test_worker_context() {
+    asio::io_context ctx{worker_context_config()};
+    asio::ip::tcp::acceptor acceptor(ctx, {asio::ip::make_address("127.0.0.1"), 0});
+    auto pair = [&](asio::ip::tcp::socket& client, asio::ip::tcp::socket& server) {
+        client.connect(acceptor.local_endpoint());
+        acceptor.accept(server);
+    };
+    std::array<char, 1024> buf{};
+    std::size_t got = 0;
+    asio::error_code got_ec;
+    bool done = false;
+    auto read = [&](asio::ip::tcp::socket& server) {
+        done = false;
+        server.async_read_some(asio::buffer(buf), [&](const asio::error_code& ec, std::size_t n) {
+            got_ec = ec;
+            got = ec ? 0 : n;
+            done = true;
+        });
+    };
+    auto run_until_done = [&] {
+        for (int i = 0; i < 100 && !done; ++i) {
+            ctx.restart();
+            ctx.run_for(std::chrono::milliseconds(5));
+        }
+    };
+    {
+        asio::ip::tcp::socket client(ctx), server(ctx);
+        pair(client, server);
+        asio::write(client, asio::buffer(std::string_view("0123456789")));
+        read(server);
+        run_until_done();
+        CHECK(done && got == 10);
+        read(server);  // nothing there: it waits
+        ctx.restart();
+        ctx.run_for(std::chrono::milliseconds(20));
+        CHECK(!done);
+        asio::write(client, asio::buffer(std::string_view("abcde")));  // bytes after the read was armed
+        run_until_done();
+        CHECK(done && got == 5);
+        asio::write(client, asio::buffer(std::string_view("xyz")));  // bytes before the next read is armed
+        ctx.restart();
+        ctx.run_for(std::chrono::milliseconds(20));
+        read(server);
+        run_until_done();
+        CHECK(done && got == 3);
+    }
+    {  // the last bytes and the FIN in one edge, to a read already waiting: the bytes, then the end
+        asio::ip::tcp::socket client(ctx), server(ctx);
+        pair(client, server);
+        read(server);  // armed first: nothing there yet, so it waits for epoll
+        ctx.restart();
+        ctx.run_for(std::chrono::milliseconds(20));
+        CHECK(!done);
+        asio::write(client, asio::buffer(std::string_view("the end")));
+        client.shutdown(asio::ip::tcp::socket::shutdown_send);  // both queued before the loop runs again
+        run_until_done();
+        CHECK(done && got == 7);
+        read(server);
+        run_until_done();
+        CHECK(done && got_ec == asio::error::eof);
+    }
+    {  // the FIN after the read of the last bytes
+        asio::ip::tcp::socket client(ctx), server(ctx);
+        pair(client, server);
+        asio::write(client, asio::buffer(std::string_view("bytes")));
+        read(server);
+        run_until_done();
+        CHECK(done && got == 5);
+        read(server);
+        ctx.restart();
+        ctx.run_for(std::chrono::milliseconds(20));
+        CHECK(!done);
+        client.shutdown(asio::ip::tcp::socket::shutdown_send);
+        run_until_done();
+        CHECK(done && got_ec == asio::error::eof);
+    }
+}
+
 static void test_upstream_answer_paths() {
+    // Every exchange here runs on a worker's own loop configuration (core/worker_context.hpp): the
+    // origin's answers come in pieces with pauses between them, so a read that waits for epoll after
+    // a short read is exercised on every path (docs/design-proxy-cost.md, step 1).
     UpstreamOptions streaming;
     streaming.buffering = false;
     streaming.keep_conn = true;
@@ -18527,7 +18615,7 @@ static void test_upstream_answer_paths() {
     // is: one result, the body with it, nothing to pull (the client side then sends head and body in
     // one write). Until 0.1.0-alpha.147 the head was delivered alone and the body pulled after it.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(700);
         ScriptedOrigin origin(ctx, {{head_of(body.size()) + body, 0}});
@@ -18545,7 +18633,7 @@ static void test_upstream_answer_paths() {
     // length its body does not have stays a streamed answer, so the client side holds it to what was
     // declared: a HEAD's answer here, a script's wrong Content-Length in the integration suite.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         ScriptedOrigin origin(ctx, {{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n", 0}});
         const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), streaming);
@@ -18561,7 +18649,7 @@ static void test_upstream_answer_paths() {
     }
     // An interim 100 and then the whole answer: whole.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         ScriptedOrigin origin(ctx, {{"HTTP/1.1 100 Continue\r\n\r\n" + head_of(3) + "abc", 0}});
         const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), streaming);
@@ -18569,7 +18657,7 @@ static void test_upstream_answer_paths() {
     }
     // The head alone, the body later: streamed as before, the head delivered when its read is decoded.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(3000);
         ScriptedOrigin origin(ctx, {{head_of(body.size()), 0}, {body, 60}});
@@ -18580,7 +18668,7 @@ static void test_upstream_answer_paths() {
     }
     // The head with a part of the body, the rest later: streamed, the first part first.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(9000);
         ScriptedOrigin origin(ctx, {{head_of(body.size()) + body.substr(0, 1000), 0}, {body.substr(1000, 4000), 40}, {body.substr(5000), 40}});
@@ -18590,7 +18678,7 @@ static void test_upstream_answer_paths() {
     // An answer that breaks within the read that brought its head: as before, the head goes on with
     // the bytes before the break, and the failure ends the streamed body.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         ScriptedOrigin origin(ctx, {{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\nZZ\r\n", 0}});
         const ExchangeOutcome o = run_exchange(ctx, pool, origin_at(origin.port()), streaming);
@@ -18601,7 +18689,7 @@ static void test_upstream_answer_paths() {
     // as the reader asked for: 200 KB waiting at the origin's socket are a handful of pulls of up to
     // 64 KB, not one per 16 KB read through the connection's buffer and the pending queue.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(200 * 1024);
         ScriptedOrigin origin(ctx, {{head_of(body.size()), 0}, {body, 30}});
@@ -18618,7 +18706,7 @@ static void test_upstream_answer_paths() {
     // Byte for byte at every size around the buffers' sizes, the body after the head, in one piece and
     // in three, pulled 64 KB, 16,375 bytes (an HTTP/2 frame's payload over TLS) and 1,000 bytes at a time.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         for (const std::size_t size : {std::size_t{1}, std::size_t{999}, std::size_t{16383}, std::size_t{16384}, std::size_t{16385},
                                        std::size_t{65535}, std::size_t{65536}, std::size_t{65537}, std::size_t{300000}}) {
@@ -18637,7 +18725,7 @@ static void test_upstream_answer_paths() {
     }
     // A body that ends with the connection (no length, not chunked): read the same way, its end the close.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(150000);
         ScriptedOrigin origin(ctx, {{"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", 0}, {body.substr(0, 70000), 20}, {body.substr(70000), 20}}, true);
@@ -18647,7 +18735,7 @@ static void test_upstream_answer_paths() {
     }
     // A chunked body keeps the decoding path, and is whole.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(90000);
         std::string wire;
@@ -18667,7 +18755,7 @@ static void test_upstream_answer_paths() {
     // A reader slower than the origin: the answer is read ahead as before (under the high-water mark),
     // so the origin's connection is back in the pool while the reader still takes its bytes.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(120 * 1024);
         ScriptedOrigin origin(ctx, {{head_of(body.size()), 0}, {body, 10}});
@@ -18686,7 +18774,7 @@ static void test_upstream_answer_paths() {
     // buffer is let go (the sanitizer build is the judge of that), the exchange ends and its connection
     // is closed, since bytes of the answer were left unread.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(100000);
         ScriptedOrigin origin(ctx, {{head_of(body.size()), 0}, {body.substr(0, 20000), 10}, {body.substr(20000), 200}});
@@ -18702,7 +18790,7 @@ static void test_upstream_answer_paths() {
     // 4.3: a buffered body of known length is read into its place: the string sized once from
     // Content-Length (no doubling as it grows), the origin read straight into it.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         for (const std::size_t size : {std::size_t{1}, std::size_t{15}, std::size_t{16384}, std::size_t{16385}, std::size_t{100000}, std::size_t{700000}}) {
             const std::string body = body_of(size);
@@ -18731,7 +18819,7 @@ static void test_upstream_answer_paths() {
     }
     // Buffered answers are what they were.
     {
-        asio::io_context ctx;
+        asio::io_context ctx{worker_context_config()};
         UpstreamPool pool(ctx);
         const std::string body = body_of(40000);
         ScriptedOrigin origin(ctx, {{head_of(body.size()) + body.substr(0, 500), 0}, {body.substr(500), 30}});
@@ -18876,6 +18964,7 @@ int main() {
     test_certificate_names();
     test_tls_stream_shed();
     test_tls_step_after_close();
+    test_worker_context();
     test_upstream_answer_paths();
     test_spare_buffers();
     test_grow_for_overwrite();

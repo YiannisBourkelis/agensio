@@ -183,7 +183,8 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - `core/`: `result.hpp` (`Result<T>`, to become `std::expected`), `headers.hpp` (fixed-capacity
   name/value views), `request.hpp`, `response.hpp` (status, prebuilt header block, extra
   fields, `Body`), `body.hpp` (`MemoryBody`, `FileBody`, `StreamBody` for later phases),
-  `stream.hpp` (one request/response exchange), `worker_state.hpp`, `strings.hpp`, `spare_buffers.hpp` (a worker's buffers lent per answer, alpha.147),
+  `stream.hpp` (one request/response exchange), `worker_state.hpp`,
+  `worker_context.hpp` (what a worker's io_context is made from, and why Asio's `reset_edge_on_partial_read` stays off), `strings.hpp`, `spare_buffers.hpp` (a worker's buffers lent per answer, alpha.147),
   `openssl_compat.hpp` (the OpenSSL calls whose spelling differs between 3.0 and 4.1, each
   behind one function held to the old call by the unit tests, and `asn1_utf8`, an ASN.1 string as
   text as OpenSSL's name checks read one; nothing of it runs per request),
@@ -229,7 +230,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
 
 ## Architecture (as implemented)
 
-- **Threading**: N worker threads, each owning its own `asio::io_context` (concurrency hint 1).
+- **Threading**: N worker threads, each owning its own `asio::io_context` (concurrency hint 1,
+  `core/worker_context.hpp`, which says why Asio's `reset_edge_on_partial_read` stays off).
   Linux (`reuse_port = "auto"`): every worker has its own acceptor with `SO_REUSEPORT`.
   Otherwise: one acceptor on worker 0 accepts into the workers' contexts round-robin and
   posts `start()`. A connection never leaves its worker: no strands, no locks on the
@@ -1432,7 +1434,9 @@ re-arming the edge-triggered descriptor; a speculative recv that returns EAGAIN 
 same, so the simpler read stays. Upstream completions are bound to the immediate executor
 like the connection's own (posting them cost a loop trip per step). TCP_QUICKACK is set
 only while a body is still arriving (the C3a stall needs a multi-segment response). Result:
-4 syscalls per proxied request, the minimum, 6.98 -> 4.98 us. The gate for proxy code is
+4 syscalls per proxied request, the minimum, 6.98 -> 4.98 us (counted without two `recv` calls that
+return EAGAIN, Asio's speculative reads: 6.1 a request against nginx's 5.1, as
+`bench/laravel-compiled/profile.sh` counts them; see the speculative-read note below). The gate for proxy code is
 `bench/ab.sh <ref> -P` (adds the proxy rows; a base that does not proxy gets none).
 
 Behind a real origin (D7): a single Node.js hello-world process tops out at 156-160k
@@ -1576,11 +1580,17 @@ What got us there, in order of impact:
    none measurable (a header is <0.5 % of the 18 us a request costs). Kept because it is
    simpler on the hot path, but header building is not where time goes any more.
 
-The remaining 4 % CPU gap to nginx on HTTPS 1 KB is one extra syscall per request: asio's
-reactor tries a speculative `recv` (EAGAIN) after every response before waiting in
-kevent; nginx knows from the kqueue event that nothing is readable. asio cannot avoid it
-without patching the reactor (`socket.async_wait` re-registers the filter instead, same
-cost). Accepted.
+The extra system call per request against nginx: asio's reactor tries a speculative `recv` after
+every read (EAGAIN when the peer has sent nothing more), where nginx reads only when epoll or
+kqueue says a socket is readable; on a proxied request twice, once on each socket. Accepted.
+Asio 1.37's `reactor.reset_edge_on_partial_read` removes it (a read that returns less than its
+buffer is taken to have drained the socket, and the next read waits for epoll's edge): measured
+2026-12-03, every row of the A/B 0.86 to 0.99 (`ab-20261203-114304.md`), and withdrawn the same
+day: when a peer's FIN comes in the same edge as its last bytes, no edge follows and the read that
+would return the end waits for ever (an origin's answer delimited by its close hung, 4 to 8 of 24;
+a CGI script's output and a client's half-close go the same way). nginx does it safely with
+EPOLLRDHUP and a pending-EOF flag; Asio registers no EPOLLRDHUP. Do not turn it on without that;
+`test_worker_context` fails with it (`core/worker_context.hpp`).
 
 glibc's heap thresholds (2026-10-31, `tune_heap` in `server.cpp`, `bench/results/brotli-faults-20261031.md`):
 a block allocated and freed per answer at or above the dynamic mmap threshold is mapped from the

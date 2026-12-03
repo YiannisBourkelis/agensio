@@ -21,6 +21,7 @@
 #include "cache.hpp"
 #include "config.hpp"
 #include "core/router.hpp"
+#include "core/worker_context.hpp"
 #include "core/worker_state.hpp"
 #include "handlers/dispatch.hpp"
 #include "handlers/fastcgi.hpp"
@@ -108,7 +109,7 @@ inline int sni_refused_index() {
 struct Worker {
     explicit Worker(unsigned id_) : id(id_) {}
     unsigned id;
-    asio::io_context ctx{1};  // concurrency hint 1: single thread, no internal locking
+    asio::io_context ctx{worker_context_config()};  // one thread, Asio's defaults (core/worker_context.hpp says why)
     WorkerState state;
     asio::steady_timer flush_timer{ctx};  // access log buffers, once per second
     UpstreamPool upstream_pool{ctx};      // this worker's FastCGI and origin connections
