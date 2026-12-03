@@ -743,7 +743,7 @@ bool env_reveal_only(const json::Value& body) {
 bool has_dry_run(std::string_view path, std::string_view action, const json::Value& body) {
     if (path == "/v1/sites") return true;
     if (!path.starts_with("/v1/sites/")) return false;
-    if (action.empty() || action == "install" || action == "copy" || action == "task" || action == "file") return true;
+    if (action.empty() || action == "install" || action == "copy" || action == "task" || action == "file" || action == "service") return true;
     return action == "env" && !env_reveal_only(body);
 }
 
@@ -784,14 +784,15 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
                        (site_path && !name.empty() && (action.empty() || action == "disable" || action == "enable" ||
                                                        action == "delete" || action == "renew" || action == "install" || action == "copy" ||
                                                        action == "task" || action == "env" || action == "auth-users" || action == "auth-users/delete" ||
-                                                       action == "file")) ||
+                                                       action == "file" || action == "service")) ||
                        (upload_path && !name.empty() && action == "delete") || (trash_path && !name.empty() && (action == "restore" || action == "delete")) ||
                        path == "/v1/trash/expire";
     if (!known) {
         reply(s, 404, json::Value::object().set("error", "unknown command").set("path", std::string(path)));
         return false;
     }
-    const Role needed = (path == "/v1/reload" || path == "/v1/logs/reopen" || action == "renew" || upload_path) ? Role::operator_ : Role::admin;
+    // A site's service started, stopped or restarted is the operator's (design decision 7); its install the admin's, below.
+    const Role needed = (path == "/v1/reload" || path == "/v1/logs/reopen" || action == "renew" || action == "service" || upload_path) ? Role::operator_ : Role::admin;
     if (!require(s, needed, path.substr(4))) return false;
     json::Value body = json::Value::object();
     std::string err;
@@ -799,6 +800,8 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         reply(s, 400, json::Value::object().set("error", "body must be a JSON object: " + err));
         return false;
     }
+    // Putting a site's units in place makes its application run at every boot: the admin's (F14, docs/design-site-operations.md 28.9).
+    if (action == "service" && body.get("action") == "install" && !require(s, Role::admin, path.substr(4))) return false;
     if (!body["dry_run"].is_null() && (body["dry_run"].type() != json::Value::Type::boolean || (body["dry_run"].boolean() && !has_dry_run(path, action, body)))) {
         reply(s, 400, json::Value::object().set("error", "POST " + std::string(path) + " has no dry run: nothing was done")
                           .set("hint", "without dry_run the call makes the change, after a person's approval where one is needed"));
@@ -971,6 +974,14 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         site_files(s, name, body, what, std::move(done));
         return true;
     }
+    if (action == "service") {
+        if (!done) {
+            reply(s, 503, json::Value::object().set("error", "a service action needs an asynchronous caller"));
+            return false;
+        }
+        site_service_action(s, name, body, what, std::move(done));
+        return true;
+    }
     if (action == "install" || action == "copy" || action == "task" || action == "env") {
         if (!done) {  // no way to defer: answered synchronously as a refusal
             reply(s, 503, json::Value::object().set("error", "install, copy, task and env need an asynchronous caller"));
@@ -998,6 +1009,25 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         }
         site_auth_user_change(s, name, body, action == "auth-users/delete", what, std::move(done));
         return true;
+    }
+    // A site with units agensio put in place (F14, docs/design-site-operations.md 28.9) loses them first, while the
+    // configuration on disk still names it (the helper renders them from there): stopped, disabled and deleted, then the
+    // delete goes on as asked. Its answer says what went.
+    if (action == "delete" && done && !units_removed_.count(&s)) {
+        const SiteConfig* sc = control::find_site(backend_->running(), name);
+        if (sc && backend_->provision_available() && (service_app(sc->app) || site_scheduler(*sc))) {
+            units_removed_[&s] = std::string();
+            remove_units(sc->server_names.front(), [this, &s, &ws, path = std::string(path), done](std::string note) mutable {
+                units_removed_[&s] = std::move(note);
+                // Kept until the delete has answered (its answer reads it), then gone, whichever way it ends.
+                std::function<void()> d = [this, &s, done] {
+                    units_removed_.erase(&s);
+                    done();
+                };
+                if (!mutate(s, ws, path, d)) d();
+            });
+            return true;
+        }
     }
     if (action == "delete" && body["files"].boolean()) {
         // With its files (F12b): everything into the trash, then the site file goes and the
@@ -1092,6 +1122,7 @@ void ControlHandler::site_trash(Stream& s, std::string_view name, std::string_vi
                 steps.push_back("the account " + std::string(r.get("account")) + " is kept (a restore needs its uid); once the entry is gone" +
                                 (r["account_shared"].boolean() ? ", other sites still use it" : ", root may remove it: userdel " + std::string(r.get("account"))));
             json::Value done_now = json::Value::array();
+            if (const auto u = units_removed_.find(&s); u != units_removed_.end() && !u->second.empty()) done_now.push(u->second);
             pool_report(s, o, {}, what, done_now, steps);
             if (!r["run_as_root"].items().empty()) body.set("run_as_root", r["run_as_root"]);
             for (const auto& p : protection_steps()) steps.push_back(p);
@@ -2182,6 +2213,7 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
         }
         json::Value pools_done = json::Value::array();
         std::vector<std::string> steps;
+        if (const auto u = units_removed_.find(&s); u != units_removed_.end() && !u->second.empty()) pools_done.push(u->second);
         const std::string domain = action == "enable" ? file.stem().string() : std::string();
         pool_report(s, o, domain, what, pools_done, steps);
         for (const auto& p : protection_steps()) steps.push_back(p);
@@ -2889,6 +2921,88 @@ std::string joined(const json::Value& names) {
 
 }  // namespace
 
+void ControlHandler::site_service_action(Stream& s, std::string_view name, const json::Value& body, std::string_view what, std::function<void()> done) {
+    const Config& cfg = backend_->running();
+    auto answer = [&](int status, const json::Value& v) {
+        reply(s, status, v);
+        done();
+    };
+    const SiteConfig* site = control::find_site(cfg, name);
+    if (!site) return answer(404, json::Value::object().set("error", "no such site").set("site", std::string(name)));
+    const std::string action(body.get("action"));
+    if (action != "install" && action != "start" && action != "stop" && action != "restart")
+        return answer(400, json::Value::object().set("error", "action is install, start, stop or restart").set("action", action));
+    const json::Value render = control::service_unit(*site, cfg);
+    if (!render["ok"].boolean()) return answer(409, render);
+    const std::string key = site->server_names.front();
+    // Without the helper the units are root's to put in place and run: the render, as site_service_unit gives it.
+    if (!backend_->provision_available())
+        return answer(409, json::Value::object().set("ok", false).set("error", "installing and running units needs the provisioning helper (agensio started as root with [control] provision)")
+                               .set("run_as_root", render["run_as_root"]).set("hint", "root runs the run_as_root lines; site_service_status then says whether the units run"));
+    const bool dry_run = body["dry_run"].boolean();
+    // A Laravel Rust or Go site's binary starts only by the checksum a person approved (docs/design-site-operations.md 28.10).
+    std::string approved_sha256;
+    if (binary_app(site->app)) {
+        if (approving_ && sitebinary::valid_sha256(body.get("binary_sha256"))) approved_sha256 = std::string(body.get("binary_sha256"));
+        else if (const auto b = control::BinaryLedger(control::binary_ledger_path(cfg)).find(key)) approved_sha256 = b->sha256;
+    }
+    const std::string approver = approving_ ? approving_->approver + " (approval " + approving_->id + ")" : std::string();
+    const bool approved_run = approving_ != nullptr;
+    json::Value req = json::Value::object().set("op", "service").set("site", key).set("action", action).set("dry_run", dry_run);
+    if (!approved_sha256.empty()) req.set("approved_sha256", approved_sha256);
+    if (!dry_run) audit_peer(s, what, action + " of the site's units" + (approver.empty() ? std::string() : ", approved by " + approver));
+    backend_->provision_async(req, [this, &s, what = std::string(what), key, action, dry_run, request = body, approved_sha256, approver, approved_run, render,
+                                    done](json::Value r) {
+        // A binary no person approved: nothing started, and the request waits for a person's code bound to its checksum.
+        if (r["binary_unapproved"].boolean() && !dry_run) {
+            const json::Value& b = r["binary"];
+            const std::string sha(b.get("sha256"));
+            if (approved_run || !sitebinary::valid_sha256(sha)) {
+                audit_peer(s, what, "refused: " + std::string(r.get("error")));
+                reply(s, 409, r.set("hint", "the binary is not the one approved: it changed after the approval was asked for; ask again"));
+                done();
+                return;
+            }
+            json::Value bound = request;
+            bound.set("binary_sha256", sha);
+            const std::string why = "starts the site's binary " + std::string(b.get("path")) + ", which " +
+                                    (approved_sha256.empty() ? std::string("no person has approved") : std::string("changed since a person approved it")) + " (SHA-256 " +
+                                    sha + ", " + std::to_string(static_cast<long long>(b["size"].num())) + " bytes, " + std::string(b.get("machine")) + ")";
+            if (auto c = pending_change(s, "/v1/sites/" + key + "/service", bound, std::string(request.get("reason")), {why})) store_pending(s, c, r);
+            done();
+            return;
+        }
+        if (!dry_run && r["binary"].is_object() && r["ok"].boolean()) remember_binary(key, r["binary"], approved_run ? approver : std::string(), "service");
+        if (dry_run) {
+            reply(s, r["ok"].boolean() ? 200 : 409, r.set("dry_run", true).set("hint", "nothing was done; the same call without dry_run does it"));
+            done();
+            return;
+        }
+        std::string ran;
+        for (const auto& c : r["ran"].items()) ran += (ran.empty() ? "" : "; ") + std::string(c.get("command")) + " -> " + std::to_string(static_cast<int>(c["exit"].num()));
+        audit_peer(s, what, r["ok"].boolean() ? action + ": " + (ran.empty() ? std::string("nothing to do") : ran) : "failed: " + std::string(r.get("error")));
+        if (!r["ok"].boolean()) r.set("run_as_root", render["run_as_root"]).set("hint", "site_service_logs " + key + " shows why a unit did not start; root can put "
+                                                                                         "the units in place by hand with run_as_root");
+        else r.set("next_steps", json::Value::array().push("site_service_status " + key + " says whether each unit runs"));
+        reply(s, r["ok"].boolean() ? 200 : 409, r);
+        done();
+    });
+}
+
+void ControlHandler::remove_units(const std::string& site, std::function<void(std::string)> then) {
+    const SiteConfig* sc = control::find_site(backend_->running(), site);
+    if (!sc || !backend_->provision_available() || (!service_app(sc->app) && !site_scheduler(*sc)) || !control::service_unit(*sc, backend_->running())["ok"].boolean()) {
+        then("");
+        return;
+    }
+    backend_->provision_async(json::Value::object().set("op", "service").set("site", site).set("action", "remove"), [then](json::Value r) {
+        std::string note;
+        for (const auto& u : r["written"].items()) note += (note.empty() ? "" : ", ") + std::string(u.str());
+        if (!r["ok"].boolean()) then("the site's units were not removed (" + std::string(r.get("error")) + "): root removes them (site_service_unit names them)");
+        else then(note.empty() ? std::string() : "the site's units were stopped and removed: " + note);
+    });
+}
+
 void ControlHandler::forget_binary(const std::string& site) {
     const control::BinaryLedger ledger(control::binary_ledger_path(backend_->running()));
     if (const std::string why = ledger.forget(site); !why.empty()) log_.warn("the ledger of approved binaries: " + why);
@@ -3589,6 +3703,20 @@ std::shared_ptr<control::PendingChange> ControlHandler::pending_change(Stream& s
 
 void ControlHandler::store_pending(Stream& s, const std::shared_ptr<control::PendingChange>& c, const json::Value& checked) {
     const std::time_t now = std::time(nullptr);
+    // A site's units put in place (docs/design-site-operations.md 28.9): when they would start a binary no person approved,
+    // the same approval covers it, bound to the checksum its dry run found, so one code approves both.
+    if (c->path.ends_with("/service") && checked["binary"].is_object() && !checked["binary_approved"].boolean()) {
+        json::Value body;
+        std::string err;
+        json::parse(c->body, body, err);
+        const json::Value& b = checked["binary"];
+        if (sitebinary::valid_sha256(b.get("sha256")) && body.get("binary_sha256").empty()) {
+            body.set("binary_sha256", b.get("sha256"));
+            c->body = body.dump();
+            c->reasons.push_back("starts the site's binary " + std::string(b.get("path")) + ", which no person has approved (SHA-256 " + std::string(b.get("sha256")) + ", " +
+                                 std::to_string(static_cast<long long>(b["size"].num())) + " bytes, " + std::string(b.get("machine")) + ")");
+        }
+    }
     // A file change: the person reads the change itself, made from its dry run (what is there now, the
     // diff, what the path does); the stored request is bound to the file it was shown against, so a
     // file changed meanwhile refuses the approved write (design 27.3).
@@ -3645,7 +3773,7 @@ bool ControlHandler::queue_for_approval(Stream& s, WorkerState& ws, std::string_
     const bool update = path.starts_with("/v1/sites/") && action.empty(), create = path == "/v1/sites";
     // The environment's change too (the alpha.125 report, problem 1: an open quote and lower-case names
     // were stored, and failed only once approved); never a reveal, whose dry run is no answer to store.
-    const bool checkable = action == "task" || action == "file" || action == "install" || action == "copy" || update || create ||
+    const bool checkable = action == "task" || action == "file" || action == "install" || action == "copy" || action == "service" || update || create ||
                            (action == "env" && !env_reveal_only(body));
     c->secret_result = (action == "file" && body.get("op") == "read") || (action == "env" && body["reveal"].is_array()) ||
                        (action == "auth-users" && body["generate"].boolean());

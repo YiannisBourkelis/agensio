@@ -89,7 +89,7 @@ void usage(std::ostream& out = std::cout) {
                  "                           [--note TEXT | --no-note] [--lock | --unlock] | site-auth-user-delete NAME USER\n"
                  "                           (site-auth-users NAME lists them; a managed site's passwords; admin)\n"
                  "                      application service (read; rails, redmine, django, wagtail, node):\n"
-                 "                           site-unit NAME [--raw | --out FILE] | site-service NAME |\n"
+                 "                           site-unit NAME [--raw | --out FILE] | site-service NAME [install|start|stop|restart] |\n"
                  "                           site-service-logs NAME [--lines N] [--since 3h] [--raw] (admin) |\n"
                  "                           site-task-output NAME [--offset N] [--length N] [--raw] (admin)\n"
                  "                      site-update NAME --set KEY=VALUE ... (settings [NAME] lists the keys and ceilings)\n"
@@ -587,10 +587,13 @@ int main(int argc, char** argv) {
                              "                    --filter agensio-login|agensio-auth|agensio-scan|agensio-post|agensio-denied; --out FILE writes it in place,\n"
                              "                    whole and 0644 whatever root's umask, and leaves it as it was when the render fails: never a shell's `>`) |\n"
                              "        site-unit NAME [--raw | --out FILE] (the unit that runs the site's application, rendered for root: Puma for rails\n"
-                             "                    and redmine, Gunicorn for django and wagtail, node for node; --raw prints the unit alone, --out FILE\n"
-                             "                    writes it in place, whole and 0644) |\n"
+                             "                    and redmine, Gunicorn for django and wagtail, node for node, the binary for laravel-rust and\n"
+                             "                    laravel-go; --raw prints the unit alone, --out FILE writes it in place, whole and 0644) |\n"
                              "        site-service NAME (whether the site's application service, agensio-app-USER.service, runs, from\n"
                              "                    systemctl show) |\n"
+                             "        site-service NAME install|start|stop|restart (through the root helper: install puts the site's units in\n"
+                             "                    place and starts them (admin; waits for a person's code), the others act on them (operator);\n"
+                             "                    a Laravel Rust or Go site's binary starts only once a person approved its checksum) |\n"
                              "        site-service-logs NAME [--lines N] [--since 30m|3h|2d] [--raw] (admin, audited: its journal;\n"
                              "                    --raw prints the lines alone) |\n"
                              "        site-task-output NAME [--offset N] [--length N] [--raw] (admin: the last task's whole output\n"
@@ -1243,6 +1246,8 @@ int main(int argc, char** argv) {
                 }
                 else if (site_name.empty() && command.starts_with("site") && command != "sites") site_name = b;
                 else if (command == "site-task" && body["task"].is_null()) body.set("task", b);
+                // site-service NAME install|start|stop|restart (F14, docs/design-site-operations.md 28.9); without a verb, its state.
+                else if (command == "site-service" && body["action"].is_null() && (b == "install" || b == "start" || b == "stop" || b == "restart")) body.set("action", b);
                 else if ((command == "site-auth-user-set" || command == "site-auth-user-delete") && body["user"].is_null()) body.set("user", b);
                 else if (site_name.empty() && (command == "cert-renew" || command == "upload" || command == "uploads-delete" || command == "settings" || command == "trash-delete")) site_name = b;
                 else if (command == "access-check" && site_name.empty()) site_name = b;
@@ -1264,7 +1269,7 @@ int main(int argc, char** argv) {
             }
             std::string path, method = "GET";
             // tests/examples.py's ctl_changes mirrors this list (a recipe's line for a change carries --yes).
-            const bool mutation = command == "reload" || command == "logs-reopen" ||
+            const bool mutation = command == "reload" || command == "logs-reopen" || (command == "site-service" && body["action"].is_string()) ||
                                   (command.starts_with("site-") && command != "site-tasks" && command != "site-env" && command != "site-unit" && command != "site-auth-users" &&
                                    command != "site-service" && command != "site-service-logs" && command != "site-task-output" && command != "site-files" &&
                                    command != "site-file-read" && command != "site-file-history") ||
@@ -1377,7 +1382,7 @@ int main(int argc, char** argv) {
             else if (command == "site-task" && !site_name.empty() && !body["task"].is_null()) path = "/v1/sites/" + site_name + "/task";
             else if (command == "site-tasks" && !site_name.empty()) path = "/v1/sites/" + site_name + "/tasks";
             else if (command == "site-unit" && !site_name.empty()) path = "/v1/sites/" + site_name + "/unit";
-            else if (command == "site-service" && !site_name.empty()) path = "/v1/sites/" + site_name + "/service";
+            else if (command == "site-service" && !site_name.empty()) path = "/v1/sites/" + site_name + "/service";  // with a verb, a mutation: POST
             else if (command == "site-service-logs" && !site_name.empty()) path = "/v1/sites/" + site_name + "/service/logs" + query;
             else if (command == "site-task-output" && !site_name.empty()) path = "/v1/sites/" + site_name + "/task-output" + query;
             else if ((command == "site-env" || command == "site-env-set") && !site_name.empty())

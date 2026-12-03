@@ -2280,6 +2280,32 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
 
 }  // namespace
 
+std::vector<RenderedUnit> rendered_units(const json::Value& render) {
+    std::vector<RenderedUnit> out;
+    if (!render["ok"].boolean()) return out;
+    if (render["units"].is_array()) {
+        for (const auto& u : render["units"].items()) {
+            std::string kind(u.get("kind"));
+            if (kind.empty()) kind = render.get("kind") == "scheduler" ? "scheduler" : "server";
+            out.push_back({std::string(u.get("name")), kind, std::string(u.get("unit"))});
+        }
+    } else if (!render.get("unit").empty()) {
+        out.push_back({std::string(render.get("unit_name")), "server", std::string(render.get("unit"))});
+    }
+    return out;
+}
+
+std::string rendered_unit_site(std::string_view text) {
+    const std::string_view line = text.substr(0, text.find('\n'));
+    constexpr std::string_view head = "# agensio: ";
+    if (!line.starts_with(head)) return "";
+    const std::size_t of = line.find(" of ");
+    if (of == std::string_view::npos) return "";
+    std::string_view rest = line.substr(of + 4);
+    rest = rest.substr(0, rest.find_first_of(" ,"));
+    return valid_domain(rest) ? std::string(rest) : std::string();
+}
+
 json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     if (schedule_app(site.app)) return schedule_units(site, cfg);  // a Laravel site: its scheduler (a Laravel Rust or Go site's comes with its units)
     json::Value fail = json::Value::object().set("ok", false);

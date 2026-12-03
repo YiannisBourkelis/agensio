@@ -915,9 +915,25 @@ can add a line to it. `docs/examples/puma.service` is the same unit written by h
 `site-service-logs NAME` (MCP `site_service_logs`, admin) shows its journal, and `health`
 reports every Rails site whose unit is missing (`site_service_missing`, info), stopped
 (`site_service_down`) or failing (`site_service_failed`), all read through the
-provisioning helper. Starting, stopping and restarting the unit stays root's: after a
-task that changes what the application loads (`bundle_install`, `db_migrate`,
-`assets_precompile`) the task's answer carries the restart line.
+provisioning helper. After a task that changes what the application loads (`bundle_install`,
+`db_migrate`, `assets_precompile`) the task's answer carries the restart line.
+
+**The units through the control plane** (F14, 0.1.0-alpha.153, `docs/design-site-operations.md`
+28.9). With the provisioning helper, `agensio ctl site-service NAME install` (MCP `site_service`)
+puts every unit `site-unit` renders for the site in place (`/etc/systemd/system/`, `0644`,
+root's), reloads systemd, enables and starts them, and restarts one whose text changed; it waits for a
+person's code, since the application then runs at every boot. `site-service NAME start`, `stop` and
+`restart` act on the installed units at once (the operator's). Only agensio's own render is ever
+written or removed: every unit it renders starts with `# agensio: the ... of SITE`, and a file at a
+unit's path without that line (one root wrote by hand), or naming another site, refuses the install
+with its path. The helper renders the units itself from the configuration on disk and makes the
+account's home first, which the units write to. A Laravel Rust or Laravel Go site's binary starts
+only once a person approved its checksum (section 4g): an install, start or restart of a binary no
+person approved waits for one code that covers both. `site-delete` stops and removes the site's
+units before it deletes the site. Without the helper or systemd, `site-unit`'s `run_as_root` lines
+stay root's to run. This covers the presets with a unit (`rails`, `redmine`, `django`, `wagtail`,
+`node`, `laravel-rust`, `laravel-go`) and a Laravel site's scheduler; the `service = { ... }` key of
+the design, with its runtimes, workers and limits, is not built.
 
 An existing application (a GitHub release tarball, an upload) goes in with `site-install`,
 then `bundle_install`, `db_prepare` and `assets_precompile`. One that ships

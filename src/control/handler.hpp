@@ -234,6 +234,12 @@ private:
     // approved checksum is noted (the same file copied again), so health compares with what is on disk.
     void remember_binary(const std::string& site, const json::Value& b, const std::string& approver, const char* how);
     void forget_binary(const std::string& site);
+    // F14 (docs/design-site-operations.md 28.9): POST /v1/sites/NAME/service {action: install|start|stop|restart}, through
+    // the helper's `service`; install waits for a person's code (the gate), a binary no person approved for any of them.
+    void site_service_action(Stream& s, std::string_view name, const json::Value& body, std::string_view what, std::function<void()> done);
+    // The site's units removed (site_delete): stopped, disabled and deleted when they are agensio's for the site; `then`
+    // runs after, whatever came of it, with a note for the answer ("" when there was nothing to remove).
+    void remove_units(const std::string& site, std::function<void(std::string)> then);
     std::string approval_preview(std::string_view path, const json::Value& body);
     // The preview of a change whose dry run passed: the install's or copy's answer, a site file's diff
     // (update, create), a task's argv; `reasons` gains the path's verdict for a file.
@@ -312,6 +318,8 @@ private:
     const control::PendingChange* approving_ = nullptr;
     // What a dry run of a held-back change adds to its answer (needs_approval), by stream.
     std::map<const Stream*, json::Value> notes_;
+    // A delete whose site's units are being removed first (F14): the note of what went, by stream, until its answer.
+    std::map<const Stream*, std::string> units_removed_;
     // Without the helper the server checks codes itself, against its own approver files.
     approvers::Checker approval_checker_;
     std::vector<std::time_t> refused_codes_;  // when a code was refused, for health (the last hour kept)

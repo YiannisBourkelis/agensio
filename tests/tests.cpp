@@ -5543,6 +5543,16 @@ static void test_tasks() {
                   sch.find("Description=Laravel Go scheduler of shop.test") != npos && sch.find("php artisan") == npos);
             CHECK(std::string(u4["run_as_root"].items().back().str()) == "systemctl enable --now agensio-app-shop.service agensio-schedule-shop.test.timer");
             CHECK(refused(rails + "scheduler = true\n", "a Laravel site has its own"));
+            // F14 (28.9): the units of an answer, uniformly, and the site a unit file's first line names; nothing else is agensio's.
+            const auto ru = control::rendered_units(u4);
+            CHECK(ru.size() == 3 && ru[0].kind == "server" && ru[1].kind == "scheduler" && ru[2].name == "agensio-schedule-shop.test.timer");
+            for (const auto& one : ru) CHECK(control::rendered_unit_site(one.text) == "shop.test");
+            const auto single = control::rendered_units(control::service_unit(nc2.sites[0], nc2));
+            CHECK(single.size() == 1 && single[0].kind == "server" && control::rendered_unit_site(single[0].text) == nc2.sites[0].server_names[0]);
+            CHECK(control::rendered_unit_site("[Unit]\nDescription=root's own\n").empty() && control::rendered_unit_site("# agensio: nothing\n").empty() &&
+                  control::rendered_unit_site("# agensio: the application service of ../etc (x)\n").empty() &&
+                  control::rendered_unit_site("#  agensio: the application service of shop.test (x)\n").empty() &&
+                  control::rendered_unit_site("# agensio: the Laravel scheduler of a.test, rendered\n") == "a.test" && control::rendered_units(json::Value::object()).empty());
             // The units of the other presets are what they were (one, no KillSignal line).
             const std::string nunit(control::service_unit(nc2.sites[0], nc2).get("unit"));
             CHECK(nunit.find("KillSignal") == npos && nunit.find("Restart=on-failure\nRestartSec=2\nKillMode=mixed\nTimeoutStopSec=30\nUMask=0027\n") != npos &&

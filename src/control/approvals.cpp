@@ -553,6 +553,9 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         out.push_back("installs an application's files into the site" + (target.empty() ? std::string() : " under " + target) + " from " +
                       (!url.empty() ? url : !file.empty() ? "the upload " + file : std::string("its preset's official archive")) + ": whatever they hold, the site then serves or runs them");
     }
+    // A site's units put in place (F14, docs/design-site-operations.md 28.9): its application then runs now and at every boot.
+    if (site_path && action == "service" && body.get("action") == "install")
+        out.push_back("installs the site's units for systemd: its application starts now and at every boot as the site's account");
     if (site_path && action == "copy")
         out.push_back("copies " + std::string(body.get("from")) + " to " + std::string(body.get("to")) + " within the site: what the site serves, or runs, changes");
     // Secrets leaving, and data sent elsewhere: the site's environment.

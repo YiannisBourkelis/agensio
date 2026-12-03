@@ -271,6 +271,17 @@ TaskSetup task_setup(const Config& cfg, const SiteConfig& site, const tasks::Row
 // empty when the way passed none.
 std::string linked_release_note(const TaskSetup& ts);
 json::Value service_unit(const SiteConfig& site, const Config& cfg);
+// The units of a service_unit answer, uniformly (docs/design-site-operations.md 28.9): its `units`, or its one `unit`;
+// each with its kind, "server" (a site's application), "queue" (a Laravel Rust or Go site's worker) or "scheduler" (a
+// scheduler's service and timer). Empty for an answer that is not ok.
+struct RenderedUnit {
+    std::string name, kind, text;
+};
+std::vector<RenderedUnit> rendered_units(const json::Value& render);
+// The site a unit file names in the first line agensio writes into every unit it renders ("# agensio: the application
+// service of SITE (...)", "# agensio: the Laravel scheduler of SITE, ..."); "" for any other file: root's own unit,
+// which agensio never replaces or removes.
+std::string rendered_unit_site(std::string_view text);
 // The lines of a crontab's text that run a Laravel site's scheduler (the helper reads the account's
 // crontab, /etc/crontab and /etc/cron.d as root; the account writes its own): a line, not a comment,
 // that runs schedule:run and names the project directory, or any such line when `any_line` (the

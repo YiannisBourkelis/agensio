@@ -43,6 +43,7 @@
 #include "services/fetch.hpp"
 #include "services/files.hpp"
 #include "services/history.hpp"
+#include "file.hpp"
 #include "services/install.hpp"
 #include "services/log_retention.hpp"
 #include "services/pools.hpp"
@@ -257,6 +258,16 @@ std::string validate(const json::Value& req, const Config& cfg) {
     }
     if (op == "site_trash") {
         if (!control::valid_domain(req.get("site"))) return "site_trash: site must be a site's host name";
+        return "";
+    }
+    if (op == "service") {
+        // A site's name and what to do; the helper renders the units from the configuration on disk (F14, design 28.9).
+        if (!control::valid_domain(req.get("site"))) return "service: site must be a site's host name";
+        const std::string action(req.get("action"));
+        if (action != "install" && action != "start" && action != "stop" && action != "restart" && action != "remove")
+            return "service: action is install, start, stop, restart or remove";
+        if (const std::string a(req.get("approved_sha256")); !a.empty() && !sitebinary::valid_sha256(a)) return "service: approved_sha256 is 64 hex digits";
+        if (!req["dry_run"].is_null() && req["dry_run"].type() != json::Value::Type::boolean) return "service: dry_run must be a boolean";
         return "";
     }
     if (op == "site_restore" || op == "trash_delete") {
@@ -1345,6 +1356,162 @@ json::Value app_op(const json::Value& req, const Config& cfg) {
     return reply.set("ok", true).set("lines", static_cast<double>(lines)).set("output", tasks::clean_text(out));
 }
 
+json::Value strings_json(const std::vector<std::string>& v) {
+    json::Value a = json::Value::array();
+    for (const auto& x : v) a.push(x);
+    return a;
+}
+
+// service (F14, docs/design-site-operations.md 28.9): the site's units, rendered here from the configuration on disk by
+// the renderer site_service_unit uses, put in place and run by systemd. Nothing of a unit comes from the server: its
+// name, its text and its program are the render's. A file at a unit's path is replaced or removed only when its first
+// line is agensio's for this site (control::rendered_unit_site), never root's own unit or another site's. A Laravel Rust
+// or Go site's binary is checked first as the site's account, the way a task runs it: only the checksum the server's
+// ledger sent as approved starts.
+json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd) {
+    json::Value reply = json::Value::object();
+    auto fail = [&](std::string why) { return reply.set("ok", false).set("error", std::move(why)); };
+    Config fresh;
+    try {
+        fresh = load_config(cfg.config_path);
+    } catch (const std::exception& e) {
+        return fail(std::string("the configuration on disk does not load: ") + e.what());
+    }
+    const std::string name(req.get("site")), action(req.get("action"));
+    const SiteConfig* site = control::find_site(fresh, name);
+    if (!site) return fail("no site " + name + " in the configuration on disk");
+    const std::string key = site->server_names.front();
+    reply.set("site", key).set("action", action);
+    const json::Value render = control::service_unit(*site, fresh);
+    const std::vector<control::RenderedUnit> units = control::rendered_units(render);
+    if (units.empty()) return fail(render.get("error").empty() ? "site " + key + " has no unit agensio renders" : std::string(render.get("error")));
+    const char* systemctl = find_binary({"/usr/bin/systemctl", "/bin/systemctl"});
+    if (!systemctl) return fail("systemctl is not installed on this host: the units are root's to put in place (site_service_unit)");
+    // The site's binary, as its account: what would start is the file a person approved, or nothing starts.
+    const bool starts = action == "install" || action == "start" || action == "restart";
+    if (starts && binary_app(site->app)) {
+        const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
+        std::string why;
+        uid_t uid = 0;
+        gid_t gid = 0;
+        if (!control::safe_path(site_root, why)) return fail("the site's directory: " + why);
+        if (!install_account(cfg, site_root, site->user, uid, gid, why)) return fail(why);
+        if (uid == 0) return fail("refusing to check a site's binary as root");
+        const json::Value checked = run_as_account(uid, gid, helper_fd, -1, [&] {
+            const int fd = ::open(site_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (fd < 0) return json::Value::object().set("ok", false).set("error", site_root + ": " + std::strerror(errno));
+            sitebinary::Facts b;
+            std::string bad;
+            const int bfd = sitebinary::open_binary(fd, site_root, site->entry, b, bad);
+            ::close(fd);
+            if (bfd < 0) return json::Value::object().set("ok", false).set("error", bad);
+            b.sha256 = sitebinary::digest(bfd);
+            ::close(bfd);
+            return json::Value::object().set("ok", !b.sha256.empty()).set("binary", json::Value::object().set("path", b.path).set("sha256", b.sha256)
+                                                                                    .set("size", static_cast<double>(b.size)).set("machine", b.machine).set("identity", b.identity));
+        }, std::chrono::seconds(60));
+        if (!checked["ok"].boolean()) return fail("the site's binary: " + std::string(checked.get("error").empty() ? "no checksum could be made" : checked.get("error")));
+        reply.set("binary", checked["binary"]);
+        const std::string approved(req.get("approved_sha256"));
+        reply.set("binary_approved", !approved.empty() && approved == checked["binary"].get("sha256"));
+        if (!reply["binary_approved"].boolean() && !req["dry_run"].boolean())
+            return reply.set("ok", false).set("binary_unapproved", true)
+                .set("error", "the site's binary " + std::string(checked["binary"].get("path")) + (approved.empty() ? " was never approved by a person" : " is not the one a person approved") +
+                                  ": nothing was " + (action == "install" ? "installed" : action + "ed"));
+    }
+    // Each unit's file as it is now: agensio's for this site, absent, or someone else's. A file agensio may not touch refuses
+    // an install or a removal, a dry run included, with every unit's state said.
+    json::Value list = json::Value::array();
+    std::vector<std::string> ours, written, changed;
+    std::string refused;
+    for (const auto& u : units) {
+        const std::string path = "/etc/systemd/system/" + u.name;
+        struct stat st {};
+        const bool exists = ::lstat(path.c_str(), &st) == 0;
+        const std::string now = exists && S_ISREG(st.st_mode) ? read_small_file(path, 64 * 1024) : std::string();
+        const std::string owner = control::rendered_unit_site(now);
+        json::Value row = json::Value::object().set("unit", u.name).set("kind", u.kind).set("path", path);
+        if (exists && (!S_ISREG(st.st_mode) || owner.empty())) {
+            list.push(row.set("state", "root's own"));
+            if ((action == "install" || action == "remove") && refused.empty())
+                refused = path + " is not a unit agensio rendered (root's own, or a link): agensio never replaces or removes it; root moves it aside first";
+            continue;
+        }
+        if (exists && owner != key) {
+            list.push(row.set("state", "another site's").set("site_of_file", owner));
+            if ((action == "install" || action == "remove") && refused.empty())
+                refused = path + " is the unit of the site " + owner + " (one application unit per account): give " + key + " an account of its own";
+            continue;
+        }
+        if (exists) ours.push_back(u.name);
+        row.set("state", !exists ? "absent" : now == u.text ? "current" : "changed");
+        if (!exists || now != u.text) changed.push_back(u.name);
+        list.push(std::move(row));
+    }
+    reply.set("units", list);
+    if (!refused.empty()) return fail(refused);
+    if (req["dry_run"].boolean()) return reply.set("ok", true).set("dry_run", true);
+    // What the units need of the account before they start: its home and its tmp/, which they may write (ReadWritePaths)
+    // and which systemd refuses to start them without; the helper makes them as it does before a task.
+    if (action == "install" || action == "start" || action == "restart") {
+        const struct passwd* pw = site->user.empty() ? nullptr : ::getpwnam(site->user.c_str());
+        std::string why;
+        if (pw && !ensure_home(cfg, pw->pw_name, pw->pw_uid, pw->pw_gid, why)) return fail("the account's home: " + why);
+    }
+    json::Value ran = json::Value::array();
+    auto ctl = [&](std::vector<std::string> args) {
+        std::string out;
+        const int rc = run(systemctl, args, out, 8192);
+        std::string line = "systemctl";
+        for (const auto& a : args) line += " " + a;
+        ran.push(json::Value::object().set("command", line).set("exit", rc).set("output", tasks::clean_text(out.substr(0, 2048))));
+        return rc == 0;
+    };
+    // What runs: the server's and the queue worker's units, and a scheduler's timer; a scheduler's service is started by its timer.
+    auto runs = [](const control::RenderedUnit& u) { return u.kind != "scheduler" || u.name.ends_with(".timer"); };
+    bool ok = true;
+    if (action == "install") {
+        for (const auto& u : units) {
+            if (std::find(changed.begin(), changed.end(), u.name) == changed.end()) continue;
+            if (const std::string why = write_file_atomic("/etc/systemd/system/" + u.name, u.text, 0644); !why.empty()) return fail(why).set("written", strings_json(written));
+            written.push_back(u.name);
+        }
+        if (!written.empty()) ok = ctl({"daemon-reload"});
+        std::vector<std::string> enable{"enable", "--now"}, restart{"restart"};
+        for (const auto& u : units) {
+            if (!runs(u)) continue;
+            enable.push_back(u.name);
+            // A unit already there and now rendered anew runs the new text from a restart (a timer: its schedule).
+            if (std::find(ours.begin(), ours.end(), u.name) != ours.end() && std::find(written.begin(), written.end(), u.name) != written.end()) restart.push_back(u.name);
+        }
+        ok = ok && ctl(enable);
+        if (restart.size() > 1) ok = ctl(restart) && ok;
+    } else if (action == "start" || action == "stop" || action == "restart") {
+        std::vector<std::string> args{action};
+        for (const auto& u : units)
+            if (std::find(ours.begin(), ours.end(), u.name) != ours.end() && (runs(u) || action == "stop")) args.push_back(u.name);
+        if (args.size() == 1) return fail("none of the site's units is installed: site_service install puts them in place");
+        ok = ctl(args);
+    } else if (action == "remove") {
+        if (!ours.empty()) {
+            std::vector<std::string> args{"disable", "--now"};
+            args.insert(args.end(), ours.begin(), ours.end());
+            ok = ctl(args);
+            for (const auto& u : ours)
+                if (::unlink(("/etc/systemd/system/" + u).c_str()) == 0) written.push_back(u);
+            ok = ctl({"daemon-reload"}) && ok;
+        }
+    }
+    reply.set("written", strings_json(written)).set("ran", std::move(ran));
+    // The state after, read back.
+    std::vector<std::string> names;
+    for (const auto& u : units) names.push_back(u.name);
+    std::string why;
+    if (const json::Value states = unit_states(names, why); !states.is_null()) reply.set("states", states);
+    if (!ok) return reply.set("ok", false).set("error", "systemctl failed: the ran commands say how");
+    return reply.set("ok", true);
+}
+
 // task_run (F13): a named task of the site's preset (services/tasks.*) run by the site's
 // account in a child. What runs is decided here, not by the server: the site (its app,
 // its directory, its user) comes from the configuration file on disk, the command from the
@@ -2317,6 +2484,8 @@ void close_all_but(int keep) {
                     reply.set("ok", true).set("approvers", std::move(list)).set("dir", approvers::dir_of(cfg).string()).set("dir_problem", problem);
                 } else if (op == "app_status" || op == "app_logs") {
                     reply = app_op(req, cfg);
+                } else if (op == "service") {
+                    reply = service_op(req, cfg, fd);
                 } else if (op == "app_check") {
                     reply = app_check(cfg);
                 } else if (op == "host_protection") {

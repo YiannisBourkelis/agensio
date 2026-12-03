@@ -517,7 +517,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   opened, checked and hashed by `services/sitebinary.*` and run with `fexecve` only by a checksum a person
   approved, the ledger `control/binaries.*`, health `site_binary_unapproved`; `scheduler = true` and
   `site_scheduler`; a release installed by `install::binary_release`, its binary refused for another machine and
-  approved with the install; design-site-operations.md 28, alpha.153) on a site expands
+  approved with the install; F14's helper `service` op, MCP `site_service`, ctl `site-service NAME install|start|stop|restart`,
+  only agensio's own render written (`rendered_unit_site`), units removed by `site_delete`, `tests/services.sh` in
+  `agensio-devbox:systemd`; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in
@@ -872,7 +874,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   through it and reports `done`; `[control] provision = false` hands commands back
   instead. Its threat analysis is in `docs/security-control-plane.md`; every change to it
   updates that section. `tests/provision.sh` runs it as root in the devbox.
-  `agensio mcp` (F5, `control/mcp.*`): stdio JSON-RPC MCP server, 50 tools with
+  `agensio mcp` (F5, `control/mcp.*`): stdio JSON-RPC MCP server, 51 tools with
   annotations gated by the caller's role, prompts, meant to be spawned over SSH by the
   agent host (`docs/mcp.md`). `agensio ctl` (F6) is the same client for shells.
 - **Approvals** (alpha.120, design `docs/design-site-operations.md` 27, `docs/approvals.md`): a

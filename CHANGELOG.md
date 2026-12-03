@@ -88,6 +88,16 @@
   release's `.env` brings none, with a warning when it brings one. The installer's own file digest is
   now the binary module's.
 
+- **agensio puts a site's units in place and runs them (F14).** `site-service NAME install` (MCP
+  `site_service`) writes the units `site-unit` renders (`/etc/systemd/system/`, `0644`), reloads
+  systemd, enables and starts them, and restarts one whose text changed, through the root helper,
+  after a person's code; `start`, `stop` and `restart` act on them at once. For every preset with a
+  unit (`rails`, `redmine`, `django`, `wagtail`, `node`, `laravel-rust`, `laravel-go`) and a Laravel
+  site's scheduler. Only agensio's own render for that site is ever written or removed: a unit root
+  wrote by hand refuses the install. A Laravel Rust or Go site's binary starts only once its checksum
+  is approved, the install's one code covering both. `site-delete` stops and removes the site's units
+  first. Until now root ran three commands per site.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

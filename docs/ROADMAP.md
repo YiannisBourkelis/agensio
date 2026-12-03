@@ -947,6 +947,9 @@ misbehaviour counters against every published attack class up to the 2026 HTTP/2
       the unit for root (Puma, Gunicorn, Node), `site-service` and `site-service-logs` read it
       through the helper, health reports `site_service_missing`, `_down`, `_failed`. Not
       built: the `service` key, the helper installing the unit, start, stop and restart.
+      0.1.0-alpha.153: the helper installs, starts, stops, restarts and removes the units agensio renders
+      (`site_service`, `agensio ctl site-service NAME install|start|stop|restart`; design 28.9); the
+      `service = { ... }` key with its runtimes and limits stays to be built.
 - [ ] Section 7 and 2b of the same design: `app/` beside `web/`, the `root_is_project`
       rule, `static = "public"` with an `@upstream` fallback, `detect_app` learning Rails.
       Audit 2026-11-13: not built as designed. Near it: `served_dir` on `app = "php"`
