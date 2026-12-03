@@ -1181,6 +1181,8 @@ share lifted into `src/http/` first. The RFCs are in `docs/rfc/`.
   footprint are why people look for alternatives.
 
 ### Later / ideas
+- What a proxied request still costs against nginx, and how it could be closed: `docs/design-proxy-cost.md`
+  section 7 (Asio's reads that find nothing, allocations, the clock, idle memory, the `max_idle` default).
 - Shared-dictionary compression (RFC 9842) once compression exists. (Compression exists
   since 0.1.0-alpha.118; this is not built.)
 - Asynchronous cold-cache file reads: a slow disk stalls the worker's loop for

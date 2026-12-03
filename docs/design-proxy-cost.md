@@ -1,8 +1,9 @@
 # What a proxied request costs, and what an idle connection holds
 
-Status: design of 2026-12-03, steps built one at a time (section 5). Owner's request: improve agensio
-where the Laravel Rust and Laravel Go test bed (`bench/laravel-compiled/`, `reports/Laravel Rust and
-Laravel Go.md`) shows it behind another server, one step at a time, each measured.
+Status: design of 2026-12-03, steps built one at a time (section 5): step 1 measured and withdrawn, steps 2
+and 4 built (0.1.0-alpha.153), steps 3 and 5 not started. Section 7 lists what is left, for a later look.
+Owner's request: improve agensio where the Laravel Rust and Laravel Go test bed (`bench/laravel-compiled/`,
+`reports/Laravel Rust and Laravel Go.md`) shows it behind another server, one step at a time, each measured.
 
 ## 1. Where agensio is behind
 
@@ -204,3 +205,47 @@ Stream is now taken in `start()` and given back in the destructor only on the ow
 suite passes, and ThreadSanitizer (`scripts/tsan-check.sh`: the unit tests, the integration and reload
 suites) reports nothing. The final version's A/B against step 2's tree (`ab-20261203-133857.md`): every
 row 0.976 to 1.012.
+
+## 7. What is left, for a later look
+
+Where agensio stands after steps 2 and 4, on the profile's row (`profile-laravel-20261203-125719.md`,
+per proxied request): 50,300 instructions against nginx's 48,900, 6.0 system calls against 5.1, 7.8 heap
+allocations against 4.9, and 6.7 KB an idle connection against 0.2. Over TLS, HTTP/2 and HTTP/3 agensio
+is level or ahead. What could close the rest, the largest first; none is started, and each is built only
+with its own design and measurement as above.
+
+1. **The two reads that find nothing (the owner's decision).** Step 1's gain, about 10 % of the CPU on
+   most rows of the A/B, is there to take once a worker's loop sees a peer's end that comes with its last
+   bytes. Three ways, none of them agensio's code alone:
+   - report it to Asio (a public issue on `chriskohlhoff/asio`): `reset_edge_on_partial_read` loses a
+     FIN that arrives in the same edge as the last bytes, since the reactor registers no `EPOLLRDHUP`.
+     `docs/design-asio-reset-edge.md` holds the text to send, a standalone reproduction and a patch
+     tested against agensio's suites. Publishing is the owner's step;
+   - patch the vendored or packaged Asio to register `EPOLLRDHUP` and treat it as a pending end, as nginx
+     does (`ngx_unix_recv`, `pending_eof`). Against the rule that Asio is used as it is published, and a
+     patch every package build would carry;
+   - turn the switch on only for sockets whose end agensio never waits for. There are none worth it:
+     every proxied answer can be delimited by its close, every client may half-close.
+2. **Step 5, allocations: 7.8 a proxied request against 4.9.** Seen in the stacks (section 2): the
+   exchange object and its callbacks in `ProxyHandler::start` (about three), the request to the origin
+   (`encode_head`), the answer's body (`store_body`), one in `dispatch`. A worker can keep the exchange's
+   object and the request's buffer from one exchange to the next, as nginx keeps a pool per request. A
+   design note first, if it is more than keeping a buffer's capacity. Expected: a few hundred instructions
+   a request and less heap churn under load; how much CPU, only the A/B can say.
+3. **Step 3, the clock: about eight reads a proxied request** (`__vdso_clock_gettime`, 1.9 % of the
+   cycles; nginx 0.2 %). The worker keeps the time of the event it handles and the exchange's deadlines,
+   the pool's grant and release and the connection's stamp read it. At most about 1 %; built only if a
+   profile on a branch moves by more than its noise.
+4. **The forwarded head built by `std::string` appends** (`build_head`, `append` 1.3 % of the cycles).
+   The fixed part of a location's forwarded head (its fields, its `X-Forwarded-*` names) could be prebuilt
+   per location, as the FastCGI handler prebuilds its parameters. Below step 3 in what it is worth.
+5. **What an idle connection still holds: 6.7 KB against nginx's 0.2.** Not counted yet: the connection
+   object (about 1.3 KB with its `Stream` gone), Asio's state for the socket, the `shared_ptr`'s block,
+   the idle timer, and the heap's own overhead. A count (massif on 2,000 idle connections, as section 2
+   counted the Stream) says which of them a connection could give back at the shed.
+6. **The default of `max_idle` (the owner's decision): 64 kept connections to an origin.** An HTTP/3
+   burst larger than 64 closes and reopens origin connections: 54,000 opened in a six-second row against
+   300 with 256, 17 % of the row's requests a second
+   (`bench/results/laravel-compiled-20261203-024418.md`). Either a larger default, or a default that
+   follows the location's `max_connections`. A default changes for every site, so it is the owner's to
+   decide.
