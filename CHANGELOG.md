@@ -139,6 +139,13 @@
   channel instead of being believed. Found by reading in the same review (N4); a unit test holds
   the three.
 
+- **HTTP/3: a stopped endpoint forgets its descriptor's number.** When a listener's HTTP/3 is taken
+  away the endpoint closes its UDP socket, and it kept the number the descriptor had, which the
+  kernel gives to the next socket the process opens. Nothing sends after the stop today, so nothing
+  went wrong; a later change that did would have sent through another connection's socket. The
+  number is now dropped with the socket, and such a send is refused by the kernel and counted as
+  a dropped datagram. The review's M14, a guard and no fix: no request runs a new instruction.
+
 - **A cached file's compressed copy is published to the workers, not just stored.** With
   `response_compression` on, a file's brotli and gzip copies are made on a thread of their own and
   attached to the file's cache entry while workers serve it. That thread stored the copy's pointer

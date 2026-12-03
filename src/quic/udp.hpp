@@ -434,6 +434,13 @@ public:
         asio::error_code ec;
         socket_.close(ec);
         timer_.cancel();
+        // The number the descriptor had is the kernel's to give to the next socket the process
+        // opens, so nothing here may name it again. Nothing does today: the read's handler is
+        // cancelled with the close, and a timer that still fires finds its connections closed and
+        // an empty batch (the callers run shutdown() first). Should a later change send after this,
+        // the kernel refuses the send (EBADF) and flush() counts it as dropped, where it would have
+        // left through another connection's socket (the memory-safety review of 2026-11-19, M14).
+        fd = -1;
     }
     // Every connection is told the server is going (the application's GOAWAY, then its
     // close) and the datagrams go out now; the caller stops the socket after.

@@ -16664,6 +16664,66 @@ static void test_quic_send_batch() {
         ::close(ep.fd);
     }
     {
+        // A stopped endpoint names no descriptor (the memory-safety review of 2026-11-19, M14). The
+        // kernel gives a closed descriptor's number to the next socket opened; until
+        // 0.1.0-alpha.152 the endpoint kept the number after stop(), so anything it sent afterwards
+        // would have left through that other socket. No path sends after a stop today, which is why
+        // this test does it by hand: a datagram committed and flushed after the stop must go
+        // nowhere and be counted as dropped.
+        struct StubQuic : Timed {
+            void* owner() const noexcept { return nullptr; }
+            void on_timer(TimePoint) {}
+            bool closed() const noexcept { return true; }
+            void produce(SendBatch&, TimePoint) {}
+            void reschedule(TimePoint) {}
+            void unschedule() {}
+            std::vector<Cid> our_cids() const { return {}; }
+        };
+        struct StubConn {
+            using Quic [[maybe_unused]] = StubQuic;  // the endpoint names it only in code this test never runs
+            StubQuic q;
+            StubQuic& quic() noexcept { return q; }
+        };
+        using StubEndpoint = Endpoint<StubConn>;
+        asio::io_context ctx(1);
+        StubEndpoint ep(ctx, 0, [](StubEndpoint&, const PacketHeader&, const AcceptInfo&, const sockaddr_storage&, socklen_t, TimePoint) {
+            return std::shared_ptr<StubConn>();
+        });
+        std::string why;
+        CHECK(ep.open(asio::ip::udp::endpoint(asio::ip::make_address("127.0.0.1"), 0), why));
+        const int was = ep.fd;
+        CHECK(was >= 0);
+        // Where the datagram would arrive.
+        const int rx = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+        sockaddr_storage to{};
+        auto* a = reinterpret_cast<sockaddr_in*>(&to);
+        a->sin_family = AF_INET;
+        ::inet_pton(AF_INET, "127.0.0.1", &a->sin_addr);
+        socklen_t alen = sizeof(sockaddr_in);
+        CHECK(rx >= 0 && ::bind(rx, reinterpret_cast<sockaddr*>(a), sizeof(sockaddr_in)) == 0 &&
+              ::getsockname(rx, reinterpret_cast<sockaddr*>(a), &alen) == 0);
+        ep.stop();
+        CHECK(ep.fd == -1);
+        // Another socket takes the number, as any accept or open on the worker would.
+        const int other = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+        CHECK(other == was);
+        unsigned char* out = ep.batch.reserve(32);
+        CHECK(out != nullptr);
+        if (out) {
+            std::memset(out, 'x', 32);
+            ep.batch.commit(32, to, sizeof(sockaddr_in));
+        }
+        ep.flush();
+        struct pollfd p {rx, POLLIN, 0};
+        char got[64];
+        const bool arrived = ::poll(&p, 1, 50) == 1 && ::recv(rx, got, sizeof got, 0) > 0;
+        CHECK(!arrived);
+        CHECK(ep.dropped == 1);
+        if (arrived) std::printf("a stopped endpoint: its datagram left through descriptor %d, another socket's\n", other);
+        ::close(other);
+        ::close(rx);
+    }
+    {
         // What a loss sends again: from where the acknowledged prefix ends, for every body. The end of
         // a 512 KB memory body, [458,918, 524,288), lost in two packets after a probe's copy of its start
         // was acknowledged with everything before it: only [502,443, 524,288) goes again. Until

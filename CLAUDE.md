@@ -1175,7 +1175,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   (`http3.alt_svc = false` removes it; prebuilt per listener, a third head buffer inside
   the HTTP/1 writer's fast path and an HPACK memo, one index byte, over HTTP/2, never an
   extra field, which cost the ten-stream h2 row 9 %), and a reload that removes an h3 listener or its
-  h3 sends GOAWAY and closes its connections with H3_NO_ERROR before closing its sockets,
+  h3 sends GOAWAY and closes its connections with H3_NO_ERROR before closing its sockets (a stopped
+  endpoint then drops its descriptor's number, `Endpoint::stop`, alpha.152, the memory-safety review's
+  M14: the kernel gives that number to the next socket opened, and although nothing sends after a stop,
+  a send through it would have left by another connection's socket; now the kernel refuses it),
   while a listener that gains h3 opens them before the switch (`Server::open_gained_h3`; one it cannot
   bind keeps that listener's h3 and alt-svc off, judged by `control::h3_bind_problem`: a privileged port
   after the privilege drop until a restart, `restart_needed` and health `h3_waits_for_restart`; any other
