@@ -7,6 +7,7 @@
 #include "control/commands.hpp"
 
 #include "control/settings.hpp"
+#include "file.hpp"
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -279,11 +280,20 @@ std::string detect_app(const fs::path& root) {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) return {};
     if (fs::is_regular_file(root / "manage.py", ec)) {
-        // wagtail start's requirements.txt names wagtail.
-        std::ifstream req(root / "requirements.txt");
-        std::string line;
-        while (req && std::getline(req, line))
-            if (line.starts_with("wagtail") || line.starts_with("Wagtail")) return "wagtail";
+        // wagtail start's requirements.txt names wagtail. The file is the site account's, and
+        // health and site-create ask this on a worker: it is opened without waiting, refused unless
+        // a regular file and read to 1 MB at most (read_regular_file). Until 0.1.0-alpha.152 an
+        // ifstream and getline read it: a FIFO of that name stopped the worker at the open, and a
+        // file without a line end went into memory whole (the memory-safety review, N5).
+        constexpr std::size_t kRequirementsMax = 1024 * 1024;
+        std::string text;
+        if (read_regular_file((root / "requirements.txt").string(), kRequirementsMax, text))
+            for (std::size_t p = 0; p < text.size();) {
+                const std::size_t end = std::min(text.find('\n', p), text.size());
+                const std::string_view line(text.data() + p, end - p);
+                if (line.starts_with("wagtail") || line.starts_with("Wagtail")) return "wagtail";
+                p = end + 1;
+            }
         return "django";
     }
     if (fs::exists(root / "artisan", ec) || fs::exists(root.parent_path() / "artisan", ec)) return "laravel";

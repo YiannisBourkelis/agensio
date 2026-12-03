@@ -13,6 +13,7 @@
 #include "control/settings.hpp"
 #include "control/sites.hpp"
 #include "control/sql_scan.hpp"
+#include "file.hpp"
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -1583,11 +1584,11 @@ bool application_schema(const fs::path& file, std::string_view lower) {
 // a key passed the keyword rule of alpha.96).
 bool sql_without_rows(const fs::path& file) {
     constexpr std::size_t kMax = 64 * 1024;
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return false;
-    std::string text(kMax + 1, '\0');
-    in.read(text.data(), static_cast<std::streamsize>(text.size()));
-    text.resize(static_cast<std::size_t>(in.gcount()));
+    // The site account's file, found by a walk that saw a regular file a moment ago: opened without
+    // waiting and refused unless it still is one (read_regular_file), where an ifstream would wait
+    // at the open for a FIFO put in its place meanwhile.
+    std::string text;
+    if (!read_regular_file(file.string(), kMax + 1, text)) return false;
     if (text.size() > kMax) return false;
     const sql::Scan scan = sql::scan(text);
     return scan.definitions_only && !scan.open;

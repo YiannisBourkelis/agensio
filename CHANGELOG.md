@@ -150,6 +150,14 @@
   as an index or a twin. A regular file is opened, read and sent as before. Found by reading in the
   memory-safety review of 2026-11-19 (N5); a unit test and three rows of the integration suite.
 
+- **Health and `site-create` read a project's `requirements.txt` without waiting, a megabyte at
+  most.** To tell a Wagtail project from a Django one they read the `requirements.txt` beside
+  `manage.py`, a file of the site's account, on the worker that serves the control socket. A FIFO
+  of that name stopped that worker at the open, and a file without a line end was read into memory
+  whole. The file is now opened without waiting, refused unless it is a regular file (a link to
+  one still counts) and read to 1 MB at most; health's read of a `.sql` file under a site's root
+  goes the same way. The review's N5 too.
+
 - **HTTP/3: a stopped endpoint forgets its descriptor's number.** When a listener's HTTP/3 is taken
   away the endpoint closes its UDP socket, and it kept the number the descriptor had, which the
   kernel gives to the next socket the process opens. Nothing sends after the stop today, so nothing

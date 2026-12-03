@@ -1,5 +1,7 @@
 #include "file.hpp"
 
+#include <algorithm>
+
 #ifdef _WIN32
 #include <cstdio>
 #include <fcntl.h>
@@ -392,6 +394,22 @@ std::string write_file_atomic(const std::string& path, std::string_view text, un
     }
     return {};
 #endif
+}
+
+bool read_regular_file(const std::string& path, std::size_t max, std::string& out) {
+    out.clear();
+    const File f = File::open(path.c_str());
+    FileInfo fi;
+    if (!f.is_open() || !f.info(fi) || !fi.is_regular) return false;
+    out.resize(static_cast<std::size_t>(std::min<std::uint64_t>(fi.size, max)));
+    std::size_t have = 0;
+    while (have < out.size()) {
+        const std::int64_t n = f.read_at(out.data() + have, out.size() - have, have);
+        if (n <= 0) break;  // shorter than its size said: cut while it was read
+        have += static_cast<std::size_t>(n);
+    }
+    out.resize(have);
+    return true;
 }
 
 }  // namespace agensio

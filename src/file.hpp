@@ -27,6 +27,13 @@ bool stat_path(const char* path, FileInfo& out) noexcept;
 // left behind. Returns "" or why.
 std::string write_file_atomic(const std::string& path, std::string_view text, unsigned mode = 0644);
 
+// The first `max` bytes of a regular file, for a file an account other than the server's may have
+// written (a site's requirements.txt, a .sql file under its root) and a thread that must not stop:
+// the open never waits (File::open), anything but a regular file is refused (a FIFO, a device, a
+// directory), and no more than `max` bytes are read whatever the file holds. False, with `out`
+// empty, when the path cannot be opened or is not a regular file.
+bool read_regular_file(const std::string& path, std::size_t max, std::string& out);
+
 class File {
 public:
     File() = default;

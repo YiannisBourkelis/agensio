@@ -522,7 +522,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   the inverse of `deny_suffixes`: Grav's `user/accounts/` avatars and `user/data/` media,
   its user-folder-exposure guidance of 2026-09-25); `health` reports a site whose files are another application's
   (`preset_mismatch`, from `detect_app`) and archives or dumps under a served tree
-  (`archives_in_root`), and the integration suite plants one spelling table under every
+  (`archives_in_root`; both read the account's files through `read_regular_file`, hardening item 8),
+  and the integration suite plants one spelling table under every
   preset; `/build/` gets an immutable Cache-Control via `add_headers`; WordPress: any
   `.php` runs, `wp-content/uploads` and `wp-includes` are `final` prefix locations, nginx
   `^~`, with `deny_suffixes` so PHP there is 404 and never executed); hand-written
@@ -1725,10 +1726,14 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    now passes `O_NONBLOCK`, as nginx does for what it serves (`ngx_open_and_stat_file`): the FIFO
    opens at once and the test refuses it; a regular file is read and sent as before (checked on
    Linux 6.12 with the pages out of the cache: `pread` and `sendfile` return the bytes either way).
-   Rule: a path a site's account can write is opened with `O_NONBLOCK` and judged by `fstat` on the
-   descriptor, never by a `stat` before the open.
+   Off the request path, `read_regular_file` (`file.hpp`: that open, a regular file or nothing, a
+   byte cap) reads what health and `site-create` read of a site on worker 0: a Django project's
+   `requirements.txt` (`detect_app`, 1 MB; before, an `ifstream` and `getline`, which a FIFO stopped
+   and a file without a line end filled memory through) and a `.sql` file under a root
+   (`sql_without_rows`). Rule: a path a site's account can write is opened with `O_NONBLOCK` and
+   judged by `fstat` on the descriptor, never by a `stat` before the open, and read to a bound.
    `tests/integration.sh` holds the three static cases with one worker, the unit test
-   `test_files_never_wait` the open itself. A/B `ab-20261202-233332.md`: 0.990 to 1.011, the plain 10 MB
+   `test_files_never_wait` the rest. A/B `ab-20261202-233332.md`: 0.990 to 1.011, the plain 10 MB
    stream, sent from such a descriptor, 0.995 (its baseline, HEAD against itself: `ab-20261202-230627.md`).
 
 Still to do (roadmap phases E and H): request-body

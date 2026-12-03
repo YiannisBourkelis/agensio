@@ -8816,6 +8816,59 @@ static void test_files_never_wait() {
         CHECK(d.is_open() && d.info(fi) && fi.is_directory);
     }
 
+    // read_regular_file: a regular file's first bytes and nothing else.
+    {
+        std::string text = "kept";
+        const auto took = beside_fifo(fifo, [&] { CHECK(!read_regular_file(fifo, 4096, text)); });
+        CHECK(took < limit && text.empty());
+        CHECK(read_regular_file((dir / "plain.txt").string(), 4096, text) && text == "hello");
+        CHECK(read_regular_file((dir / "plain.txt").string(), 2, text) && text == "he");
+        CHECK(read_regular_file((dir / "plain.txt").string(), 0, text) && text.empty());
+        CHECK(!read_regular_file(dir.string(), 4096, text) && text.empty());                 // a directory
+        CHECK(!read_regular_file((dir / "missing").string(), 4096, text) && text.empty());
+        std::error_code ec;
+        fs::create_symlink("/dev/zero", dir / "zero", ec);                                    // a device that never ends
+        if (!ec) CHECK(!read_regular_file((dir / "zero").string(), 4096, text) && text.empty());
+        fs::create_symlink("plain.txt", dir / "link.txt", ec);                                // a link to a regular file is that file
+        if (!ec) CHECK(read_regular_file((dir / "link.txt").string(), 4096, text) && text == "hello");
+    }
+
+    // detect_app, which health and site-create ask on a worker: a Django project whose
+    // requirements.txt is a FIFO is answered at once, as a project without the file.
+    {
+        std::ofstream(dir / "dj" / "manage.py") << "#!/usr/bin/env python";
+        const std::string req = (dir / "dj" / "requirements.txt").string();
+        CHECK(::mkfifo(req.c_str(), 0600) == 0);
+        std::string app;
+        const auto took = beside_fifo(req, [&] { app = control::detect_app(dir / "dj"); });
+        if (took >= limit) std::printf("detect_app beside a FIFO took %lld ms\n", static_cast<long long>(took.count()));
+        CHECK(took < limit && app == "django");
+        fs::remove(req);
+        // At most the first megabyte is read: a line of 8 MB without an end went into memory whole
+        // before, and the name behind it was found. (A requirements file is a few kilobytes.)
+        {
+            std::ofstream big(req, std::ios::binary);
+            big.seekp(8 * 1024 * 1024);
+            big << "\nwagtail>=8.0\n";
+        }
+        app = control::detect_app(dir / "dj");
+        if (app != "django") std::printf("detect_app read past its bound: %s\n", app.c_str());
+        CHECK(app == "django");
+        // What it found before it still finds: the name on a line of its own, behind other lines,
+        // with either line end, in the file or in the file a link names.
+        std::ofstream(req, std::ios::trunc) << "Django>=6.1,<6.2\r\nwagtail>=8.0,<8.1\r\n";
+        CHECK(control::detect_app(dir / "dj") == "wagtail");
+        std::ofstream(req, std::ios::trunc) << "Django>=6.1\nWagtail";
+        CHECK(control::detect_app(dir / "dj") == "wagtail");
+        std::ofstream(req, std::ios::trunc) << "Django>=6.1\n django-wagtail-x\n# wagtail\n";
+        CHECK(control::detect_app(dir / "dj") == "django");
+        fs::remove(req);
+        fs::create_directories(dir / "dj" / "requirements");
+        std::ofstream(dir / "dj" / "requirements" / "prod.txt") << "wagtail==8.0\n";
+        std::error_code ec;
+        fs::create_symlink("requirements/prod.txt", req, ec);
+        if (!ec) CHECK(control::detect_app(dir / "dj") == "wagtail");
+    }
     fs::remove_all(dir);
 }
 
