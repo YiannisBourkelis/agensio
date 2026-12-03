@@ -1865,7 +1865,7 @@ the reasons approval would be needed, and stores nothing.
 5. At most 180 KB of content a call, inside the 256 KB body cap.
 6. One code approves a batch; no time window in which changes pass unapproved.
 
-## 28. Laravel Rust and Laravel Go (2026-12-03, agreed with the owner the same day; building)
+## 28. Laravel Rust and Laravel Go (2026-12-03, agreed with the owner the same day; built the same day, 0.1.0-alpha.153)
 
 Laravel's two compiled frameworks (`reports/Laravel Rust and Laravel Go.md`; the test bed
 `bench/laravel-compiled/`, which created one application of each with Laravel's own tool and measured
@@ -2122,14 +2122,21 @@ A site's binary runs only once a person has approved that exact file.
 
 - Unit: the expansion and its defaults, `entry`'s check and guess, the ELF reader (headers made in the
   test), the units, the environment's refusals, the rows' argument lists, `detect_app`.
-- `tests/laravel-compiled.sh` (root devbox, the bed's applications; skipped when `setup.sh` has not
-  made them): release archives made as the guide lists, installed through the control plane as two sites
-  with accounts of their own; `DATABASE_URL` set, `migrate` run, the server started as the unit says
-  (the container has no systemd), then through agensio over HTTP/1.1, HTTP/2 and HTTP/3 with TLS: `/up`,
-  the welcome page, `/build/` served by agensio (no `X-Frame-Options`, which only the application
-  sends) with its compressed copies, the client's address and `https://` as the application sees them,
-  a 10 MB form not refused, an event stream passed as written, `SIGTERM` letting a request finish; the
-  queue worker and the scheduler's task; a new binary in place and the restart.
+- `tests/services.sh` (`agensio-devbox:systemd`, systemd as PID 1): F14 with a Laravel Go site of a test
+  binary; the rows of 28.9 to 28.11.
+- `tests/laravel-compiled.sh` (`agensio-devbox:systemd`, the bed's applications; skipped when `setup.sh`
+  has not made them; 37 checks, both kinds, 2026-12-03): release archives made as each guide lists what
+  goes on a server (the binary, `public/`, `storage/`, for Rust `resources/views/`; no `.env`), installed
+  through the control plane alone as two sites with accounts of their own and a port of `app_ports` each;
+  the binary approved by the install, `DATABASE_URL` set, `migrate_force` run at once, the three units
+  installed and running, then through agensio over HTTP/1.1, HTTP/2 and HTTP/3 with TLS: `/up`, the
+  welcome page with the application's `X-Frame-Options`, `/build/` from disk a year and immutable without
+  it, the client's address and `https://` as the application sees them (a forged `X-Forwarded-For`
+  ignored), `.env` and `.git` refused, an event stream passed event by event, a form with a 10 MB file
+  reaching the application whole and 17 MB refused by agensio, no compression; a restart letting a slow
+  request finish, `queue_restart`, `schedule_interrupt`, the scheduler's minute; a new binary named by
+  health, its restart waiting for approval; the port refused to the site's account and open to agensio's
+  once the rendered ruleset is loaded; `site_delete --files` removing the units.
 - The bed's applications get a few routes of the bed's own (`/bed/ip`, `/bed/slow`, `/bed/events`,
   `/bed/upload` on the stateless `api` group) so those checks have something to ask; `run.sh`'s rows do
   not use them.

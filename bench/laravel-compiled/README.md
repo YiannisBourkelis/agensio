@@ -15,7 +15,12 @@ this repository: `setup.sh` creates them under `apps/` and keeps the toolchains'
 `setup.sh` changes four things after `laravel new`, each named at the top of the script with its
 reason: SQLite in place of PostgreSQL, sessions in the cookie in place of the database, the proxy
 at `127.0.0.1` trusted, and the production environment (`APP_ENV`, `APP_DEBUG`, `LOG_LEVEL`,
-`APP_URL`). No row of the measurement touches the database.
+`APP_URL`). No row of the measurement touches the database. It also adds four routes of the bed's own
+to the stateless `api` group, which only `tests/laravel-compiled.sh` asks (below): `/api/bed/ip` (the
+client's address, whether the request was secure, and the origin as the application believes them),
+`/api/bed/slow` (three seconds), `/api/bed/events` (three server-sent events a second apart) and
+`POST /api/bed/upload` (a form with one file, `file`, read through the framework's own upload type,
+answered with its size).
 
 `laravel new` takes the newest starter and framework, and both are betas that publish often
 (Laravel Go went from 0.1.0 to 0.1.1 within the first day of measuring). The versions an
@@ -95,11 +100,32 @@ application and the servers run as the owner of the tree. Instructions and syste
 from one session to the next; CPU time is not (the same binary read 6.70 and 7.67 us an hour apart), so a
 change's CPU is the A/B's to settle (`bench/ab.sh`).
 
+## Behind agensio as a managed site: tests/laravel-compiled.sh
+
+The bed's two applications are also what the presets `laravel-rust` and `laravel-go`
+(`docs/design-site-operations.md` 28, `docs/configuration.md` 4g) are held to. The suite makes of each
+the release its deployment guide puts on a server, installs it through the control plane alone, starts
+its units, and checks over HTTP/1.1, HTTP/2 and HTTP/3 what the guides promise behind a proxy that ends
+TLS: the health route and the pages, the built frontend from disk, the client's address and `https`,
+an event stream passed as written, a 10 MB upload reaching the application, a restart that lets a
+request finish, the queue worker and the scheduler, a new binary waiting for a person's approval, and
+the application's port closed to the host's other accounts. It needs root and systemd as PID 1:
+
+```sh
+docker run -d --name agensio-lc --privileged --tmpfs /run --tmpfs /run/lock -v "$PWD:$PWD" -w "$PWD" agensio-devbox:systemd
+docker exec -w "$PWD" agensio-lc tests/laravel-compiled.sh build/agensio
+docker stop agensio-lc; docker container rm agensio-lc
+```
+
+`LC_ONLY=rust` or `LC_ONLY=go` runs one kind; `LC_KEEP=1` leaves the sites, the units and the server
+running for a look by hand (the directory is printed).
+
 ## What it does not measure
 
 - **The database.** Every row is free of it on purpose: the fronts differ by microseconds, and a
   query costs hundreds. Laravel's own benchmark
   (`github.com/laravel/laravel-framework-benchmarking-2026`) measures the frameworks with one.
-- **Restarts, uploads, event streams, WebSockets.** Rows to add.
+- **Restarts, uploads, event streams, WebSockets.** Rows to add; `tests/laravel-compiled.sh` checks the
+  first three work, not what they cost.
 - **More than one worker.** One front worker against a two-CPU application: several rows are
   bound by the front, which is what makes its CPU per request readable.

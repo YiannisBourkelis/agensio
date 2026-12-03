@@ -13,7 +13,13 @@
 #   - the proxy in front is trusted at 127.0.0.1 (trust_proxies in src/app.rs, Proxies in
 #     bootstrap/app.go), as "Behind a load balancer" of each deployment guide says;
 #   - APP_ENV=production, APP_DEBUG=false, LOG_LEVEL=warning, and APP_URL=http://127.0.0.1, the host
-#     every server of the bed is asked for (in production a request for any other host is a 400).
+#     every server of the bed is asked for (in production a request for any other host is a 400);
+#   - four routes of the bed's own on the stateless api group, which tests/laravel-compiled.sh asks to check
+#     what the deployment guides promise behind a proxy (run.sh's rows never ask them): /api/bed/ip (the
+#     client's address, whether the request was secure, the origin the application believes), /api/bed/slow
+#     (three seconds, for a stop that lets requests finish), /api/bed/events (three server-sent events a
+#     second apart) and POST /api/bed/upload (a form with one file, `file`, read through the framework's
+#     own upload type; the size it received).
 #
 # usage: bench/laravel-compiled/setup.sh [rust] [go]     (default: both)
 #   REBUILD=1  build the binaries and the frontend again even when they are there
@@ -64,6 +70,7 @@ production_env() {  # application directory
 
 for kind in "${KINDS[@]}"; do
   app=$BED/apps/$kind
+  routes_added=
   if [ ! -d "$app" ]; then
     echo "setup: laravel new $kind --$kind (downloads the starter, its dependencies, and compiles it once)"
     tool "" laravel new "$kind" "--$kind" > "$BED/cache/new-$kind.log" 2>&1 || { tail -20 "$BED/cache/new-$kind.log"; exit 1; }
@@ -87,8 +94,73 @@ for kind in "${KINDS[@]}"; do
     production_env "$app"
     date -u +%Y-%m-%dT%H:%M:%SZ > "$app/.bed"
   fi
+  if [ ! -f "$app/.bed-routes" ]; then
+    echo "setup: $kind: the bed's routes"
+    case $kind in
+      rust)
+        edit_once "$app/src/routes/api.rs" '(use serde_json::json;\n)' '\1use laravel::http::UploadedFile;\nuse laravel::http::sse::EventStream;\nuse laravel::task;\nuse laravel::validation::{Valid, Validate};\n'
+        edit_once "$app/src/routes/api.rs" '(route\.get\("/version"[^\n]*\n)' '\1    route.get("/bed/ip", async |request: Request| Json(json!({ "ip": request.ip().to_string(), "secure": request.is_secure(), "origin": request.origin().to_string() })));\n    route.get("/bed/slow", async || { task::sleep(3.seconds()).await; "slow done\\n" });\n    route.get("/bed/events", async || EventStream::channel(async move |sender| {\n        for i in 1..=3 {\n            sender.send(format!("tick {i}")).await?;\n            task::sleep(1.seconds()).await;\n        }\n        Ok(())\n    }));\n    route.post("/bed/upload", async |Valid(form): Valid<BedUpload>| Json(json!({ "bytes": form.file.size() })));\n'
+        cat >> "$app/src/routes/api.rs" <<'RS'
+
+// The bed's upload (bench/laravel-compiled/setup.sh): a form with one file, read the framework's way, its size answered.
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct BedUpload {
+    #[validate(required)]
+    file: UploadedFile,
+}
+RS
+        ;;
+      go)
+        edit_once "$app/routes/api.go" '(import \(\n)' '\1\t"fmt"\n\t"time"\n\n'
+        edit_once "$app/routes/api.go" '(\troute\.Get\("/version", version\)\n)' '\1\troute.Get("/bed/ip", bedIP)\n\troute.Get("/bed/slow", bedSlow)\n\troute.Get("/bed/events", bedEvents)\n\troute.Post("/bed/upload", bedUpload)\n'
+        cat >> "$app/routes/api.go" <<'GO'
+
+// The bed's routes (bench/laravel-compiled/setup.sh): what the application believes of a request, a slow one, an event
+// stream, and a form with one file, read the framework's way, its size answered.
+func bedIP(r *web.Request) *web.Response {
+	return web.JSON(map[string]any{"ip": r.IP(), "secure": r.IsSecure(), "origin": r.Root()})
+}
+
+func bedSlow(*web.Request) *web.Response {
+	time.Sleep(3 * time.Second)
+	return web.Text("slow done\n")
+}
+
+func bedEvents(*web.Request) *web.Response {
+	return web.StreamEvents(func(send func(web.Event) error) error {
+		for i := 1; i <= 3; i++ {
+			if err := send(web.Event{Data: fmt.Sprintf("tick %d", i)}); err != nil {
+				return err
+			}
+			time.Sleep(time.Second)
+		}
+		return nil
+	})
+}
+
+type bedUploadForm struct {
+	File *web.Upload `json:"file"`
+}
+
+func bedUpload(r *web.Request) *web.Response {
+	form, err := r.Bind[bedUploadForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.File == nil {
+		return web.JSON(map[string]any{"bytes": 0})
+	}
+	return web.JSON(map[string]any{"bytes": form.File.Size})
+}
+GO
+        ;;
+    esac
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$app/.bed-routes"
+    routes_added=1
+  fi
   bin=$app/target/release/rust; [ "$kind" = go ] && bin=$app/app
-  if [ ! -x "$bin" ] || [ ! -d "$app/public/build" ] || [ -n "${REBUILD:-}" ]; then
+  if [ ! -x "$bin" ] || [ ! -d "$app/public/build" ] || [ -n "${REBUILD:-}" ] || [ -n "$routes_added" ]; then
     echo "setup: $kind: npm run build, then the release binary"
     case $kind in
       rust) tool "$kind" sh -c 'npm run build && cargo build --release' > "$BED/cache/build-$kind.log" 2>&1 ;;

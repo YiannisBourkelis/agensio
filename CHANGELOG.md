@@ -47,7 +47,11 @@
   as `entry`, and health's look at a site's files recognises the projects (`Cargo.toml` naming
   `laravel-rust`, `go.mod` requiring `go.laravel.com`) before `package.json`, which both have. Their
   tasks, units and install follow (`docs/design-site-operations.md` section 28;
-  `docs/configuration.md` 4g; the cookbook's recipe).
+  `docs/configuration.md` 4g; the cookbook's recipe). `tests/laravel-compiled.sh` holds both presets to the
+  bed's two real applications as their deployment guides describe them: installed through the control
+  plane alone, then over HTTP/1.1, HTTP/2 and HTTP/3 the pages, the frontend from disk, the client's
+  address and `https`, an event stream event by event, a 10 MB upload, a restart that lets a request
+  finish, the queue worker and the scheduler.
 
 - **The units of a Laravel Rust or Laravel Go site.** `site-unit` (MCP `site_service_unit`) renders
   `agensio-app-USER.service` for these presets: the binary started from its directory as the site's

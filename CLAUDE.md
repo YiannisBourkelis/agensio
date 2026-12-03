@@ -519,7 +519,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `site_scheduler`; a release installed by `install::binary_release`, its binary refused for another machine and
   approved with the install; F14's helper `service` op, MCP `site_service`, ctl `site-service NAME install|start|stop|restart`,
   only agensio's own render written (`rendered_unit_site`), units removed by `site_delete`, `tests/services.sh` in
-  `agensio-devbox:systemd`; `[control] app_ports` assigned by `assign_app_port` with an output chain in the rendered ruleset
+  `agensio-devbox:systemd`, and `tests/laravel-compiled.sh` there with the bed's two real applications (37 checks); `[control] app_ports` assigned by `assign_app_port` with an output chain in the rendered ruleset
   (`kAppPortsComment`) and health `firewall_app_ports_open`; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
@@ -663,7 +663,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `proxy` preset's site of the report's section 7: three alternating rounds, the CPU of the front and of
   the application apart, bytes, the connections the application accepted during a row
   (`/proc/net/snmp`), memory at rest, at its peak and with 2,000 idle connections; `agensio2` is a second
-  agensio with other site lines. No preset is built. `profile.sh` (perf devbox, privileged) counts one
+  agensio with other site lines. `setup.sh` also adds four routes of the bed's own (`/api/bed/ip`, `/slow`,
+  `/events`, `POST /upload`), which only `tests/laravel-compiled.sh` asks: the presets built on this bed are held to
+  the guides' promises there. `profile.sh` (perf devbox, privileged) counts one
   row per request for agensio, an earlier agensio binary (`AGENSIO_BASE`) and nginx: CPU, cycles,
   instructions, system calls by name, heap allocations (uprobes), memory per idle connection; the
   steps of `docs/design-proxy-cost.md` are measured with it. Measured (`laravel-compiled-20261203-020315.md`,
