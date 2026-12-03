@@ -1240,6 +1240,36 @@ binary), `TimeoutStopSec=150` for a job to finish. `site-service` reads both uni
 either one stopped or failing (a stopped queue worker leaves jobs waiting; a stopped server answers
 502). One application per account, as for the other service presets.
 
+**The tasks**, as the site's account in the project directory, each the binary's own command with
+`--no-interaction` (`site-task NAME TASK`, MCP `site_task`):
+
+| task | runs | when |
+|---|---|---|
+| `migrate_force` | `ENTRY migrate --force` | before a new version serves, after a release that brings migrations |
+| `migrate_status` | `ENTRY migrate:status` | to see which migrations ran |
+| `queue_restart` | `ENTRY queue:restart` | after a release: the workers exit after their job, systemd starts the new binary |
+| `queue_work_once` | `ENTRY queue:work --stop-when-empty --max-time=50` | a manual drain |
+| `schedule_run` | `ENTRY schedule:run` | what the scheduler's timer runs every minute |
+| `schedule_interrupt` | `ENTRY schedule:interrupt` | after a new binary, when the schedule has sub-minute tasks |
+| `schedule_clear_cache` | `ENTRY schedule:clear-cache` | when an overlap lock was left by a task ended early |
+| `cache_clear` | `ENTRY cache:clear` | to empty the application's cache |
+
+They get the unit's variables (`APP_ENV`, `APP_DEBUG`, `LOG_CHANNEL`, `APP_URL`), each replaced by the
+site's environment where it sets the name, and the rest of the site's environment. **The binary runs
+only once a person approved that exact file.** The account opens it below the project without
+following a link, checks that it is a regular file of its own with its execute bit and a program for
+this machine, hashes that descriptor and runs it from there (`fexecve`), only when its SHA-256 is the
+one in the server's ledger (`<state_dir>/.server/approved-binaries`). The first task after a new binary
+waits for a person's code ([approvals](approvals.md)), naming the binary's SHA-256; once approved, the
+tasks of that binary run at once. A binary `site-install` put in place is approved with the install.
+The scheduler's own runs of a binary not approved are refused, never left waiting, and health reports
+`site_binary_unapproved` while the binary on disk is not the approved one.
+
+**The scheduler.** With `scheduler = true` (site field, `ctl --scheduler`) `site-unit` renders the timer
+Laravel PHP sites get, `agensio-schedule-SITE.timer`, which every minute has agensio run the
+`schedule_run` task, in place of the guides' cron line; `site-service` says whether one runs, a cron
+line included.
+
 The settings the application reads go into the site's environment (`site-env-set`): `APP_KEY`
 (`--generate APP_KEY` writes Laravel's form on these sites, `base64:` and 32 random bytes, what the
 default cipher takes), `DATABASE_URL` and whatever else it needs.

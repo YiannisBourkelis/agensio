@@ -281,8 +281,10 @@ std::vector<Finding> env_findings(const json::Value& inspected);
 std::vector<Finding> auth_findings(const Config& cfg, std::time_t now);
 // The helper's app_check as findings, per site: no unit (info, with site_service_unit),
 // stopped, failed or restarting (warn, with site_service_logs and the root line); nothing
-// when active, and nothing at all for a reply that is not ok (a busy helper).
-std::vector<Finding> service_findings(const json::Value& check);
+// when active, and nothing at all for a reply that is not ok (a busy helper). With the ledger of
+// approved binaries (control/binaries.hpp, all()): a Laravel Rust or Go site whose binary on disk is not
+// the one a person approved, by its identity (site_binary_unapproved, docs/design-site-operations.md 28.10).
+std::vector<Finding> service_findings(const json::Value& check, const json::Value& ledger = json::Value::object());
 
 // "a=1&b=x%20y" lookups on a request target's query; "" when absent.
 std::string query_value(std::string_view target, std::string_view key);

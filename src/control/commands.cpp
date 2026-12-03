@@ -2677,9 +2677,26 @@ std::vector<Finding> env_findings(const json::Value& inspected) {
     return out;
 }
 
-std::vector<Finding> service_findings(const json::Value& check) {
+std::vector<Finding> service_findings(const json::Value& check, const json::Value& ledger) {
     std::vector<Finding> out;
     if (!check["ok"].boolean()) return out;  // busy, or no systemctl: nothing to say about it
+    // A site's binary that is not the approved one (docs/design-site-operations.md 28.10): the developer's copy of a new
+    // release, or anyone's with the account. agensio runs it only after a person's code; systemd restarting a unit on its
+    // own runs what is there, so it is said before anyone runs a task.
+    for (const auto& b : check["binaries"].items()) {
+        if (!b["exists"].boolean()) continue;
+        const std::string site(b.get("site")), path(b.get("path"));
+        const json::Value& approved = ledger[site];
+        if (approved.is_object() && approved.get("identity") == b.get("identity")) continue;
+        const std::string what = approved.is_object() ? path + " is not the binary a person approved (" + std::string(approved.get("approved_at")) + ", " +
+                                                            std::string(approved.get("approved_by")) + "): it changed since"
+                                                      : "no person has approved " + path + " yet";
+        out.push_back(Finding{"warn", "site_binary_unapproved", site,
+                              what + "; agensio runs it only after a person's code (its next task or service start asks), while systemd restarting the "
+                                     "site's unit on its own would run it as it is",
+                              "find out who put it there (the developer's new release, or someone else with the account), then site_task " + site +
+                                  " migrate_status asks for its approval, showing its SHA-256"});
+    }
     for (const auto& r : check["services"].items()) {
         const std::string site(r.get("site")), unit(r.get("unit"));
         const json::Value& st = r["state"];

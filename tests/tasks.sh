@@ -17,7 +17,7 @@ PYRT_TOP=/opt/agensio-tasks-py; PYRT=$PYRT_TOP/bin   # a Python laid out as a di
 NODERT=/opt/agensio-tasks-node                           # a node and an npm that report what they were given
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { for b in systemctl journalctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in r1 r2 r3 r4 r5 r6 r9; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T" "$RT" "$PYRT_TOP" "$NODERT"; }
+cleanup() { for b in systemctl journalctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in r1 r2 r3 r4 r5 r6 r7 r9; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T" "$RT" "$PYRT_TOP" "$NODERT"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www $T/default $RT; chown agensio:agensio $T/sites.d $T/logs $T/state; chmod 751 $T/state; chmod 755 $RT
@@ -609,6 +609,30 @@ SH
   rm -f /var/spool/cron/crontabs/r9 /usr/bin/systemctl
   [ -e /usr/bin/systemctl.agensio-orig ] && mv /usr/bin/systemctl.agensio-orig /usr/bin/systemctl
 fi
+
+# Laravel Rust and Laravel Go (docs/design-site-operations.md 28.4, 28.10): the site's own binary, run as its account
+# only by the checksum a person approved. /bin/echo stands for the binary: it says what it was given.
+LG=$T/www/lg.test/app
+ctl site-create --domain lg.test --app laravel-go --root $LG --user r7 --upstream http://127.0.0.1:18396 --https none --listen-plain 127.0.0.1:18395 --yes --reason binary > $T/out
+cp /bin/echo $LG/app; chown r7:r7 $LG/app; chmod 750 $LG/app
+ctl site-update lg.test --entry app --yes --reason binary > /dev/null
+SHA=$(sha256sum $LG/app | cut -d' ' -f1)
+raw_task() { curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "{\"task\":\"$1\",\"confirm\":true,\"reason\":\"binary\"}" http://control/v1/sites/lg.test/task; }
+check "site-tasks: the binary's eight commands, no interpreter of root's" "8 yes" "$(ctl site-tasks lg.test > $T/out; j 'len(d["tasks"])') $(j '"yes" if all("site'"'"'s binary" in t.get("program", "") for t in d["tasks"]) else d["tasks"][0]')"
+check "a binary no person approved: the task waits for approval, naming its SHA-256; nothing ran" "202 True yes no" "$(raw_task migrate_status) $(j 'd["pending"]') $(j '"yes" if any("no person has approved" in r and "'$SHA'" in r for r in d["needs_approval"]) else d["needs_approval"]') $(grep -q 'ran as r7' $T/logs/audit.log && echo yes || echo no)"
+ID=$(j 'd["id"]')
+approve "$ID" > $T/approved
+check "approved: the binary ran as r7 in the site's directory, its own commands, the checksum recorded in the server's ledger (0600)" "True migrate:status --no-interaction yes 600 agensio" \
+  "$(python3 -c "import json; r = json.load(open('$T/approved'))['results'][0]['result']; print(r['ok'], r['output'].strip())") $(python3 -c "import json; print('yes' if json.load(open('$T/state/.server/approved-binaries'))['lg.test']['sha256'] == '$SHA' else 'no')") $(stat -c '%a %U' $T/state/.server/approved-binaries)"
+check "the same binary again: it runs at once, no approval" "200 True migrate:status --no-interaction" "$(raw_task migrate_status) $(j 'd["ok"], d["output"].strip()')"
+cp /bin/true $LG/app.new; chown r7:r7 $LG/app.new; chmod 750 $LG/app.new; mv -f $LG/app.new $LG/app
+check "another binary in its place: the task waits again, saying it changed since approved" "202 yes" "$(raw_task migrate_status) $(j '"yes" if any("changed since a person approved it" in r for r in d["needs_approval"]) else d["needs_approval"]')"
+WAITING=$(curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["waiting"]))')
+"$BIN" ctl site-task lg.test schedule_run --scheduled --yes --reason scheduler --socket $CS > $T/out; RC=$?
+check "the scheduler's own run of the changed binary: refused, never queued (the waiting changes stay as many)" "1 True $WAITING" "$RC $(j 'd["binary_unapproved"]') $(curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["waiting"]))')"
+ctl health > $T/out
+check "health: site_binary_unapproved for the changed binary, with the task that asks for its approval" "warn yes" "$(j '[f["severity"] for f in d["findings"] if f["code"] == "site_binary_unapproved" and f.get("site") == "lg.test"][0]') $(j '"yes" if any("site_task lg.test migrate_status" in f["fix"] for f in d["findings"] if f["code"] == "site_binary_unapproved") else "no"')"
+for id in $(curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin)["approvals"] if p["state"] == "waiting"))'); do "$BIN" ctl approve --reject "$id" --socket $CS > /dev/null; done
 
 stop
 write_config 'task_downloads = false'

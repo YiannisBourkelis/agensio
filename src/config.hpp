@@ -401,6 +401,9 @@ struct SiteConfig {
     // app = "laravel-rust" | "laravel-go": the site has the queue worker's unit (ENTRY queue:work,
     // agensio-queue-USER.service; docs/design-site-operations.md 28.5).
     bool queue_worker = false;
+    // app = "laravel-rust" | "laravel-go": the site has the scheduler's timer (the schedule_run task every minute,
+    // agensio-schedule-SITE.timer; docs/design-site-operations.md 28.5).
+    bool scheduler = false;
     std::size_t max_body_size = 0;          // this site's request-body limit (413 above; drives the pool's upload sizes); 0 = [server] max_body_size
     std::vector<std::string> index{"index.html"};
     std::vector<TryStep> try_files;  // default for locations that do not set their own
@@ -951,6 +954,9 @@ std::vector<std::string> app_unit_names(const SiteConfig& site);
 bool schedule_app(std::string_view app) noexcept;
 // The scheduler units of a site: agensio-schedule-<site>.timer starts agensio-schedule-<site>.service.
 std::string schedule_unit_name(std::string_view site, bool timer);
+// Whether agensio renders and watches the site's scheduler: a Laravel site (schedule_app), or a Laravel Rust
+// or Laravel Go site with scheduler = true.
+bool site_scheduler(const SiteConfig& site) noexcept;
 // A project name `project = "..."` takes: ^[a-z_][a-z0-9_]{0,63}$ and not a module the
 // project would shadow (django, wagtail, site, test, ...). "" or why.
 std::string check_project_name(std::string_view name);

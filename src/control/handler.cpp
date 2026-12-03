@@ -20,6 +20,7 @@
 #include <unistd.h>
 #endif
 
+#include "control/binaries.hpp"
 #include "control/commands.hpp"
 #include "control/protection.hpp"
 #include "control/reference.hpp"
@@ -37,6 +38,7 @@
 #include "services/install.hpp"
 #include "services/pools.hpp"
 #include "services/provision.hpp"
+#include "services/sitebinary.hpp"
 #include "services/tasks.hpp"
 #include "services/totp.hpp"
 
@@ -1073,6 +1075,7 @@ void ControlHandler::site_trash(Stream& s, std::string_view name, std::string_vi
                 done();
                 return;
             }
+            forget_binary(key);  // its approved binary went into the trash with it; a restore asks again
             std::string moved;
             for (const auto& p : r["pieces"].items()) moved += (moved.empty() ? "" : ", ") + std::string(p.get("from"));
             audit_peer(s, what, "deleted with its files: " + moved + " -> " + std::string(r.get("directory")) + "; the account " +
@@ -2091,7 +2094,9 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
     // An enabled file that would be set aside is refused and disabled again. The reload with the PHP
     // pools around it (docs/design-php-versions.md 6.1): an enabled site's pool is up before it is served,
     // a disabled or deleted one's goes after; the answer waits when the caller can.
-    auto after = [this, &s, file, disabled, set_aside, action, what, env_file, env_state, env_exposed, finish](ReloadOutcome o) {
+    const SiteConfig* deleted = action == "delete" ? control::find_site(cfg, name) : nullptr;
+    const std::string deleted_key = deleted ? deleted->server_names.front() : std::string(name);
+    auto after = [this, &s, file, disabled, set_aside, action, what, env_file, env_state, env_exposed, deleted_key, finish](ReloadOutcome o) {
         std::error_code ec;
         if (!o.ok) {
             if (action == "disable") std::filesystem::rename(disabled, file, ec);
@@ -2105,6 +2110,8 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
             if (finish) finish();
             return;
         }
+        // A deleted site's approved binary goes with it (docs/design-site-operations.md 28.10): a site made again asks again.
+        if (action == "delete") forget_binary(deleted_key);
         std::string aside_note;
         for (const auto& f : set_aside) aside_note += (aside_note.empty() ? "" : ", ") + f + " -> " + f + ".bak";
         audit_peer(s, what, std::string(action) + " " + file.string() + (aside_note.empty() ? "" : "; root additions set aside: " + aside_note));
@@ -2588,6 +2595,14 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     }
     const bool dry_run = body["dry_run"].boolean();
     const std::string key = site->server_names.front();
+    // A Laravel Rust or Go site's binary runs only by the checksum a person approved (docs/design-site-operations.md 28.10):
+    // the one this approved request is bound to, else the ledger's; the helper hashes the file it runs and refuses another.
+    const bool site_binary = std::string_view(row->runtime) == tasks::kSiteBinary;
+    std::string approved_sha256;
+    if (site_binary) {
+        if (approving_ && sitebinary::valid_sha256(body.get("binary_sha256"))) approved_sha256 = std::string(body.get("binary_sha256"));
+        else if (const auto b = control::BinaryLedger(control::binary_ledger_path(cfg)).find(key)) approved_sha256 = b->sha256;
+    }
     // The site's scheduler timer (2026-11-04, the grabloop.app answer): schedule_run every minute, quietly.
     // It holds no task slot, so a deploy's migrate is never refused for it, and is skipped while a task
     // runs on the site or the previous minute's still runs; its runs are kept apart from the deploy's
@@ -2608,6 +2623,9 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         json::Value sreq = json::Value::object().set("op", "task_run").set("site", key).set("task", task).set("params", params).set("dry_run", false)
                                .set("app", app).set("root", setup.dir).set("secrets", site_secrets(*site, setup.dir));
         if (!setup.program.empty()) sreq.set("program", setup.program);
+        // Never queued for approval: a changed binary would leave a waiting change every minute. Refused, recorded with the
+        // run, and health says why (site_binary_unapproved).
+        if (site_binary) sreq.set("entry", site->entry).set("base_url", app_context(cfg, *site).base_url).set("approved_sha256", approved_sha256);
         backend_->task_async(sreq, [this, &s, what = std::string(what), key, done](json::Value r) {
             scheduling_.erase(key);
             ScheduleRecord& rec = schedule_[key];
@@ -2661,6 +2679,9 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     json::Value req = json::Value::object().set("op", "task_run").set("site", key).set("task", task).set("params", params).set("dry_run", dry_run)
                           .set("app", app).set("root", setup.dir).set("secrets", site_secrets(*site, setup.dir));
     if (!setup.program.empty()) req.set("program", setup.program);
+    if (site_binary) req.set("entry", site->entry).set("base_url", app_context(cfg, *site).base_url).set("approved_sha256", approved_sha256);
+    // Who approved this run, kept for the ledger: approving_ is set only around the synchronous call.
+    const std::string approver = approving_ ? approving_->approver + " (approval " + approving_->id + ")" : std::string();
     if (python_app(app)) {  // what a Django site's tasks are told (the helper derives the same from the file on disk)
         const AppContext ac = app_context(cfg, *site);
         req.set("project", site->project).set("hosts", ac.hosts).set("origins", ac.origins).set("base_url", ac.base_url)
@@ -2680,8 +2701,36 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         for (const char* t : {"bundle_install", "db_migrate", "db_prepare", "plugins_migrate", "assets_precompile", "pip_install_requirements",
                               "pip_install", "django_settings", "migrate", "collectstatic", "npm_ci", "npm_run"})
             if (task == t) restart = "agensio-app-" + site->user + ".service";
-    backend_->task_async(req, [this, &s, what = std::string(what), key, task, dry_run, before, restart, done](json::Value r) {
+    const bool approved_run = approving_ != nullptr;
+    backend_->task_async(req, [this, &s, what = std::string(what), key, task, dry_run, before, restart, request = body, approved_sha256, approver, approved_run,
+                               done](json::Value r) {
         if (!dry_run) running_tasks_.erase(key);
+        // A binary no person approved (docs/design-site-operations.md 28.10): nothing ran. The request waits for a person's
+        // code, bound to the checksum of the very file the helper found; the approved run itself that meets another file is
+        // refused, since the file changed after it was shown.
+        if (r["binary_unapproved"].boolean() && !dry_run) {
+            const json::Value& b = r["binary"];
+            const std::string sha(b.get("sha256"));
+            if (approved_run || !sitebinary::valid_sha256(sha)) {
+                audit_peer(s, what, "refused: " + std::string(r.get("error")));
+                reply(s, 409, r.set("hint", "the binary is not the one approved: it changed after the approval was asked for. Run the task again; "
+                                            "the new binary waits for its own approval"));
+                done();
+                return;
+            }
+            json::Value bound = request;
+            bound.set("binary_sha256", sha);
+            const std::string reason = std::string(request.get("reason"));
+            const std::string why = "runs the site's binary " + std::string(b.get("path")) + ", which " +
+                                    (approved_sha256.empty() ? std::string("no person has approved") : std::string("changed since a person approved it")) +
+                                    " (SHA-256 " + sha + ", " + std::to_string(static_cast<long long>(b["size"].num())) + " bytes, " +
+                                    std::string(b.get("machine")) + "): it runs as the site's account, now and whenever the site's units start it";
+            if (auto c = pending_change(s, "/v1/sites/" + key + "/task", bound, reason, {why})) store_pending(s, c, r);
+            done();
+            return;
+        }
+        // The binary that ran: recorded when a person approved it here, or when the approved one now lies elsewhere on disk.
+        if (!dry_run && r["ran"].boolean() && r["binary"].is_object()) remember_binary(key, r["binary"], approved_run ? approver : std::string(), "task");
         // The whole output stays here; the answer carries its end on success, its start and
         // end on failure, and says how to read the rest.
         if (!dry_run && r["ran"].boolean() && r.get("wrote").empty()) {
@@ -2799,6 +2848,33 @@ std::string joined(const json::Value& names) {
 }
 
 }  // namespace
+
+void ControlHandler::forget_binary(const std::string& site) {
+    const control::BinaryLedger ledger(control::binary_ledger_path(backend_->running()));
+    if (const std::string why = ledger.forget(site); !why.empty()) log_.warn("the ledger of approved binaries: " + why);
+}
+
+void ControlHandler::remember_binary(const std::string& site, const json::Value& b, const std::string& approver, const char* how) {
+    const control::BinaryLedger ledger(control::binary_ledger_path(backend_->running()));
+    const auto prior = ledger.find(site);
+    const std::string sha(b.get("sha256")), identity(b.get("identity"));
+    if (!sitebinary::valid_sha256(sha)) return;
+    control::ApprovedBinary a;
+    if (!approver.empty()) {
+        a.approved_at = now_stamp();
+        a.approved_by = approver;
+        a.how = how;
+    } else {
+        // Not approved here: only the approved checksum met at another place on disk is noted, nothing else.
+        if (!prior || prior->sha256 != sha || prior->identity == identity) return;
+        a = *prior;
+    }
+    a.sha256 = sha;
+    a.identity = identity;
+    a.path = std::string(b.get("path"));
+    a.size = b["size"].num();
+    if (const std::string why = ledger.record(site, a); !why.empty()) log_.warn("the ledger of approved binaries (" + control::binary_ledger_path(backend_->running()).string() + "): " + why);
+}
 
 void ControlHandler::log_exposures(const json::Value& r) {
     for (const auto& n : r["tightened"].items())
@@ -2979,6 +3055,17 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                     summary += "; the queue worker " + q + " is " + qactive;
                     if (qactive != "active") steps.push("as root: systemctl enable --now " + q + " (site_service_logs " + key + " shows its lines)");
                 }
+            }
+            // And its scheduler, with scheduler = true: the timer as installed, and any cron line that runs schedule:run for the site.
+            if (const json::Value& v = r["scheduler"]; v.is_object()) {
+                const std::string timer(v.get("timer_unit"));
+                const bool on = v["installed"].boolean() && (v["enabled"].boolean() || v["active"].boolean());
+                const std::size_t crons = v["cron"].items().size();
+                summary += on ? "; the scheduler " + timer + " is on" : v["installed"].boolean() ? "; the scheduler " + timer + " is installed but not enabled"
+                                                                                                    : "; the scheduler " + timer + " is not installed";
+                if (crons) summary += "; cron runs schedule:run for this site too";
+                if (on && crons) steps.push("two schedulers run every scheduled task twice: keep one (health site_schedule_duplicate says how)");
+                else if (!on && !crons) steps.push("site_service_unit " + key + " renders the scheduler with the server; root installs it the same way");
             }
             r.set("summary", summary);
             if (!steps.items().empty()) r.set("next_steps", std::move(steps));
@@ -3440,13 +3527,13 @@ std::string ControlHandler::approval_preview(std::string_view path, const json::
     return control::escape_for_terminal("POST " + std::string(path) + "\n" + shown.dump());
 }
 
-bool ControlHandler::queue_for_approval(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body,
-                                        std::string_view reason, std::vector<std::string> why, std::function<void()>& done) {
+std::shared_ptr<control::PendingChange> ControlHandler::pending_change(Stream& s, std::string_view path, const json::Value& body, std::string_view reason,
+                                                                       std::vector<std::string> why) {
     auto c = std::make_shared<control::PendingChange>();
     c->id = control::new_approval_id();
     if (c->id.empty() || !totp::available()) {
         reply(s, 503, json::Value::object().set("error", "this change waits for a person's approval, and this agensio was built without OpenSSL, which approvals need"));
-        return false;
+        return nullptr;
     }
     c->path = std::string(path);
     c->body = body.dump();
@@ -3457,55 +3544,64 @@ bool ControlHandler::queue_for_approval(Stream& s, WorkerState& ws, std::string_
     c->reason = clean_line(reason, 300);
     c->reasons = std::move(why);
     c->preview = approval_preview(path, body);
-    // Stored only once it is known to be one that would run: a person is never asked about a change
-    // that fails anyway (design 27.3). The dry run's answer goes with it: for a task, the exact argv.
-    auto store = [this, &s, c](const json::Value& checked) {
-        const std::time_t now = std::time(nullptr);
-        // A file change: the person reads the change itself, made from its dry run (what is there now, the
-        // diff, what the path does); the stored request is bound to the file it was shown against, so a
-        // file changed meanwhile refuses the approved write (design 27.3).
-        if (c->path.ends_with("/file") && checked.is_object()) {
-            const std::string name = c->path.substr(10, c->path.size() - 10 - 5);
-            if (const SiteConfig* site = control::find_site(backend_->running(), name)) {
-                json::Value body;
-                std::string err;
-                json::parse(c->body, body, err);
-                const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
-                c->preview = control::escape_for_terminal(file_preview(*site, site_root, body, checked, c->reasons));
-                const std::string op(body.get("op"));
-                if (body.get("if_sha256").empty()) {
-                    if (op == "write" || op == "edit") {
-                        const json::Value& cur = checked["current"];
-                        if (!cur["exists"].boolean()) body.set("if_sha256", "absent");
-                        else if (!cur.get("sha256").empty()) body.set("if_sha256", cur.get("sha256"));
-                    } else if (op == "delete" && !checked.get("sha256").empty()) {
-                        body.set("if_sha256", checked.get("sha256"));
-                    }
-                }
-                c->body = body.dump();
-            }
-        }
-        if (checked.is_object() && !c->path.ends_with("/file")) {
-            std::string_view act = c->path == "/v1/sites" ? std::string_view("create") : std::string_view();
-            if (const std::size_t slash = c->path.find('/', 10); c->path.starts_with("/v1/sites/") && slash != std::string::npos) act = std::string_view(c->path).substr(slash + 1);
+    return c;
+}
+
+void ControlHandler::store_pending(Stream& s, const std::shared_ptr<control::PendingChange>& c, const json::Value& checked) {
+    const std::time_t now = std::time(nullptr);
+    // A file change: the person reads the change itself, made from its dry run (what is there now, the
+    // diff, what the path does); the stored request is bound to the file it was shown against, so a
+    // file changed meanwhile refuses the approved write (design 27.3).
+    if (c->path.ends_with("/file") && checked.is_object()) {
+        const std::string name = c->path.substr(10, c->path.size() - 10 - 5);
+        if (const SiteConfig* site = control::find_site(backend_->running(), name)) {
             json::Value body;
             std::string err;
             json::parse(c->body, body, err);
-            const std::string more = checked_preview(c->path, act, body, checked, c->reasons);
-            if (!more.empty()) c->preview = control::escape_for_terminal(more);
+            const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
+            c->preview = control::escape_for_terminal(file_preview(*site, site_root, body, checked, c->reasons));
+            const std::string op(body.get("op"));
+            if (body.get("if_sha256").empty()) {
+                if (op == "write" || op == "edit") {
+                    const json::Value& cur = checked["current"];
+                    if (!cur["exists"].boolean()) body.set("if_sha256", "absent");
+                    else if (!cur.get("sha256").empty()) body.set("if_sha256", cur.get("sha256"));
+                } else if (op == "delete" && !checked.get("sha256").empty()) {
+                    body.set("if_sha256", checked.get("sha256"));
+                }
+            }
+            c->body = body.dump();
         }
-        const std::string id = c->id, first = c->reasons.front(), what = c->path.substr(4) + (c->reason.empty() ? "" : " (" + c->reason + ")");
-        c->created = now;  // the answer is made before the store sets it (alpha.120's first build answered an age of 56 years)
-        json::Value answer = control::pending_json(*c, now, false);
-        if (!approvals_.add(*c, now)) {
-            reply(s, 429, json::Value::object().set("error", std::to_string(control::ApprovalStore::kMaxWaiting) +
-                                                                  " changes already wait for approval: a person approves or rejects them first (agensio ctl approve)"));
-            return;
-        }
-        audit_peer(s, what, "waits for approval " + id + ": " + first);
-        answer.set("ok", true).set("pending", true).set("approve", kApproveHow);
-        reply(s, 202, answer);
-    };
+    }
+    if (checked.is_object() && !c->path.ends_with("/file")) {
+        std::string_view act = c->path == "/v1/sites" ? std::string_view("create") : std::string_view();
+        if (const std::size_t slash = c->path.find('/', 10); c->path.starts_with("/v1/sites/") && slash != std::string::npos) act = std::string_view(c->path).substr(slash + 1);
+        json::Value body;
+        std::string err;
+        json::parse(c->body, body, err);
+        const std::string more = checked_preview(c->path, act, body, checked, c->reasons);
+        if (!more.empty()) c->preview = control::escape_for_terminal(more);
+    }
+    const std::string id = c->id, first = c->reasons.front(), what = c->path.substr(4) + (c->reason.empty() ? "" : " (" + c->reason + ")");
+    c->created = now;  // the answer is made before the store sets it (alpha.120's first build answered an age of 56 years)
+    json::Value answer = control::pending_json(*c, now, false);
+    if (!approvals_.add(*c, now)) {
+        reply(s, 429, json::Value::object().set("error", std::to_string(control::ApprovalStore::kMaxWaiting) +
+                                                              " changes already wait for approval: a person approves or rejects them first (agensio ctl approve)"));
+        return;
+    }
+    audit_peer(s, what, "waits for approval " + id + ": " + first);
+    answer.set("ok", true).set("pending", true).set("approve", kApproveHow);
+    reply(s, 202, answer);
+}
+
+bool ControlHandler::queue_for_approval(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body,
+                                        std::string_view reason, std::vector<std::string> why, std::function<void()>& done) {
+    auto c = pending_change(s, path, body, reason, std::move(why));
+    if (!c) return false;
+    // Stored only once it is known to be one that would run: a person is never asked about a change
+    // that fails anyway (design 27.3). The dry run's answer goes with it: for a task, the exact argv.
+    auto store = [this, &s, c](const json::Value& checked) { store_pending(s, c, checked); };
     const bool update = path.starts_with("/v1/sites/") && action.empty(), create = path == "/v1/sites";
     // The environment's change too (the alpha.125 report, problem 1: an open quote and lower-case names
     // were stored, and failed only once approved); never a reveal, whose dry run is no answer to store.

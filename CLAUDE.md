@@ -513,7 +513,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `laravel-go`, `binary_app`: the application a binary of the site's own, `/build/` from `public/build/`,
   answers streamed and 16 MB bodies by default; units `agensio-app-USER.service` and with `queue_worker`
   `agensio-queue-USER.service`, `app_unit_names`; the environment refuses `SERVER_HOST`, `SERVER_PORT`,
-  `APP_BASE_PATH`; design-site-operations.md 28, alpha.153) on a site expands
+  `APP_BASE_PATH`; tasks of the binary's own commands (rows `laravel-binary`, runtime `site`), the binary
+  opened, checked and hashed by `services/sitebinary.*` and run with `fexecve` only by a checksum a person
+  approved, the ledger `control/binaries.*`, health `site_binary_unapproved`; `scheduler = true` and
+  `site_scheduler`; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in

@@ -8,6 +8,7 @@
 
 #include "core/cpus.hpp"
 #include "core/openssl_compat.hpp"
+#include "control/binaries.hpp"
 #include "control/commands.hpp"
 #include "control/php.hpp"
 #include "control/peer.hpp"
@@ -1214,7 +1215,8 @@ json::Value Server::health_with(const std::vector<control::Finding>& more) {
             // up showed only as 502s): one systemctl show for all their units, through the
             // helper, never waited for.
             if (std::any_of(cfg.sites.begin(), cfg.sites.end(), [](const SiteConfig& s) { return service_app(s.app) && !s.user.empty(); })) {
-                const auto more = control::service_findings(provisioner_.try_request(json::Value::object().set("op", "app_check")));
+                const auto more = control::service_findings(provisioner_.try_request(json::Value::object().set("op", "app_check")),
+                                                            control::BinaryLedger(control::binary_ledger_path(cfg)).all());
                 extra.insert(extra.end(), more.begin(), more.end());
             }
         } else {
@@ -2075,8 +2077,10 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
     std::thread([this, req, ctl, done = std::move(done)] {
         json::Value r;
         if (provisioner_.available()) {
-            r = provisioner_.request(json::Value::object().set("op", "task_run").set("site", req["site"]).set("task", req["task"])
-                                         .set("params", req["params"]).set("dry_run", req["dry_run"].boolean()));
+            json::Value named = json::Value::object().set("op", "task_run").set("site", req["site"]).set("task", req["task"])
+                                    .set("params", req["params"]).set("dry_run", req["dry_run"].boolean());
+            if (!req.get("approved_sha256").empty()) named.set("approved_sha256", req["approved_sha256"]);  // the ledger's (docs/design-site-operations.md 28.10)
+            r = provisioner_.request(named);
         } else {
 #ifndef _WIN32
             const tasks::Row* row = tasks::find(req.get("app"), req.get("task"));
@@ -2101,6 +2105,7 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
                 tr.ctx.app = std::string(req.get("app"));
                 tr.ctx.site = std::string(req.get("site"));
                 tr.ctx.project = std::string(req.get("project"));
+                tr.ctx.entry = std::string(req.get("entry"));
                 tr.ctx.hosts = std::string(req.get("hosts"));
                 tr.ctx.origins = std::string(req.get("origins"));
                 tr.ctx.base_url = std::string(req.get("base_url"));
@@ -2113,6 +2118,7 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
                 for (const auto& sec : req["secrets"].items()) tr.secrets.push_back(sec.str());
                 tr.downloads_allowed = ctl.task_downloads;
                 tr.dry_run = req["dry_run"].boolean();
+                tr.approved_sha256 = std::string(req.get("approved_sha256"));
                 r = tasks::execute(tr);
                 if (!est.notes.empty()) {
                     json::Value notes = json::Value::array();

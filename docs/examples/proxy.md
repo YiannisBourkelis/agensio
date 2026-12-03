@@ -143,23 +143,31 @@ agensio ctl path-check shop.example.com /.env                # 404 from agensio,
 directory as the site's account, `SERVER_HOST` and `SERVER_PORT` from the upstream,
 `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` from the site's name, then the site's
 environment file, where `APP_KEY` and `DATABASE_URL` go. With `queue_worker = true` it renders a
-second unit for the binary's `queue:work`.
+second unit for the binary's `queue:work`, and with `scheduler = true` the timer that runs the
+`schedule_run` task every minute.
 
 **On a managed site.**
 
 ```sh
-agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --queue-worker --yes --reason "shop application"
+agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --queue-worker --scheduler --yes --reason "shop application"
 agensio ctl site-update shop.example.com --entry app --yes --reason "shop application"
 agensio ctl site-env-set shop.example.com --generate APP_KEY --set DATABASE_URL=postgres://shop@127.0.0.1/shop --yes --reason "shop application"
+agensio ctl site-task shop.example.com migrate_force --yes --reason "shop application"   # the first run of a new binary asks for its approval
 agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-app-shop.service     # as root
 agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-queue-shop.service   # as root
-systemctl daemon-reload && systemctl enable --now agensio-app-shop.service agensio-queue-shop.service
+agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-schedule-shop.example.com.service   # as root
+agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-schedule-shop.example.com.timer     # as root
+systemctl daemon-reload && systemctl enable --now agensio-app-shop.service agensio-queue-shop.service agensio-schedule-shop.example.com.timer
 ```
 
-**MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user`, `upstream`
-and `queue_worker`; `site_update` with `entry`; `site_env_set` for `APP_KEY` and
-`DATABASE_URL`; `site_service_unit` for root's units, `site_service_status` for whether they
-run.
+A new binary runs only once a person approved it by its SHA-256: the first task after one waits
+for the code from the authenticator app (`agensio ctl approve`), and later tasks of the same binary
+run at once.
+
+**MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user`, `upstream`,
+`queue_worker` and `scheduler`; `site_update` with `entry`; `site_env_set` for `APP_KEY` and
+`DATABASE_URL`; `site_task` with `task` "migrate_force", then `approvals_ask`; `site_service_unit`
+for root's units, `site_service_status` for whether they run.
 
 **Reference:** [Laravel Rust and Laravel Go](../configuration.md#4g-laravel-rust-and-laravel-go-app--laravel-rust-app--laravel-go),
 [Reverse proxy](../configuration.md#12-reverse-proxy).

@@ -21,6 +21,7 @@
 #endif
 
 #include "services/pools.hpp"
+#include "services/sitebinary.hpp"
 
 namespace agensio::tasks {
 
@@ -312,6 +313,10 @@ const std::vector<Family>& families() {
         // Laravel (2026-11-04, the grabloop.app report): the application reads its own .env, so the
         // tasks need no variables of agensio's; what artisan may write that is a credential.
         {"laravel", {}, {".env", ".env.*", "storage/*.key", "database/*.sqlite"}},
+        // Laravel Rust and Laravel Go: what their units set (docs/design-site-operations.md 28.5), the site's environment
+        // winning over all but none; the .env and SQLite files are credentials.
+        {"laravel-binary", {}, {".env", ".env.*", "storage/*.sqlite", "storage/app/*.sqlite", "database/*.sqlite"},
+         {{"APP_ENV", "production"}, {"APP_DEBUG", "false"}, {"LOG_CHANNEL", "stderr"}, {"APP_URL", "{base_url}"}}},
     };
     return f;
 }
@@ -509,6 +514,26 @@ const std::vector<Row>& rows() {
         {"laravel", "queue_work_once", "Works the queue until it is empty, at most 50 s (php artisan queue:work --stop-when-empty --max-time=50): a manual drain.",
          "php", "php", {{"artisan"}, {"queue:work"}, {"--stop-when-empty"}, {"--max-time=50"}, {"--no-interaction"}}, {}, {}, false, false, 300,
          {{"artisan", kNoArtisan}}},
+        // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.4): the binary's own commands, as their deployment and
+        // queues guides name them, run by the site's account in the project with the unit's variables; the program is the
+        // site's binary (its entry), run only once a person approved its checksum (28.10). Laravel PHP's names where the
+        // command is the same.
+        {"laravel-binary", "migrate_force", "Runs the pending database migrations (ENTRY migrate --force): before the new version serves, after each release that brings migrations.",
+         "site", "", {{"migrate"}, {"--force"}, {"--no-interaction"}}, {}, {}, false, false, 1800},
+        {"laravel-binary", "migrate_status", "Lists the migrations and whether each ran (ENTRY migrate:status).",
+         "site", "", {{"migrate:status"}, {"--no-interaction"}}, {}, {}, false, false, 120},
+        {"laravel-binary", "queue_restart", "Tells the queue workers to exit after their current job (ENTRY queue:restart), so systemd starts the new binary: after a release.",
+         "site", "", {{"queue:restart"}, {"--no-interaction"}}, {}, {}, false, false, 120},
+        {"laravel-binary", "queue_work_once", "Works the queue until it is empty, at most 50 s (ENTRY queue:work --stop-when-empty --max-time=50): a manual drain.",
+         "site", "", {{"queue:work"}, {"--stop-when-empty"}, {"--max-time=50"}, {"--no-interaction"}}, {}, {}, false, false, 300},
+        {"laravel-binary", "schedule_run", "Runs the scheduled tasks that are due (ENTRY schedule:run): what the site's scheduler timer runs every minute. They are the application's own and may use the network.",
+         "site", "", {{"schedule:run"}, {"--no-interaction"}}, {}, {}, false, false, 900},
+        {"laravel-binary", "schedule_interrupt", "Stops a schedule:run that is repeating sub-minute tasks (ENTRY schedule:interrupt): once a new binary is in place, so the old one ends.",
+         "site", "", {{"schedule:interrupt"}, {"--no-interaction"}}, {}, {}, false, false, 120},
+        {"laravel-binary", "schedule_clear_cache", "Removes the overlap locks of scheduled tasks (ENTRY schedule:clear-cache): when one was ended before it finished and the scheduler skips it.",
+         "site", "", {{"schedule:clear-cache"}, {"--no-interaction"}}, {}, {}, false, false, 120},
+        {"laravel-binary", "cache_clear", "Empties the application's cache (ENTRY cache:clear).",
+         "site", "", {{"cache:clear"}, {"--no-interaction"}}, {}, {}, false, false, 120},
     };
     return r;
 }
@@ -544,6 +569,8 @@ std::string_view base_of(std::string_view app) noexcept {
     // releases; the grabloop.app report) has Laravel's rows: each needs an artisan file, so a site
     // that is no Laravel application is refused by the row's need, never run.
     if (app == "php") return "laravel";
+    // Laravel Rust and Laravel Go run the same commands of their binaries.
+    if (app == "laravel-rust" || app == "laravel-go") return "laravel-binary";
     return {};
 }
 
@@ -612,6 +639,9 @@ json::Value catalog(std::string_view app, const CatalogContext* ctx) {
             json::Value env = json::Value::array();
             for (const auto& n : r.needs_env) env.push(n.path);
             if (!env.items().empty()) item.set("needs_env", std::move(env));
+        } else if (std::string_view(r.runtime) == kSiteBinary) {
+            // No interpreter: the site's own binary (docs/design-site-operations.md 28.4), whose check is its checksum.
+            item.set("program", "the site's binary (its entry), run as the site's account; a binary no person approved waits for one's code first");
         } else if (ctx && std::string_view(r.runtime) == "php" && ctx->php_program.empty()) {
             // The site's PHP version has no command-line binary: what root installs (the grabloop.app report).
             json::Value in = json::Value::object().set("ok", false).set("error", ctx->php_problem);
@@ -711,6 +741,7 @@ namespace {
 // running a rails row redmine's credential patterns), else the row's.
 const Family* family_for(const Row& row, const Context& ctx) {
     if (const Family* f = ctx.app.empty() ? nullptr : family(ctx.app)) return f;
+    if (const Family* f = ctx.app.empty() ? nullptr : family(base_of(ctx.app))) return f;
     return family(row.app);
 }
 }  // namespace
@@ -737,7 +768,9 @@ Plan build(const Row& row, const json::Value& params, const Context& ctx, const 
     }
     // The environment is built, never inherited: the runtime's directory first on PATH, the
     // account's home and its tmp/, a UTF-8 locale, then the preset's and the row's variables.
-    std::vector<std::string> path{ctx.runtime_dir};
+    // The runtime's directory first, when the row has one: an empty entry would put the working directory on PATH.
+    std::vector<std::string> path;
+    if (!ctx.runtime_dir.empty()) path.push_back(ctx.runtime_dir);
     for (const char* d : {"/usr/local/bin", "/usr/bin", "/bin"})
         if (std::find(path.begin(), path.end(), d) == path.end()) path.emplace_back(d);
     std::string joined;
@@ -754,6 +787,13 @@ Plan build(const Row& row, const json::Value& params, const Context& ctx, const 
         if (std::none_of(plan.env.begin(), plan.env.begin() + static_cast<std::ptrdiff_t>(fixed), [&](const std::string& e) { return e.starts_with(prefix); }))
             plan.env.push_back(prefix + v);
     }
+    // The family's defaults, for the names the site's environment left out (a unit's Environment= lines).
+    if (const Family* f = family_for(row, ctx))
+        for (const auto& [k, v] : f->defaults) {
+            const std::string prefix = std::string(k) + "=";
+            if (std::none_of(plan.env.begin(), plan.env.end(), [&](const std::string& e) { return e.starts_with(prefix); }))
+                plan.env.push_back(prefix + expand(v, params, ctx));
+        }
     plan.cwd = ctx.root;
     plan.timeout = std::min(row.timeout, ctx.timeout);
     plan.processes = ctx.processes;
@@ -1190,6 +1230,9 @@ json::Value run(const Plan& plan, int cwd_fd) {
         return r.set("error", std::string("fork: ") + std::strerror(e));
     }
     if (pid == 0) {  // the child: async-signal-safe calls only until exec
+        // The site's binary (a kSiteBinary row) above the standard descriptors, before they are replaced.
+        int binary = plan.exec_fd;
+        if (binary >= 0 && binary < 3) binary = ::fcntl(binary, F_DUPFD_CLOEXEC, 3);
         ::setpgid(0, 0);
         struct sigaction dfl {};
         dfl.sa_handler = SIG_DFL;
@@ -1210,8 +1253,16 @@ json::Value run(const Plan& plan, int cwd_fd) {
         ::setrlimit(RLIMIT_NOFILE, &rl);
         rl.rlim_cur = rl.rlim_max = 0;
         ::setrlimit(RLIMIT_CORE, &rl);
-        close_from(3);
-        ::execve(exec_path, argv.data(), envp.data());
+        if (plan.exec_fd >= 0) {
+            // The very file that was checked and hashed, run from its descriptor (fexecve): no path is looked up again,
+            // so a file put in its place since cannot run instead. Descriptor 3, closed by the exec.
+            if (binary < 0 || (binary != 3 && ::dup2(binary, 3) != 3) || ::fcntl(3, F_SETFD, FD_CLOEXEC) != 0) ::_exit(126);
+            close_from(4);
+            ::fexecve(3, argv.data(), envp.data());
+        } else {
+            close_from(3);
+            ::execve(exec_path, argv.data(), envp.data());
+        }
         static const char msg[] = "agensio: the program could not be executed\n";
         (void)!::write(2, msg, sizeof msg - 1);
         ::_exit(127);
@@ -1383,6 +1434,17 @@ json::Value sweep(int root_fd, const std::string& root, const std::vector<std::s
 namespace {
 
 json::Value refusal(std::string why) { return json::Value::object().set("ok", false).set("error", std::move(why)); }
+
+// A descriptor closed when it goes out of scope: the site's binary, held from its check to its run.
+struct OwnedFd {
+    int fd = -1;
+    OwnedFd() = default;
+    OwnedFd(const OwnedFd&) = delete;
+    OwnedFd& operator=(const OwnedFd&) = delete;
+    ~OwnedFd() {
+        if (fd >= 0) ::close(fd);
+    }
+};
 
 // The first variable the row needs that the site's environment does not hold, as a refusal; "".
 std::string missing_env(const Row& row, const Context& ctx) {
@@ -1578,18 +1640,36 @@ json::Value execute(const Request& req) {
             ::close(root_fd);
             return refusal("the account's home: " + why);
         }
-    // The interpreter: root's alone, or nothing runs.
+    // The program: root's interpreter alone, or the site's own binary as this account opened, checked and hashed it.
     std::string program;
-    bool missing = false;
-    const std::string configured = req.ctx.program.empty() ? req.ctx.runtime_dir + "/" + row.program : req.ctx.program;
-    if (std::string bad = trusted_program(configured, req.sites_root, program, missing); !bad.empty()) {
-        ::close(root_fd);
-        json::Value f = refusal("the " + std::string(row.runtime) + " runtime: " + bad);
-        f.set("hint", "the interpreter comes from [control] runtimes in root's configuration file (" + std::string(row.runtime) + " = \"" + req.ctx.runtime_dir +
-                          "\"); agensio never runs one a site could have written");
-        if (missing)
-            if (const std::string cmd = install_hint(row.runtime); !cmd.empty()) f.set("run_as_root", cmd);
-        return f;
+    const bool site_binary = std::string_view(row.runtime) == kSiteBinary;
+    OwnedFd exec_fd;
+    sitebinary::Facts binary;
+    if (site_binary) {
+        if (req.ctx.entry.empty()) {
+            ::close(root_fd);
+            return refusal("the site names no entry, its binary: site_update with entry (app for Laravel Go, target/release/NAME for Laravel Rust)");
+        }
+        std::string why;
+        exec_fd.fd = sitebinary::open_binary(root_fd, req.ctx.root, req.ctx.entry, binary, why);
+        if (exec_fd.fd >= 0) binary.sha256 = sitebinary::digest(exec_fd.fd);
+        if (exec_fd.fd < 0 || binary.sha256.empty()) {
+            ::close(root_fd);
+            return refusal(exec_fd.fd < 0 ? why : "the SHA-256 of " + binary.path + " could not be computed, and a binary runs only by its checksum (a build without OpenSSL runs none)");
+        }
+        program = binary.path;
+    } else {
+        bool missing = false;
+        const std::string configured = req.ctx.program.empty() ? req.ctx.runtime_dir + "/" + row.program : req.ctx.program;
+        if (std::string bad = trusted_program(configured, req.sites_root, program, missing); !bad.empty()) {
+            ::close(root_fd);
+            json::Value f = refusal("the " + std::string(row.runtime) + " runtime: " + bad);
+            f.set("hint", "the interpreter comes from [control] runtimes in root's configuration file (" + std::string(row.runtime) + " = \"" + req.ctx.runtime_dir +
+                              "\"); agensio never runs one a site could have written");
+            if (missing)
+                if (const std::string cmd = install_hint(row.runtime); !cmd.empty()) f.set("run_as_root", cmd);
+            return f;
+        }
     }
     if (row.needs_venv_support) {
         std::string cmd;
@@ -1613,7 +1693,11 @@ json::Value execute(const Request& req) {
         ::close(root_fd);
         return refusal(std::move(bad));
     }
-    const Plan plan = build(row, req.params, req.ctx, program);
+    Plan plan = build(row, req.params, req.ctx, program);
+    if (site_binary) {
+        plan.exec.clear();
+        plan.exec_fd = exec_fd.fd;
+    }
     json::Value argv = json::Value::array(), env = json::Value::array();
     for (const auto& a : plan.argv) argv.push(a);
     for (const auto& e : plan.env) {
@@ -1623,9 +1707,23 @@ json::Value execute(const Request& req) {
         env.push(own ? std::string(name) + "=<site environment>" : e);
     }
     json::Value r = json::Value::object().set("task", row.name).set("as", account).set("cwd", plan.cwd).set("argv", std::move(argv)).set("env", std::move(env))
-                        .set("program", plan.exec).set("downloads", row.downloads)
+                        .set("program", site_binary ? binary.path : plan.exec).set("downloads", row.downloads)
                         .set("limits", json::Value::object().set("timeout", static_cast<double>(plan.timeout)).set("processes", static_cast<double>(plan.processes))
                                            .set("open_files", static_cast<double>(plan.open_files)));
+    // A person's approval of this very file (docs/design-site-operations.md 28.10): its checksum, or nothing runs.
+    if (site_binary) {
+        r.set("binary", json::Value::object().set("path", binary.path).set("sha256", binary.sha256).set("size", static_cast<double>(binary.size))
+                            .set("machine", binary.machine).set("identity", binary.identity));
+        const bool approved = !req.approved_sha256.empty() && req.approved_sha256 == binary.sha256;
+        r.set("binary_approved", approved);
+        if (!approved && !req.dry_run) {
+            ::close(root_fd);
+            return r.set("ok", false).set("binary_unapproved", true)
+                .set("error", req.approved_sha256.empty() ? "the site's binary " + binary.path + " was never approved by a person: nothing ran"
+                                                          : "the site's binary " + binary.path + " is not the one a person approved (SHA-256 " + req.approved_sha256.substr(0, 16) +
+                                                                "...): nothing ran");
+        }
+    }
     if (req.dry_run) {
         ::close(root_fd);
         json::Value wc = json::Value::array();

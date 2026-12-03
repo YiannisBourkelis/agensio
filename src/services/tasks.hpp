@@ -54,8 +54,8 @@ struct Row {
     const char* app;      // the preset whose sites offer the task
     const char* name;     // what the caller names
     const char* summary;
-    const char* runtime;  // the [control] runtimes key
-    const char* program;  // a file in that directory
+    const char* runtime;  // the [control] runtimes key; "site": the site's own binary (its entry), checked by checksum (kSiteBinary)
+    const char* program;  // a file in that directory; "" for the site's binary
     std::vector<Arg> args;
     std::vector<Param> params;
     std::vector<std::pair<const char*, const char*>> env;  // the row's own variables, after the preset's
@@ -111,7 +111,12 @@ struct Family {
     const char* app;
     std::vector<std::pair<const char*, const char*>> env;
     std::vector<const char*> secret_patterns;
+    // Variables the site's environment may replace, as it replaces the same lines of the preset's unit
+    // (a Laravel Rust or Go site's APP_ENV, APP_DEBUG, APP_URL): after the site's own, for names it lacks.
+    std::vector<std::pair<const char*, const char*>> defaults = {};
 };
+// The runtime of a row whose program is the site's own binary (docs/design-site-operations.md 28.4).
+inline constexpr std::string_view kSiteBinary = "site";
 
 const std::vector<Row>& rows();
 // Whether `app` offers the row: its own rows, and for a preset built on another (redmine on
@@ -157,6 +162,7 @@ struct Context {
     std::string app;          // the site's preset: its family's environment and credential patterns
     std::string site;         // the site's first host name: {venv} is <home>/venvs/<site>
     std::string project;      // app = django | wagtail: the project's package ({project})
+    std::string entry;        // app = laravel-rust | laravel-go: the binary, relative to `root`, a kSiteBinary row runs
     std::string hosts, origins, base_url;  // what a Django site's settings are told (config app_context)
     bool https_redirect = false, hsts = false;  // what agensio does at the edge for the site
     unsigned timeout = 1200;  // effective seconds
@@ -168,7 +174,8 @@ struct Context {
 };
 
 struct Plan {
-    std::string exec;               // the file executed (root's interpreter, as trusted_program resolved it)
+    std::string exec;               // the file executed (root's interpreter, as trusted_program resolved it); "" with exec_fd
+    int exec_fd = -1;               // the site's binary as it was checked and hashed, run with fexecve (kSiteBinary rows)
     std::vector<std::string> argv;  // argv[0]: the program's path, or the name the row runs it under (argv0)
     std::vector<std::string> env;   // NAME=value, the whole environment
     std::string cwd;
@@ -265,6 +272,10 @@ struct Request {
     std::vector<std::string> secrets;  // the hosting rule's list, relative to ctx.root
     bool downloads_allowed = true;     // [control] task_downloads
     bool dry_run = false;
+    // A kSiteBinary row runs the binary only when its SHA-256 is this one, the checksum a person approved
+    // (docs/design-site-operations.md 28.10); "" approves none. Otherwise nothing runs and the answer is
+    // {"ok": false, "binary_unapproved": true, "binary": {path, sha256, size, machine, identity}, "argv"}.
+    std::string approved_sha256;
 };
 // {"ok", "task", "as", "cwd", "argv", "env" (the site's own variables as NAME=<site
 // environment>), "downloads", "limits", then for a run "ran", "exit" | "signal", "timed_out",

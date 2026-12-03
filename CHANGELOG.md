@@ -61,6 +61,22 @@
   `APP_DEBUG=true`, and generates `APP_KEY` in Laravel's form (`base64:` and 32 random bytes) on these
   sites.
 
+- **A Laravel Rust or Laravel Go site's binary runs its own commands, once a person approved it.**
+  `site-task` (MCP `site_task`) runs the binary's `migrate --force` (`migrate_force`), `migrate:status`,
+  `queue:restart`, `queue:work --stop-when-empty --max-time=50`, `schedule:run`, `schedule:interrupt`,
+  `schedule:clear-cache` and `cache:clear` as the site's account in its directory, with the unit's
+  variables under the site's environment. It is the first program agensio runs that is the account's
+  own file rather than root's interpreter, so the account opens it without following a link, checks it
+  is its own executable program for this machine, hashes the descriptor and runs that descriptor
+  (`fexecve`), and only when its SHA-256 is one a person approved: the first task after a new binary
+  waits for the authenticator code, naming the checksum, and later tasks of that binary run at once;
+  another file in its place waits again. The approved checksums are the server's own file
+  (`<state_dir>/.server/approved-binaries`); health reports `site_binary_unapproved` while the binary on
+  disk is not the approved one, and the scheduler's runs of such a binary are refused rather than left
+  waiting. `scheduler = true` (`ctl --scheduler`) gives these sites the timer Laravel PHP sites have,
+  running `schedule_run` every minute. A task's `PATH` no longer starts with an empty entry when its
+  row has no interpreter directory (none did before these rows).
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

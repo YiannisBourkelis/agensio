@@ -47,6 +47,7 @@
 #include "services/log_retention.hpp"
 #include "services/pools.hpp"
 #include "services/dotenv.hpp"
+#include "services/sitebinary.hpp"
 #include "services/tasks.hpp"
 
 namespace agensio {
@@ -205,6 +206,8 @@ std::string validate(const json::Value& req, const Config& cfg) {
         for (const auto& m : params.members())
             if (m.first.empty() || m.first.size() > 64 || !m.second.is_string() || m.second.str().size() > 256) return "task_run: parameters are short strings";
         if (!req["dry_run"].is_null() && req["dry_run"].type() != json::Value::Type::boolean) return "task_run: dry_run must be a boolean";
+        // The checksum a person approved for a site's binary (docs/design-site-operations.md 28.10), as the server's ledger holds it.
+        if (const std::string a(req.get("approved_sha256")); !a.empty() && !sitebinary::valid_sha256(a)) return "task_run: approved_sha256 is 64 hex digits";
         return "";
     }
     if (op == "env_read" || op == "env_write") {
@@ -1051,6 +1054,7 @@ json::Value schedule_view(const Config& fresh, const SiteConfig& site, const jso
         const json::Value render = control::service_unit(site, fresh);
         bool matches = render["ok"].boolean();
         for (const auto& u : render["units"].items()) {
+            if (u.get("name") != timer && u.get("name") != service) continue;  // a Laravel Rust or Go site's server and queue units are not the scheduler's
             const json::Value& st = states[std::string(u.get("name"))];
             const std::string frag(st.get("FragmentPath"));
             const bool system_dir = frag.starts_with("/etc/systemd/system/") || frag.starts_with("/usr/lib/systemd/system/") || frag.starts_with("/lib/systemd/system/");
@@ -1061,7 +1065,7 @@ json::Value schedule_view(const Config& fresh, const SiteConfig& site, const jso
     const std::string project = site.project_root.empty() ? site.root : site.project_root;
     std::size_t laravel_of_account = 0;
     for (const auto& o : fresh.sites)
-        if (schedule_app(o.app) && o.user == site.user) ++laravel_of_account;
+        if (site_scheduler(o) && o.user == site.user) ++laravel_of_account;
     v.set("cron", site.user.empty() ? json::Value::array() : cron_lines(project, site.user, laravel_of_account <= 1));
     return v;
 }
@@ -1097,22 +1101,53 @@ json::Value app_check(const Config& cfg) {
             }
             continue;
         }
+        // A Laravel Rust or Go site's scheduler (docs/design-site-operations.md 28.5), beside its server's unit below.
+        if (site_scheduler(s) && !s.entry.empty() && control::valid_domain(s.server_names.front())) {
+            laravel.push_back(&s);
+            units.push_back(schedule_unit_name(s.server_names.front(), true));
+            units.push_back(schedule_unit_name(s.server_names.front(), false));
+        }
         if (!service_app(s.app) || s.user.empty() || !control::valid_account(s.user, why)) continue;
         for (const auto& unit : app_unit_names(s)) {
             sites.push_back({s.server_names.front(), unit, unit.starts_with("agensio-queue-") ? "queue" : "server"});
             if (std::find(units.begin(), units.end(), unit) == units.end()) units.push_back(unit);
         }
     }
+    // A Laravel Rust or Go site's binary as it lies on disk (docs/design-site-operations.md 28.10): its identity, found as root
+    // without following a link and without opening it (fstatat), for health to compare with the ledger of approved ones.
+    json::Value binaries = json::Value::array();
+    for (const auto& s : fresh.sites) {
+        if (!binary_app(s.app) || s.entry.empty() || s.user.empty() || s.server_names.empty() || !check_entry(s.entry, s.app).empty()) continue;
+        const struct passwd* pw = ::getpwnam(s.user.c_str());
+        const std::string site_root = s.project_root.empty() ? s.root : s.project_root;
+        const int rfd = pw ? ::open(site_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (rfd < 0) continue;
+        std::string dir, leaf, err;
+        install::split_leaf(s.entry, dir, leaf);
+        bool missing = false;
+        const int dfd = dir.empty() ? ::dup(rfd) : install::walk_dirs_owned(rfd, site_root, dir, pw->pw_uid, err, missing);
+        ::close(rfd);
+        struct stat st {};
+        const bool exists = dfd >= 0 && ::fstatat(dfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode);
+        if (dfd >= 0) ::close(dfd);
+        json::Value b = json::Value::object().set("site", s.server_names.front()).set("path", site_root + "/" + s.entry).set("exists", exists);
+        if (exists)
+            b.set("identity", sitebinary::identity_of(static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino), static_cast<std::uint64_t>(st.st_size),
+                                                     static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec));
+        binaries.push(std::move(b));
+    }
     json::Value services = json::Value::array(), schedules = json::Value::array();
     if (!units.empty()) {
         std::string why;
         const json::Value states = unit_states(units, why);
-        if (states.is_null()) return reply.set("ok", false).set("error", why);
+        // No systemd to ask (a container): nothing to say of the units, the binaries' identities still are.
+        if (states.is_null()) return reply.set("ok", true).set("units_error", why).set("services", std::move(services)).set("schedules", std::move(schedules))
+                                       .set("binaries", std::move(binaries));
         for (const auto& w : sites)
             if (!states[w.unit].is_null()) services.push(json::Value::object().set("site", w.site).set("unit", w.unit).set("kind", w.kind).set("state", states[w.unit]));
         for (const SiteConfig* s : laravel) schedules.push(schedule_view(fresh, *s, states).set("site", s->server_names.front()));
     }
-    return reply.set("ok", true).set("services", std::move(services)).set("schedules", std::move(schedules));
+    return reply.set("ok", true).set("services", std::move(services)).set("schedules", std::move(schedules)).set("binaries", std::move(binaries));
 }
 
 // host_protection (2026-10-02, docs/configuration.md 18): health's read-only look at what the
@@ -1274,10 +1309,14 @@ json::Value app_op(const json::Value& req, const Config& cfg) {
     const std::string& unit = units.front();
     reply.set("site", site->server_names.front()).set("unit", unit);
     if (req.get("op") == "app_status") {
-        json::Value states = unit_states(units, why);
+        std::vector<std::string> asked = units;
+        const bool scheduler = binary_app(site->app) && site_scheduler(*site);  // its timer and service beside the server's unit
+        if (scheduler) asked.insert(asked.end(), {schedule_unit_name(site->server_names.front(), true), schedule_unit_name(site->server_names.front(), false)});
+        json::Value states = unit_states(asked, why);
         if (states.is_null()) return fail(why);
         if (states[unit].is_null()) return fail("systemctl show " + unit + " gave no answer");
         reply.set("ok", true).set("state", states[unit]);
+        if (scheduler) reply.set("scheduler", schedule_view(fresh, *site, states));
         if (units.size() > 1) {
             json::Value all = json::Value::array();
             for (const auto& u : units) all.push(json::Value::object().set("unit", u).set("kind", u.starts_with("agensio-queue-") ? "queue" : "server").set("state", states[u]));
@@ -1413,6 +1452,7 @@ json::Value task_run(const json::Value& req, const Config& cfg, int helper_fd) {
     tr.ctx.app = app;
     tr.ctx.site = site->server_names.front();
     tr.ctx.project = site->project;
+    tr.ctx.entry = site->entry;  // a Laravel Rust or Go site's binary, from the file on disk as everything else here
     const AppContext ac = app_context(fresh, *site);
     tr.ctx.hosts = ac.hosts;
     tr.ctx.origins = ac.origins;
@@ -1427,6 +1467,7 @@ json::Value task_run(const json::Value& req, const Config& cfg, int helper_fd) {
         if (provision::under_root(abs, setup.dir) && abs != setup.dir) tr.secrets.push_back(abs.substr(setup.dir.size() + 1));
     tr.downloads_allowed = fresh.control.task_downloads;
     tr.dry_run = dry_run;
+    tr.approved_sha256 = std::string(req.get("approved_sha256"));
     json::Value out = run_as_account(uid, gid, helper_fd, -1, [&] { return tasks::execute(tr); }, std::chrono::seconds(tr.ctx.timeout + 120));
     if (!est.notes.empty()) {  // the environment's directory or file, tightened on the way: said, not hidden
         json::Value notes = json::Value::array();

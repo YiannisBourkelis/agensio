@@ -47,6 +47,7 @@
 #include "control/mcp.hpp"
 #include "control/settings.hpp"
 #include "control/approvals.hpp"
+#include "control/binaries.hpp"
 #include "control/sites.hpp"
 #include "services/provision.hpp"
 #include "services/archive.hpp"
@@ -57,6 +58,7 @@
 #include "services/files.hpp"
 #include "services/history.hpp"
 #include "services/log_retention.hpp"
+#include "services/sitebinary.hpp"
 #include "services/tasks.hpp"
 #include "services/totp.hpp"
 #include "http/request_assembly.hpp"
@@ -4344,6 +4346,152 @@ static void test_served_dir() {
 // exactly), the output capture, the text cleaning, the interpreter rule, the runner and the
 // sweep on real processes and files (as the test's own account), execute's refusals, the
 // helper's validation, the [control] keys and app = "rails".
+// A site's own binary (services/sitebinary.*, docs/design-site-operations.md 28.4 and 28.10): what an ELF header says
+// against this host, the checks before a binary runs, the run itself only by the checksum a person approved and from the
+// descriptor that was hashed, the environment its tasks get, and the ledger of approved binaries.
+static void test_site_binary() {
+    namespace fs = std::filesystem;
+    // Headers made by hand: 64-bit little-endian, ET_DYN, of a machine.
+    auto header = [](unsigned char cls, unsigned char data, unsigned type, unsigned machine) {
+        std::string h(64, '\0');
+        h[0] = 0x7f, h[1] = 'E', h[2] = 'L', h[3] = 'F', h[4] = static_cast<char>(cls), h[5] = static_cast<char>(data), h[6] = 1;
+        h[16] = static_cast<char>(type & 0xff), h[17] = static_cast<char>(type >> 8), h[18] = static_cast<char>(machine & 0xff), h[19] = static_cast<char>(machine >> 8);
+        return h;
+    };
+    unsigned m = 0;
+    const unsigned host = sitebinary::host_machine();
+    if (host) {
+        CHECK(sitebinary::elf_problem(header(2, 1, 3, host), m).empty() && m == host && sitebinary::elf_problem(header(2, 1, 2, host), m).empty());
+        const unsigned other = host == 62 ? 183 : 62;
+        const std::string why = sitebinary::elf_problem(header(2, 1, 3, other), m);
+        CHECK(m == other && why.find("built for " + sitebinary::machine_name(other) + "; this host is " + sitebinary::machine_name(host)) == 0 &&
+              why.find(host == 62 ? "GOARCH=amd64" : "GOARCH=arm64") != std::string::npos);
+        CHECK(sitebinary::elf_problem(header(1, 1, 2, 3), m).find("a 32-bit program (i386)") == 0 && sitebinary::elf_problem(header(2, 2, 2, host), m).find("big-endian") != std::string::npos);
+        CHECK(sitebinary::elf_problem(header(2, 1, 1, host), m).find("relocatable object") != std::string::npos);
+    }
+    CHECK(sitebinary::elf_problem("#!/bin/sh\nexec x\n", m).find("a script") != std::string::npos && m == 0);
+    CHECK(sitebinary::elf_problem(std::string("\xcf\xfa\xed\xfe\x07\x00\x00\x01", 8), m).find("macOS build") != std::string::npos);
+    CHECK(sitebinary::elf_problem("MZ\x90\x00", m).find("Windows build") != std::string::npos && sitebinary::elf_problem("", m).find("not a program for Linux") == 0);
+    CHECK(sitebinary::elf_problem(std::string("\x7f" "ELF\x02\x01", 6), m).find("truncated") != std::string::npos);
+    CHECK(sitebinary::valid_sha256(std::string(64, 'a')) && !sitebinary::valid_sha256(std::string(64, 'A')) && !sitebinary::valid_sha256("abc"));
+#ifndef _WIN32
+    const bool root = ::geteuid() == 0;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-binary-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "app" / "bin");
+    std::error_code ec;
+    const fs::path echo = fs::exists("/bin/echo") ? fs::path("/bin/echo") : fs::path("/usr/bin/echo");
+    fs::copy_file(echo, dir / "app" / "bin" / "shop", ec);
+    fs::permissions(dir / "app" / "bin" / "shop", fs::perms::owner_all);
+    const std::string app = (dir / "app").string();
+    const int root_fd = ::open(app.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    sitebinary::Facts f;
+    std::string why;
+    int fd = sitebinary::open_binary(root_fd, app, "bin/shop", f, why);
+    CHECK(fd >= 0 && why.empty() && f.path == app + "/bin/shop" && f.size == fs::file_size(echo) && f.machine == sitebinary::machine_name(host) &&
+          std::count(f.identity.begin(), f.identity.end(), ':') == 3);
+#ifdef AGENSIO_HAS_TLS
+    const std::string sha = fd >= 0 ? sitebinary::digest(fd) : std::string();
+    CHECK(sitebinary::valid_sha256(sha));
+#endif
+    if (fd >= 0) ::close(fd);
+    // Each refusal, nothing opened: a link at the file or on the way, no execute bit, a script, a missing file.
+    fs::create_symlink("bin/shop", dir / "app" / "link");
+    CHECK(sitebinary::open_binary(root_fd, app, "link", f, why) < 0 && why.find("symbolic link") != std::string::npos);
+    fs::create_directory_symlink("bin", dir / "app" / "linked");
+    CHECK(sitebinary::open_binary(root_fd, app, "linked/shop", f, why) < 0 && why.find("the binary's directory") == 0);
+    std::ofstream(dir / "app" / "script") << "#!/bin/sh\necho hi\n";
+    fs::permissions(dir / "app" / "script", fs::perms::owner_all);
+    CHECK(sitebinary::open_binary(root_fd, app, "script", f, why) < 0 && why.find("a script") != std::string::npos);
+    fs::permissions(dir / "app" / "bin" / "shop", fs::perms::owner_read | fs::perms::owner_write);
+    CHECK(sitebinary::open_binary(root_fd, app, "bin/shop", f, why) < 0 && why.find("not executable (mode 0600)") != std::string::npos);
+    fs::permissions(dir / "app" / "bin" / "shop", fs::perms::owner_all);
+    CHECK(sitebinary::open_binary(root_fd, app, "app", f, why) < 0 && why.find("does not exist") != std::string::npos);
+    ::close(root_fd);
+    // The task: refused until its checksum is the approved one, then run from the descriptor that was hashed.
+    const tasks::Row* status = tasks::find("laravel-go", "migrate_status");
+    CHECK(status != nullptr);
+    tasks::Request tr;
+    tr.row = status;
+    tr.ctx.root = app;
+    tr.ctx.home = (dir / "home").string();
+    tr.ctx.app = "laravel-go";
+    tr.ctx.site = "shop.test";
+    tr.ctx.entry = "bin/shop";
+    tr.ctx.base_url = "https://shop.test";
+    tr.ctx.app_env = {{"APP_DEBUG", "true"}, {"DATABASE_URL", "sqlite:x"}};
+    tr.sites_root = "/var/www";
+    tr.dry_run = true;
+    if (!root && status) {
+        json::Value d = tasks::execute(tr);
+        std::string env;
+        for (const auto& e : d["env"].items()) env += std::string(e.str()) + "\n";
+        CHECK(d["ok"].boolean() && !d["binary_approved"].boolean() && d["binary"].get("path") == app + "/bin/shop" && d.get("program") == app + "/bin/shop");
+        CHECK(env.find("PATH=/usr/local/bin:/usr/bin:/bin\n") != std::string::npos && env.find("APP_ENV=production\n") != std::string::npos &&
+              env.find("APP_URL=https://shop.test\n") != std::string::npos && env.find("LOG_CHANNEL=stderr\n") != std::string::npos &&
+              env.find("APP_DEBUG=<site environment>\n") != std::string::npos && env.find("APP_DEBUG=false") == std::string::npos);
+        CHECK(d["argv"].items().size() == 3 && d["argv"].items()[1].str() == "migrate:status" && d["argv"].items()[2].str() == "--no-interaction");
+        tr.dry_run = false;
+        json::Value r = tasks::execute(tr);
+        CHECK(!r["ok"].boolean() && r["binary_unapproved"].boolean() && !r["ran"].boolean() && r.get("error").find("never approved by a person") != std::string::npos);
+#ifdef AGENSIO_HAS_TLS
+        tr.approved_sha256 = std::string(64, 'b');
+        r = tasks::execute(tr);
+        CHECK(r["binary_unapproved"].boolean() && r.get("error").find("not the one a person approved") != std::string::npos);
+        tr.approved_sha256 = sha;
+        r = tasks::execute(tr);
+        CHECK(r["ok"].boolean() && r["ran"].boolean() && r.get("output") == "migrate:status --no-interaction\n" && r["binary"].get("sha256") == sha);
+        // Another program put in its place after the approval: refused, nothing ran.
+        const fs::path truth = fs::exists("/bin/true") ? fs::path("/bin/true") : fs::path("/usr/bin/true");
+        fs::remove(dir / "app" / "bin" / "shop");
+        fs::copy_file(truth, dir / "app" / "bin" / "shop");
+        fs::permissions(dir / "app" / "bin" / "shop", fs::perms::owner_all);
+        r = tasks::execute(tr);
+        CHECK(r["binary_unapproved"].boolean() && !r["ran"].boolean() && r["binary"].get("sha256") != sha);
+#endif
+        tr.ctx.entry.clear();
+        CHECK(tasks::execute(tr).get("error").find("names no entry") != std::string::npos);
+    }
+    // The helper takes an approved checksum of 64 hex digits, or none.
+    json::Value v;
+    std::string err;
+    CHECK(json::parse(R"({"op":"task_run","site":"s.test","task":"migrate_force","approved_sha256":"xyz"})", v, err) &&
+          provision::validate(v, Config{}).find("approved_sha256 is 64 hex digits") != std::string::npos);
+    // Health (site_binary_unapproved): a binary on disk that is not the ledger's, by its identity.
+    {
+        json::Value check;
+        CHECK(json::parse(R"({"ok":true,"services":[],"schedules":[],"binaries":[{"site":"a.test","path":"/www/a/app","exists":true,"identity":"1:2:3:4"},)"
+                          R"({"site":"b.test","path":"/www/b/app","exists":false}]})", check, err));
+        json::Value ledger_v;
+        CHECK(json::parse(R"({"a.test":{"identity":"1:2:3:4","approved_at":"2026-12-03T20:00:00Z","approved_by":"ana"}})", ledger_v, err));
+        auto codes = [](const std::vector<control::Finding>& f) { return std::count_if(f.begin(), f.end(), [](const control::Finding& x) { return x.code == "site_binary_unapproved"; }); };
+        const auto none_approved = control::service_findings(check);
+        CHECK(codes(none_approved) == 1 && none_approved[0].message.find("no person has approved /www/a/app yet") == 0 && none_approved[0].severity == "warn");
+        CHECK(codes(control::service_findings(check, ledger_v)) == 0);
+        CHECK(json::parse(R"({"a.test":{"identity":"9:9:9:9","approved_at":"2026-12-03T20:00:00Z","approved_by":"ana"}})", ledger_v, err));
+        const auto changed = control::service_findings(check, ledger_v);
+        CHECK(codes(changed) == 1 && changed[0].message.find("is not the binary a person approved (2026-12-03T20:00:00Z, ana): it changed since") != std::string::npos);
+    }
+    // The ledger: the server's own file, 0600, read as empty when it is not the ledger's.
+    const control::BinaryLedger ledger(dir / "ledger");
+    CHECK(!ledger.find("shop.test"));
+    control::ApprovedBinary a;
+    a.sha256 = std::string(64, 'c');
+    a.identity = "1:2:3:4";
+    a.approved_by = "ana (approval x)";
+    a.how = "task";
+    CHECK(ledger.record("shop.test", a).empty() && ledger.record("other.test", a).empty());
+    struct stat st {};
+    CHECK(::stat((dir / "ledger").c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+    const auto got = ledger.find("shop.test");
+    CHECK(got && got->sha256 == a.sha256 && got->identity == "1:2:3:4" && got->approved_by == "ana (approval x)");
+    CHECK(ledger.forget("shop.test").empty() && !ledger.find("shop.test") && ledger.find("other.test") && ledger.all().members().size() == 1);
+    std::ofstream(dir / "ledger") << "not json";
+    CHECK(!ledger.find("other.test") && ledger.all().members().empty());
+    fs::remove_all(dir);
+#endif
+}
+
 static void test_tasks() {
     namespace fs = std::filesystem;
     std::string err;
@@ -4357,7 +4505,10 @@ static void test_tasks() {
         if (r.writes) CHECK(!*r.runtime && !*r.program && r.args.empty() && r.content && std::string_view(r.writes).find("..") == std::string_view::npos && r.writes[0] != '/');
         else CHECK(((std::string_view(r.runtime) == "ruby" && r.timeout >= 600) || (std::string_view(r.runtime) == "python3" && r.timeout >= 300) ||
                     (std::string_view(r.runtime) == "node" && std::string_view(r.program) == "npm" && r.timeout >= 600) ||
-                    (std::string_view(r.runtime) == "php" && std::string_view(r.program) == "php" && r.timeout >= 120 && std::string_view(r.args.front().text) == "artisan")) &&
+                    (std::string_view(r.runtime) == "php" && std::string_view(r.program) == "php" && r.timeout >= 120 && std::string_view(r.args.front().text) == "artisan") ||
+                    // The site's own binary (docs/design-site-operations.md 28.4): no program of root's, its subcommand first, never a parameter.
+                    (std::string_view(r.runtime) == tasks::kSiteBinary && !*r.program && r.timeout >= 120 && r.params.empty() && r.args.front().text[0] != '-' &&
+                     std::string_view(r.args.back().text) == "--no-interaction")) &&
                    std::string_view(r.program).find('/') == std::string_view::npos);
         // A row that runs under another name runs root's interpreter as the site's virtualenv's python.
         if (r.argv0) CHECK(std::string_view(r.argv0) == "{venv}/bin/python" && std::string_view(r.runtime) == "python3" && std::string_view(r.program) == "python3");
@@ -4365,7 +4516,9 @@ static void test_tasks() {
     }
     CHECK(tasks::names("rails").size() == 7 && tasks::names("proxy").empty() && !tasks::has_tasks("wordpress") && tasks::has_tasks("rails"));
     CHECK(tasks::find("rails", "rails_new") && !tasks::find("proxy", "rails_new") && !tasks::find("rails", "sh"));
-    CHECK(tasks::all_names().size() == 29 && tasks::all_params().size() == 7);
+    CHECK(tasks::all_names().size() == 32 && tasks::all_params().size() == 7);
+    CHECK(tasks::names("laravel-rust").size() == 8 && tasks::names("laravel-go") == tasks::names("laravel-rust") && tasks::find("laravel-go", "migrate_force") &&
+          !tasks::find("laravel-go", "optimize") && !tasks::find("laravel", "migrate_status") && tasks::find("laravel-rust", "schedule_run") != tasks::find("laravel", "schedule_run"));
     CHECK(tasks::names("laravel").size() == 8 && tasks::names("php") == tasks::names("laravel") && !tasks::has_tasks("drupal"));
     // Redmine: the Rails rows for an existing application and its own; never the new-application ones.
     const auto redmine = tasks::names("redmine");
@@ -5310,6 +5463,18 @@ static void test_tasks() {
             CHECK(app_unit_names(lc3.sites[0]) == (std::vector<std::string>{"agensio-app-shop.service", "agensio-queue-shop.service"}));
             CHECK(refused(rails + "queue_worker = true\n", "goes with app = \"laravel-rust\" or \"laravel-go\"") &&
                   refused(lg + "queue_worker = \"yes\"\n", "true or false"));
+            // With scheduler = true the scheduler's pair comes with the units: the schedule_run task every minute, by the binary.
+            write("lu4.toml", "[control]\nsocket = \"" + (dir / "c.sock").string() + "\"\n" + lg.substr(lg.find("[[site]]")) + "entry = \"app\"\nscheduler = true\n");
+            const Config lc4 = load_config(dir / "lu4.toml");
+            CHECK(site_scheduler(lc4.sites[0]) && !site_scheduler(lc3.sites[0]) && app_unit_names(lc4.sites[0]).size() == 1);
+            const json::Value u4 = control::service_unit(lc4.sites[0], lc4);
+            CHECK(u4["ok"].boolean() && u4["units"].items().size() == 3 && u4["units"].items()[1].get("kind") == "scheduler" &&
+                  u4["units"].items()[1].get("name") == "agensio-schedule-shop.test.service" && u4["units"].items()[2].get("name") == "agensio-schedule-shop.test.timer");
+            const std::string sch(u4["units"].items()[1].get("unit"));
+            CHECK(sch.find("ctl site-task shop.test schedule_run --scheduled") != npos && sch.find("(app schedule:run)") != npos &&
+                  sch.find("Description=Laravel Go scheduler of shop.test") != npos && sch.find("php artisan") == npos);
+            CHECK(std::string(u4["run_as_root"].items().back().str()) == "systemctl enable --now agensio-app-shop.service agensio-schedule-shop.test.timer");
+            CHECK(refused(rails + "scheduler = true\n", "a Laravel site has its own"));
             // The units of the other presets are what they were (one, no KillSignal line).
             const std::string nunit(control::service_unit(nc2.sites[0], nc2).get("unit"));
             CHECK(nunit.find("KillSignal") == npos && nunit.find("Restart=on-failure\nRestartSec=2\nKillMode=mixed\nTimeoutStopSec=30\nUMask=0027\n") != npos &&
@@ -19079,6 +19244,7 @@ int main() {
     test_build_protocols();
     test_h3_bind_problem();
     test_tasks();
+    test_site_binary();
     test_appenv();
     test_hosting_rules();
     test_proxy();

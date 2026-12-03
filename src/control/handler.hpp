@@ -223,6 +223,17 @@ private:
     // True when the answer comes later (a task's dry run checks the change before it is stored).
     bool queue_for_approval(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body, std::string_view reason,
                             std::vector<std::string> why, std::function<void()>& done);
+    // Its two halves, for a change whose reason shows only in its own run (a site's binary no person approved,
+    // docs/design-site-operations.md 28.10): the change as it will wait (null, answered 503, without OpenSSL),
+    // and storing it with the answer that checked it (the preview made from it), answered 202.
+    std::shared_ptr<control::PendingChange> pending_change(Stream& s, std::string_view path, const json::Value& body, std::string_view reason,
+                                                           std::vector<std::string> why);
+    void store_pending(Stream& s, const std::shared_ptr<control::PendingChange>& c, const json::Value& checked);
+    // The ledger of approved binaries (control/binaries.hpp) after a site's binary ran or was installed: with `approver`,
+    // the binary `b` ({path, sha256, size, identity}) becomes the site's approved one; without, only a new identity of the
+    // approved checksum is noted (the same file copied again), so health compares with what is on disk.
+    void remember_binary(const std::string& site, const json::Value& b, const std::string& approver, const char* how);
+    void forget_binary(const std::string& site);
     std::string approval_preview(std::string_view path, const json::Value& body);
     // The preview of a change whose dry run passed: the install's or copy's answer, a site file's diff
     // (update, create), a task's argv; `reasons` gains the path's verdict for a file.

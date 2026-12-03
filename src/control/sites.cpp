@@ -91,6 +91,7 @@ json::Value SiteSpec::to_json() const {
     if (!project.empty()) v.set("project", project);
     if (!entry.empty()) v.set("entry", entry);
     if (queue_worker) v.set("queue_worker", true);
+    if (scheduler) v.set("scheduler", true);
     if (!served_dir.empty()) v.set("served_dir", served_dir);
     if (!env_file.empty()) v.set("env_file", env_file);
     if (!php_socket.empty()) v.set("php_socket", php_socket);
@@ -154,6 +155,7 @@ bool SiteSpec::from_json(const json::Value& v, SiteSpec& out) {
     out.project = v.get("project");
     out.entry = v.get("entry");
     out.queue_worker = v["queue_worker"].boolean();
+    out.scheduler = v["scheduler"].boolean();
     out.served_dir = v.get("served_dir");
     out.env_file = v.get("env_file");
     out.php_socket = v.get("php_socket");
@@ -824,7 +826,7 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
 
 const std::vector<std::string_view>& site_request_fields() {
     static const std::vector<std::string_view> fields = {
-        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "user",
+        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "scheduler", "user",
         "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "response_headers",
         "response_headers_baseline", "response_headers_offer_declined", "response_compression", "login_paths", "stream_paths", "public_archives", "mime_types", "trusted_proxies",
         "access_log_exclude_paths", "access_log_keep_days", "listen_plain", "listen_tls", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
@@ -1116,6 +1118,13 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
             return needs;
         }
         spec.queue_worker = body["queue_worker"].boolean();
+    }
+    if (has_key(body, "scheduler")) {
+        if (body["scheduler"].type() != json::Value::Type::boolean) {
+            error = "scheduler is true or false";
+            return needs;
+        }
+        spec.scheduler = body["scheduler"].boolean();
     }
     if (has_key(body, "served_dir")) spec.served_dir = body.get("served_dir");
     if (has_key(body, "env_file")) spec.env_file = body.get("env_file");
@@ -1514,9 +1523,10 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
             return needs;
         }
     }
-    if (spec.queue_worker && !binary_app(spec.app)) {
-        error = "queue_worker is the queue worker of a Laravel Rust or Laravel Go application: it goes with app = \"laravel-rust\" or \"laravel-go\"; send "
-                "queue_worker: false with the change of app";
+    if ((spec.queue_worker || spec.scheduler) && !binary_app(spec.app)) {
+        error = std::string(spec.queue_worker ? "queue_worker is the queue worker" : "scheduler is the scheduler") +
+                " of a Laravel Rust or Laravel Go application: it goes with app = \"laravel-rust\" or \"laravel-go\"; send " +
+                (spec.queue_worker ? "queue_worker" : "scheduler") + ": false with the change of app";
         return needs;
     }
     if (!spec.served_dir.empty()) {
@@ -1671,6 +1681,7 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
             if (python_app(spec.app) && !spec.project.empty()) s += "project = " + toml_string(spec.project) + "\n";
             if ((node_app(spec.app) || binary_app(spec.app)) && !spec.entry.empty()) s += "entry = " + toml_string(spec.entry) + "\n";
             if (binary_app(spec.app) && spec.queue_worker) s += "queue_worker = true   # the queue worker's unit (site_service_unit)\n";
+            if (binary_app(spec.app) && spec.scheduler) s += "scheduler = true      # the scheduler's timer, schedule_run every minute (site_service_unit)\n";
         } else {
             s += "root = " + toml_string(spec.root) + "\n";
             if (spec.app == "php" && !spec.served_dir.empty()) s += "served_dir = " + toml_string(spec.served_dir) + "   # served; root is the project directory\n";
@@ -2203,10 +2214,15 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
     json::Value fail = json::Value::object().set("ok", false);
     const std::string name = site.server_names.empty() ? std::string() : site.server_names.front();
     const tasks::Row* row = tasks::find(site.app.empty() ? "static" : site.app, "schedule_run");
-    if (!row) return fail.set("error", "a scheduler is rendered for a Laravel site (app = \"laravel\", or a Laravel application on app = \"php\")");
+    if (!row || !site_scheduler(site))
+        return fail.set("error", "a scheduler is rendered for a Laravel site (app = \"laravel\", or a Laravel application on app = \"php\") and for a Laravel Rust or "
+                                 "Laravel Go site with scheduler = true");
+    // A Laravel Rust or Go site's binary (docs/design-site-operations.md 28.5): its schedule:run, by the site's entry.
+    const bool binary = binary_app(site.app);
     const TaskSetup ts = task_setup(cfg, site, *row);
     std::error_code ec;
-    if (std::filesystem::symlink_status(std::filesystem::path(ts.dir) / "artisan", ec).type() != std::filesystem::file_type::regular)
+    if (binary && site.entry.empty()) return fail.set("error", "the site names no entry, its binary, which the scheduler runs: site_update with entry");
+    if (!binary && std::filesystem::symlink_status(std::filesystem::path(ts.dir) / "artisan", ec).type() != std::filesystem::file_type::regular)
         return fail.set("error", "no artisan file in " + ts.dir + " (the directory Laravel's tasks run in, from served_dir up): " +
                                      (ts.link.empty() ? std::string("this is no Laravel application") : linked_release_note(ts)) + ", so no scheduler is rendered");
     if (!cfg.control.enabled || cfg.control.socket.empty())
@@ -2222,14 +2238,21 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
             return fail.set("error", "'" + v->substr(0, 80) + "' is not a plain path or name (letters, digits, . _ / @ : + -); the scheduler is not rendered");
     }
     std::string head;
-    head += "# agensio: the Laravel scheduler of " + name + ", rendered by `agensio ctl site-unit " + name + "`. As root, once:\n";
+    head += "# agensio: the " + std::string(binary ? (site.app == "laravel-rust" ? "Laravel Rust" : "Laravel Go") : "Laravel") + " scheduler of " + name +
+            ", rendered by `agensio ctl site-unit " + name + "`. As root, once:\n";
     head += "#   agensio ctl site-unit " + name + " --out /etc/systemd/system/" + service + "\n";
     head += "#   agensio ctl site-unit " + name + " --out /etc/systemd/system/" + timer + "\n";
     head += "#   systemctl daemon-reload && systemctl enable --now " + timer + "\n";
-    head += "# Every minute agensio runs the site task schedule_run (php artisan schedule:run) as the site's account, in the live release\n";
-    head += "# (the site's served_dir), with the site's PHP version: nothing here names a release, so a release switch needs nothing of root.\n";
+    if (binary) {
+        head += "# Every minute agensio runs the site task schedule_run (" + site.entry + " schedule:run) as the site's account, in the site's\n";
+        head += "# directory, by the binary's checksum a person approved: a new binary waits for its approval and the scheduler skips meanwhile.\n";
+    } else {
+        head += "# Every minute agensio runs the site task schedule_run (php artisan schedule:run) as the site's account, in the live release\n";
+        head += "# (the site's served_dir), with the site's PHP version: nothing here names a release, so a release switch needs nothing of root.\n";
+    }
     std::string s = head;
-    s += "[Unit]\nDescription=Laravel scheduler of " + name + ", run by agensio's task runner\nAfter=agensio.service\n\n";
+    const std::string framework = site.app == "laravel-rust" ? "Laravel Rust" : site.app == "laravel-go" ? "Laravel Go" : "Laravel";
+    s += "[Unit]\nDescription=" + framework + " scheduler of " + name + ", run by agensio's task runner\nAfter=agensio.service\n\n";
     s += "[Service]\nType=oneshot\n";
     s += "# The server's own account, an admin of the control socket: it only asks agensio, which runs the task as the site's account.\n";
     s += "User=" + account + "\n";
@@ -2238,7 +2261,7 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
     s += "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nReadWritePaths=" + socket_dir + "\nProtectHome=yes\nRestrictSUIDSGID=yes\n";
     s += "ProtectKernelTunables=yes\nProtectControlGroups=yes\nRestrictRealtime=yes\nLockPersonality=yes\nCapabilityBoundingSet=\n";
     std::string t = head;
-    t += "[Unit]\nDescription=Every minute: the Laravel scheduler of " + name + "\n\n";
+    t += "[Unit]\nDescription=Every minute: the " + framework + " scheduler of " + name + "\n\n";
     t += "[Timer]\nOnCalendar=*-*-* *:*:00\nAccuracySec=1s\nUnit=" + service + "\n\n";
     t += "[Install]\nWantedBy=timers.target\n";
     json::Value units = json::Value::array()
@@ -2258,7 +2281,7 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
 }  // namespace
 
 json::Value service_unit(const SiteConfig& site, const Config& cfg) {
-    if (schedule_app(site.app)) return schedule_units(site, cfg);  // a Laravel site: its scheduler
+    if (schedule_app(site.app)) return schedule_units(site, cfg);  // a Laravel site: its scheduler (a Laravel Rust or Go site's comes with its units)
     json::Value fail = json::Value::object().set("ok", false);
     const std::string name = site.server_names.empty() ? std::string() : site.server_names.front();
     const bool python = python_app(site.app), node = node_app(site.app), binary = binary_app(site.app);
@@ -2364,6 +2387,16 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
             units.push(json::Value::object().set("name", queue_name).set("kind", "queue").set("path", "/etc/systemd/system/" + queue_name).set("unit", q));
             cmds.push("agensio ctl site-unit " + name + " --out /etc/systemd/system/" + queue_name);
             enable += " " + queue_name;
+        }
+        if (site.scheduler) {
+            const json::Value sched = schedule_units(site, cfg);
+            if (!sched["ok"].boolean()) return sched;
+            for (const auto& one : sched["units"].items()) {
+                json::Value with_kind = one;
+                units.push(with_kind.set("kind", "scheduler"));
+                cmds.push("agensio ctl site-unit " + name + " --out " + std::string(one.get("path")));
+            }
+            enable += " " + schedule_unit_name(name, true);
         }
         cmds.push("systemctl daemon-reload").push("systemctl enable --now " + enable);
         return json::Value::object().set("ok", true).set("site", name).set("unit_name", unit_name).set("path", "/etc/systemd/system/" + unit_name)
