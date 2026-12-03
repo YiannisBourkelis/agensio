@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.152 (unreleased)
+## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the
   support status `unknown`, the status of a version newer than agensio's copy of PHP's release
