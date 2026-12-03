@@ -1,9 +1,8 @@
 # Laravel Rust and Laravel Go: what was released, and where agensio fits
 
-Research of 2026-12-03, two days after Laravel Rust's first beta and one day after Laravel Go's,
-with the measurements of the same day (section 12, the test bed in `bench/laravel-compiled/`). No
-preset is built or decided: section 8 is a proposal and section 11 lists what the owner has to
-decide before any of it starts.
+Research of 2026-12-03, two days after Laravel Rust's first beta and one day after Laravel Go's.
+Nothing here is built or decided. Section 8 is a proposal and section 11 lists what the owner has
+to decide before any of it starts.
 
 ## 1. The short answer
 
@@ -23,14 +22,8 @@ agensio is:
 
 - **It works today, without new code.** The existing `proxy` preset serves such an application
   now: automatic certificates, HTTP/2 and HTTP/3 to the browser, the built frontend from disk,
-  compression, WebSocket tunnels, event streams. Section 7 has the configuration, and section 12
-  what it measured in front of a real application of each kind.
-- **Measured against nginx, Apache and Caddy** (section 12): agensio serves the compressed
-  frontend at a hundred times less CPU than any of them, because it compresses a file once and
-  they compress it for every request; it carries HTTP/2 at two thirds of nginx's CPU, opening
-  no new connection to the application where the others open thousands, and HTTP/3 at 40 to
-  70 % of nginx's; and it rests at 22 MB. On plain HTTP/1.1 and on TLS with small answers it is
-  level with nginx, not ahead.
+  compression, WebSocket tunnels, event streams. Section 7 has a configuration that `agensio -t`
+  accepts.
 - **A preset would close the rest.** Units for the server and the queue worker, the deployment
   commands as named tasks, the environment file, the scheduler, the health check. Section 8.
 - **agensio lacks some things Laravel Cloud gives.** No restart of a single process without a
@@ -47,8 +40,8 @@ What was verified and how:
 - The published source of Laravel Rust 0.1.4 was read for what its HTTP server does, and the
   benchmark's repository for how it was run.
 - Laravel Go's source was not read: what is said about it comes from its documentation.
-- One application of each kind was created with Laravel's own tool, built as the deployment
-  guides say, and measured alone and behind agensio, nginx, Apache and Caddy (section 12).
+- No Laravel Rust or Laravel Go application was built or run, and no measurement of one behind
+  agensio exists yet.
 
 ## 2. What was released
 
@@ -183,10 +176,12 @@ What matters here:
   on and its edge cache set to bypass (the README has the reader confirm `Content-Encoding: gzip`
   and names the header `CF-Cache-Status: BYPASS`). So the published numbers already include a
   proxy in front; the binary was never measured bare.
-- **The front costs little next to that.** Measured here (section 12): agensio spends 7 to 8
-  microseconds of CPU on a small proxied request, on cores of its own, so a request that costs
-  the application 560 has a front of about one and a half per cent. A file agensio serves from
-  disk costs the application nothing.
+- **The front costs little next to that.** agensio's own measurement of a small proxied request
+  is about 5 microseconds of CPU on its benchmark machine (7 to 8 with the proxy pinned to its
+  own cores), and about 2 for a small cached file. The machines differ, so this is an order of
+  magnitude and not a result: the front is around one per cent of what the application spends,
+  and a file agensio serves from disk costs the application nothing. This has to be measured
+  with a real application before anyone is told it.
 
 ## 6. What Laravel Cloud gives, and what a self-hoster gets from agensio instead
 
@@ -212,10 +207,9 @@ sits beside others that are already there.
 
 ## 7. What works today: a Laravel Rust or Laravel Go application behind agensio
 
-No new code is needed for this. `agensio -t` accepts the configuration below (0.1.0-alpha.152),
-and it is the configuration the test bed runs in front of both applications. The sessions of
-section 12 ran it without `max_idle`, which the measurements then added; one session measured
-the two against each other.
+No new code is needed for this. `agensio -t` accepts the configuration below (checked with
+0.1.0-alpha.152; it warns only that nothing listens on the two ports yet). It has not been run
+against a real application.
 
 ```toml
 # /etc/agensio/agensio.toml
@@ -235,7 +229,7 @@ hsts = "1y"
 app = "proxy"
 upstream = "http://127.0.0.1:8000"       # the binary's default: SERVER_HOST=127.0.0.1, SERVER_PORT=8000
 max_body_size = "16MB"                   # the framework's own limit for a form with files; agensio's default is 1 MB
-proxy = { buffering = false, max_idle = 256 }   # answers pass as they are written; 256 idle connections kept
+proxy = { buffering = false }            # event streams and streamed answers pass as they are written
 response_compression = true              # zstd, brotli or gzip for browsers that take it; off unless a site asks
 
 [[site.location]]                        # the built frontend from disk: the binary never sees these requests
@@ -259,7 +253,7 @@ On the application's side, three settings make the two agree:
 - **Leave `SERVER_HOST` at `127.0.0.1`.** The binary must not be reachable past agensio, or the
   limits and the forwarded headers mean nothing.
 
-Four things to know, each a place where the defaults of the two do not meet:
+Three things to know, each a place where the defaults of the two do not meet:
 
 - **Uploads.** agensio's body limit is 1 MB unless the site raises it; the framework's is 16 MB
   for a form with files. Without the `max_body_size` line agensio refuses what the application
@@ -267,10 +261,6 @@ Four things to know, each a place where the defaults of the two do not meet:
 - **Event streams.** agensio buffers an application's answer by default, which suits PHP and
   would hold a server-sent event stream back until it ends. `buffering = false` on the site
   passes each piece as it arrives; an answer that arrives whole is still sent in one write.
-- **Kept connections.** agensio keeps at most 64 idle connections to an origin per worker
-  (`max_idle`) and opens at most 256. HTTP/3 delivers requests in larger bursts than that: the
-  surplus connections were closed after each burst and opened again for the next, 54,000 times
-  in a six-second row. With `max_idle = 256` it was 300, and the row gained 17 % (section 12).
 - **Security headers.** The framework sends `X-Frame-Options` and `nosniff` itself. agensio adds
   HSTS here and can set others per path; a field the application sent is kept unless a rule says
   otherwise. Nothing to do, but the two should not be configured twice.
@@ -357,12 +347,9 @@ What a letter can rest on, each point checkable by its reader:
 - **Say plainly that agensio is pre-alpha** (0.1.0-alpha.152), with its benchmarks and their
   method in its repository.
 
-What a letter can now say with numbers: section 12, measured on their own starter applications
-with a method anyone can run (`bench/laravel-compiled/`). What it should say with them: one
-machine, one worker for each server, the application on two cores, no database in any row, and
-the two rows where agensio is not ahead of nginx. What it still should not claim: anything about
-their benchmark's own workload (a database read behind Laravel Cloud's edge), which was not
-repeated here.
+What a letter should not claim yet: any number for a Laravel Rust or Laravel Go application
+behind agensio. There is none. Their benchmark's applications are public, so the measurement can
+be made the way they made theirs, and a letter is stronger with it.
 
 Questions worth asking them, since the answers shape a preset:
 
@@ -390,106 +377,8 @@ Questions worth asking them, since the answers shape a preset:
    against Laravel's documentation, or leaves it to the administrator.
 6. **Which gaps of section 9 come with the preset.** The first three decide whether a deploy
    through agensio is as smooth as the one their guide describes for Cloud.
-7. **The test bed is built** (`bench/laravel-compiled/`, section 12). Rows it does not have yet:
-   a restart under load, uploads, event streams, WebSockets, and a database behind the
-   application.
-8. **agensio's own default.** Whether `max_idle` for a proxied origin should follow
-   `max_connections` (256) and not stay at 64: the bed shows what 64 costs under HTTP/3, and the
-   same would show for any origin whose requests come in bursts.
-
-## 12. Measured: both applications, alone and behind four servers
-
-The test bed is `bench/laravel-compiled/`: one Laravel Rust 0.1.4 application and one Laravel Go
-0.1.0 application, each as `laravel new` creates it, built as its deployment guide says. Each was
-measured alone and behind agensio 0.1.0-alpha.152, nginx 1.26.3, Apache 2.4.71 and Caddy 2.11.7.
-Every server was given the same work: forward to the application over kept connections, serve the
-built frontend from disk, compress, end TLS, speak HTTP/2 and HTTP/3. One worker each; the
-application on two CPUs, the server on two others, the load on eight more; three alternating
-rounds, the median reported. The full tables, with every round's range, memory and the commands,
-are in `bench/results/laravel-compiled-20261203-020315.md`.
-
-Four requests were used: the health route, a JSON route, the starter's welcome page (a session
-and a CSRF cookie, 1.2 KB of HTML), and the frontend's largest script (345 KB).
-
-### The applications themselves
-
-| | Laravel Rust | Laravel Go |
-|---|---|---|
-| Health route, alone, two CPUs | 399,000 req/s, 4.7 us of CPU | 187,000 req/s, 9.7 us |
-| JSON route | 178,000 req/s, 11.0 us, p99 0.6 ms | 115,000 req/s, 16.3 us, p99 8.9 ms |
-| Welcome page | 50,000 req/s, 39.6 us, p99 2.0 ms | 29,000 req/s, 65.4 us, p99 28.6 ms |
-| The 345 KB script, served by itself | 17,000 req/s, 108 us, uncompressed | 27,000 req/s, 66 us, uncompressed |
-| Memory after that load | 180 MB (201 at its peak) | 37 MB (42 at its peak) |
-| Memory behind a server, same load | 47 MB | 45 MB |
-| Each idle connection it holds itself | 22 KB | 17 KB |
-
-On the three routes Laravel Rust spends half to two thirds of Laravel Go's CPU, with a far
-shorter tail; serving a file itself it spends more (108 against 66). Alone it grows to 200 MB
-under this load; behind a server, which holds the clients and serves the files, it stays under 50.
-
-### What the server in front costs: CPU per request, in microseconds
-
-Laravel Rust / Laravel Go behind each. Lower is better.
-
-| Request | agensio | nginx | Apache | Caddy |
-|---|---|---|---|---|
-| JSON, plain HTTP/1.1 | 8.0 / 7.1 | 7.1 / 6.8 | 17.8 / 18.0 | 41.7 / 39.3 |
-| JSON, over TLS | 8.0 / 7.8 | 8.6 / 7.8 | 20.0 / 20.2 | 42.8 / 42.4 |
-| JSON, HTTP/2, ten streams | 6.9 / 6.9 | 9.9 / 10.9 | 61.1 / 60.0 | 92.4 / 90.5 |
-| JSON, HTTP/3, ten streams | 9.5 / 9.3 | 22.9 / 13.6 | no HTTP/3 | 102.7 / 97.2 |
-| Page, compressed, plain | 15.3 / 15.8 | 20.4 / 19.5 | 42.5 / 47.6 | 53.4 / 52.0 |
-| Page, compressed, HTTP/2 | 15.1 / 15.4 | 20.8 / 23.4 | 337.8 / 327.2 | 115.8 / 112.8 |
-| The script, as it is | 21.3 / 21.7 | 21.4 / 18.9 | 60.7 / 60.5 | 139.4 / 139.6 |
-| The script, compressed | 11.7 / 17.5 | 2,114 / 2,163 | 5,679 / 5,791 | 1,672 / 1,719 |
-
-### Where agensio gives these applications what the other three do not
-
-1. **The compressed frontend, a hundred times cheaper or more.** agensio compresses a file once, at
-   brotli's highest level, and keeps the copy: 12 to 18 microseconds an answer, 92 KB on the
-   wire. nginx, Apache and Caddy compress the 345 KB again for every request: 1.7 to 5.8
-   milliseconds each, 340 to 600 answers a second from one worker where agensio gives 57,000 to
-   86,000, and more bytes (Apache 102 KB, Caddy 113, nginx 126). They can match it only when a
-   build step has compressed the files beforehand (`gzip_static`, Caddy's `precompressed`), which
-   the starter's build does not do. The application alone sends all 345 KB.
-2. **HTTP/2 without a new connection to the application.** With ten streams on each of 64
-   connections, agensio opened none to the application; nginx opened 28,000 to 40,000 in a
-   six-second row and Caddy 39,000 to 41,000. That is where agensio's 6.9 microseconds against
-   nginx's 10 to 11 come from, and it shows in the application too: the Go application spent
-   16.7 microseconds a request behind agensio, 21.1 behind nginx, 21.6 behind Apache and 39.9
-   behind Caddy. The 99th percentile was 8 to 15 ms behind agensio, 19 to 41 behind nginx.
-3. **HTTP/3 at half the cost.** 104,000 to 106,000 requests a second from one worker against
-   nginx's 43,000 to 71,000 and Caddy's 10,000, at 9.3 to 9.5 microseconds against 13.6 to 22.9
-   and about 100; the 99th percentile 16 to 29 ms against nginx's 58 to 213. Apache has no
-   HTTP/3. With agensio's idle connections raised to 256 (section 7) the Rust row reached
-   122,000 at 8.2.
-4. **Memory.** agensio rested at 22 MB and peaked at 45 to 47; nginx 49 to 53 and 54; Apache 131
-   and 735 to 749; Caddy 220 to 226 and 849 to 857.
-
-### Where it does not
-
-- **Plain HTTP/1.1 and TLS with small answers: level with nginx.** On plain HTTP/1.1 nginx read
-  4 to 11 % lower in the main run; in another session agensio was lower on one row and nginx on
-  the other. Over TLS they read the same. The rounds overlap, and neither is ahead.
-- **A large file as it is: level with nginx.**
-- **Idle connections.** agensio grows by 12.8 KB for each (47.5 MB with 2,000); nginx reserves
-  its table at the start and does not grow (49 to 53 MB with the same 2,000). Past about 2,300
-  idle connections nginx holds less.
-
-### What to keep in mind about these numbers
-
-- One machine, one worker for each server, loopback, no database. They say what each server
-  costs and nothing about a whole deployment.
-- Caddy ran at its default of 32 kept connections to an origin, which 64 clients exceed: it
-  opened a connection for one request in five. Given 256 it measured 35.9 where the table has
-  41.7, and 72.5 where it has 92.4 (`laravel-compiled-20261203-025243.md`).
-- Apache's compressed-page rows over TLS and HTTP/2 were far higher in the full sequence (232
-  and 338) than its plain one (43); the TLS row run by itself measured 48 to 50.
-- Single rows on this machine differ by ten per cent between runs of one binary, which is why
-  every cell is the median of three alternating rounds, and why the result file carries each
-  cell's range.
-- The other sessions: `laravel-compiled-20261203-013220.md` (a first run, four servers, the same
-  picture), `-023910.md` (agensio streaming against agensio buffering: no difference),
-  `-024418.md` (agensio with 64 and with 256 idle connections, the HTTP/3 rows).
+7. **A test bed first.** A real application of each kind under `bench/`, as there is for
+   Laravel PHP, and the measurement section 5 says is missing.
 
 ## Sources
 
@@ -506,4 +395,4 @@ All read on 2026-12-03.
 - Laravel Cloud's pages for the two: https://laravel.com/cloud/rust and https://laravel.com/cloud/go
 - The benchmark's applications and method: https://github.com/laravel/laravel-framework-benchmarking-2026 (commit c506879, 2026-11-24)
 - The published source of `laravel-rust` 0.1.4 and `laravel-rust-http` 0.1.4, from crates.io: `src/foundation/console.rs` (the server), `src/routing/table.rs` (static files), `src/http/middleware/proxies.rs` (forwarded headers), `Cargo.toml` (features)
-- The measurements: `bench/laravel-compiled/` (the bed) and `bench/results/laravel-compiled-20261203-*.md` (five sessions)
+- agensio's own numbers: `bench/results/proxy-20260917-181006.md` (a proxied request), `bench/results/pingora-20261114-002148.md` (the same, pinned), and the Linux run of 2026-09-16 in `CLAUDE.md` (a cached file)
