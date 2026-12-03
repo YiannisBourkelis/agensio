@@ -15,7 +15,8 @@ namespace agensio {
 // half-closes after its request: 4 to 8 of 24 such answers hung in a test of 2026-12-03, none without the
 // setting. nginx does the same thing safely because it also asks epoll for EPOLLRDHUP and keeps the
 // pending end (`pending_eof`); Asio registers no EPOLLRDHUP. test_worker_context holds a worker's loop to
-// seeing the end.
+// seeing the end. docs/design-asio-reset-edge.md is the change proposed to Asio (not sent) and what agensio
+// does once a release carries it.
 inline int worker_context_config() { return 1; }
 
 }  // namespace agensio

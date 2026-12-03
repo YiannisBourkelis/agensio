@@ -18523,10 +18523,11 @@ static void test_grow_for_overwrite() {
 
 // A worker's event loop (core/worker_context.hpp, docs/design-proxy-cost.md step 1): a read that follows a
 // short read completes when the next bytes come, before or after it is armed, and a peer's end is seen
-// whether its FIN came in the same edge as its last bytes or after them. Asio's
-// reactor.reset_edge_on_partial_read, tried and withdrawn on 2026-12-03, failed the case of the FIN that came
-// with the last bytes: the read after them waited for an edge that never came (an origin's answer
-// delimited by its close hung).
+// whether its FIN came in the same edge as its last bytes or after them, and whether a read was waiting
+// when the loop took that edge. Asio's reactor.reset_edge_on_partial_read, tried and withdrawn on
+// 2026-12-03, fails both cases of the FIN that came with the last bytes: the read after them waits for an
+// edge that never comes (an origin's answer delimited by its close hung). docs/design-asio-reset-edge.md is
+// the proposal to Asio that would make the setting safe.
 static void test_worker_context() {
     asio::io_context ctx{worker_context_config()};
     asio::ip::tcp::acceptor acceptor(ctx, {asio::ip::make_address("127.0.0.1"), 0});
@@ -18582,6 +18583,22 @@ static void test_worker_context() {
         CHECK(!done);
         asio::write(client, asio::buffer(std::string_view("the end")));
         client.shutdown(asio::ip::tcp::socket::shutdown_send);  // both queued before the loop runs again
+        run_until_done();
+        CHECK(done && got == 7);
+        read(server);
+        run_until_done();
+        CHECK(done && got_ec == asio::error::eof);
+    }
+    {  // the last bytes and the FIN in one edge that the loop takes with no read waiting, then two reads
+        asio::ip::tcp::socket client(ctx), server(ctx);
+        pair(client, server);
+        asio::write(client, asio::buffer(std::string_view("the end")));
+        client.shutdown(asio::ip::tcp::socket::shutdown_send);
+        asio::steady_timer pause(ctx, std::chrono::milliseconds(20));  // the loop waits in epoll, which
+        pause.async_wait([](const asio::error_code&) {});             // takes the edge meanwhile
+        ctx.restart();
+        ctx.run();
+        read(server);
         run_until_done();
         CHECK(done && got == 7);
         read(server);

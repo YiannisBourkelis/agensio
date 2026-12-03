@@ -179,6 +179,29 @@ When asked to check the third-party bugs:
   33 KB per idle TLS connection against trusting a version string.
 - **Search terms:** `SSL_free_buffers`, `CVE-2024-4741`, `ssl3_release_read_buffer`.
 
+### Asio: a short read hides the peer's end with `reset_edge_on_partial_read`
+
+- **Upstream:** not reported. The proposal, its reproduction and a patch are in
+  `docs/design-asio-reset-edge.md`; sending it (an issue on `github.com/chriskohlhoff/asio`) is the
+  owner's decision. The setting exists since Asio 1.37.0; 1.38.2 is unchanged.
+- **Last checked:** 2026-12-03. **Status:** open, not reported.
+- **The bug:** with `reactor.reset_edge_on_partial_read=1` (epoll only), a read that returns less than
+  its buffer stops the reactor's speculative reads until the next `EPOLLIN` edge
+  (`reactive_socket_recv_op.hpp`, `done_and_exhausted`; `epoll_reactor.ipp`, `start_op` and
+  `perform_io`). When the peer's last bytes and its FIN arrive in one edge, the end of the stream is
+  never read: no edge follows, and Asio registers no `EPOLLRDHUP` to know it is pending.
+- **How it showed in agensio:** step 1 of `docs/design-proxy-cost.md` turned the setting on for the
+  workers on 2026-12-03: two `recv` calls fewer per proxied request and 1 to 14 % less CPU per request
+  on every row of the A/B, then `tests/proxy-streaming.sh` hung on answers delimited by their origin's
+  close (4 to 8 of 24 a run).
+- **How agensio handles it:** the setting stays off (`src/core/worker_context.hpp`, alpha.153);
+  `test_worker_context` fails with it on, in both cases the proposal's reproduction has. Nothing on the
+  request path.
+- **When fixed:** section 8 of `docs/design-asio-reset-edge.md`: the setting on for an Asio version that
+  carries the fix, by `ASIO_VERSION`, after the unit test, the integration suite, the A/B and the profile.
+- **Search terms:** `reset_edge_on_partial_read`, `EPOLLRDHUP`, `done_and_exhausted`,
+  `try_speculative_`.
+
 ## Checked: fixed upstream
 
 - **php-fpm [bug #69860](https://bugs.php.net/bug.php?id=69860)** "php-fpm process accounting is

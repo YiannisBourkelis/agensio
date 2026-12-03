@@ -1596,7 +1596,8 @@ day: when a peer's FIN comes in the same edge as its last bytes, no edge follows
 would return the end waits for ever (an origin's answer delimited by its close hung, 4 to 8 of 24;
 a CGI script's output and a client's half-close go the same way). nginx does it safely with
 EPOLLRDHUP and a pending-EOF flag; Asio registers no EPOLLRDHUP. Do not turn it on without that;
-`test_worker_context` fails with it (`core/worker_context.hpp`).
+`test_worker_context` fails with it (`core/worker_context.hpp`). The change that would make it safe, with a
+reproduction and the text to send Asio's maintainer (not sent; the owner's decision): `docs/design-asio-reset-edge.md`.
 
 glibc's heap thresholds (2026-10-31, `tune_heap` in `server.cpp`, `bench/results/brotli-faults-20261031.md`):
 a block allocated and freed per answer at or above the dynamic mmap threshold is mapped from the
