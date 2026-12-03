@@ -511,7 +511,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
 - **Presets** (C3): `app = "laravel" | "drupal" | "wordpress" | "grav" | "php" | "static"` (and the
   application-server presets `proxy`, `rails`, `redmine`, `django`, `wagtail`, `node`, and `laravel-rust` and
   `laravel-go`, `binary_app`: the application a binary of the site's own, `/build/` from `public/build/`,
-  answers streamed and 16 MB bodies by default; design-site-operations.md 28, alpha.153) on a site expands
+  answers streamed and 16 MB bodies by default; units `agensio-app-USER.service` and with `queue_worker`
+  `agensio-queue-USER.service`, `app_unit_names`; the environment refuses `SERVER_HOST`, `SERVER_PORT`,
+  `APP_BASE_PATH`; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in

@@ -56,7 +56,8 @@ struct SiteSpec {
     std::string root;
     std::string upstream;    // app = proxy, rails, redmine, django, wagtail
     std::string project;     // app = django | wagtail: the project's Python package
-    std::string entry;       // app = node: the file node runs, relative to root
+    std::string entry;       // app = node: the file node runs, relative to root; laravel-rust | laravel-go: the binary
+    bool queue_worker = false;  // app = laravel-rust | laravel-go: the queue worker's unit too (docs/design-site-operations.md 28.5)
     std::string served_dir;  // app = php: the project's directory served (public), relative to root; "" the root itself
     std::string env_file;    // app = laravel | php: the application's .env, relative to root (shared/.env); "" laravel's own .env, or none
     std::string php_socket;  // php without a user: an existing pool

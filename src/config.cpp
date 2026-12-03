@@ -2829,6 +2829,11 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     } else if (t.contains("entry")) {
         fail(where + ".entry must be a string");
     }
+    if (t.contains("queue_worker")) {
+        if (!t["queue_worker"].is_boolean()) fail(where + ".queue_worker must be true or false");
+        if (!binary_app(site.app)) fail(where + ".queue_worker is the queue worker of a Laravel Rust or Laravel Go application: it goes with app = \"laravel-rust\" or \"laravel-go\"");
+        site.queue_worker = t["queue_worker"].value_or(false);
+    }
     if (python_app(site.app) && !site.redirects_all && site.project.empty())
         fail(where + ": app = \"" + site.app + "\" needs project = \"NAME\", the project's Python package (NAME/settings, NAME/wsgi.py)");
     // The paths credentials are posted to, for the fail2ban jail `agensio ctl protection`
@@ -3253,9 +3258,15 @@ std::string body_refused_text(const SiteConfig* site, std::string_view remote, s
 bool proxy_app(std::string_view app) noexcept { return app == "proxy" || rails_app(app) || python_app(app) || node_app(app) || binary_app(app); }
 bool schedule_app(std::string_view app) noexcept { return app == "laravel" || app == "php"; }
 std::string schedule_unit_name(std::string_view site, bool timer) { return "agensio-schedule-" + std::string(site) + (timer ? ".timer" : ".service"); }
+std::vector<std::string> app_unit_names(const SiteConfig& site) {
+    if (!service_app(site.app) || site.user.empty()) return {};
+    std::vector<std::string> out{"agensio-app-" + site.user + ".service"};
+    if (binary_app(site.app) && site.queue_worker) out.push_back("agensio-queue-" + site.user + ".service");
+    return out;
+}
 bool rails_app(std::string_view app) noexcept { return app == "rails" || app == "redmine"; }
 bool python_app(std::string_view app) noexcept { return app == "django" || app == "wagtail"; }
-bool service_app(std::string_view app) noexcept { return rails_app(app) || python_app(app) || node_app(app); }
+bool service_app(std::string_view app) noexcept { return rails_app(app) || python_app(app) || node_app(app) || binary_app(app); }
 bool node_app(std::string_view app) noexcept { return app == "node"; }
 bool binary_app(std::string_view app) noexcept { return app == "laravel-rust" || app == "laravel-go"; }
 

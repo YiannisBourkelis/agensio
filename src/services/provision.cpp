@@ -888,7 +888,7 @@ json::Value env_op(const json::Value& req, const Config& cfg) {
     appenv::Change change;
     if (std::string bad = appenv::parse_change(req, change); !bad.empty()) return fail(bad);
     if (std::string bad = appenv::check_change_for_app(site->app, change); !bad.empty()) return fail(bad);
-    return appenv::apply(dir, key, 0, change, req["dry_run"].boolean()).set("site", key);
+    return appenv::apply(dir, key, 0, change, req["dry_run"].boolean(), site->app).set("site", key);
 }
 
 #ifdef AGENSIO_HAS_AUTH
@@ -1076,7 +1076,10 @@ json::Value app_check(const Config& cfg) {
     } catch (const std::exception& e) {
         return reply.set("ok", false).set("error", std::string("the configuration on disk does not load: ") + e.what());
     }
-    std::vector<std::pair<std::string, std::string>> sites;  // site, unit
+    struct Watched {
+        std::string site, unit, kind;
+    };
+    std::vector<Watched> sites;
     std::vector<std::string> units;
     std::vector<const SiteConfig*> laravel;  // the Laravel sites, whose scheduler is looked at too (the grabloop.app answer)
     for (const auto& s : fresh.sites) {
@@ -1095,17 +1098,18 @@ json::Value app_check(const Config& cfg) {
             continue;
         }
         if (!service_app(s.app) || s.user.empty() || !control::valid_account(s.user, why)) continue;
-        const std::string unit = "agensio-app-" + s.user + ".service";
-        sites.emplace_back(s.server_names.front(), unit);
-        if (std::find(units.begin(), units.end(), unit) == units.end()) units.push_back(unit);
+        for (const auto& unit : app_unit_names(s)) {
+            sites.push_back({s.server_names.front(), unit, unit.starts_with("agensio-queue-") ? "queue" : "server"});
+            if (std::find(units.begin(), units.end(), unit) == units.end()) units.push_back(unit);
+        }
     }
     json::Value services = json::Value::array(), schedules = json::Value::array();
     if (!units.empty()) {
         std::string why;
         const json::Value states = unit_states(units, why);
         if (states.is_null()) return reply.set("ok", false).set("error", why);
-        for (const auto& [site, unit] : sites)
-            if (!states[unit].is_null()) services.push(json::Value::object().set("site", site).set("unit", unit).set("state", states[unit]));
+        for (const auto& w : sites)
+            if (!states[w.unit].is_null()) services.push(json::Value::object().set("site", w.site).set("unit", w.unit).set("kind", w.kind).set("state", states[w.unit]));
         for (const SiteConfig* s : laravel) schedules.push(schedule_view(fresh, *s, states).set("site", s->server_names.front()));
     }
     return reply.set("ok", true).set("services", std::move(services)).set("schedules", std::move(schedules));
@@ -1265,18 +1269,30 @@ json::Value app_op(const json::Value& req, const Config& cfg) {
     } else if (!service_app(site->app) || site->user.empty() || !control::valid_account(site->user, why)) {
         return fail("site " + name + " has no application service: a Rails or Django site with its own account has one (agensio-app-<user>.service)");
     }
-    const std::string unit = schedule_app(site->app) ? schedule_unit_name(site->server_names.front(), false) : "agensio-app-" + site->user + ".service";
+    // The site's units, the server's first (a Laravel Rust or Go site's queue worker after it); a Laravel PHP site's scheduler.
+    const std::vector<std::string> units = schedule_app(site->app) ? std::vector<std::string>{schedule_unit_name(site->server_names.front(), false)} : app_unit_names(*site);
+    const std::string& unit = units.front();
     reply.set("site", site->server_names.front()).set("unit", unit);
     if (req.get("op") == "app_status") {
-        json::Value states = unit_states({unit}, why);
+        json::Value states = unit_states(units, why);
         if (states.is_null()) return fail(why);
         if (states[unit].is_null()) return fail("systemctl show " + unit + " gave no answer");
-        return reply.set("ok", true).set("state", states[unit]);
+        reply.set("ok", true).set("state", states[unit]);
+        if (units.size() > 1) {
+            json::Value all = json::Value::array();
+            for (const auto& u : units) all.push(json::Value::object().set("unit", u).set("kind", u.starts_with("agensio-queue-") ? "queue" : "server").set("state", states[u]));
+            reply.set("units", std::move(all));
+        }
+        return reply;
     }
     const char* journalctl = find_binary({"/usr/bin/journalctl", "/bin/journalctl"});
     if (!journalctl) return fail("journalctl not available on this host");
     const int lines = req["lines"].is_null() ? 200 : static_cast<int>(req["lines"].num());
-    std::vector<std::string> args{"-u", unit, "-n", std::to_string(lines), "--no-pager", "-q", "-o", "short-iso"};
+    // One unit's lines as they always were; several units' lines in one stream, each naming its unit (the server's and the
+    // queue worker's run the same binary, so the process name alone would not tell them apart).
+    std::vector<std::string> args;
+    for (const auto& u : units) args.insert(args.end(), {"-u", u});
+    args.insert(args.end(), {"-n", std::to_string(lines), "--no-pager", "-q", "-o", units.size() > 1 ? "with-unit" : "short-iso"});
     if (const std::string since(req.get("since")); !since.empty()) args.push_back("--since=-" + since);
     std::string out;
     const int rc = run(journalctl, args, out, 256 * 1024, true);
@@ -1737,17 +1753,26 @@ json::Value site_trash(const json::Value& req, const Config& cfg) {
     if (site_file_path.empty()) return fail("no managed site file for " + domain + " under " + control::sites_dir(fresh).string() + " (a hand-written site is removed by hand)");
     // A running service would keep writing into the trash: root stops it first.
     json::Value root_cmds = json::Value::array();
-    if (service_app(site->app) && !site->user.empty()) {
-        const std::string unit = "agensio-app-" + site->user + ".service";
-        std::string w;
-        const json::Value states = unit_states({unit}, w);
-        if (!states.is_null() && !states[unit].is_null()) {
+    if (const std::vector<std::string> units = app_unit_names(*site); !units.empty()) {
+        std::string w, running;
+        std::vector<std::string> installed;
+        const json::Value states = unit_states(units, w);
+        for (const std::string& unit : units) {
+            if (states.is_null() || states[unit].is_null()) continue;
             const std::string active(states[unit].get("ActiveState")), load(states[unit].get("LoadState"));
             if (active == "active" || active == "activating" || active == "reloading" || active == "deactivating")
-                return reply.set("ok", false)
-                    .set("error", "the site's service " + unit + " is " + active + ": its files cannot be moved while it runs from them")
-                    .set("run_as_root", json::Value::array().push("systemctl disable --now " + unit).push("rm /etc/systemd/system/" + unit).push("systemctl daemon-reload"));
-            if (load != "not-found") root_cmds.push("systemctl disable " + unit).push("rm /etc/systemd/system/" + unit).push("systemctl daemon-reload");
+                running += (running.empty() ? "" : ", ") + unit + " is " + active;
+            if (load != "not-found") installed.push_back(unit);
+        }
+        if (!running.empty()) {
+            json::Value cmds = json::Value::array();
+            for (const std::string& unit : units) cmds.push("systemctl disable --now " + unit).push("rm /etc/systemd/system/" + unit);
+            return reply.set("ok", false).set("error", "the site's service " + running + ": its files cannot be moved while it runs from them")
+                .set("run_as_root", cmds.push("systemctl daemon-reload"));
+        }
+        if (!installed.empty()) {
+            for (const std::string& unit : installed) root_cmds.push("systemctl disable " + unit).push("rm /etc/systemd/system/" + unit);
+            root_cmds.push("systemctl daemon-reload");
         }
     }
     // The account and the pieces.

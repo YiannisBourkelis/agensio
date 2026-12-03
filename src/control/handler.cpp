@@ -2779,7 +2779,7 @@ const SiteConfig* env_site(const Config& cfg, std::string_view name, int& status
     if (!proxy_app(site->app) && !schedule_app(site->app)) {
         status = 422;
         refusal = json::Value::object().set("error", "site " + std::string(name) + " has app = \"" + (site->app.empty() ? std::string("static") : site->app) +
-                                                         "\"; a site's environment is for applications agensio runs (app = \"rails\", \"redmine\", \"django\", \"wagtail\", \"node\" or \"proxy\") "
+                                                         "\"; a site's environment is for applications agensio runs (app = \"rails\", \"redmine\", \"django\", \"wagtail\", \"node\", \"laravel-rust\", \"laravel-go\" or \"proxy\") "
                                                          "and Laravel sites (app = \"laravel\", or \"php\" with env_file)")
                       .set("app", site->app);
         return nullptr;
@@ -2815,8 +2815,9 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
     if (!schedule_app(site->app) && (!service_app(site->app) || site->user.empty())) {
         reply(s, 409, json::Value::object()
                           .set("error", "site " + site->server_names.front() + " has no application service")
-                          .set("hint", "a Rails or Django site (app = \"rails\", \"redmine\", \"django\" or \"wagtail\") with its own user has one, "
-                                       "agensio-app-<user>.service, rendered by site_service_unit; a Laravel site has its scheduler there"));
+                          .set("hint", "a Rails, Django, Node, Laravel Rust or Laravel Go site (app = \"rails\", \"redmine\", \"django\", \"wagtail\", \"node\", "
+                                       "\"laravel-rust\" or \"laravel-go\") with its own user has one, agensio-app-<user>.service, rendered by site_service_unit; "
+                                       "a Laravel site has its scheduler there"));
         done();
         return;
     }
@@ -2911,8 +2912,8 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
             req.set("since", since);
         }
     }
-    const bool python = python_app(site->app), node = node_app(site->app);
-    backend_->helper_async(req, [this, &s, key, logs, python, node, done](json::Value r) {
+    const bool python = python_app(site->app), node = node_app(site->app), binary = binary_app(site->app);
+    backend_->helper_async(req, [this, &s, key, logs, python, node, binary, done](json::Value r) {
         if (r["busy"].boolean()) {
             reply(s, 503, json::Value::object()
                               .set("error", "the provisioning helper did not answer in time (other reads before this one, or a task or an install on a server whose reader did not start); ask again")
@@ -2940,6 +2941,8 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                                                           "'Worker failed to boot'"
                                                  : node ? "a Node stack trace (Error: Cannot find module, EADDRINUSE, EACCES), or the application's own "
                                                           "last words before it exited"
+                                                 : binary ? "the application's own last lines before it exited (a panic, 'address already in use', a database it "
+                                                            "cannot reach, a missing APP_KEY), each named by its unit, the server's or the queue worker's"
                                                         : "a Ruby backtrace or 'Address already in use'") +
                                                 " usually names the cause. After a fix, root restarts the unit");
             reply(s, 200, r);
@@ -2964,6 +2967,18 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                 steps.push("site_service_logs " + key + " shows its last run");
             } else {
                 summary = unit + " is " + active + " (" + sub + ")";
+            }
+            // A Laravel Rust or Go site's queue worker beside the server (docs/design-site-operations.md 28.5).
+            for (const auto& other : r["units"].items()) {
+                if (other.get("kind") != "queue") continue;
+                const std::string q(other.get("unit")), qload(other["state"].get("LoadState")), qactive(other["state"].get("ActiveState"));
+                if (qload == "not-found") {
+                    summary += "; no queue worker " + q + " on this host: queued jobs wait";
+                    steps.push("site_service_unit " + key + " renders the queue worker with the server; root installs it the same way");
+                } else {
+                    summary += "; the queue worker " + q + " is " + qactive;
+                    if (qactive != "active") steps.push("as root: systemctl enable --now " + q + " (site_service_logs " + key + " shows its lines)");
+                }
             }
             r.set("summary", summary);
             if (!steps.items().empty()) r.set("next_steps", std::move(steps));
@@ -3084,7 +3099,8 @@ void ControlHandler::site_env_set(Stream& s, std::string_view name, const json::
     }
     const std::string key = site->server_names.front();
     const bool dry_run = body["dry_run"].boolean();
-    json::Value req = json::Value::object().set("op", "env_write").set("site", key);
+    // The preset, for a server without the helper (a Laravel Rust or Go site's APP_KEY); the helper reads it from disk.
+    json::Value req = json::Value::object().set("op", "env_write").set("site", key).set("app", site->app);
     for (const char* k : {"set", "unset", "generate"})
         if (!body[k].is_null()) req.set(k, body[k]);
     if (dry_run) req.set("dry_run", true);
@@ -3106,11 +3122,15 @@ void ControlHandler::site_env_set(Stream& s, std::string_view name, const json::
     // The service's restart line (P4 b of the alpha.33 report: it named the example file):
     // a Rails site with its own account has the unit site_service_unit renders; any other
     // proxy site's application is started by whatever root set up for it.
-    const std::string restart = service_app(site->app) && !site->user.empty()
-        ? "the application reads it when its service restarts: the unit site_service_unit renders loads the file (EnvironmentFile=); as root, systemctl restart agensio-app-" + site->user + ".service"
+    std::string units;
+    for (const auto& u : app_unit_names(*site)) units += " " + u;
+    const std::string restart = !units.empty()
+        ? "the application reads it when its service restarts: the unit site_service_unit renders loads the file (EnvironmentFile=); as root, systemctl restart" + units
         : std::string("the application reads it when its service restarts: the unit that runs it must load the file (EnvironmentFile=, the file named above); root restarts that unit");
     const bool django = python_app(site->app);
-    backend_->env_async(req, [this, &s, what = std::string(what), restart, django, laravel, key, dry_run, done](json::Value r) {
+    // What the change sets against the application's own guide (APP_DEBUG on): said, never refused.
+    const std::vector<std::string> cautions = appenv::change_warnings(site->app, change);
+    backend_->env_async(req, [this, &s, what = std::string(what), restart, django, laravel, key, dry_run, cautions, done](json::Value r) {
         if (!r["ok"].boolean()) {
             if (!dry_run) audit_peer(s, what, "refused: " + std::string(r.get("error")));
             reply(s, 409, dry_run ? r.set("dry_run", true) : r);
@@ -3121,6 +3141,7 @@ void ControlHandler::site_env_set(Stream& s, std::string_view name, const json::
         // password is new to that service, which root gives it before anything else; a replaced APP_KEY
         // signs every user out.
         json::Value warnings = json::Value::array(), service_steps = json::Value::array(), root_lines = json::Value::array();
+        for (const auto& c : cautions) warnings.push(c);
         for (const auto& g : r["generated"].items()) {
             const std::string gen(g.str());
             bool replaced = false;

@@ -1,6 +1,10 @@
 #include "services/appenv.hpp"
 
+#include "config.hpp"
+#include "services/dotenv.hpp"
+
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -112,17 +116,40 @@ std::string generated_note(std::string_view name, bool replaced) {
 }
 
 std::string check_change_for_app(std::string_view app, const Change& change) {
-    if (app != "node") return "";
-    auto refused = [](std::string_view n) { return n == "HOST" || n == "PORT" || n == "NODE_ENV"; };
-    auto why = [](std::string_view n) {
-        return std::string(n) + " is set by agensio for a Node site (the application listens on the upstream's loopback address, in "
-                                "production); a value in the site's environment file would override the unit's, so it is refused";
+    const bool node = app == "node", binary = binary_app(app);
+    if (!node && !binary) return "";
+    auto refused = [&](std::string_view n) {
+        return node ? n == "HOST" || n == "PORT" || n == "NODE_ENV" : n == "SERVER_HOST" || n == "SERVER_PORT" || n == "APP_BASE_PATH";
     };
-    for (const auto& v : change.set)
+    auto why = [&](std::string_view n) {
+        return std::string(n) + " is set by agensio for a " + (node ? "Node" : "Laravel Rust or Laravel Go") +
+               " site (the application listens on the upstream's loopback address" + (node ? ", in production" : ", from its own directory") +
+               "); a value in the site's environment file would override the unit's, so it is refused";
+    };
+    for (const auto& v : change.set) {
         if (refused(v.name)) return why(v.name);
+        // The unit stops the application with TimeoutStopSec=30: the framework's own grace for its requests must end first.
+        if (binary && v.name == "SERVER_SHUTDOWN_TIMEOUT" &&
+            (v.value.empty() || v.value.size() > 2 || v.value.find_first_not_of("0123456789") != std::string::npos || (v.value.size() == 2 && v.value >= "30")))
+            return "SERVER_SHUTDOWN_TIMEOUT is whole seconds below 30, the unit's TimeoutStopSec: the application must end its requests before systemd "
+                   "kills it (the framework's default is 20)";
+    }
     for (const auto& n : change.generate)
         if (refused(n)) return why(n);
     return "";
+}
+
+std::vector<std::string> change_warnings(std::string_view app, const Change& change) {
+    std::vector<std::string> out;
+    if (!binary_app(app)) return out;
+    for (const auto& v : change.set) {
+        std::string lower;
+        for (char c : v.value) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (v.name == "APP_DEBUG" && (lower == "true" || lower == "1" || lower == "on" || lower == "yes"))
+            out.push_back("APP_DEBUG is on: a server error's page then shows its message, its causes and the request to every visitor; the framework's "
+                          "deployment guide says to keep it false in production");
+    }
+    return out;
 }
 
 std::string check_value(std::string_view v) {
@@ -689,7 +716,7 @@ json::Value describe(const std::string& dir, std::string_view site, unsigned own
     return out;
 }
 
-json::Value apply(const std::string& dir, std::string_view site, unsigned owner, const Change& change, bool dry_run) {
+json::Value apply(const std::string& dir, std::string_view site, unsigned owner, const Change& change, bool dry_run, std::string_view app) {
     static std::mutex serial;  // two writers in one process never interleave a read and a rename
     const std::lock_guard lock(serial);
     json::Value fail = json::Value::object().set("ok", false);
@@ -733,7 +760,7 @@ json::Value apply(const std::string& dir, std::string_view site, unsigned owner,
             kept.push_back(name);
             continue;
         }
-        std::string secret = random_secret();
+        std::string secret = binary_app(app) && name == "APP_KEY" ? dotenv::laravel_key() : random_secret();
         if (secret.empty()) {
             ::close(dfd);
             return fail.set("error", std::string("no random bytes from the system: ") + std::strerror(errno));

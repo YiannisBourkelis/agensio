@@ -2132,10 +2132,10 @@ void Server::env_async(const json::Value& req, std::function<void(json::Value)> 
     std::thread([this, req, done = std::move(done)] {
         json::Value r;
         if (provisioner_.available()) {
-            // The helper is told names only: a Laravel site's project and file are its to find on disk.
+            // The helper is told names only: a Laravel site's project and file, and any site's preset, are its to find on disk.
             json::Value named = json::Value::object();
             for (const auto& [k, v] : req.members())
-                if (k != "dotenv" && k != "project" && k != "env_file") named.set(k, v);
+                if (k != "dotenv" && k != "project" && k != "env_file" && k != "app") named.set(k, v);
             r = provisioner_.request(named);
         } else {
 #ifndef _WIN32
@@ -2168,7 +2168,8 @@ void Server::env_async(const json::Value& req, std::function<void(json::Value)> 
             } else {
                 appenv::Change change;
                 const std::string bad = appenv::parse_change(req, change);
-                r = bad.empty() ? appenv::apply(dir, site, ::geteuid(), change, req["dry_run"].boolean()).set("site", site) : json::Value::object().set("ok", false).set("error", bad);
+                r = bad.empty() ? appenv::apply(dir, site, ::geteuid(), change, req["dry_run"].boolean(), req.get("app")).set("site", site)
+                                : json::Value::object().set("ok", false).set("error", bad);
             }
 #else
             r = json::Value::object().set("ok", false).set("error", "not available on this platform");

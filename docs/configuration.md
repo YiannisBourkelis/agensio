@@ -1223,6 +1223,29 @@ Three settings on the application's side make the two agree, each from the frame
   through unchanged.
 - **`SERVER_HOST` stays `127.0.0.1`**, so the application is reachable only through agensio.
 
+**The units.** `agensio ctl site-unit NAME` (MCP `site_service_unit`) renders the application's
+unit, `agensio-app-USER.service`: the binary (`<root>/<entry>`) started from its directory as the
+site's account, with `SERVER_HOST` and `SERVER_PORT` from the upstream, `APP_ENV=production`,
+`APP_DEBUG=false`, `LOG_CHANNEL=stderr` (the journal) and `APP_URL` from the site's canonical name
+(else its first, `https://` with TLS), then the site's environment file, which wins over those lines
+but cannot set `SERVER_HOST`, `SERVER_PORT` or `APP_BASE_PATH` (section 15). The variables the unit
+and the file give win over the application's own `.env`. `KillSignal=SIGTERM` and
+`TimeoutStopSec=30`: on `SIGTERM` the framework stops accepting and lets its requests finish for
+`SERVER_SHUTDOWN_TIMEOUT` (20 s by default), which the environment can lower but not raise to 30.
+The hardening is the Rails unit's. With `queue_worker = true` a second unit,
+`agensio-queue-USER.service`, runs the binary's `queue:work` the way the frameworks' queues guide
+writes it: `Restart=always` (a `queue:restart` ends it after its job, systemd starts the new
+binary), `TimeoutStopSec=150` for a job to finish. `site-service` reads both units' state,
+`site-service-logs` both journals in one stream, each line naming its unit, and health reports
+either one stopped or failing (a stopped queue worker leaves jobs waiting; a stopped server answers
+502). One application per account, as for the other service presets.
+
+The settings the application reads go into the site's environment (`site-env-set`): `APP_KEY`
+(`--generate APP_KEY` writes Laravel's form on these sites, `base64:` and 32 random bytes, what the
+default cipher takes), `DATABASE_URL` and whatever else it needs.
+`APP_DEBUG=true` is written with a warning: the frameworks' guides keep it false in production,
+since an error's page then shows its cause to every visitor.
+
 ## 5. Customising a preset
 
 A preset never overrides what the site writes itself:
@@ -3711,7 +3734,9 @@ task or one that changes which program runs or what it loads (`PATH`, `HOME`, `T
 source's credentials such as `BUNDLE_GEMS__CONTRIBSYS__COM`, `LD_*`, `DYLD_*`, `RUBYOPT`,
 `RUBYLIB`, `NODE_OPTIONS`, `NPM_CONFIG_*`, `PYTHON*`, `PIP_*`, `VIRTUAL_ENV`, `DJANGO_SETTINGS_MODULE`,
 `AGENSIO_*`, `GIT_*`, `BASH_ENV`, the systemd socket variables; on a Node site also `HOST`,
-`PORT` and `NODE_ENV`, which its unit sets);
+`PORT` and `NODE_ENV`, and on a Laravel Rust or Laravel Go site `SERVER_HOST`, `SERVER_PORT` and
+`APP_BASE_PATH`, which their units set; on the latter `SERVER_SHUTDOWN_TIMEOUT` only in whole seconds
+below 30, the unit's stop timeout);
 values are one line of UTF-8, at most 4 KB, 128 variables in all. A file root edits by hand
 is read the way systemd reads it (quoted or not, comments), but a line that goes on over
 the next one or a name the rules refuse stops every task of the site with the reason. The

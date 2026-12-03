@@ -139,15 +139,27 @@ agensio ctl path-check shop.example.com /dashboard           # goes to the appli
 agensio ctl path-check shop.example.com /.env                # 404 from agensio, never forwarded
 ```
 
+**The units.** `site-unit` renders the application's unit for root: the binary from its
+directory as the site's account, `SERVER_HOST` and `SERVER_PORT` from the upstream,
+`APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` from the site's name, then the site's
+environment file, where `APP_KEY` and `DATABASE_URL` go. With `queue_worker = true` it renders a
+second unit for the binary's `queue:work`.
+
 **On a managed site.**
 
 ```sh
-agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --yes --reason "shop application"
+agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --queue-worker --yes --reason "shop application"
 agensio ctl site-update shop.example.com --entry app --yes --reason "shop application"
+agensio ctl site-env-set shop.example.com --generate APP_KEY --set DATABASE_URL=postgres://shop@127.0.0.1/shop --yes --reason "shop application"
+agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-app-shop.service     # as root
+agensio ctl site-unit shop.example.com --out /etc/systemd/system/agensio-queue-shop.service   # as root
+systemctl daemon-reload && systemctl enable --now agensio-app-shop.service agensio-queue-shop.service
 ```
 
-**MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user` and
-`upstream`; `site_update` with `entry`.
+**MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user`, `upstream`
+and `queue_worker`; `site_update` with `entry`; `site_env_set` for `APP_KEY` and
+`DATABASE_URL`; `site_service_unit` for root's units, `site_service_status` for whether they
+run.
 
 **Reference:** [Laravel Rust and Laravel Go](../configuration.md#4g-laravel-rust-and-laravel-go-app--laravel-rust-app--laravel-go),
 [Reverse proxy](../configuration.md#12-reverse-proxy).

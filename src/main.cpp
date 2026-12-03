@@ -71,9 +71,10 @@ void usage(std::ostream& out = std::cout) {
                  "                           [--status 5xx|4xx|all|404] [--limit N]\n"
                  "                      Change (need --yes, take --reason TEXT): reload | logs-reopen |\n"
                  "                      site-create --domain D [--alias A]... [--https auto|none] [--cert F --key F]\n"
-                 "                           [--user U|--no-user] [--group G] [--app static|php|laravel|drupal|wordpress|grav|proxy|rails|redmine|django|wagtail|node]\n"
+                 "                           [--user U|--no-user] [--group G] [--app static|php|laravel|drupal|wordpress|grav|proxy|rails|redmine|django|wagtail|node|laravel-rust|laravel-go]\n"
                  "                           [--root DIR] [--served-dir DIR] [--env-file F] [--upstream URL] [--project NAME] [--entry FILE] [--php-socket S] [--php-children N]\n"
                  "                           [--no-served-dir] [--no-env-file] [--no-project] [--no-entry] (site-update: emptied, with a change of app)\n"
+                 "                           [--queue-worker|--no-queue-worker] (laravel-rust, laravel-go: the queue worker's unit too)\n"
                  "                           [--php-version V] [--cut-requests] [--ignore-requirements]\n"
                  "                           [--no-redirect] [--hsts LIFETIME [--hsts-subdomains]|--no-hsts] [--canonical NAME] [--listen-plain A] [--listen-tls A|--listen-default]\n"
                  "                      site-update NAME (same flags) | site-disable NAME | site-enable NAME |\n"
@@ -610,6 +611,8 @@ int main(int argc, char** argv) {
                              "                    [--php-children N] [--php-version V] [--no-redirect] [--canonical NAME] [--listen-plain A] [--listen-tls A]\n"
                              "                    [--no-served-dir] [--no-env-file] [--no-project] [--no-entry] (site-update: each emptied, as a change\n"
                              "                    of app away from the preset it belongs to needs)\n"
+                             "                    [--queue-worker | --no-queue-worker] (app laravel-rust or laravel-go: the queue worker's unit, the\n"
+                             "                    binary's queue:work, rendered beside the server's by site-unit)\n"
                              "                    [--listen-default] (the server's addresses, [server] listen_tls / listen_plain, which a site takes unless\n"
                              "                    given its own; --listen-default hands one with its own back to them)\n"
                              "                    [--hsts LIFETIME [--hsts-subdomains] | --no-hsts] (HSTS for the lifetime browsers commit to: 1w, 1y,\n"
@@ -881,6 +884,8 @@ int main(int argc, char** argv) {
                 else if (b == "--no-env-file") body.set("env_file", "");
                 else if (b == "--no-project") body.set("project", "");
                 else if (b == "--no-entry") body.set("entry", "");
+                else if (b == "--queue-worker") body.set("queue_worker", true);
+                else if (b == "--no-queue-worker") body.set("queue_worker", false);
                 else if (b == "--files") body.set("files", true);
                 else if (b == "--private" || b == "--entry-point") {
                     std::string v; value(v);

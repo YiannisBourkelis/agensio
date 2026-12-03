@@ -398,6 +398,9 @@ struct SiteConfig {
     // app = "laravel-rust" | "laravel-go": the application's binary, relative to the project (app,
     // target/release/example-app; docs/design-site-operations.md 28.3).
     std::string entry;
+    // app = "laravel-rust" | "laravel-go": the site has the queue worker's unit (ENTRY queue:work,
+    // agensio-queue-USER.service; docs/design-site-operations.md 28.5).
+    bool queue_worker = false;
     std::size_t max_body_size = 0;          // this site's request-body limit (413 above; drives the pool's upload sizes); 0 = [server] max_body_size
     std::vector<std::string> index{"index.html"};
     std::vector<TryStep> try_files;  // default for locations that do not set their own
@@ -937,8 +940,12 @@ std::string check_served_dir(std::string_view dir);
 // '-' and '/', no '..' or '.' segment, only its last segment may start with '.'; "" when it is one.
 std::string check_env_file(std::string_view path);
 // A preset whose application service agensio renders and watches (site_service_unit,
-// site_service_status, health): the Rails and the Django presets.
+// site_service_status, health): the Rails, Django, Node, Laravel Rust and Laravel Go presets.
 bool service_app(std::string_view app) noexcept;
+// The systemd units that run a site's application, the server's first: agensio-app-USER.service, and for a
+// Laravel Rust or Laravel Go site with queue_worker its agensio-queue-USER.service; none for a site without
+// a service preset or an account (docs/design-site-operations.md 28.5).
+std::vector<std::string> app_unit_names(const SiteConfig& site);
 // A preset whose Laravel scheduler agensio renders and watches (2026-11-04, the grabloop.app report):
 // "laravel", and "php" for a Laravel application on it (an artisan file where its tasks run).
 bool schedule_app(std::string_view app) noexcept;

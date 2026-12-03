@@ -90,6 +90,7 @@ json::Value SiteSpec::to_json() const {
     if (!upstream.empty()) v.set("upstream", upstream);
     if (!project.empty()) v.set("project", project);
     if (!entry.empty()) v.set("entry", entry);
+    if (queue_worker) v.set("queue_worker", true);
     if (!served_dir.empty()) v.set("served_dir", served_dir);
     if (!env_file.empty()) v.set("env_file", env_file);
     if (!php_socket.empty()) v.set("php_socket", php_socket);
@@ -152,6 +153,7 @@ bool SiteSpec::from_json(const json::Value& v, SiteSpec& out) {
     out.upstream = v.get("upstream");
     out.project = v.get("project");
     out.entry = v.get("entry");
+    out.queue_worker = v["queue_worker"].boolean();
     out.served_dir = v.get("served_dir");
     out.env_file = v.get("env_file");
     out.php_socket = v.get("php_socket");
@@ -822,7 +824,7 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
 
 const std::vector<std::string_view>& site_request_fields() {
     static const std::vector<std::string_view> fields = {
-        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "user",
+        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "user",
         "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "response_headers",
         "response_headers_baseline", "response_headers_offer_declined", "response_compression", "login_paths", "stream_paths", "public_archives", "mime_types", "trusted_proxies",
         "access_log_exclude_paths", "access_log_keep_days", "listen_plain", "listen_tls", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
@@ -1108,6 +1110,13 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     if (has_key(body, "upstream")) spec.upstream = body.get("upstream");
     if (has_key(body, "project")) spec.project = body.get("project");
     if (has_key(body, "entry")) spec.entry = body.get("entry");
+    if (has_key(body, "queue_worker")) {
+        if (body["queue_worker"].type() != json::Value::Type::boolean) {
+            error = "queue_worker is true or false";
+            return needs;
+        }
+        spec.queue_worker = body["queue_worker"].boolean();
+    }
     if (has_key(body, "served_dir")) spec.served_dir = body.get("served_dir");
     if (has_key(body, "env_file")) spec.env_file = body.get("env_file");
     if (has_key(body, "group")) spec.group = body.get("group");
@@ -1505,6 +1514,11 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
             return needs;
         }
     }
+    if (spec.queue_worker && !binary_app(spec.app)) {
+        error = "queue_worker is the queue worker of a Laravel Rust or Laravel Go application: it goes with app = \"laravel-rust\" or \"laravel-go\"; send "
+                "queue_worker: false with the change of app";
+        return needs;
+    }
     if (!spec.served_dir.empty()) {
         if (spec.app != "php" && !spec.app.empty()) {
             error = "served_dir names the project's directory that is served: it goes with app = \"php\" (the other PHP presets know their own); "
@@ -1656,6 +1670,7 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
             if (!spec.root.empty()) s += "root = " + toml_string(spec.root) + "\n";
             if (python_app(spec.app) && !spec.project.empty()) s += "project = " + toml_string(spec.project) + "\n";
             if ((node_app(spec.app) || binary_app(spec.app)) && !spec.entry.empty()) s += "entry = " + toml_string(spec.entry) + "\n";
+            if (binary_app(spec.app) && spec.queue_worker) s += "queue_worker = true   # the queue worker's unit (site_service_unit)\n";
         } else {
             s += "root = " + toml_string(spec.root) + "\n";
             if (spec.app == "php" && !spec.served_dir.empty()) s += "served_dir = " + toml_string(spec.served_dir) + "   # served; root is the project directory\n";
@@ -2246,15 +2261,17 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     if (schedule_app(site.app)) return schedule_units(site, cfg);  // a Laravel site: its scheduler
     json::Value fail = json::Value::object().set("ok", false);
     const std::string name = site.server_names.empty() ? std::string() : site.server_names.front();
-    const bool python = python_app(site.app), node = node_app(site.app);
+    const bool python = python_app(site.app), node = node_app(site.app), binary = binary_app(site.app);
     if (!service_app(site.app))
-        return fail.set("error", "a unit is rendered for a Rails, Django or Node site (app = \"rails\", \"redmine\", \"django\", \"wagtail\" or \"node\"); this one "
-                                 "has app = \"" + site.app + "\"");
-    const char* server = python ? "Gunicorn" : node ? "node" : "Puma";
-    if (node && site.entry.empty())
-        return fail.set("error", "the site names no entry, the file node runs: site_update with entry (server/server.js; site_install's facts guess it from "
-                                 "package.json)");
-    if (node && !check_entry(site.entry).empty()) return fail.set("error", "entry: " + check_entry(site.entry));
+        return fail.set("error", "a unit is rendered for a Rails, Django, Node, Laravel Rust or Laravel Go site (app = \"rails\", \"redmine\", \"django\", "
+                                 "\"wagtail\", \"node\", \"laravel-rust\" or \"laravel-go\"); this one has app = \"" + site.app + "\"");
+    const std::string server = python ? "Gunicorn" : node ? "node" : binary ? "the application's binary" : "Puma";
+    if ((node || binary) && site.entry.empty())
+        return fail.set("error", node ? "the site names no entry, the file node runs: site_update with entry (server/server.js; site_install's facts guess it from "
+                                        "package.json)"
+                                      : "the site names no entry, the application's binary: site_update with entry (app for Laravel Go, target/release/NAME for "
+                                        "Laravel Rust; site_install's facts find it)");
+    if ((node || binary) && !check_entry(site.entry, site.app).empty()) return fail.set("error", "entry: " + check_entry(site.entry, site.app));
     if (site.user.empty())
         return fail.set("error", std::string("the site runs under no account of its own: give it one (site_update with user) first; ") + server +
                                      " never runs as the server's account or root");
@@ -2285,15 +2302,82 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     if (python && (!check_project_name(site.project).empty() ||
                    (ac.hosts + ac.origins + ac.base_url).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-:/,*") != std::string::npos))
         return fail.set("error", "the site's project or names are not plain names; the unit is not rendered");
+    const std::string what = site.app == "redmine" ? "Redmine" : site.app == "wagtail" ? "Wagtail site" : python ? "Django application"
+                             : node                  ? "Node.js application"
+                             : binary                ? (site.app == "laravel-rust" ? "Laravel Rust application" : "Laravel Go application")
+                                                     : "Rails application";
+    // The block every unit of the site ends with: how systemd restarts and stops it, and the hardening that costs the
+    // application nothing (it writes only below its own directory and its home).
+    const auto unit_tail = [&](std::string_view restart, unsigned stop_seconds, std::string_view kill_signal) {
+        std::string t = "Restart=" + std::string(restart) + "\nRestartSec=2\nKillMode=mixed\n";
+        if (!kill_signal.empty()) t += "KillSignal=" + std::string(kill_signal) + "\n";
+        t += "TimeoutStopSec=" + std::to_string(stop_seconds) + "\nUMask=0027\n";
+        t += "# Hardening that costs " + server + " nothing: it writes only below its own directory and its home.\n";
+        t += "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\n";
+        t += "ReadWritePaths=" + root + " " + home + "\n";
+        t += "ProtectHome=yes\nRestrictSUIDSGID=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\nRestrictRealtime=yes\nLockPersonality=yes\n";
+        t += "CapabilityBoundingSet=\nMemoryMax=1G\nTasksMax=256\n\n";
+        t += "[Install]\nWantedBy=multi-user.target\n";
+        return t;
+    };
+    if (binary) {
+        // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.5): the binary itself, from its directory, told where
+        // to listen (SERVER_HOST and SERVER_PORT, which the site's environment cannot override) and what its deployment guide
+        // asks of production; APP_URL from the site's names, which the environment file may change. The site's own file
+        // wins over these lines (EnvironmentFile after Environment), the application's .env loses to all of them.
+        if (ac.base_url.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-:/") != std::string::npos)
+            return fail.set("error", "the site's names are not plain host names; the unit is not rendered");
+        const std::string exec = root + "/" + site.entry;
+        std::string env_lines = "Environment=HOME=" + home + " TMPDIR=" + home + "/tmp LANG=C.UTF-8\n";
+        env_lines += "Environment=APP_ENV=production APP_DEBUG=false LOG_CHANNEL=stderr" + (ac.base_url.empty() ? std::string() : " APP_URL=" + ac.base_url) + "\n";
+        const auto head = [&](std::string_view kind, std::string_view unit) {
+            std::string h = "# agensio: the " + std::string(kind) + " of " + name + " (" + site.app + "), rendered by `agensio ctl site-unit " + name + "` from the site and\n";
+            h += "# the site's environment file, until agensio manages it (roadmap F14). As root:\n";
+            h += "#   agensio ctl site-unit " + name + " --out /etc/systemd/system/" + std::string(unit) + "   (written whole, 0644)\n";
+            h += "#   systemctl daemon-reload && systemctl enable --now " + std::string(unit) + "\n";
+            return h;
+        };
+        std::string u = head("application service", unit_name);
+        u += "[Unit]\nDescription=" + what + " of " + name + ", behind agensio\nAfter=network.target\n\n";
+        u += "[Service]\nUser=" + site.user + "\nGroup=" + group + "\nWorkingDirectory=" + root + "\n";
+        u += env_lines;
+        u += "Environment=SERVER_HOST=" + std::string(a.host == "::1" ? "::1" : a.host) + " SERVER_PORT=" + port + "\n";
+        u += "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n";
+        u += "EnvironmentFile=-" + env + "\n";
+        u += "# The site's own binary, run as the site's account; on SIGTERM it lets requests finish for SERVER_SHUTDOWN_TIMEOUT (20 s).\n";
+        u += "ExecStart=" + exec + "\n";
+        u += unit_tail("on-failure", 30, "SIGTERM");
+        json::Value units = json::Value::array().push(json::Value::object().set("name", unit_name).set("kind", "server").set("path", "/etc/systemd/system/" + unit_name).set("unit", u));
+        json::Value cmds = json::Value::array().push("agensio ctl site-unit " + name + " --out /etc/systemd/system/" + unit_name);
+        std::string enable = unit_name;
+        if (site.queue_worker) {
+            // The queues guide's unit: restarted whenever it ends (queue:restart ends it after its job), 150 s to finish one.
+            const std::string queue_name = "agensio-queue-" + site.user + ".service";
+            std::string q = head("queue worker", queue_name);
+            q += "[Unit]\nDescription=" + what + " queue worker of " + name + "\nAfter=network.target\n\n";
+            q += "[Service]\nUser=" + site.user + "\nGroup=" + group + "\nWorkingDirectory=" + root + "\n";
+            q += env_lines;
+            q += "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n";
+            q += "EnvironmentFile=-" + env + "\n";
+            q += "ExecStart=" + exec + " queue:work\n";
+            q += unit_tail("always", 150, "SIGTERM");
+            units.push(json::Value::object().set("name", queue_name).set("kind", "queue").set("path", "/etc/systemd/system/" + queue_name).set("unit", q));
+            cmds.push("agensio ctl site-unit " + name + " --out /etc/systemd/system/" + queue_name);
+            enable += " " + queue_name;
+        }
+        cmds.push("systemctl daemon-reload").push("systemctl enable --now " + enable);
+        return json::Value::object().set("ok", true).set("site", name).set("unit_name", unit_name).set("path", "/etc/systemd/system/" + unit_name)
+            .set("unit", u).set("units", std::move(units)).set("run_as_root", cmds)
+            .set("hint", "root installs them with run_as_root (each runs the site's binary as " + site.user + ", never as root); after a change to the site's "
+                         "environment or a new binary, root runs systemctl restart " + enable +
+                         ". The application must trust 127.0.0.1 as its proxy (trust_proxies in src/app.rs, Proxies in bootstrap/app.go)");
+    }
     std::string u;
     u += "# agensio: the application service of " + name + " (" + server + "), rendered by `agensio ctl site-unit " + name + "` from the site,\n";
     u += "# [control] runtimes and the site's environment file, until agensio manages it (roadmap F14). As root:\n";
     u += "#   agensio ctl site-unit " + name + " --out /etc/systemd/system/" + unit_name + "   (written whole, 0644)\n";
     u += "#   systemctl daemon-reload && systemctl enable --now " + unit_name + "\n";
     u += "[Unit]\n";
-    const std::string what = site.app == "redmine" ? "Redmine" : site.app == "wagtail" ? "Wagtail site" : python ? "Django application"
-                             : node                  ? "Node.js application"
-                                                     : "Rails application";
     u += "Description=" + what + " of " + name + " (" + server + "), behind agensio\n";
     u += "After=network.target\n\n";
     u += "[Service]\n";
@@ -2334,13 +2418,7 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
         const std::string bind = a.host == "::1" ? "tcp://[::1]:" + port : "tcp://" + a.host + ":" + port;
         u += "ExecStart=" + runtime + "/bundle exec puma -e production -b " + bind + "\n";
     }
-    u += "Restart=on-failure\nRestartSec=2\nKillMode=mixed\nTimeoutStopSec=30\nUMask=0027\n";
-    u += std::string("# Hardening that costs ") + server + " nothing: it writes only below its own directory and its home.\n";
-    u += "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\n";
-    u += "ReadWritePaths=" + root + " " + home + "\n";
-    u += "ProtectHome=yes\nRestrictSUIDSGID=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\nRestrictRealtime=yes\nLockPersonality=yes\n";
-    u += "CapabilityBoundingSet=\nMemoryMax=1G\nTasksMax=256\n\n";
-    u += "[Install]\nWantedBy=multi-user.target\n";
+    u += unit_tail("on-failure", 30, "");
     json::Value cmds = json::Value::array()
                            .push("agensio ctl site-unit " + name + " --out /etc/systemd/system/" + unit_name)
                            .push("systemctl daemon-reload")

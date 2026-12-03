@@ -5280,6 +5280,41 @@ static void test_tasks() {
         CHECK(check_entry("app", "laravel-go").empty() && check_entry("target/release/shop", "laravel-rust").empty() && !check_entry("app", "node").empty() &&
               !check_entry("/usr/bin/app", "laravel-go").empty() && !check_entry("a b", "laravel-go").empty());
         CHECK(refused(nd + "entry = \"app\"\n", ".js, .mjs or .cjs") && refused(rails + "entry = \"app\"\n", "\"laravel-rust\" or \"laravel-go\""));
+        // Their units (28.5): the binary from its directory as the site's account, told where to listen and what production asks; with
+        // queue_worker a second unit for queue:work, restarted whenever it ends and given 150 s to finish a job.
+        {
+            const std::string lg = "[control]\nruntimes = { node = \"/opt/node/bin\" }\n[[site]]\nserver_name = [\"shop.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\n"
+                                   "user = \"shop\"\napp = \"laravel-go\"\nupstream = \"http://127.0.0.1:8104\"\n";
+            write("lu.toml", lg);
+            const Config lc = load_config(dir / "lu.toml");
+            CHECK(control::service_unit(lc.sites[0], lc).get("error").find("names no entry, the application's binary") != npos &&
+                  app_unit_names(lc.sites[0]) == std::vector<std::string>{"agensio-app-shop.service"});
+            write("lu2.toml", lg + "entry = \"app\"\n");
+            const Config lc2 = load_config(dir / "lu2.toml");
+            const json::Value u = control::service_unit(lc2.sites[0], lc2);
+            const std::string text(u.get("unit"));
+            CHECK(u["ok"].boolean() && u["units"].items().size() == 1 && u.get("unit_name") == "agensio-app-shop.service");
+            CHECK(text.find("ExecStart=" + lc2.sites[0].root + "/app\n") != npos && text.find("WorkingDirectory=" + lc2.sites[0].root + "\n") != npos &&
+                  text.find("Environment=SERVER_HOST=127.0.0.1 SERVER_PORT=8104\n") != npos &&
+                  text.find("Environment=APP_ENV=production APP_DEBUG=false LOG_CHANNEL=stderr APP_URL=http://shop.test\n") != npos &&
+                  text.find("User=shop\n") != npos && text.find("KillSignal=SIGTERM\nTimeoutStopSec=30\n") != npos && text.find("Restart=on-failure\n") != npos &&
+                  text.find("EnvironmentFile=-") != npos && text.find("ProtectSystem=strict") != npos && text.find("/opt/node") == npos);
+            write("lu3.toml", lg + "entry = \"target/release/shop\"\nqueue_worker = true\n");
+            const Config lc3 = load_config(dir / "lu3.toml");
+            const json::Value u3 = control::service_unit(lc3.sites[0], lc3);
+            CHECK(u3["units"].items().size() == 2 && u3["units"].items()[1].get("name") == "agensio-queue-shop.service" && u3["units"].items()[1].get("kind") == "queue");
+            const std::string q(u3["units"].items()[1].get("unit"));
+            CHECK(q.find("ExecStart=" + lc3.sites[0].root + "/target/release/shop queue:work\n") != npos && q.find("Restart=always\n") != npos &&
+                  q.find("TimeoutStopSec=150\n") != npos && q.find("SERVER_PORT") == npos && q.find("APP_ENV=production") != npos);
+            CHECK(std::string(u3["run_as_root"].items().back().str()) == "systemctl enable --now agensio-app-shop.service agensio-queue-shop.service");
+            CHECK(app_unit_names(lc3.sites[0]) == (std::vector<std::string>{"agensio-app-shop.service", "agensio-queue-shop.service"}));
+            CHECK(refused(rails + "queue_worker = true\n", "goes with app = \"laravel-rust\" or \"laravel-go\"") &&
+                  refused(lg + "queue_worker = \"yes\"\n", "true or false"));
+            // The units of the other presets are what they were (one, no KillSignal line).
+            const std::string nunit(control::service_unit(nc2.sites[0], nc2).get("unit"));
+            CHECK(nunit.find("KillSignal") == npos && nunit.find("Restart=on-failure\nRestartSec=2\nKillMode=mixed\nTimeoutStopSec=30\nUMask=0027\n") != npos &&
+                  control::service_unit(nc2.sites[0], nc2)["units"].is_null());
+        }
         // Recognised before package.json, which both projects also have.
         {
             fs::create_directories(dir / "lr");
@@ -5349,6 +5384,27 @@ static void test_appenv() {
         CHECK(!check_change_for_app("node", nch).empty() && check_change_for_app("proxy", nch).empty() && check_change_for_app("node", ok).empty() &&
               !check_change_for_app("node", gen).empty());
     }
+    // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.3): what the unit sets, and a shutdown grace below its stop timeout.
+    for (const char* app : {"laravel-rust", "laravel-go"}) {
+        auto one = [](const char* name, const char* value) {
+            Change c;
+            c.set.push_back({name, value});
+            return c;
+        };
+        Change gen;
+        gen.generate.push_back("SERVER_PORT");
+        CHECK(check_change_for_app(app, one("SERVER_HOST", "0.0.0.0")).find("SERVER_HOST is set by agensio for a Laravel Rust or Laravel Go site") == 0);
+        CHECK(!check_change_for_app(app, one("APP_BASE_PATH", "/srv")).empty() && !check_change_for_app(app, gen).empty());
+        CHECK(check_change_for_app(app, one("HOST", "0.0.0.0")).empty() && check_change_for_app(app, one("APP_URL", "https://x.test")).empty() &&
+              check_change_for_app(app, one("DATABASE_URL", "postgres://a@b/c")).empty());
+        CHECK(check_change_for_app(app, one("SERVER_SHUTDOWN_TIMEOUT", "25")).empty() && check_change_for_app(app, one("SERVER_SHUTDOWN_TIMEOUT", "5")).empty());
+        for (const char* bad : {"30", "45", "120", "", "2.5", "-1", "abc"})
+            CHECK(check_change_for_app(app, one("SERVER_SHUTDOWN_TIMEOUT", bad)).find("below 30") != std::string::npos);
+        CHECK(change_warnings(app, one("APP_DEBUG", "true")).size() == 1 && change_warnings(app, one("APP_DEBUG", "TRUE")).size() == 1 &&
+              change_warnings(app, one("APP_DEBUG", "false")).empty() && change_warnings("node", one("APP_DEBUG", "true")).empty());
+    }
+    CHECK(check_change_for_app("node", Change{{{"SERVER_HOST", "0.0.0.0"}}, {}, {}}).empty() &&
+          check_change_for_app("proxy", Change{{{"SERVER_SHUTDOWN_TIMEOUT", "300"}}, {}, {}}).empty());
     // What a generated value means beyond the file (the alpha.125 report, problem 3): a service's password
     // is new to the service; APP_KEY only when it replaces one; an application's own secret says nothing.
     CHECK(generated_note("DB_PASSWORD", false).find("DB_PASSWORD is a new password its service") == 0 && service_password("REDIS_PASSWORD") &&
@@ -5438,6 +5494,17 @@ static void test_appenv() {
     ch.unset = {"DATABASE_URL", "SECRET_KEY_BASE", "NOT_THERE"};
     r = apply(envdir, "a.test", me, ch);
     CHECK(r["ok"].boolean() && r["unset"].items().size() == 2 && r["absent"].items().size() == 1 && !fs::exists(envdir + "/a.test.env"));
+    // A Laravel Rust or Laravel Go site's APP_KEY is Laravel's form (docs/design-site-operations.md 28.3); any other site's, or name, 128 hex digits.
+    {
+        Change kc;
+        kc.generate = {"APP_KEY", "SESSION_SECRET"};
+        CHECK(apply(envdir, "k.test", me, kc, false, "laravel-go")["ok"].boolean() && rd("k.test", me, st) && got.size() == 2 && got[0].name == "APP_KEY" &&
+              got[0].value.starts_with("base64:") && got[0].value.size() == 51 &&
+              files::base64_decode(std::string_view(got[0].value).substr(7)).value_or("").size() == 32 && got[1].value.size() == 128);
+        CHECK(apply(envdir, "p.test", me, kc, false, "proxy")["ok"].boolean() && rd("p.test", me, st) && got.size() == 2 && got[0].value.size() == 128);
+        fs::remove(envdir + "/k.test.env");
+        fs::remove(envdir + "/p.test.env");
+    }
     // A file others could only read is tightened by its owner; one they could write is never read.
     std::ofstream(envdir + "/b.test.env") << "A=1\n";
     fs::permissions(envdir + "/b.test.env", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read);

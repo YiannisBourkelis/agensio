@@ -49,6 +49,18 @@
   tasks, units and install follow (`docs/design-site-operations.md` section 28;
   `docs/configuration.md` 4g; the cookbook's recipe).
 
+- **The units of a Laravel Rust or Laravel Go site.** `site-unit` (MCP `site_service_unit`) renders
+  `agensio-app-USER.service` for these presets: the binary started from its directory as the site's
+  account, told where to listen (`SERVER_HOST`, `SERVER_PORT` from the site's upstream) and what its
+  deployment guide asks of production (`APP_ENV=production`, `APP_DEBUG=false`, `LOG_CHANNEL=stderr`,
+  `APP_URL` from the site's name), the site's environment file after them, `SIGTERM` with 30 s to stop
+  (the framework lets its requests finish for 20). With `queue_worker = true` (site field, `ctl
+  --queue-worker`) a second unit runs `queue:work` as the frameworks' queues guide writes it. Status,
+  journal, health and the trash read both units. The site's environment refuses what the unit sets
+  (`SERVER_HOST`, `SERVER_PORT`, `APP_BASE_PATH`) and a `SERVER_SHUTDOWN_TIMEOUT` of 30 or more, warns on
+  `APP_DEBUG=true`, and generates `APP_KEY` in Laravel's form (`base64:` and 32 random bytes) on these
+  sites.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the

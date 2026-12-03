@@ -2488,7 +2488,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
     {
         std::vector<std::string> files{std::string(kJailFile), protection_input(running).firewall_file, "/etc/systemd/system/" + std::string(kFirewallUnit)};
         for (const auto& s : running.sites)
-            if (!s.user.empty() && service_app(s.app)) files.push_back("/etc/systemd/system/agensio-app-" + s.user + ".service");
+            for (const auto& unit : app_unit_names(s)) files.push_back("/etc/systemd/system/" + unit);
         const auto runtimes = php::discover(running, php::system_fs());
         for (const auto& s : running.sites)
             if (const php::Runtime* r = pool_runtime(runtimes, s.pool)) files.push_back((fs::path(r->pools) / (s.pool.name + ".conf")).string());
@@ -2684,15 +2684,19 @@ std::vector<Finding> service_findings(const json::Value& check) {
         const std::string site(r.get("site")), unit(r.get("unit"));
         const json::Value& st = r["state"];
         const std::string load(st.get("LoadState")), active(st.get("ActiveState")), sub(st.get("SubState")), result(st.get("Result"));
+        // What a stopped unit costs: the server's every request, a queue worker's queued jobs (a Laravel Rust or Go site's).
+        const std::string effect = r.get("kind") == "queue" ? "the application's queued jobs wait and are not run" : "every request to the site answers 502";
         if (load == "not-found") {
-            out.push_back(Finding{"info", "site_service_missing", site, "no unit " + unit + ": nothing runs the application, and every request to it answers 502",
+            out.push_back(Finding{"info", "site_service_missing", site,
+                                  "no unit " + unit + (r.get("kind") == "queue" ? ": nothing works the application's queue, so its queued jobs wait"
+                                                                                 : ": nothing runs the application, and every request to it answers 502"),
                                   "site_service_unit " + site + " renders it; root installs it with the commands in its answer"});
         } else if (active == "failed") {
             out.push_back(Finding{"warn", "site_service_failed", site, unit + " failed (" + result + ", status " + std::string(st.get("ExecMainStatus")) + ", since " +
-                                                                            std::string(st.get("InactiveEnterTimestamp")) + "): every request to the site answers 502",
+                                                                            std::string(st.get("InactiveEnterTimestamp")) + "): " + effect,
                                   "site_service_logs " + site + " shows why; after the fix, as root: systemctl restart " + unit});
         } else if (active == "inactive") {
-            out.push_back(Finding{"warn", "site_service_down", site, unit + " is stopped: every request to the site answers 502",
+            out.push_back(Finding{"warn", "site_service_down", site, unit + " is stopped: " + effect,
                                   "as root: systemctl enable --now " + unit + " (site_service_logs " + site + " shows its last run)"});
         } else if (active == "activating" && sub == "auto-restart") {
             out.push_back(Finding{"warn", "site_service_failed", site, unit + " keeps failing and systemd restarts it (" + std::string(st.get("NRestarts")) + " restarts)",

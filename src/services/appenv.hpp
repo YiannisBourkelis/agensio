@@ -66,9 +66,16 @@ struct Change {
 std::string parse_change(const json::Value& body, Change& out);
 // What a preset sets in its unit and its environment file must not override (systemd lets an
 // EnvironmentFile win over Environment=): for app = "node", HOST, PORT and NODE_ENV, which bind
-// the application to the upstream's loopback address. "" or why. The whole change is checked,
-// set and generate names alike.
+// the application to the upstream's loopback address; for app = "laravel-rust" and "laravel-go"
+// (docs/design-site-operations.md 28.3), SERVER_HOST and SERVER_PORT, for the same reason, and
+// APP_BASE_PATH, the unit's working directory; their SERVER_SHUTDOWN_TIMEOUT only in whole seconds
+// below the unit's TimeoutStopSec (30), so the application ends its requests before systemd kills it.
+// "" or why. The whole change is checked, set and generate names alike.
 std::string check_change_for_app(std::string_view app, const Change& change);
+// What a change sets that the application's own guide warns against, said in the answer and never
+// refused (the administrator decides): APP_DEBUG on for a Laravel Rust or Laravel Go site, which shows
+// an error's page to every visitor.
+std::vector<std::string> change_warnings(std::string_view app, const Change& change);
 // What a value generated under `name` means beyond the file, or "" (the alpha.125 report, problem 3): a
 // password of a service the application connects to (a name starting DB_, REDIS_ or MAIL_ with
 // PASSWORD in it) is new to that service too, which refuses the application until root sets the same
@@ -134,8 +141,10 @@ json::Value inspect(const std::string& dir, unsigned owner, const std::vector<st
 // left), "still_exposed"? (names others could read that still hold that value)} or
 // {"ok": false, "error", "run_as_root"?}:
 // names only, a value never appears in the answer. dry_run: every check made, the same names with
-// "dry_run": true ("removes" for the file the change would remove), nothing written or made.
-json::Value apply(const std::string& dir, std::string_view site, unsigned owner, const Change& change, bool dry_run = false);
+// "dry_run": true ("removes" for the file the change would remove), nothing written or made. `app` the
+// site's preset: a Laravel Rust or Laravel Go site's generated APP_KEY is Laravel's (base64: and 32 random
+// bytes, what its default cipher takes), every other generated value 128 hex digits.
+json::Value apply(const std::string& dir, std::string_view site, unsigned owner, const Change& change, bool dry_run = false, std::string_view app = {});
 #endif
 
 }  // namespace agensio::appenv
