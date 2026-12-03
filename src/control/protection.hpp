@@ -108,7 +108,14 @@ struct ProtectionInput {
     std::string firewall_file;                // where this host keeps the ruleset: <config dir>/firewall.nft
     std::string host_protection = "check";    // [control] host_protection
     std::vector<std::string> trusted_proxies; // [server] trusted_proxies: every jail ignores them, never bans a proxy
+    // [control] app_ports (docs/design-site-operations.md 28.11): the range on loopback only `server_account` and root may
+    // connect to (an output chain of the table); 0 and 0 for none. `app_port_sites`: the sites whose upstream lies in it.
+    unsigned app_port_low = 0, app_port_high = 0;
+    std::string server_account = "root";
+    std::vector<std::string> app_port_sites;
 };
+// The comment of the rule that keeps [control] app_ports to agensio's account and root: what health looks for.
+inline constexpr std::string_view kAppPortsComment = "agensio: application ports, agensio and root only";
 // The uid of an account on this host, nullopt when it does not exist: the server asks
 // getpwnam, the tests describe a machine. `journal` forces the mode (the tests again); by
 // default it follows the syslog daemons' pid files.

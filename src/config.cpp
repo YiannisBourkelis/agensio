@@ -5634,6 +5634,29 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
         } else if ((*ct).contains("file_history")) {
             fail("control.file_history must be a table: { versions = 5, days = 30 }");
         }
+        if (auto v = (*ct)["app_ports"].value<std::string>()) {
+            // "LOW-HIGH", 1024 <= LOW <= HIGH <= 65535, or "" for none (docs/design-site-operations.md 28.11).
+            const std::string& r = *v;
+            const std::size_t dash = r.find('-');
+            const auto number = [](std::string_view d) -> long {
+                if (d.empty() || d.size() > 5 || d.find_first_not_of("0123456789") != std::string_view::npos) return -1;
+                long n = 0;
+                for (char c : d) n = n * 10 + (c - '0');
+                return n;
+            };
+            const long lo = dash == std::string::npos ? -1 : number(std::string_view(r).substr(0, dash));
+            const long hi = dash == std::string::npos ? -1 : number(std::string_view(r).substr(dash + 1));
+            if (r.empty()) {
+                cfg.control.app_port_low = cfg.control.app_port_high = 0;
+            } else if (lo < 1024 || hi < lo || hi > 65535) {
+                fail("control.app_ports must be \"LOW-HIGH\", two ports from 1024 to 65535, the first not above the second (\"8100-8999\"), or \"\" for none");
+            } else {
+                cfg.control.app_port_low = static_cast<unsigned>(lo);
+                cfg.control.app_port_high = static_cast<unsigned>(hi);
+            }
+        } else if ((*ct).contains("app_ports")) {
+            fail("control.app_ports must be a string, \"8100-8999\"");
+        }
         if (auto v = (*ct)["trash_keep"].value<std::int64_t>()) {
             if (*v < 0 || *v > 3650) fail("control.trash_keep must be 0 to 3650 days (0: entries stay until trash-delete)");
             cfg.control.trash_keep = static_cast<unsigned>(*v);

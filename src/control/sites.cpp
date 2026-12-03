@@ -9,6 +9,7 @@
 #include "control/settings.hpp"
 #include "file.hpp"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1619,6 +1620,14 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         for (std::size_t i = 0; i < apps.size(); ++i) error += (i ? ", " : "") + apps[i];
         return needs;
     }
+    // A preset with a unit gets a loopback port of [control] app_ports when the call names no upstream (docs/design-site-operations.md
+    // 28.11): the unit binds it, agensio forwards to it, and the firewall rule keeps the range to agensio's account and root.
+    if (service_app(spec.app) && spec.upstream.empty() && cfg.control.app_port_low) {
+        if (const unsigned port = assign_app_port(cfg, ctx.listening ? ctx.listening() : listening_tcp_ports())) {
+            spec.upstream = "http://127.0.0.1:" + std::to_string(port);
+            ctx.assigned_port = port;
+        }
+    }
     if (proxy_app(spec.app) && spec.upstream.empty())
         needs.push_back(Decision{"upstream", "Where does the application listen? (http://host:port)", "http://127.0.0.1:3000", {}});
     if (!user_decided)
@@ -2279,6 +2288,54 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
 }
 
 }  // namespace
+
+std::vector<unsigned> listening_tcp_ports() {
+    std::vector<unsigned> out;
+    for (const char* table : {"/proc/net/tcp", "/proc/net/tcp6"}) {
+        // The kernel's file, read to its end (its size says 0), at most 4 MB; never a site's.
+        std::string text;
+        const int fd = ::open(table, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        char buf[65536];
+        for (ssize_t n; text.size() < 4 * 1024 * 1024 && (n = ::read(fd, buf, sizeof buf)) > 0;) text.append(buf, static_cast<std::size_t>(n));
+        ::close(fd);
+        // "  sl  local_address rem_address   st ...": the local port is the hex after the colon, LISTEN is st 0A.
+        for (std::size_t p = text.find('\n'); p != std::string::npos && p + 1 < text.size();) {
+            const std::size_t end = std::min(text.find('\n', p + 1), text.size());
+            std::istringstream line(text.substr(p + 1, end - p - 1));
+            std::string sl, local, remote, state;
+            if (line >> sl >> local >> remote >> state && state == "0A")
+                if (const std::size_t colon = local.rfind(':'); colon != std::string::npos)
+                    out.push_back(static_cast<unsigned>(std::strtoul(local.c_str() + colon + 1, nullptr, 16)));
+            p = end < text.size() ? end : std::string::npos;
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listening) {
+    if (!cfg.control.app_port_low) return 0;
+    std::vector<unsigned> taken = listening;
+    const auto note = [&](const UpstreamConfig& u) {
+        for (const auto& a : u.addresses)
+            if (!a.unix && a.port) taken.push_back(a.port);
+        if (u.configured && !u.address.unix && u.address.port) taken.push_back(u.address.port);
+    };
+    for (const auto& s : cfg.sites) {
+        note(s.proxy);
+        note(s.php);
+        for (const auto& l : s.locations) {
+            note(l.proxy);
+            note(l.fastcgi);
+        }
+    }
+    std::sort(taken.begin(), taken.end());
+    for (unsigned p = cfg.control.app_port_low; p <= cfg.control.app_port_high; ++p)
+        if (!std::binary_search(taken.begin(), taken.end(), p)) return p;
+    return 0;
+}
 
 std::vector<RenderedUnit> rendered_units(const json::Value& render) {
     std::vector<RenderedUnit> out;

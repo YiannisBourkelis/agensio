@@ -24,7 +24,7 @@ cleanup() {
   for u in agensio-app-s1 agensio-queue-s1 agensio-schedule-sv1.test agensio-app-s2; do
     systemctl disable --now $u.service $u.timer > /dev/null 2>&1; rm -f /etc/systemd/system/$u.service /etc/systemd/system/$u.timer
   done
-  systemctl daemon-reload
+  systemctl daemon-reload; nft delete table inet agensio 2>/dev/null
   [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3
   for u in s1 s2; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T" /usr/local/sbin/agensio-services-test
 }
@@ -82,9 +82,10 @@ level = "info"
 socket = "$T/run/control.sock"
 audit = "$T/logs/audit.log"
 sites_root = "$T/www"
+app_ports = "18501-18509"
 [[site]]
 server_name = ["*"]
-listen = ["127.0.0.1:18599"]
+listen = ["0.0.0.0:18599"]
 root = "$T/default"
 CFG
 "$BIN" -c $T/agensio.toml >> $T/server.out 2>&1 &
@@ -98,7 +99,8 @@ service() { curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'C
 active() { systemctl is-active "$@" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 
 APP=$T/www/sv1.test/app
-ctl site-create --domain sv1.test --app laravel-go --root $APP --user s1 --upstream http://127.0.0.1:18501 --https none --listen-plain 127.0.0.1:18500 --queue-worker --scheduler --yes --reason svc > /dev/null
+ctl site-create --domain sv1.test --app laravel-go --root $APP --user s1 --https none --listen-plain 127.0.0.1:18500 --queue-worker --scheduler --yes --reason svc > $T/out
+check "site-create without an upstream: the first free port of [control] app_ports, said in the answer" "http://127.0.0.1:18501 yes" "$(j 'd["spec"]["upstream"]') $(j '"yes" if any("18501 assigned from [control] app_ports" in x for x in d["done"]) else d["done"]')"
 install -o s1 -g s1 -m 750 $T/src/app1 $APP/app
 ctl site-update sv1.test --entry app --yes --reason svc > /dev/null
 ctl site-env-set sv1.test --set DATABASE_URL=sqlite:storage/app.sqlite --yes --reason svc > /dev/null
@@ -112,6 +114,7 @@ curl -sf -o /dev/null -H 'Host: sv1.test' http://127.0.0.1:18500/ || journalctl 
 check "through agensio: the binary runs as the unit says (production, no debug, the site's URL, the environment file's DATABASE_URL)" "version=1 env=production debug=false url=http://sv1.test db=sqlite:storage/app.sqlite" "$(curl -s -H 'Host: sv1.test' http://127.0.0.1:18500/)"
 check "the binary runs as s1, the queue worker too" "s1 s1" "$(ps -o user= -p $(systemctl show -p MainPID --value agensio-app-s1.service) | tr -d ' ') $(ps -o user= -p $(systemctl show -p MainPID --value agensio-queue-s1.service) | tr -d ' ')"
 check "restart: at once, the operator's" "200 active" "$(service sv1.test restart) $(active agensio-app-s1.service)"
+for _ in $(seq 1 30); do curl -sf -o /dev/null -H 'Host: sv1.test' http://127.0.0.1:18500/ && break; sleep 0.2; done  # the restarted process binds its port
 check "install again, nothing changed: no approval of the binary needed, every unit current" "200 current current current current" "$(service sv1.test install ',"dry_run":true') $(j '" ".join(u["state"] for u in d["units"])')"
 # Another binary in its place: a restart waits for its approval, then runs it.
 install -o s1 -g s1 -m 750 $T/src/app2 $APP/app.new && mv -f $APP/app.new $APP/app
@@ -125,6 +128,17 @@ systemctl start agensio-schedule-sv1.test.service; sleep 0.5
 [ "$(systemctl show -p Result --value agensio-schedule-sv1.test.service)" = success ] || journalctl -u agensio-schedule-sv1.test.service -n 15 --no-pager
 check "the scheduler's service ran the schedule_run task through agensio" "inactive success" "$(active agensio-schedule-sv1.test.service) $(systemctl show -p Result --value agensio-schedule-sv1.test.service)"
 check "status: the server, its queue worker and the scheduler" "yes yes" "$(ctl site-service sv1.test > $T/out; j '"yes" if "queue worker agensio-queue-s1.service is active" in d["summary"] else d["summary"]') $(j '"yes" if "scheduler agensio-schedule-sv1.test.timer is on" in d["summary"] else d["summary"]')"
+
+# The applications' ports kept to agensio's account and root (28.11): health says so until the rendered ruleset is loaded, then the site's
+# own account and any other are refused at the port, while agensio (its account) and root reach it.
+ctl health > $T/out
+check "health: firewall_app_ports_open while no rule keeps the range" "yes" "$(j '"yes" if any(f["code"] == "firewall_app_ports_open" and "sv1.test" in f["message"] for f in d["findings"]) else [f["code"] for f in d["findings"]]')"
+"$BIN" protection -c $T/agensio.toml --nft --out $T/fw.nft > /dev/null && nft -f $T/fw.nft
+id -u nobody > /dev/null || useradd -r -M nobody
+check "the ruleset loaded: s1 and nobody refused at 18501, agensio and root served, the site through agensio served" "000 000 200 200 200" \
+  "$(su -s /bin/sh s1 -c 'curl -s -o /dev/null -w %{http_code} --max-time 3 http://127.0.0.1:18501/') $(su -s /bin/sh nobody -c 'curl -s -o /dev/null -w %{http_code} --max-time 3 http://127.0.0.1:18501/') $(su -s /bin/sh agensio -c 'curl -s -o /dev/null -w %{http_code} --max-time 3 http://127.0.0.1:18501/') $(curl -s -o /dev/null -w %{http_code} --max-time 3 http://127.0.0.1:18501/) $(curl -s -o /dev/null -w %{http_code} -H 'Host: sv1.test' http://127.0.0.1:18500/)"
+ctl health > $T/out
+check "health: no firewall_app_ports_open once the rule is loaded" "no" "$(j '"yes" if any(f["code"] == "firewall_app_ports_open" for f in d["findings"]) else "no"')"
 
 # A unit file root wrote by hand at the account's path: refused, never replaced.
 ctl site-create --domain sv2.test --app laravel-go --root $T/www/sv2.test/app --user s2 --upstream http://127.0.0.1:18502 --https none --listen-plain 127.0.0.1:18500 --yes --reason svc > /dev/null

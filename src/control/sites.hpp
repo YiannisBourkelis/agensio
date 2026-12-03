@@ -7,6 +7,7 @@
 #include <ctime>
 #include <filesystem>
 #include <optional>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -169,7 +170,18 @@ struct ApplyContext {
     std::time_t now = 0;
     std::string application_hsts;
     std::string note;
+    // The TCP ports something listens on, for [control] app_ports' assignment (listening_tcp_ports when unset; the unit tests
+    // give their own), and the port it gave the site's application, 0 when none.
+    std::function<std::vector<unsigned>()> listening;
+    unsigned assigned_port = 0;
 };
+// The TCP ports a socket listens on in this host's network namespace, any address (/proc/net/tcp and tcp6, state LISTEN);
+// empty where /proc has none (macOS).
+std::vector<unsigned> listening_tcp_ports();
+// The lowest port of [control] app_ports that no upstream of `cfg` names (a site's or a location's, proxy or FastCGI, on
+// any address) and no socket in `listening` holds; 0 when the range is off or every port is taken
+// (docs/design-site-operations.md 28.11).
+unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listening);
 std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, SiteSpec& spec, std::string& error, ApplyContext& ctx);
 std::string utc_minute(std::time_t t);  // "2026-10-19 01:35 UTC"
 

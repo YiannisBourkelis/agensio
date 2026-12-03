@@ -537,6 +537,10 @@ struct ControlConfig {
     // alone) before the hourly expiry removes it; 0 keeps entries until trash_delete (F12b,
     // 2026-09-30, the owner's 60 days).
     unsigned trash_keep = 60;  // days
+    // [control] app_ports (docs/design-site-operations.md 28.11): the loopback ports agensio assigns to the application of
+    // a site with a unit when site_create names no upstream, and the range the firewall rule keeps to agensio's account and
+    // root; 0 and 0 when "" turns it off.
+    unsigned app_port_low = 8100, app_port_high = 8999;
     // What a change to a site's files through the control plane replaced or removed, kept in
     // <sites_root>/.history (F12, docs/design-site-operations.md 27.6): versions a path keeps, and
     // for how long; versions = 0 keeps nothing (a delete then removes for good).

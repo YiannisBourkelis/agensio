@@ -492,6 +492,18 @@ ProtectionInput protection_input(const Config& cfg, const UidLookup& uid_of, std
     in.log_format = std::string(access_log_format_name(cfg.log.format));
     if (cfg.log.error != "stderr") in.error_log = cfg.log.error;
     in.error_log_warn = cfg.log.level != "error";
+    // [control] app_ports and the sites whose application listens in it (docs/design-site-operations.md 28.11).
+    if (cfg.control.enabled && cfg.control.app_port_low) {
+        in.app_port_low = cfg.control.app_port_low;
+        in.app_port_high = cfg.control.app_port_high;
+        in.server_account = cfg.user.empty() ? "root" : cfg.user;
+        for (const auto& s : cfg.sites) {
+            const UpstreamAddress& a = s.proxy.address;
+            if (proxy_app(s.app) && s.proxy.configured && !a.unix && a.port >= in.app_port_low && a.port <= in.app_port_high && !s.server_names.empty())
+                add_unique(in.app_port_sites, s.server_names.front());
+        }
+        std::sort(in.app_port_sites.begin(), in.app_port_sites.end());
+    }
     for (const auto& s : cfg.sites) {
         if (!s.server_names.empty() && std::any_of(s.auth.begin(), s.auth.end(), [](const AuthRule& r) { return !r.open; })) add_unique(in.auth_sites, s.server_names.front());
         const std::size_t own = s.listen.size();
@@ -650,6 +662,9 @@ ProtectionInput default_protection_input() {
     in.login_jails.push_back(std::move(jail));
     in.exposed = true;
     in.firewall_file = std::string(kDefaultFirewallFile);
+    in.app_port_low = 8100;  // [control] app_ports' default, for the package's account
+    in.app_port_high = 8999;
+    in.server_account = "agensio";
     return in;
 }
 
@@ -698,6 +713,19 @@ std::string render_nft(const ProtectionInput& in) {
         s += "        udp dport " + udp + " @th,64,8 & 0xc0 == 0xc0 update @quic6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } counter drop comment \"agensio: QUIC handshakes per IPv6 /64\"\n";
     }
     s += "    }\n";
+    if (in.app_port_low) {
+        // [control] app_ports (docs/design-site-operations.md 28.11): the applications listen on loopback, which every account of
+        // this host can reach, past agensio's limits, address rules and passwords, and with the forwarded fields the application
+        // believes from 127.0.0.1. Only agensio's account and root connect there; one rule for the range, so a new site needs none.
+        const std::string range = std::to_string(in.app_port_low) + (in.app_port_high > in.app_port_low ? "-" + std::to_string(in.app_port_high) : std::string());
+        const std::string who = in.server_account == "root" ? std::string("\"root\"") : "{ \"root\", \"" + in.server_account + "\" }";
+        s += "    chain output {\n";
+        s += "        type filter hook output priority filter - 10; policy accept;\n";
+        s += "        # The applications' ports ([control] app_ports): from this host, only " + std::string(in.server_account == "root" ? "root" : in.server_account + " and root") + " connect.\n";
+        s += "        ip daddr 127.0.0.0/8 tcp dport " + range + " meta skuid != " + who + " counter reject with tcp reset comment \"" + std::string(kAppPortsComment) + "\"\n";
+        s += "        ip6 daddr ::1 tcp dport " + range + " meta skuid != " + who + " counter reject with tcp reset comment \"" + std::string(kAppPortsComment) + "\"\n";
+        s += "    }\n";
+    }
     s += "}\n";
     return s;
 }
@@ -1327,6 +1355,16 @@ std::vector<Finding> protection_findings(const ProtectionInput& in, const Protec
             out.push_back(Finding{"info", "firewall_quic_unlimited", "", "QUIC on port(s) " + join_ports(v.uncovered_udp) + " has no per-address handshake limit in the loaded table: it was rendered before h3 was enabled",
                                   "as root, " + trial});
     }
+    // The applications' ports on loopback (docs/design-site-operations.md 28.11): a site's application listens in [control] app_ports,
+    // and nothing in the kernel keeps the host's other accounts from it.
+    if (!v.nft_missing && !in.app_port_sites.empty() &&
+        std::none_of(probe.rules.begin(), probe.rules.end(), [](const ProtectionProbe::Rule& r) { return r.comment == kAppPortsComment; }))
+        out.push_back(Finding{missing, "firewall_app_ports_open", "",
+                              "the applications of " + join(in.app_port_sites, ", ") + " listen on loopback ports of [control] app_ports (" + std::to_string(in.app_port_low) + "-" +
+                                  std::to_string(in.app_port_high) + "), which every account of this host can reach: another site's code could talk to them past agensio's "
+                                  "limits, address rules and passwords, and set the forwarded client address they believe from 127.0.0.1" +
+                                  (in.host_protection == "external" ? " ([control] host_protection = \"external\": managed outside agensio)" : ""),
+                              "as root, " + trial + " (protection_show's ruleset keeps the range to " + in.server_account + " and root, one rule for every site)"});
     // fail2ban
     if (!in.combined) {
         out.push_back(Finding{missing, "fail2ban_log_format", "", "the access logs are JSON ([log] format = \"json\"): the shipped fail2ban filters read the combined format, so no jail can count attempts",

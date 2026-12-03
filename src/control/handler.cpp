@@ -1735,7 +1735,10 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
     const Config& cfg = backend_->running();
     control::SiteSpec spec;
     std::string error;
-    const auto needs = control::apply_request(body, cfg, spec, error);
+    control::ApplyContext actx;
+    actx.now = std::time(nullptr);
+    const auto needs = control::apply_request(body, cfg, spec, error, actx);
+    const unsigned assigned_port = actx.assigned_port;  // [control] app_ports gave the application its port (design 28.11)
     if (!error.empty()) {
         reply(s, 400, json::Value::object().set("error", error));
         return false;
@@ -1849,7 +1852,7 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
     }
     // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): the new site's pool is up
     // before agensio sends it requests; the answer waits when the caller can.
-    auto after = [this, &s, file, what = std::string(what), done, spec, warnings, finish](ReloadOutcome o) mutable {
+    auto after = [this, &s, file, what = std::string(what), done, spec, warnings, finish, assigned_port](ReloadOutcome o) mutable {
         if (!o.ok) {  // refused too when the new file would be set aside, or its pool could not come up
             std::error_code ec;
             std::filesystem::remove(file, ec);
@@ -1879,6 +1882,9 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
         pool_report(s, o, spec.domain, what, done, steps);
         for (const auto& p : protection_steps()) steps.push_back(p);
         for (const auto& w : o.warnings) warnings.push(w);  // what the preflight said (design 7: a new site is told, never refused)
+        if (assigned_port)
+            done.push("the application's port " + std::to_string(assigned_port) + " assigned from [control] app_ports: upstream " + spec.upstream +
+                      ", which the site's unit binds (SERVER_PORT, PORT or the server's own flag)");
         json::Value answer = json::Value::object().set("ok", true).set("file", file.string()).set("spec", spec.to_json())
                                  .set("done", done).set("next_steps", strings(steps)).set("warnings", warnings);
         add_redirect_notes(answer, backend_->running(), spec.domain);

@@ -4560,6 +4560,78 @@ static void test_site_binary() {
 #endif
 }
 
+// [control] app_ports (docs/design-site-operations.md 28.11): the key, the lowest free port of the range for a site with a unit that
+// names no upstream, the ports a host listens on.
+static void test_app_ports() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-ports-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "x");
+    auto load = [&](const std::string& text) {
+        std::ofstream(dir / "a.toml") << text;
+        return load_config(dir / "a.toml");
+    };
+    auto refused = [&](const std::string& text, const char* needle) {
+        try {
+            load(text);
+        } catch (const std::exception& e) {
+            return std::string(e.what()).find(needle) != std::string::npos;
+        }
+        return false;
+    };
+    const std::string sites = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:1\"]\napp = \"proxy\"\nupstream = \"http://127.0.0.1:9000\"\n"
+                              "[[site]]\nserver_name = [\"b.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"x\"\n[[site.location]]\npath = \"/api/\"\nupstream = \"http://10.0.0.1:9001\"\n";
+    CHECK(load(sites).control.app_port_low == 8100 && load(sites).control.app_port_high == 8999);
+    const Config c = load("[control]\nsocket = \"" + (dir / "c.sock").string() + "\"\napp_ports = \"9000-9003\"\n" + sites);
+    CHECK(c.control.app_port_low == 9000 && c.control.app_port_high == 9003);
+    // The site's and the location's upstreams are taken, whatever their address; so is what listens.
+    CHECK(control::assign_app_port(c, {}) == 9002 && control::assign_app_port(c, {9002}) == 9003 && control::assign_app_port(c, {9002, 9003}) == 0);
+    CHECK(load("[control]\napp_ports = \"\"\n" + sites).control.app_port_low == 0 && control::assign_app_port(load("[control]\napp_ports = \"\"\n" + sites), {}) == 0);
+    for (const char* bad : {"80-90", "9000-8000", "9000", "x-y", "9000-70000", "-9000"})
+        CHECK(refused("[control]\napp_ports = \"" + std::string(bad) + "\"\n" + sites, "control.app_ports must be"));
+    CHECK(refused("[control]\napp_ports = 9000\n" + sites, "control.app_ports must be a string"));
+    // site_create of a preset with a unit and no upstream: the port is the range's lowest free, the question gone.
+    {
+        control::SiteSpec spec;
+        std::string err;
+        json::Value body;
+        CHECK(json::parse(R"({"domain":"n.test","app":"laravel-go","root":"/var/www/n.test/app","user":"n1","https":"none"})", body, err));
+        control::ApplyContext ctx;
+        ctx.listening = [] { return std::vector<unsigned>{9002}; };
+        const auto needs = control::apply_request(body, c, spec, err, ctx);
+        CHECK(err.empty() && spec.upstream == "http://127.0.0.1:9003" && ctx.assigned_port == 9003 &&
+              std::none_of(needs.begin(), needs.end(), [](const control::Decision& d) { return d.field == "upstream"; }));
+        // Every port taken, or a proxy site (no unit), or one naming its own: asked, as before.
+        control::SiteSpec full;
+        control::ApplyContext busy;
+        busy.listening = [] { return std::vector<unsigned>{9002, 9003}; };
+        const auto asked = control::apply_request(body, c, full, err, busy);
+        CHECK(full.upstream.empty() && busy.assigned_port == 0 && std::any_of(asked.begin(), asked.end(), [](const control::Decision& d) { return d.field == "upstream"; }));
+        control::SiteSpec proxy;
+        control::ApplyContext pc;
+        pc.listening = [] { return std::vector<unsigned>{}; };
+        CHECK(json::parse(R"({"domain":"p.test","app":"proxy","user":"p1","https":"none"})", body, err));
+        control::apply_request(body, c, proxy, err, pc);
+        CHECK(proxy.upstream.empty() && pc.assigned_port == 0);
+    }
+#ifdef __linux__
+    // What listens: a socket of this test's own is among the ports /proc names.
+    {
+        const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof a;
+        CHECK(fd >= 0 && ::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && ::listen(fd, 1) == 0 && ::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+        const unsigned port = ntohs(a.sin_port);
+        const auto ports = control::listening_tcp_ports();
+        CHECK(std::binary_search(ports.begin(), ports.end(), port));
+        ::close(fd);
+    }
+#endif
+    fs::remove_all(dir);
+}
+
 static void test_tasks() {
     namespace fs = std::filesystem;
     std::string err;
@@ -10299,6 +10371,28 @@ static void test_protection() {
         return out;
     };
     CHECK(codes(in, probe, files).empty());
+    // [control] app_ports (docs/design-site-operations.md 28.11): an output chain keeps the range to agensio's account and root, and
+    // health says so while a site's application listens there with no such rule loaded.
+    {
+        ProtectionInput ap = in;
+        ap.app_port_low = 8100;
+        ap.app_port_high = 8999;
+        ap.server_account = "agensio";
+        ap.app_port_sites = {"shop.test"};
+        CHECK(codes(ap, probe, files) == "warn:firewall_app_ports_open" && protection_findings(ap, probe, files)[0].message.find("shop.test") != std::string::npos);
+        ProtectionProbe covered = probe;
+        covered.rules.push_back({std::string(kAppPortsComment), 0});
+        CHECK(codes(ap, covered, files).empty());
+        const std::string nft = render_nft(ap);
+        CHECK(nft.find("    chain output {\n        type filter hook output priority filter - 10; policy accept;\n") != std::string::npos &&
+              nft.find("ip daddr 127.0.0.0/8 tcp dport 8100-8999 meta skuid != { \"root\", \"agensio\" } counter reject with tcp reset comment \"" + std::string(kAppPortsComment) + "\"") != std::string::npos &&
+              nft.find("ip6 daddr ::1 tcp dport 8100-8999") != std::string::npos);
+        ap.server_account = "root";
+        CHECK(render_nft(ap).find("meta skuid != \"root\" counter") != std::string::npos);
+        ap.app_port_low = ap.app_port_high = 0;
+        ap.app_port_sites.clear();
+        CHECK(render_nft(ap).find("chain output") == std::string::npos && codes(ap, probe, files).empty());
+    }
     {
         const json::Value r = protection_report(in, probe, files);
         CHECK(r["ok"].boolean() && r["exposed"].boolean() && r["ports"]["tcp"].items().size() == 2 && r["firewall"]["detected"]["covered"].boolean() &&
@@ -19323,6 +19417,7 @@ int main() {
     test_h3_bind_problem();
     test_tasks();
     test_site_binary();
+    test_app_ports();
     test_appenv();
     test_hosting_rules();
     test_proxy();

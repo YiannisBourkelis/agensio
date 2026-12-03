@@ -918,6 +918,19 @@ reports every Rails site whose unit is missing (`site_service_missing`, info), s
 provisioning helper. After a task that changes what the application loads (`bundle_install`,
 `db_migrate`, `assets_precompile`) the task's answer carries the restart line.
 
+**The application's port** (`[control] app_ports`, 0.1.0-alpha.153, `docs/design-site-operations.md`
+28.11). A site of a preset with a unit created without `upstream` (`site-create` without `--upstream`,
+MCP `site_create` without it) gets `http://127.0.0.1:PORT`, the lowest port of `app_ports`
+(`8100-8999` by default) that no site's upstream names and nothing on the host listens on; the answer
+says which, and the unit binds it. An application on loopback is reachable by every account of the
+host, past agensio's limits, address rules and passwords, and with the forwarded fields it trusts
+from 127.0.0.1: the ruleset `protection_show` renders (section 18) gains an output chain that refuses a
+connection to a port of the range unless it comes from agensio's account or root, one rule for the
+range, so root loads it once and a new site needs nothing more. Health reports
+`firewall_app_ports_open` while a site's application listens in the range and no such rule is loaded.
+An application that calls itself through its loopback port is refused too; it calls its public name.
+A port written by hand stays as written. `app_ports = ""` turns the assignment and the rule off.
+
 **The units through the control plane** (F14, 0.1.0-alpha.153, `docs/design-site-operations.md`
 28.9). With the provisioning helper, `agensio ctl site-service NAME install` (MCP `site_service`)
 puts every unit `site-unit` renders for the site in place (`/etc/systemd/system/`, `0644`,
@@ -3372,6 +3385,8 @@ runtimes = { ruby = "/usr/bin" }       # where site tasks find ruby, gem and bun
 task_limits = { timeout = 1200, processes = 512 }   # a task's wall-clock seconds and the processes its account may have
 task_downloads = true                  # tasks that download packages (gem, bundle, pip, npm) may run; no other limit on the network
 trash_keep = 60                        # days a site deleted with its files stays in <sites_root>/.trash; 0 keeps entries until trash-delete
+app_ports = "8100-8999"                # loopback ports agensio gives an application with a unit when site-create names no upstream; the firewall
+                                       # ruleset keeps them to agensio's account and root; "" turns both off
 file_history = { versions = 5, days = 30 }   # what the file tools replace or remove, kept in <sites_root>/.history for an undo
 ```
 
@@ -4332,6 +4347,9 @@ enabled while its table is gone, after a trial's timer, `nft delete table` or a 
 unit's `reload-or-restart`), `firewall_limits_trial` (loaded, the timer pending: back to the kept
 ruleset or, with none kept, no table), `firewall_limits_unsaved` (loaded, not enabled at boot, or
 unknowable without systemd), `firewall_quic_unlimited` (the table predates `h3`),
+`firewall_app_ports_open` (a site's application listens on a loopback port of `[control] app_ports`
+and no rule keeps the range to agensio's account and root: any account of the host reaches it past
+agensio; the rendered ruleset's output chain does, one rule for the whole range),
 `fail2ban_missing` (not installed, not running, or no jail reads agensio's logs),
 `fail2ban_jail_stale`, `fail2ban_filter_stale` (an upgrade changed a shipped filter and the
 installed copy is the old one: the jails match what the older build matched, so the install

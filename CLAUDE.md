@@ -519,7 +519,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `site_scheduler`; a release installed by `install::binary_release`, its binary refused for another machine and
   approved with the install; F14's helper `service` op, MCP `site_service`, ctl `site-service NAME install|start|stop|restart`,
   only agensio's own render written (`rendered_unit_site`), units removed by `site_delete`, `tests/services.sh` in
-  `agensio-devbox:systemd`; design-site-operations.md 28, alpha.153) on a site expands
+  `agensio-devbox:systemd`; `[control] app_ports` assigned by `assign_app_port` with an output chain in the rendered ruleset
+  (`kAppPortsComment`) and health `firewall_app_ports_open`; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in

@@ -35,4 +35,10 @@ table inet agensio {
         udp dport { 443 } @th,64,8 & 0xc0 == 0xc0 update @quic4 { ip saddr limit rate over 50/second burst 100 packets } counter drop comment "agensio: QUIC handshakes per IPv4 address"
         udp dport { 443 } @th,64,8 & 0xc0 == 0xc0 update @quic6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 50/second burst 100 packets } counter drop comment "agensio: QUIC handshakes per IPv6 /64"
     }
+    chain output {
+        type filter hook output priority filter - 10; policy accept;
+        # The applications' ports ([control] app_ports): from this host, only agensio and root connect.
+        ip daddr 127.0.0.0/8 tcp dport 8100-8999 meta skuid != { "root", "agensio" } counter reject with tcp reset comment "agensio: application ports, agensio and root only"
+        ip6 daddr ::1 tcp dport 8100-8999 meta skuid != { "root", "agensio" } counter reject with tcp reset comment "agensio: application ports, agensio and root only"
+    }
 }

@@ -98,6 +98,16 @@
   is approved, the install's one code covering both. `site-delete` stops and removes the site's units
   first. Until now root ran three commands per site.
 
+- **An application gets its port from agensio, and the host's other accounts cannot reach it.**
+  `site-create` of a preset with a unit without `--upstream` gives the application the lowest free
+  loopback port of the new `[control] app_ports` (`8100-8999` by default), one no site's upstream names
+  and nothing listens on; the answer says which. The firewall ruleset `protection_show` renders gains an
+  output chain that refuses a connection to a port of that range unless it comes from agensio's account
+  or root, one rule for the range: before, any account of the host could talk to an application on
+  loopback past agensio, and set the client address it believes. Health reports
+  `firewall_app_ports_open` while a site listens in the range without the rule. A host that loads the
+  rendered ruleset keeps the range to agensio and root; `app_ports = ""` turns both off.
+
 ## 0.1.0-alpha.152 (2026-12-03)
 
 - **PHP 8.6 has its support dates.** `php_versions` gave PHP 8.6, released on 2026-11-19, the
