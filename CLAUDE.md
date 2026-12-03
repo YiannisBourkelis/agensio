@@ -509,7 +509,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   exchange's connect step forks the script with a socketpair as stdin/stdout, so the
   shared exchange code does the rest; processes capped and reaped per worker pool.
 - **Presets** (C3): `app = "laravel" | "drupal" | "wordpress" | "grav" | "php" | "static"` (and the
-  application-server presets `proxy`, `rails`, `redmine`, `django`, `wagtail`) on a site expands
+  application-server presets `proxy`, `rails`, `redmine`, `django`, `wagtail`, `node`, and `laravel-rust` and
+  `laravel-go`, `binary_app`: the application a binary of the site's own, `/build/` from `public/build/`,
+  answers streamed and 16 MB bodies by default; design-site-operations.md 28, alpha.153) on a site expands
   at load into root, index, try_files and locations (Laravel: only `/index.php` is ever
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in

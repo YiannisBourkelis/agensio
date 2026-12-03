@@ -94,6 +94,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 [examples/proxy.md](examples/proxy.md)
 
 - [A Node.js application](examples/proxy.md#a-nodejs-application): `app = "node"`, the project's files refused at the edge, Node's 5 s keep-alive, the rendered unit.
+- [A Laravel Rust or Laravel Go application](examples/proxy.md#a-laravel-rust-or-laravel-go-application): `app = "laravel-go"` or `"laravel-rust"`, the built frontend from disk, answers streamed, the application's side.
 - [A Rails application behind Puma](examples/proxy.md#a-rails-application-behind-puma): `app = "rails"`, precompiled assets from disk, Puma kept on loopback.
 - [Django or Wagtail behind Gunicorn](examples/proxy.md#django-or-wagtail-behind-gunicorn): `app = "wagtail"`, `/static/` and `/media/` from disk, the upload limit.
 - [A chat server with WebSockets (Rocket.Chat)](examples/proxy.md#a-chat-server-with-websockets-rocketchat): what needs nothing, `tunnel_timeout` when wanted, large uploads.

@@ -12,7 +12,7 @@
   agensio serves the compressed frontend for a hundredth of the others' CPU or less (it compresses
   a file once, they compress it for every request), carries HTTP/2 at two thirds of nginx's CPU and
   HTTP/3 at 40 to 70 %, and rests at 22 MB; on plain HTTP/1.1 and TLS with small answers it is level
-  with nginx. The bed changes nothing in the server, and no preset for these frameworks exists yet.
+  with nginx. The bed changes nothing in the server; the presets below are what came of it.
   One setting matters for them: `proxy = { max_idle = 256 }`, because HTTP/3 brings requests in
   bursts larger than the 64 idle connections agensio keeps to an origin by default. The two rows where
   agensio was behind nginx are what the entries below take on (`docs/design-proxy-cost.md`), counted
@@ -36,6 +36,18 @@
   connection to 6.7 (nginx, which sets its connection slots aside at start, grows by 0.2). No request
   does more work: the A/B against the step before is flat, every row 0.967 to 1.019, the proxied rows
   0.990 to 1.009 in six rounds.
+
+- **Two presets: `app = "laravel-rust"` and `app = "laravel-go"`.** An application built with
+  Laravel's compiled frameworks gets every request but `/build/`, the built frontend, which agensio
+  serves from `public/build/` for a year, immutable, as for Laravel PHP. Its answers are streamed
+  unless the site says otherwise, so the frameworks' event streams pass as they are written, and its
+  bodies may be 16 MB, the frameworks' own limit for a form with files. `/.env`, `/.git/` and the
+  database, log, key and dump endings are a 404 from agensio, never forwarded. `entry` names the
+  binary, relative to the project. `site_create` and `site_update` take both presets and the binary
+  as `entry`, and health's look at a site's files recognises the projects (`Cargo.toml` naming
+  `laravel-rust`, `go.mod` requiring `go.laravel.com`) before `package.json`, which both have. Their
+  tasks, units and install follow (`docs/design-site-operations.md` section 28;
+  `docs/configuration.md` 4g; the cookbook's recipe).
 
 ## 0.1.0-alpha.152 (2026-12-03)
 

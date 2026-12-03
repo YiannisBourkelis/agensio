@@ -971,6 +971,12 @@ const std::vector<const char*> kNodeRefused = {"/.env", "/.git/", "/.npmrc", "/n
 const std::vector<std::string> kNodeRefusedEndings = {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".sqlite3-wal",
                                                       ".sqlite3-shm", ".sqlite3-journal", ".log", ".key", ".sql", ".env"};
 
+// A Laravel Rust or Laravel Go site (docs/design-site-operations.md 28.2): every request goes to the
+// application, which serves only public/ (and its public disk at /storage); the paths scanners probe
+// first are answered 404 by agensio, never forwarded, and the endings are Node's (databases, logs, keys,
+// dumps, env files wherever they are).
+const std::vector<const char*> kBinaryRefused = {"/.env", "/.git/"};
+
 const std::vector<std::string> kSourceBackups = {".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~",
                                                  // logs and database dumps (2026-09-23 live report: a Grav site's logs/grav.log
                                                  // named its backup archive; WordPress's wp-content/debug.log is the classic)
@@ -1109,7 +1115,7 @@ const PhpPreset* php_preset(const std::string& app) {
 std::string preset_names() {
     std::string out;
     for (const auto& p : kPhpPresets) out += std::string(out.empty() ? "" : ", ") + "\"" + p.name + "\"";
-    return out + ", \"proxy\", \"rails\", \"redmine\", \"django\", \"wagtail\", \"node\" or \"static\"";
+    return out + ", \"proxy\", \"rails\", \"redmine\", \"django\", \"wagtail\", \"node\", \"laravel-rust\", \"laravel-go\" or \"static\"";
 }
 
 }  // namespace
@@ -1162,7 +1168,24 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             loc.origin = "preset:" + site.app;
             if (rails_app(site.app)) loc.deny_suffixes = kRailsRefusedEndings;  // answered 404 by the dispatcher, never proxied
             if (python_app(site.app)) loc.deny_suffixes = kDjangoRefusedEndings;
-            if (node_app(site.app)) loc.deny_suffixes = kNodeRefusedEndings;
+            if (node_app(site.app) || binary_app(site.app)) loc.deny_suffixes = kNodeRefusedEndings;
+            site.locations.push_back(std::move(loc));
+        }
+        if (binary_app(site.app) && !has("/build/", false, false)) {
+            // The built frontend from disk (docs/design-site-operations.md 28.2): what `npm run build` wrote to
+            // public/build/, every name a browser asks for carrying its content's hash, so a year and immutable
+            // as for Laravel PHP's /build/ (manifest.json is read by the binary from disk, never by a browser).
+            // A file that is not there is a 404 from agensio; the application never sees these requests.
+            LocationConfig loc;
+            loc.path = "/build/";
+            loc.root = site.root + "/public";
+            loc.index = {};
+            loc.hidden_files = false;  // a dot segment is 404
+            loc.symlinks_deny = true;  // nothing outside public/ through a link someone put there
+            loc.try_files = parse_try_files({"$uri", "=404"});
+            loc.deny_suffixes = kNodeRefusedEndings;
+            loc.add_headers = {{"Cache-Control", "public, max-age=31536000, immutable"}};
+            loc.origin = "preset:" + site.app;
             site.locations.push_back(std::move(loc));
         }
         if (python_app(site.app)) {
@@ -1230,6 +1253,8 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         }
         if (node_app(site.app))
             for (const char* p : kNodeRefused) refuse(p, "preset:node");
+        if (binary_app(site.app))
+            for (const char* p : kBinaryRefused) refuse(p, "preset:" + site.app);
         if (rails_app(site.app))
             for (const char* p : kRailsRefused) {
                 const std::string path = p;
@@ -2786,7 +2811,9 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     // A proxied site, or one a rule from "/" answers whole, needs no document root: it gets none
     // (the static handler answers 404 for an empty root), never the configuration directory.
     site.root = root ? resolve_root(base_dir, *root, where) : std::string();
-    site.max_body_size = size_node(t["max_body_size"], 0, (where + ".max_body_size").c_str());
+    // Laravel Rust and Laravel Go take a form with files up to 16 MB (their requests guide): the preset's
+    // default, so agensio does not refuse what the application would take (docs/design-site-operations.md 28.2).
+    site.max_body_size = size_node(t["max_body_size"], binary_app(site.app) ? 16u * 1024 * 1024 : 0, (where + ".max_body_size").c_str());
     if (auto p = t["project"].value<std::string>()) {
         if (!python_app(site.app)) fail(where + ".project names a Django project's package: it goes with app = \"django\" or \"wagtail\"");
         if (const std::string why = check_project_name(*p); !why.empty()) fail(where + ".project: " + why);
@@ -2795,8 +2822,9 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         fail(where + ".project must be a string");
     }
     if (auto e = t["entry"].value<std::string>()) {
-        if (!node_app(site.app)) fail(where + ".entry names the file node runs: it goes with app = \"node\"");
-        if (const std::string why = check_entry(*e); !why.empty()) fail(where + ".entry: " + why);
+        if (!node_app(site.app) && !binary_app(site.app))
+            fail(where + ".entry names the file node runs or the application's binary: it goes with app = \"node\", \"laravel-rust\" or \"laravel-go\"");
+        if (const std::string why = check_entry(*e, site.app); !why.empty()) fail(where + ".entry: " + why);
         site.entry = *e;
     } else if (t.contains("entry")) {
         fail(where + ".entry must be a string");
@@ -2890,6 +2918,10 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     site.proxy.options.max_connections = 256;
     site.proxy.options.queue_depth = 1024;
     site.proxy.options.max_idle = 64;
+    // Laravel Rust and Laravel Go stream server-sent events (EventStream): their answers pass as written
+    // unless the site says otherwise; one that arrives whole still goes out in one write (alpha.147; the
+    // owner's decision of 2026-12-03, docs/design-site-operations.md 28.8).
+    if (binary_app(site.app)) site.proxy.options.buffering = false;
     if (auto pt = t["proxy"].as_table()) {
         parse_fcgi_table(*pt, base_dir, site.proxy, where + ".proxy");
         parse_proxy_policy(*pt, base_dir, site.proxy, where + ".proxy");
@@ -3218,22 +3250,25 @@ std::string body_refused_text(const SiteConfig* site, std::string_view remote, s
            "; site_update with settings {max_body_size} raises it, up to [control] site_limits";
 }
 
-bool proxy_app(std::string_view app) noexcept { return app == "proxy" || rails_app(app) || python_app(app) || node_app(app); }
+bool proxy_app(std::string_view app) noexcept { return app == "proxy" || rails_app(app) || python_app(app) || node_app(app) || binary_app(app); }
 bool schedule_app(std::string_view app) noexcept { return app == "laravel" || app == "php"; }
 std::string schedule_unit_name(std::string_view site, bool timer) { return "agensio-schedule-" + std::string(site) + (timer ? ".timer" : ".service"); }
 bool rails_app(std::string_view app) noexcept { return app == "rails" || app == "redmine"; }
 bool python_app(std::string_view app) noexcept { return app == "django" || app == "wagtail"; }
 bool service_app(std::string_view app) noexcept { return rails_app(app) || python_app(app) || node_app(app); }
 bool node_app(std::string_view app) noexcept { return app == "node"; }
+bool binary_app(std::string_view app) noexcept { return app == "laravel-rust" || app == "laravel-go"; }
 
-std::string check_entry(std::string_view e) {
+std::string check_entry(std::string_view e, std::string_view app) {
+    const bool binary = binary_app(app);
     if (e.empty() || e.size() > 255) return "entry is 1 to 255 characters";
-    if (e.front() == '/' || e.front() == '.' || e.front() == '-') return "entry '" + std::string(e) + "' must be a path relative to the project directory (server/server.js)";
+    if (e.front() == '/' || e.front() == '.' || e.front() == '-')
+        return "entry '" + std::string(e) + "' must be a path relative to the project directory (" + (binary ? "app" : "server/server.js") + ")";
     if (e.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/") != std::string_view::npos)
         return "entry '" + std::string(e) + "' holds a character that is not a letter, digit, '.', '_', '-' or '/'";
     if (e.find("//") != std::string_view::npos || e.find("/.") != std::string_view::npos || e.back() == '/')
         return "entry '" + std::string(e) + "' must be a plain path: no '//', no segment starting with '.'";
-    if (!e.ends_with(".js") && !e.ends_with(".mjs") && !e.ends_with(".cjs")) return "entry '" + std::string(e) + "' must be a .js, .mjs or .cjs file";
+    if (!binary && !e.ends_with(".js") && !e.ends_with(".mjs") && !e.ends_with(".cjs")) return "entry '" + std::string(e) + "' must be a .js, .mjs or .cjs file";
     return "";
 }
 
@@ -3343,7 +3378,7 @@ const std::vector<std::string>& php_suffixes() { return kPhpSuffixes; }
 const std::vector<std::string>& source_backup_suffixes() { return kSourceBackups; }
 const std::vector<const char*>& preset_refused_paths(std::string_view app) {
     static const std::vector<const char*> none;
-    return rails_app(app) ? kRailsRefused : python_app(app) ? kDjangoRefused : node_app(app) ? kNodeRefused : none;
+    return rails_app(app) ? kRailsRefused : python_app(app) ? kDjangoRefused : node_app(app) ? kNodeRefused : binary_app(app) ? kBinaryRefused : none;
 }
 std::vector<std::string> preset_never_dirs(std::string_view app) {
     std::vector<std::string> out;
@@ -5738,6 +5773,29 @@ json::Value preset_catalog() {
                       .set("entry", "the file node runs, relative to root (server/server.js); site_install's facts guess it from package.json")
                       .set("php", "none").set("tasks", std::move(names)).set("never_served", std::move(never)));
     }
+    for (const char* app : {"laravel-rust", "laravel-go"}) {
+        const bool rust = std::string_view(app) == "laravel-rust";
+        json::Value names = json::Value::array(), secrets = json::Value::array(), never = json::Value::array();
+        for (const auto& n : tasks::names(app)) names.push(n);
+        for (const auto& x : preset_secrets(app)) secrets.push(x);
+        for (const char* p : kBinaryRefused) never.push(p);
+        for (const auto& e : kNodeRefusedEndings) never.push("*" + e);
+        list.push(json::Value::object().set("app", app)
+                      .set("summary", std::string(rust ? "Laravel Rust" : "Laravel Go") +
+                                          ": an application compiled to one binary that serves plain HTTP on the site's upstream (127.0.0.1:PORT, its "
+                                          "SERVER_HOST and SERVER_PORT); every request goes to it but /build/, the built frontend, served from "
+                                          "public/build/ for a year. Installed from a release archive built elsewhere (the binary, public/, storage/" +
+                                          (rust ? ", resources/views/" : "") + "); answers streamed, so event streams pass as written; bodies up to 16 MB, "
+                                          "the framework's own limit. The application must trust 127.0.0.1 as its proxy (" +
+                                          (rust ? "middleware.trust_proxies([\"127.0.0.1\"]) in src/app.rs" : "m.Proxies = []string{\"127.0.0.1\"} in bootstrap/app.go") +
+                                          ") and APP_URL must be the site's https:// name.")
+                      .set("root", "the project directory: the binary, public/, storage/" + std::string(rust ? ", resources/views/" : "") +
+                                       " (only public/build/ is served from it)")
+                      .set("entry", std::string("the binary, relative to root (") + (rust ? "target/release/NAME, or where the archive put it" : "app") +
+                                        "); site_install's facts find it")
+                      .set("served_from_disk", json::Value::array().push("/build/"))
+                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
+    }
     return json::Value::object().set("presets", std::move(list))
         .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers: that one adds its fields to the preset's location (a field of the same name replacing the preset's value). A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
 }
@@ -5757,6 +5815,9 @@ std::vector<std::string> preset_secrets(const std::string& app) {
     // Django: the SQLite database of the generated settings (the secret key and a database
     // password live in the site's environment, never in the tree).
     if (python_app(app)) out = {"/db.sqlite3"};
+    // Laravel Rust and Laravel Go: the application's .env, where a key or a database password may be
+    // (agensio gives the unit the site's environment file, which wins over it).
+    if (binary_app(app)) out = {"/.env"};
     return out;
 }
 
@@ -6246,6 +6307,8 @@ std::vector<std::string> app_presets() {
     out.emplace_back("django");
     out.emplace_back("wagtail");
     out.emplace_back("node");
+    out.emplace_back("laravel-rust");
+    out.emplace_back("laravel-go");
     return out;
 }
 

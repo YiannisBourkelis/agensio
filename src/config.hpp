@@ -395,6 +395,8 @@ struct SiteConfig {
     std::string project;
     // app = "node": the file node runs (relative to the project directory, server/server.js),
     // which the rendered unit starts; optional in the file, needed for the unit (2026-09-28).
+    // app = "laravel-rust" | "laravel-go": the application's binary, relative to the project (app,
+    // target/release/example-app; docs/design-site-operations.md 28.3).
     std::string entry;
     std::size_t max_body_size = 0;          // this site's request-body limit (413 above; drives the pool's upload sizes); 0 = [server] max_body_size
     std::vector<std::string> index{"index.html"};
@@ -904,8 +906,8 @@ SiteConfig control_site();
 // Every value `app = "..."` accepts: "static", the PHP presets in table order, "proxy",
 // "rails". The control API and the MCP tool schema list these, so a new preset is exposed at once.
 std::vector<std::string> app_presets();
-// A preset that hands every request to the site's upstream ("proxy", "rails", "redmine"): no
-// PHP, no document root served, `upstream` required.
+// A preset that hands every request to the site's upstream ("proxy", "rails", "redmine", "django",
+// "wagtail", "node", "laravel-rust", "laravel-go"): no PHP, no document root served, `upstream` required.
 bool proxy_app(std::string_view app) noexcept;
 // A Rails application preset ("rails", and "redmine" built on it): the Rails refusals, the
 // Rails tasks, the credential files of Rails.
@@ -915,9 +917,14 @@ bool rails_app(std::string_view app) noexcept;
 bool python_app(std::string_view app) noexcept;
 // The Node.js preset ("node"): everything to the upstream, npm's tasks, a unit that runs node.
 bool node_app(std::string_view app) noexcept;
-// An entry `entry = "..."` takes: a relative path inside the project directory ending in .js,
-// .mjs or .cjs, of letters, digits and . _ - /, no "..", no "//". "" or why.
-std::string check_entry(std::string_view entry);
+// A preset whose application is a binary of the site's own, built elsewhere ("laravel-rust",
+// "laravel-go"; docs/design-site-operations.md 28): everything to the upstream but the built frontend,
+// which is served from public/build/; the binary's own commands as tasks.
+bool binary_app(std::string_view app) noexcept;
+// An entry `entry = "..."` takes: a relative path inside the project directory of letters, digits and
+// . _ - /, no "..", no "//", no segment starting with '.'; for app = "node" ending in .js, .mjs or .cjs
+// (the file node runs), for a binary_app any name (the binary). "" or why.
+std::string check_entry(std::string_view entry, std::string_view app = "node");
 // proxy.tls.server_name: the one name asked of an origin as SNI and looked for in its certificate. A host
 // name (labels of ASCII letters, digits, '-' and '_', 63 bytes each at most, 253 in all, no final dot, the
 // last label not a number: RFC 6066 3, valid_host_name in core/host.hpp; an IDN in its xn-- form) or an IP address as the stack

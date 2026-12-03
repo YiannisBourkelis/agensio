@@ -90,6 +90,68 @@ unit, `site_service_status` for whether it runs.
 **Reference:** [Node.js](../configuration.md#4f-nodejs-app--node),
 [Reverse proxy](../configuration.md#12-reverse-proxy).
 
+## A Laravel Rust or Laravel Go application
+
+**When:** an application built with Laravel Rust or Laravel Go, compiled to one binary that
+serves plain HTTP on a loopback port, with its `public/` and `storage/` beside it on this host.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/shop.example.com.toml
+[[site]]
+server_name = ["shop.example.com"]
+tls = "auto"
+hsts = "1y"
+app = "laravel-go"                         # or "laravel-rust"
+root = "/var/www/shop.example.com/app"     # the binary, public/, storage/ (and resources/views/ for Rust)
+entry = "app"                              # the binary, relative to root
+user = "shop"
+upstream = "http://127.0.0.1:8000"         # the application's SERVER_HOST and SERVER_PORT
+```
+
+**What it does.** Every request goes to the application but `/build/`, the built frontend, which
+agensio serves from `public/build/` with a year's immutable lifetime, as Vite names each file by
+its content; the application never sees those requests. Answers are streamed, so the framework's
+event streams pass as they are written, and a form with files may be 16 MB, the framework's own
+limit, where agensio's default is 1 MB. `/.env`, `/.git/` and paths ending in `.db`, `.sqlite`,
+`.log`, `.key`, `.sql` or `.env` are a `404` from agensio, never forwarded.
+
+The application must trust agensio and be told its name, as its deployment guide says for any
+proxy: `middleware.trust_proxies(["127.0.0.1"])` in `src/app.rs` or `m.Proxies =
+[]string{"127.0.0.1"}` in `bootstrap/app.go`, and `APP_URL=https://shop.example.com`. Without
+the first, every visitor is 127.0.0.1 to it and its links start with `http://`; without the
+second, it answers `400` to the site's name. Compression is off as on every site; add
+`response_compression = true` for the frontend's compressed copies, made once and kept.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml && agensio reload    # warns until something listens on 127.0.0.1:8000
+agensio ctl path-check shop.example.com /build/assets/app.js # from disk, a year, immutable
+agensio ctl path-check shop.example.com /dashboard           # goes to the application
+agensio ctl path-check shop.example.com /.env                # 404 from agensio, never forwarded
+```
+
+**On a managed site.**
+
+```sh
+agensio ctl site-create --domain shop.example.com --app laravel-go --root /var/www/shop.example.com/app --user shop --upstream http://127.0.0.1:8000 --yes --reason "shop application"
+agensio ctl site-update shop.example.com --entry app --yes --reason "shop application"
+```
+
+**MCP:** `site_create` with `app` "laravel-go" or "laravel-rust", `root`, `user` and
+`upstream`; `site_update` with `entry`.
+
+**Reference:** [Laravel Rust and Laravel Go](../configuration.md#4g-laravel-rust-and-laravel-go-app--laravel-rust-app--laravel-go),
+[Reverse proxy](../configuration.md#12-reverse-proxy).
+
 ## A Rails application behind Puma
 
 **When:** a Ruby on Rails application (your own, Redmine, a ONCE application) runs under Puma

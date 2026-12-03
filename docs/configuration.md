@@ -1169,6 +1169,60 @@ Kuma, like WordPress's installer and Writebook's first run, creates its admin in
 on the first visit: whoever opens the site first becomes its admin, so open it right after
 the service starts.
 
+## 4g. Laravel Rust and Laravel Go: `app = "laravel-rust"`, `app = "laravel-go"`
+
+Laravel's two compiled frameworks (December 2026) build an application into one binary that
+serves plain HTTP/1.1 on `127.0.0.1:8000` by default and is meant to run "behind a load balancer
+that handles HTTPS". These presets are that front, as their deployment guides describe it
+(`docs/design-site-operations.md` section 28). They are one preset with two names: what differs is
+what goes on the server (Laravel Rust reads `resources/views/` at run time, Laravel Go compiles its
+views in) and how a project is recognised (`Cargo.toml` naming `laravel-rust`, `go.mod` requiring
+`go.laravel.com`).
+
+What the preset does:
+
+- Every request goes to the application on the site's `upstream`, but **`/build/`**, the frontend
+  `npm run build` wrote to `public/build/`, which agensio serves from disk with `Cache-Control:
+  public, max-age=31536000, immutable` (Vite names each file by its content), as Laravel PHP's
+  preset does. A file not there is a 404 from agensio. The rest of `public/` (`favicon.ico`,
+  `robots.txt`) and the public disk at `/storage` stay the application's, whose routes come first.
+- `/.env` and `/.git/`, and any path ending in `.db`, `.sqlite`, `.sqlite3` (and their journals),
+  `.log`, `.key`, `.sql` or `.env`, are answered 404 by agensio and never forwarded.
+- **Answers are streamed** (`proxy = { buffering = false }` unless the site sets it): server-sent
+  events (`EventStream`) pass as they are written. An answer that arrives whole still leaves in one
+  write.
+- **Bodies up to 16 MB** (`max_body_size = "16MB"` unless the site sets it), the framework's limit
+  for a form with files; agensio's own default is 1 MB.
+- Compression stays off, as on every site; `response_compression = true` turns it on (the frontend's
+  compressed copies are made once and kept).
+- `root` is the project directory: the binary, `public/`, `storage/` and, for Laravel Rust,
+  `resources/views/`. `entry` names the binary, relative to it (`app` for Laravel Go,
+  `target/release/NAME` for a Rust build left where Cargo writes it).
+
+```toml
+[[site]]
+server_name = ["app.example.com"]
+tls = "auto"
+hsts = "1y"
+app = "laravel-go"                       # or "laravel-rust"
+root = "/var/www/app.example.com/app"    # the binary, public/, storage/
+entry = "app"                            # the binary, relative to root
+user = "app1"
+upstream = "http://127.0.0.1:8000"       # SERVER_HOST and SERVER_PORT of the application
+```
+
+Three settings on the application's side make the two agree, each from the frameworks' own guides:
+
+- **Trust agensio as the proxy.** `middleware.trust_proxies(["127.0.0.1"])` in `src/app.rs` (Rust)
+  or `m.Proxies = []string{"127.0.0.1"}` in `bootstrap/app.go` (Go). Without it the application
+  takes every client to be 127.0.0.1 and writes `http://` into the URLs it generates. agensio
+  replaces any `X-Forwarded-For` and `X-Forwarded-Proto` a client sent with its own, which is the
+  condition the guides set for trusting a proxy.
+- **`APP_URL=https://app.example.com`**, the site's name: in production the application answers
+  only `APP_URL`'s host and its subdomains (any other `Host` gets a 400), and agensio passes `Host`
+  through unchanged.
+- **`SERVER_HOST` stays `127.0.0.1`**, so the application is reachable only through agensio.
+
 ## 5. Customising a preset
 
 A preset never overrides what the site writes itself:

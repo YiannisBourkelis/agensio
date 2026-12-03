@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 
 #include "services/appenv.hpp"
@@ -302,6 +303,27 @@ std::string detect_app(const fs::path& root) {
     if (fs::exists(root / "wp-config.php", ec) || fs::is_directory(root / "wp-includes", ec)) return "wordpress";
     if (fs::exists(root / "index.php", ec)) return "php";
     if (fs::exists(root / "Gemfile", ec)) return "proxy";
+    // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.2): their projects hold a package.json too
+    // (the frontend), so they are asked before node. The manifests are the account's: read as requirements.txt is.
+    {
+        constexpr std::size_t kManifestMax = 256 * 1024;
+        // Whether a line of the file, its indentation aside, starts with one of `needles`.
+        const auto names = [&](const char* file, std::initializer_list<std::string_view> needles) {
+            std::string text;
+            if (!read_regular_file((root / file).string(), kManifestMax, text)) return false;
+            for (std::size_t p = 0; p < text.size();) {
+                const std::size_t end = std::min(text.find('\n', p), text.size());
+                std::string_view line(text.data() + p, end - p);
+                while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+                for (std::string_view n : needles)
+                    if (line.starts_with(n)) return true;
+                p = end + 1;
+            }
+            return false;
+        };
+        if (names("Cargo.toml", {"laravel-rust ", "laravel-rust="})) return "laravel-rust";            // laravel-rust = { version = "0.1", ... }
+        if (names("go.mod", {"require go.laravel.com ", "go.laravel.com "})) return "laravel-go";  // require go.laravel.com v0.1.1, or in a require ( ... )
+    }
     if (fs::exists(root / "package.json", ec)) return "node";
     return "static";
 }
@@ -315,6 +337,8 @@ std::string detect_app_marker(const std::string& app) {
     if (app == "wagtail") return "manage.py and wagtail in requirements.txt";
     if (app == "django") return "manage.py";
     if (app == "node") return "package.json";
+    if (app == "laravel-rust") return "Cargo.toml naming laravel-rust";
+    if (app == "laravel-go") return "go.mod requiring go.laravel.com";
     return "Gemfile";
 }
 
@@ -1471,11 +1495,12 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         }
     }
     if (!spec.entry.empty()) {
-        if (!node_app(spec.app) && !spec.app.empty()) {
-            error = "entry names the file node runs: it goes with app = \"node\"; send entry: \"\" (ctl --no-entry) with the change of app";
+        if (!node_app(spec.app) && !binary_app(spec.app) && !spec.app.empty()) {
+            error = "entry names the file node runs or the application's binary: it goes with app = \"node\", \"laravel-rust\" or \"laravel-go\"; send "
+                    "entry: \"\" (ctl --no-entry) with the change of app";
             return needs;
         }
-        if (const std::string bad = check_entry(spec.entry); !bad.empty()) {
+        if (const std::string bad = check_entry(spec.entry, spec.app); !bad.empty()) {
             error = bad;
             return needs;
         }
@@ -1551,9 +1576,11 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
                                                                   "its static/ and media/ are served)"
                                          : node_app(spec.app) ? "Where is the Node application? (its project directory, where package.json lives: npm runs "
                                                                 "there, nothing is served from it)"
+                                         : binary_app(spec.app) ? "Where does the application go? (its directory: the binary, public/, storage/; the binary "
+                                                                  "runs there, only public/build/ is served from it)"
                                                                 : "Where are the site's files? (the document root; for Laravel the project directory)",
                                  (cfg.control.sites_root.empty() ? std::string("/var/www") : cfg.control.sites_root) + "/" + spec.domain +
-                                     (service_app(spec.app) ? "/app" : "/web"), {}});
+                                     (service_app(spec.app) || binary_app(spec.app) ? "/app" : "/web"), {}});
     if (python_app(spec.app) && spec.project.empty())
         needs.push_back(Decision{"project", "What is the project's Python package called? (NAME/settings and NAME/wsgi.py; a new project is created "
                                             "under this name, an installed one must match its own)",
@@ -1628,7 +1655,7 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
                 s += "proxy = { " + keys + " }   # settings.proxy_*: how the site talks to its application\n";
             if (!spec.root.empty()) s += "root = " + toml_string(spec.root) + "\n";
             if (python_app(spec.app) && !spec.project.empty()) s += "project = " + toml_string(spec.project) + "\n";
-            if (node_app(spec.app) && !spec.entry.empty()) s += "entry = " + toml_string(spec.entry) + "\n";
+            if ((node_app(spec.app) || binary_app(spec.app)) && !spec.entry.empty()) s += "entry = " + toml_string(spec.entry) + "\n";
         } else {
             s += "root = " + toml_string(spec.root) + "\n";
             if (spec.app == "php" && !spec.served_dir.empty()) s += "served_dir = " + toml_string(spec.served_dir) + "   # served; root is the project directory\n";

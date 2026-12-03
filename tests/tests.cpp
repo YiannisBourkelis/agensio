@@ -5254,6 +5254,45 @@ static void test_tasks() {
               refused(nd + "entry = \"a/.hidden/x.js\"\n", "plain path") && refused(rails + "entry = \"x.js\"\n", "goes with app = \"node\""));
         CHECK(check_entry("server/server.js").empty() && check_entry("index.mjs").empty() && !check_entry("/abs.js").empty() && !check_entry("a b.js").empty() &&
               !check_entry("x.ts").empty() && !check_entry("-x.js").empty());
+        // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.2): everything to the upstream but /build/ from
+        // public/build/ for a year, /.env and /.git/ refused at the edge, answers streamed and 16 MB bodies unless the
+        // site says otherwise, entry the binary under any name of a plain path.
+        for (const char* app : {"laravel-rust", "laravel-go"}) {
+            const std::string lg = "[[site]]\nserver_name = [\"l.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\nuser = \"l1\"\napp = \"" + std::string(app) +
+                                   "\"\nupstream = \"http://127.0.0.1:8100\"\n";
+            write("lg.toml", lg + "entry = \"target/release/shop\"\n");
+            const Config lc = load_config(dir / "lg.toml");
+            const SiteConfig& ls = lc.sites[0];
+            CHECK(proxy_app(app) && binary_app(app) && !node_app(app) && !binary_app("node") && ls.entry == "target/release/shop");
+            const LocationConfig& build = Router::location(ls, "/build/assets/app-BxZ0Ws1p.js");
+            CHECK(build.kind == HandlerKind::static_ && build.root == ls.root + "/public" && build.symlinks_deny && build.origin == "preset:" + std::string(app));
+            CHECK(build.add_headers.size() == 1 && build.add_headers[0].second == "public, max-age=31536000, immutable");
+            CHECK(Router::location(ls, "/").kind == HandlerKind::proxy && Router::location(ls, "/storage/avatars/1.png").kind == HandlerKind::proxy &&
+                  Router::location(ls, "/favicon.ico").kind == HandlerKind::proxy && Router::location(ls, "/.env").handler == "deny" &&
+                  Router::location(ls, "/.git/config").handler == "deny" && refused_suffix("/storage/app/database.sqlite", Router::location(ls, "/x").deny_suffixes));
+            CHECK(ls.max_body_size == 16u * 1024 * 1024 && !Router::location(ls, "/").proxy.options.buffering);
+            // The site's own values win over the preset's.
+            write("lg2.toml", lg + "max_body_size = \"64MB\"\nproxy = { buffering = true }\n");
+            const Config lc2 = load_config(dir / "lg2.toml");
+            CHECK(lc2.sites[0].max_body_size == 64u * 1024 * 1024 && Router::location(lc2.sites[0], "/").proxy.options.buffering);
+            CHECK(refused(lg + "entry = \"../app\"\n", "must be a path relative") && refused(lg + "entry = \"bin/.app\"\n", "plain path"));
+        }
+        CHECK(check_entry("app", "laravel-go").empty() && check_entry("target/release/shop", "laravel-rust").empty() && !check_entry("app", "node").empty() &&
+              !check_entry("/usr/bin/app", "laravel-go").empty() && !check_entry("a b", "laravel-go").empty());
+        CHECK(refused(nd + "entry = \"app\"\n", ".js, .mjs or .cjs") && refused(rails + "entry = \"app\"\n", "\"laravel-rust\" or \"laravel-go\""));
+        // Recognised before package.json, which both projects also have.
+        {
+            fs::create_directories(dir / "lr");
+            fs::create_directories(dir / "lgo");
+            write("lr/Cargo.toml", "[package]\nname = \"shop\"\n[dependencies]\nlaravel-rust = { version = \"0.1\", features = [\"database-sqlite\"] }\n");
+            write("lr/package.json", "{}");
+            write("lgo/go.mod", "module app\n\ngo 1.27\n\nrequire go.laravel.com v0.1.1\n");
+            write("lgo/package.json", "{}");
+            CHECK(control::detect_app(dir / "lr") == "laravel-rust" && control::detect_app(dir / "lgo") == "laravel-go");
+            write("lgo/go.mod", "module app\n\nrequire (\n\tgo.laravel.com v0.1.1\n\tgithub.com/x/y v1.0.0\n)\n");
+            write("lr/Cargo.toml", "[dependencies]\nlaravel-rust-http = \"0.1\"\n");
+            CHECK(control::detect_app(dir / "lgo") == "laravel-go" && control::detect_app(dir / "lr") == "node");
+        }
         // The trash (F12b): what a files-delete moves, and [control] trash_keep.
         {
             fs::create_directories(dir / "www" / "a.test" / "app");
@@ -7582,10 +7621,13 @@ static void test_control_sites() {
     needs = apply_request(body, cfg, spec, err);
     CHECK(err.empty() && needs.empty() && spec.user == "shop" && spec.app == "laravel");
     CHECK(json::parse(R"({"app":"weird"})", body, err) && (apply_request(body, cfg, spec, err), err.find("app must be one of: static, php, laravel, drupal, wordpress, grav, proxy") != std::string::npos));
-    CHECK(app_presets().size() == 12 && app_presets().front() == "static" && app_presets()[5] == "grav" && app_presets()[6] == "proxy" && app_presets()[7] == "rails" &&
-          app_presets()[8] == "redmine" && app_presets()[9] == "django" && app_presets()[10] == "wagtail" && app_presets().back() == "node");
+    CHECK(app_presets().size() == 14 && app_presets().front() == "static" && app_presets()[5] == "grav" && app_presets()[6] == "proxy" && app_presets()[7] == "rails" &&
+          app_presets()[8] == "redmine" && app_presets()[9] == "django" && app_presets()[10] == "wagtail" && app_presets()[11] == "node" &&
+          app_presets()[12] == "laravel-rust" && app_presets().back() == "laravel-go");
     const json::Value catalog = preset_catalog();
-    CHECK(catalog["presets"].items().size() == 12 && catalog["presets"].items()[8].get("app") == "redmine" && catalog["presets"].items()[8]["tasks"].items().size() == 8 &&
+    CHECK(catalog["presets"].items().size() == 14 && catalog["presets"].items()[12].get("app") == "laravel-rust" &&
+          catalog["presets"].items()[13].get("app") == "laravel-go" && catalog["presets"].items()[13]["secrets"].items()[0].str() == "/.env" &&
+          catalog["presets"].items()[13]["served_from_disk"].items()[0].str() == "/build/" && catalog["presets"].items()[8].get("app") == "redmine" && catalog["presets"].items()[8]["tasks"].items().size() == 8 &&
           catalog["presets"].items()[11].get("app") == "node" && catalog["presets"].items()[11]["tasks"].items().size() == 2 &&
           catalog["presets"].items()[9].get("app") == "django" && catalog["presets"].items()[9]["tasks"].items().size() == 9 &&
           catalog["presets"].items()[10].get("app") == "wagtail" && catalog["presets"].items()[10]["tasks"].items().size() == 9 &&
