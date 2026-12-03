@@ -1056,7 +1056,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   `agensio ctl site-install NAME [--url | --file | --version]` fills a site's empty
   directory as the site's account from an https archive, an upload (`agensio ctl upload`)
   or the preset's official source; own extractor (tar, tar.gz, zip; every hostile entry
-  refused, fuzzed), private-address fence on downloads, sha256, modes from the target.
+  refused, fuzzed; a pax record's length is digits only and ends inside its header, alpha.152, the
+  memory-safety review's N7: read with `strtoul`, a signed one sent the reader back to a record it
+  had read, for ever), private-address fence on downloads, sha256, modes from the target.
   `--path SUB --create-path` puts a plugin or theme into its own new directory; `agensio
   ctl site-copy NAME --from SUB --to SUB` (F9b) copies one of the site's files to another
   path of the same site (drop-ins such as WordPress's `db.php`), never across sites.

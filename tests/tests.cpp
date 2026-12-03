@@ -8903,6 +8903,55 @@ static void test_install() {
         CHECK(sum.top == "wordpress" && !sum.single_top);  // the long-named file sits at the top level
     }
     {
+        // A pax record's length is digits (the memory-safety review of 2026-11-19, N7). It went
+        // through strtoul, which takes a sign: "-5" is 2^64 - 5, the position plus it wrapped to a
+        // place before the record, and with a record of five bytes in front the loop went from one
+        // to the other for ever, in the process that installs an archive. Each of these headers
+        // ends its records there and the archive's next entry is extracted. Run in a child, which
+        // is ended after five seconds on the code before.
+        const auto extracted = [](const std::string& records) {
+            const std::string evil = tar_entry("pax", records, 'x') + tar_entry("after.txt", "x", '0') + tar_end();
+            const pid_t pid = ::fork();
+            if (pid == 0) {
+                MemorySource src(evil);
+                CountingSink sink;
+                Limits limits;
+                Summary sum;
+                std::string err;
+                ::_exit(extract(src, sink, limits, sum, err) && sink.files == 1 && sink.bytes == 1 ? 0 : 3);
+            }
+            int status = 0;
+            for (int i = 0; i < 500; ++i) {
+                if (::waitpid(pid, &status, WNOHANG) == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+                ::usleep(10000);
+            }
+            ::kill(pid, SIGKILL);
+            ::waitpid(pid, &status, 0);
+            std::printf("pax records never finished: %s", records.c_str());
+            return false;
+        };
+        CHECK(extracted("5 a=\n-5 x\n"));                     // a sign: back to the first record
+        CHECK(extracted("5 a=\n18446744073709551615 x\n"));   // past any header
+        CHECK(extracted("5 a=\n+5 b=\n"));                    // a sign of the other kind
+        CHECK(extracted("5 a=\n 5 b=\n"));                    // white space in front
+        CHECK(extracted("2 \n"));                              // shorter than its own digits, space and line end
+        CHECK(extracted("99 path=x\n"));                       // longer than the header
+        // And a record as pax writes it still names the next entry.
+        const std::string named = tar_entry("pax", "18 path=named.txt\n", 'x') + tar_entry("ignored", "x", '0') + tar_end();
+        MemorySource src(named);
+        struct NameSink : CountingSink {
+            std::string name;
+            bool begin_file(const std::string& path, bool executable, std::uint64_t size, std::string& error) override {
+                name = path;
+                return CountingSink::begin_file(path, executable, size, error);
+            }
+        } sink;
+        Limits limits;
+        Summary sum;
+        std::string err;
+        CHECK(extract(src, sink, limits, sum, err) && sink.files == 1 && sink.name == "named.txt");
+    }
+    {
         // Every entry below one directory: single_top, ready to unwrap.
         const std::string t2 = tar_entry("app/", "", '5') + tar_entry("app/a.txt", "a", '0') + tar_entry("app/b/c.txt", "cc", '0') + tar_end();
         MemorySource src(t2);

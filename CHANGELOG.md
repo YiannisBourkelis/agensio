@@ -158,6 +158,15 @@
   one still counts) and read to 1 MB at most; health's read of a `.sql` file under a site's root
   goes the same way. The review's N5 too.
 
+- **An archive whose pax header gives a record a signed length no longer hangs `site-install`.**
+  A tar's extended header is a list of records, each starting with its own length. The length was
+  read with a function that accepts a sign, and a negative one sent the reader back to a record it
+  had already read, for ever: the install ran until the helper's twenty-minute limit ended it, the
+  helper serving nothing else meanwhile, or, on a server started without root, on a thread until a
+  restart. A length is now digits only, covers its whole record and ends inside the header;
+  anything else ends the header's records, as a length of zero always did. Found by reading in the
+  same review (N7); a unit test, and the archive among the fuzzer's seeds.
+
 - **HTTP/3: a stopped endpoint forgets its descriptor's number.** When a listener's HTTP/3 is taken
   away the endpoint closes its UDP socket, and it kept the number the descriptor had, which the
   kernel gives to the next socket the process opens. Nothing sends after the stop today, so nothing

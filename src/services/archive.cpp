@@ -352,12 +352,24 @@ bool tar_extract(ByteStream& in, Emitter& em, std::string& error) {
                 long_name = text.substr(0, text.find('\0'));
                 have_long = true;
             } else if (type == 'x') {  // "len key=value\n" records; only path matters here
+                // A record's length is decimal digits and nothing else, counts the whole record (the
+                // digits, the space, "key=value" and the line end: pax's "%d %s=%s\n") and ends
+                // inside the header; anything else ends the records, as a length of zero always did.
+                // Until 0.1.0-alpha.152 the length went through strtoul, which takes a sign and
+                // leading white space: "-5" is 2^64 - 5, its sum with the position wrapped to a
+                // place before the record, and the loop went back and round for ever (the
+                // memory-safety review of 2026-11-19, N7).
                 std::size_t p = 0;
                 while (p < text.size()) {
                     const std::size_t sp = text.find(' ', p);
                     if (sp == std::string::npos) break;
-                    const std::size_t len = std::strtoul(text.substr(p, sp - p).c_str(), nullptr, 10);
-                    if (len == 0 || p + len > text.size()) break;
+                    std::size_t len = 0;
+                    bool digits = sp > p && sp - p <= 9;  // a 64 KB header's lengths have five
+                    for (std::size_t i = p; digits && i < sp; ++i) {
+                        digits = text[i] >= '0' && text[i] <= '9';
+                        len = len * 10 + static_cast<std::size_t>(static_cast<unsigned char>(text[i]) - '0');
+                    }
+                    if (!digits || len < sp - p + 2 || len > text.size() - p) break;
                     const std::string rec = text.substr(sp + 1, p + len - sp - 2);
                     if (rec.starts_with("path=")) {
                         pax_path = rec.substr(5);
