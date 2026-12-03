@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.153 (unreleased)
+## 0.1.0-alpha.153
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two
   compiled frameworks on 2026-12-01 and 2026-12-02: an application is one binary that serves plain
