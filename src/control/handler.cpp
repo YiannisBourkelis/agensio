@@ -1814,11 +1814,14 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
     }
     // A listener without a catch-all answers 421 to any other Host: say so once, here.
     json::Value warnings = json::Value::array();
-    if (!spec.root.empty() && spec.app != "static" && !proxy_app(spec.app)) {
+    // The preset against the files already there (control::preset_fit, as health judges it): Laravel serves its
+    // public/ and app = "php" its served_dir; Drupal's web/ is taken for a Drupal project alone.
+    if (!spec.root.empty()) {
         const std::string detected = control::detect_app(spec.root);
-        if (!detected.empty() && detected != spec.app && detected != "static" && detected != "proxy" && detected != "php")
-            warnings.push("the files under " + spec.root + " look like " + detected + " (" + control::detect_app_marker(detected) +
-                          "), not " + spec.app + ": the " + spec.app + " preset's refusals do not fit them (health reports it as preset_mismatch); use app: " + detected);
+        const control::PresetFit fit = control::preset_fit(spec.app, detected, spec.app != "laravel" && spec.served_dir.empty());
+        if (!fit.level.empty())
+            warnings.push("the files under " + spec.root + " look like " + detected + " (" + control::detect_app_marker(detected) + "), not " + spec.app + ": " +
+                          fit.reason + " (health reports it as preset_mismatch); use app: " + detected);
     }
     // Each address the site listens on, the server's when it names none (the spec's "" printed "requests to  with",
     // once per field: the alpha.132 report, S3); a TLS site's plain ones too (http).

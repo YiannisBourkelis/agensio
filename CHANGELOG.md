@@ -36,6 +36,21 @@
   Upgrading: a Laravel site without an account whose scheduler timer is installed has every run
   refused from this version on; give the site an account, or remove the timer.
 
+- **`preset_mismatch` names the applications agensio runs.** Health and `site-create` named a site whose
+  files belong to another PHP application than its `app` says, and nothing of a Django, Wagtail, Laravel
+  Rust or Laravel Go project under another preset (a question of the alpha.154 trial). Such a project
+  (`manage.py`, a `Cargo.toml` naming `laravel-rust`, a `go.mod` requiring `go.laravel.com`) under a
+  static or PHP site that serves the project's directory is a warning now, since its source, its settings
+  and a database beside them are served as files; so is a Wagtail project on `django`, whose
+  `/media/documents/` is served from disk to anyone where Wagtail serves each document through its own
+  view, with its collection's privacy. Under a PHP site serving its `public/` alone, or under another
+  application's preset (`node` over a Laravel Rust project, `rails` over a Django one), it is information:
+  that preset does not run it, and its tasks and unit are the wrong ones. A `package.json` or a `Gemfile`
+  names nothing, being what a PHP or static site keeps for its frontend, nor does a site on
+  `app = "proxy"`, which runs nothing of its own; a static site over a PHP application stays the
+  approval's to name (alpha.133). With that, `site-create` no longer tells a PHP project served from its
+  `public/` that keeps a `package.json` at its top to use `app: node`.
+
 ## 0.1.0-alpha.155 (2026-12-04)
 
 - **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go

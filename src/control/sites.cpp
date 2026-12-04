@@ -347,6 +347,30 @@ std::string detect_app_marker(const std::string& app) {
     return "Gemfile";
 }
 
+PresetFit preset_fit(std::string_view app, const std::string& detected, bool serves_project_dir) {
+    if (app.empty() || app == "proxy" || detected.empty() || detected == app || detected == "static" || detected == "php" || detected == "node" ||
+        detected == "proxy")
+        return {};
+    const std::string a(app);
+    if (app == "static" || php_app(app)) {
+        if (php_app(detected)) return app == "static" ? PresetFit{} : PresetFit{"warn", "the " + a + " preset's refusals do not fit them"};
+        if (serves_project_dir)
+            return {"warn", "the " + a + " preset does not run it, and serves the project's own files as they stand (its source, its settings, a database "
+                            "beside them), which the " + detected + " preset keeps from visitors"};
+        return {"info", "the " + a + " preset does not run it: it serves only its public directory, and looks there for PHP"};
+    }
+    // An application's preset over another kind of project: its tasks and its unit fail there. Within a kind
+    // only django over Wagtail serves what the other refuses (laravel-rust and laravel-go differ in the
+    // binary's usual place alone, wagtail over Django refuses a path more).
+    const auto kind = [](std::string_view x) { return rails_app(x) ? 1 : python_app(x) ? 2 : node_app(x) ? 3 : binary_app(x) ? 4 : php_app(x) ? 5 : 0; };
+    if (kind(app) == kind(detected))
+        return app == "django" && detected == "wagtail"
+                   ? PresetFit{"warn", "/media/documents/ is served from disk to anyone, where the wagtail preset refuses it: Wagtail serves each "
+                                       "document through its own view, which applies its collection's privacy"}
+                   : PresetFit{};
+    return {"info", "the " + a + " preset does not run it: its tasks and its unit are another application's"};
+}
+
 namespace {
 
 // A rule's path: a URL path below the root, plain characters, normalised, never "/" alone.

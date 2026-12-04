@@ -2296,15 +2296,17 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
 
     // A document root whose files belong to another application than the preset says: the
     // borrowed preset's refusals do not fit, and what the application's own .htaccess would
-    // have protected is served (2026-09-23: Grav on the drupal preset published its backup).
+    // have protected is served (2026-09-23: Grav on the drupal preset published its backup);
+    // since 0.1.0-alpha.156 the applications agensio runs too (preset_fit).
     for (const auto& s : running.sites) {
-        if (s.root.empty() || s.redirects_all || s.app.empty() || s.app == "static" || proxy_app(s.app)) continue;
-        const std::string detected = detect_app(s.project_root.empty() ? s.root : s.project_root);
-        if (detected.empty() || detected == s.app || detected == "static" || detected == "proxy" || detected == "node" || binary_app(detected) || detected == "php") continue;
-        add("warn", "preset_mismatch", s.server_names.front(),
-            "the files under " + (s.project_root.empty() ? s.root : s.project_root) + " look like " + detected + " (" + detect_app_marker(detected) +
-                "), but app = \"" + s.app + "\": the " + s.app + " preset's refusals do not fit them, and what " + detected +
-                "'s own .htaccess would protect may be served",
+        if (s.root.empty() || s.redirects_all || s.app.empty() || s.app == "proxy") continue;
+        const std::string& project = s.project_root.empty() ? s.root : s.project_root;
+        const std::string detected = detect_app(project);
+        const PresetFit fit = preset_fit(s.app, detected, s.root == project);
+        if (fit.level.empty()) continue;
+        add(fit.level, "preset_mismatch", s.server_names.front(),
+            "the files under " + project + " look like " + detected + " (" + detect_app_marker(detected) + "), but app = \"" + s.app + "\": " + fit.reason +
+                (php_app(s.app) && php_app(detected) ? ", and what " + detected + "'s own .htaccess would protect may be served" : ""),
             "set app = \"" + detected + "\" (site-update " + s.server_names.front() + " with app: " + detected + " for a managed site)");
     }
     // A plain PHP site served from a directory of its project that is not there (2026-10-22): every

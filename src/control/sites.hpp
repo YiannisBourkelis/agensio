@@ -146,6 +146,20 @@ std::string suggest_project(std::string_view domain);
 std::string detect_app(const std::filesystem::path& root);
 // What detect_app looked at for that answer, for a message ("bin/grav and system/defines.php").
 std::string detect_app_marker(const std::string& app);
+// How a site's preset fits the application detect_app found in its project directory: health's preset_mismatch and
+// site-create's note, `reason` following "but app = A: ". level "" when it fits or nothing tells: index.php,
+// package.json and a Gemfile are what a static or PHP site keeps for its frontend; app = "proxy" runs nothing of its
+// own; a static site over a PHP application is the approval's to name (0.1.0-alpha.133). "warn" when the preset
+// serves what the application's own keeps from visitors: another PHP application's files, or a Django, Wagtail,
+// Laravel Rust or Laravel Go project under a static or PHP site serving the project's directory itself
+// (`serves_project_dir`: not Laravel's public/, not a served_dir), and a Wagtail project's documents under django.
+// "info" when it only does not run it: such a project under a PHP site serving its public directory, or any of
+// those applications under another application's preset (0.1.0-alpha.156, the alpha.154 trial).
+struct PresetFit {
+    std::string level;  // "" | "warn" | "info"
+    std::string reason;
+};
+PresetFit preset_fit(std::string_view app, const std::string& detected, bool serves_project_dir);
 
 // A site's rules against the preset they apply to: every path a URL path below the root
 // (plain characters, no "..", no "//", never "/" alone); `private` prefixes (ending in "/")

@@ -13195,6 +13195,109 @@ static void test_unknown_keys() {
     fs::remove_all(dir);
 }
 
+// preset_mismatch beyond the PHP presets (0.1.0-alpha.156, the alpha.154 trial's N1): a project recognised by
+// a marker no other kind of project has (manage.py, a Cargo.toml naming laravel-rust, a go.mod requiring
+// go.laravel.com) under a static or PHP site that serves its directory is a warning, since its source,
+// settings and database are served as files; under a PHP site serving its public directory alone, or under
+// another application's preset, information: that preset does not run it. Django over a Wagtail project is a
+// warning (/media/documents/ served). A marker a PHP or static site may have for its frontend (package.json,
+// a Gemfile, index.php) names nothing; app = "proxy" runs nothing of its own; static over a PHP application
+// stays the approval's (alpha.133).
+static void test_preset_mismatch() {
+    using control::Finding;
+    namespace fs = std::filesystem;
+    constexpr auto npos = std::string::npos;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-mismatch-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    const auto write = [&](const std::string& rel, const std::string& text) {
+        fs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel) << text;
+    };
+    write("dj/manage.py", "#!/usr/bin/env python\n");
+    write("wt/manage.py", "#!/usr/bin/env python\n");
+    write("wt/requirements.txt", "Django>=6.1\nwagtail>=8.0\n");
+    write("lr/Cargo.toml", "[dependencies]\nlaravel-rust = { version = \"0.1\" }\n");
+    write("lr/package.json", "{}");
+    write("lr/public/build/manifest.json", "{}");
+    write("lgo/go.mod", "module app\n\nrequire go.laravel.com v0.1.1\n");
+    write("lgo/package.json", "{}");
+    write("nd/package.json", "{}");
+    write("rb/Gemfile", "source 'https://rubygems.org'\n");
+    write("grav/bin/grav", "#!");
+    write("grav/system/defines.php", "<?php");
+    Config cfg;
+    cfg.config_path = dir / "agensio.toml";
+    const auto add = [&](const std::string& name, const std::string& app, const std::string& project, const std::string& served = {}) {
+        SiteConfig s;
+        s.server_names = {name};
+        s.listen = {"127.0.0.1:1"};
+        s.app = app;
+        s.project_root = (dir / project).string();
+        s.root = served.empty() ? s.project_root : (dir / project / served).string();
+        cfg.sites.push_back(s);
+    };
+    add("st-dj.test", "static", "dj");
+    add("st-lr.test", "static", "lr");
+    add("php-lgo.test", "php", "lgo");
+    add("wp-wt.test", "wordpress", "wt");
+    add("lv-lr.test", "laravel", "lr", "public");
+    add("node-lr.test", "node", "lr");
+    add("rails-dj.test", "rails", "dj");
+    add("lr-dj.test", "laravel-rust", "dj");
+    add("node-grav.test", "node", "grav");
+    add("dj-wt.test", "django", "wt");
+    add("dr-grav.test", "drupal", "grav");
+    // None of these is named.
+    add("wt-dj.test", "wagtail", "dj");
+    add("lgo-lr.test", "laravel-go", "lr");
+    add("lr-lr.test", "laravel-rust", "lr");
+    add("proxy-lr.test", "proxy", "lr");
+    add("st-nd.test", "static", "nd");
+    add("php-nd.test", "php", "nd");
+    add("st-rb.test", "static", "rb");
+    add("st-grav.test", "static", "grav");
+    const auto hf = control::health_findings(cfg, cfg, false, std::time(nullptr));
+    std::map<std::string, const Finding*> by;
+    for (const auto& f : hf)
+        if (f.code == "preset_mismatch") by[f.site] = &f;
+    const auto is = [&](const char* site, const char* severity, const std::string& head, const std::string& reason) {
+        const auto it = by.find(site);
+        if (it == by.end()) {
+            std::printf("preset_mismatch: %s not named\n", site);
+            return false;
+        }
+        const Finding& f = *it->second;
+        const bool ok = f.severity == severity && f.message.starts_with("the files under " + dir.string() + "/" + head) && f.message.find(reason) != npos &&
+                        f.fix.starts_with("set app = \"");
+        if (!ok) std::printf("preset_mismatch %s: %s %s | %s\n", site, f.severity.c_str(), f.message.c_str(), f.fix.c_str());
+        return ok;
+    };
+    const std::string served = "and serves the project's own files as they stand (its source, its settings, a database beside them), which the ";
+    CHECK(is("st-dj.test", "warn", "dj look like django (manage.py), but app = \"static\": the static preset does not run it, ", served + "django preset keeps from visitors"));
+    CHECK(is("st-lr.test", "warn", "lr look like laravel-rust (Cargo.toml naming laravel-rust), but app = \"static\": ", served + "laravel-rust preset keeps"));
+    CHECK(is("php-lgo.test", "warn", "lgo look like laravel-go (go.mod requiring go.laravel.com), but app = \"php\": ", served + "laravel-go preset keeps"));
+    CHECK(is("wp-wt.test", "warn", "wt look like wagtail (manage.py and wagtail in requirements.txt), but app = \"wordpress\": ", served));
+    CHECK(by.count("wp-wt.test") && by["wp-wt.test"]->message.find(".htaccess") == npos);
+    CHECK(is("lv-lr.test", "info", "lr look like laravel-rust", "but app = \"laravel\": the laravel preset does not run it: it serves only its public directory, and looks there for PHP"));
+    CHECK(is("node-lr.test", "info", "lr look like laravel-rust", "but app = \"node\": the node preset does not run it: its tasks and its unit are another application's"));
+    CHECK(is("rails-dj.test", "info", "dj look like django", "but app = \"rails\": the rails preset does not run it: its tasks and its unit"));
+    CHECK(is("lr-dj.test", "info", "dj look like django", "but app = \"laravel-rust\": the laravel-rust preset does not run it"));
+    CHECK(is("node-grav.test", "info", "grav look like grav (bin/grav and system/defines.php)", "but app = \"node\": the node preset does not run it"));
+    CHECK(is("dj-wt.test", "warn", "wt look like wagtail",
+             "but app = \"django\": /media/documents/ is served from disk to anyone, where the wagtail preset refuses it: Wagtail serves each document through its own view"));
+    // The PHP presets' own case reads as it did.
+    CHECK(is("dr-grav.test", "warn", "grav look like grav (bin/grav and system/defines.php), but app = \"drupal\": the drupal preset's refusals do not fit them, and what grav's own .htaccess would protect may be served", ""));
+    CHECK(by.count("dr-grav.test") && by["dr-grav.test"]->fix == "set app = \"grav\" (site-update dr-grav.test with app: grav for a managed site)");
+    CHECK(by.count("st-lr.test") && by["st-lr.test"]->fix == "set app = \"laravel-rust\" (site-update st-lr.test with app: laravel-rust for a managed site)");
+    for (const char* none : {"wt-dj.test", "lgo-lr.test", "lr-lr.test", "proxy-lr.test", "st-nd.test", "php-nd.test", "st-rb.test", "st-grav.test"})
+        if (by.count(none)) {
+            std::printf("preset_mismatch names %s: %s\n", none, by[none]->message.c_str());
+            CHECK(false);
+        }
+    CHECK(by.size() == 11);
+    fs::remove_all(dir);
+}
+
 // Health judges the certificate served (the certificate work, step T2), on described facts: the
 // served one's expiry wins over the file's; an automatic renewal is overdue a day after a third of
 // the lifetime is left, with the manager's last failure, and a failure before that is a warning.
@@ -19659,6 +19762,7 @@ int main() {
     test_tls_read();
     test_served_certificates();
     test_hsts_clearing_health();
+    test_preset_mismatch();
     test_rotated_logs();
     test_php_requirements();
     test_php_runtimes();

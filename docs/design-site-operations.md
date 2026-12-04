@@ -1928,7 +1928,11 @@ site's `upstream`, which is required and must be `http://127.0.0.1:PORT` for the
 where the frameworks do: the binary's usual place (Go: `app`; Rust: `target/release/NAME`, or wherever
 the archive puts it), `resources/views/` (Rust needs it on the server), and how a project is recognised
 (`Cargo.toml` naming `laravel-rust`, `go.mod` naming `go.laravel.com`; `detect_app` reads them before
-`package.json`, which both projects also have and which says `node` today).
+`package.json`, which both projects also have and which says `node` today). Since 0.1.0-alpha.156 health's
+`preset_mismatch` and site-create's note name such a project under another preset, as a Django one: a
+warning under a static or PHP site serving its directory (its source and settings served as files),
+information under another application's preset (its tasks and unit the wrong ones); `package.json` and a
+`Gemfile` name nothing, being what a PHP or static site keeps for its frontend (`control::preset_fit`).
 
 What the preset expands into, each overridable by a hand-written location or key as for every preset:
 

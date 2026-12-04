@@ -3286,6 +3286,19 @@ f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="archives_in_root"]
 g=[x for x in f if x["site"]=="gravmis.test"]; d=[x for x in f if x["site"]=="drupal.test"]
 print(",".join(sorted(x["site"] for x in f)), g[0]["message"].split(" ")[0] if g else "-", "yes" if g and "tests/grav/backup/default_site_backup--20260923-101010.zip (served as /backup/default_site_backup--20260923-101010.zip, 0 KB)" in g[0]["message"] else g, "yes" if g and g[0]["fix"].startswith("ask the owner what each file is") and g[0]["severity"]=="warn" else "no", "yes" if d and "(served as /data.sqlite," in d[0]["message"] and d[0]["severity"]=="info" and "not served today" in d[0]["message"] else d)')"
   check "control: site-create on a directory holding another application warns, names the marker and the app to use" "yes" "$(cpost /v1/sites "{\"domain\":\"gravwarn.test\",\"https\":\"none\",\"user\":null,\"app\":\"wordpress\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/tests/grav\",\"listen_plain\":\"127.0.0.1:8093\",\"dry_run\":true,\"confirm\":true}" > /dev/null; grep -q '"warnings":\["the files under [^"]*tests/grav look like grav (bin/grav and system/defines.php), not wordpress: the wordpress preset.s refusals do not fit them (health reports it as preset_mismatch); use app: grav"' bench/tmp/ctl-reply.json && echo yes || cat bench/tmp/ctl-reply.json)"
+  # The applications agensio runs too (0.1.0-alpha.156, the alpha.154 trial): a static site over a Django
+  # project serves its source and settings as files; a PHP project served from its public/ that keeps a
+  # package.json for its frontend is no Node application (the note said "use app: node" before).
+  rm -rf bench/tmp/mismatch
+  mkdir -p bench/tmp/mismatch/dj bench/tmp/mismatch/front/public
+  printf '#!/usr/bin/env python\n' > bench/tmp/mismatch/dj/manage.py
+  printf '{}\n' > bench/tmp/mismatch/front/package.json
+  printf '<?php echo "front";\n' > bench/tmp/mismatch/front/public/index.php
+  mismatch_note() { python3 -c 'import json,sys; w=[x for x in json.load(open("bench/tmp/ctl-reply.json")).get("warnings",[]) if " look like " in x]; print(w[0] if w else "none")'; }
+  check "control: site-create of a static site over a Django project warns that its files are served as they stand; a PHP project served from public/ with a package.json gets no note" \
+    "the files under $ROOT/bench/tmp/mismatch/dj look like django (manage.py), not static: the static preset does not run it, and serves the project's own files as they stand (its source, its settings, a database beside them), which the django preset keeps from visitors (health reports it as preset_mismatch); use app: django|none" \
+    "$(cpost /v1/sites "{\"domain\":\"djwarn.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/tmp/mismatch/dj\",\"listen_plain\":\"127.0.0.1:8093\",\"dry_run\":true,\"confirm\":true}" > /dev/null; mismatch_note)|$(cpost /v1/sites "{\"domain\":\"frontwarn.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/mismatch/front\",\"served_dir\":\"public\",\"listen_plain\":\"127.0.0.1:8093\",\"dry_run\":true,\"confirm\":true}" > /dev/null; mismatch_note)"
+  rm -rf bench/tmp/mismatch
   # A directory's index file is one the site would answer by name (alpha.53 report: on the drupal
   # preset /sub/ served sub/index.php as source while /sub/index.php was 404). Since alpha.55 an
   # index the site refuses by name is passed over as if it were missing, so try_files goes on to
