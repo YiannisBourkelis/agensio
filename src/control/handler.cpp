@@ -3665,7 +3665,10 @@ std::string ControlHandler::approval_preview(std::string_view path, const json::
         const std::string task(body.get("task"));
         std::string t = "task " + task + " on " + std::string(name) + (site && !site->user.empty() ? ", as the account " + site->user : std::string()) + "\n";
         for (const auto& m : body["params"].members()) t += m.first + " = " + std::string(m.second.str()) + "\n";
-        t += tasks::confirmation_warning(std::string(name), body["params"].get("packages"), site ? site->user : std::string(), "");
+        // pip's warning for the row that installs what the caller names; a binary's run says what it runs (checked_preview),
+        // and until alpha.155 carried this warning too, naming no package.
+        const tasks::Row* row = site ? tasks::find(site->app.empty() ? "static" : site->app, task) : nullptr;
+        if (row && row->user_confirm) t += tasks::confirmation_warning(std::string(name), body["params"].get("packages"), site->user, "");
         return control::escape_for_terminal(t);
     }
     if (action == "env") {  // the names, never a value

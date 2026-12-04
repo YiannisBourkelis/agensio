@@ -18,6 +18,12 @@
   a code, with the line that gives the site an account (`site-update NAME --user`); the helper refuses
   them again from the configuration on disk. The other presets' tasks keep the install's rule.
 
+- **A binary's task waits with its own preview.** The person approving a Laravel Rust or Laravel Go
+  task read, under the task and before what it runs, `pip_install`'s warning: "Install  into the site
+  …? pip downloads them from the Python Package Index…", naming no package. The preview gave every task
+  that warning; it belongs to the row that installs what the caller names, and only that row carries it
+  now (found in the alpha.154 trial's answers).
+
 ## 0.1.0-alpha.154 (2026-12-04)
 
 - **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and
