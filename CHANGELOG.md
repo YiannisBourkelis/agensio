@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.156 (unreleased)
+
+- **The PHP presets refuse a SQLite database's journals with it.** Every PHP preset (`php`, `laravel`,
+  `drupal`, `wordpress`, `grav`) answers 404 for a path ending in `.db`, `.sqlite` or `.sqlite3`, on its
+  root and under its shields, but served the journals beside them: under `app = "php"`, Kanboard's
+  `data/db.sqlite-wal`, which holds the rows not yet written back to the database, was downloadable
+  while `data/db.sqlite` was refused (found while fixing the same gap in the Node list for alpha.155).
+  The `-wal`, `-shm` and `-journal` of each ending are refused now, from one list the Node, Laravel Rust
+  and Laravel Go presets share, so the two cannot drift apart again. A managed site's cached directory
+  (`rules.cache`) carries the list in its file, so it refuses them once the file is written again (any
+  `site_update` of the site). It costs a static answer of a PHP site about 8 ns
+  (`bench/results/refused-suffix-20261204.md`).
+
 ## 0.1.0-alpha.155 (2026-12-04)
 
 - **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go

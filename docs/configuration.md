@@ -422,7 +422,7 @@ handler = "fastcgi"
 [[site.location]]        # everything else: static files, or the front controller; PHP in
 path = "/"               # any spelling is refused (404), never executed, never served as source,
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
-                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~"]   # and .inc and editor backups too
+                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # and the one list below
 
 [[site.location]]        # Vite output is content-hashed: cache it for a year
 path = "/build/"
@@ -546,7 +546,7 @@ handler = "fastcgi"
 [[site.location]]        # everything else: static files or the front controller; PHP in a spelling
 path = "/"               # the suffix location does not take (x.PHP, x.phtml), .inc and editor backups
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
-                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~"]
+                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # the one list below
 
 [[site.location]]        # nothing under uploads is ever executed; files are cacheable
 path = "/wp-content/uploads/"
@@ -633,9 +633,10 @@ handler = "fastcgi"
 
 [[site.location]]        # what Drupal's .htaccess protects, refused natively (404): PHP source in its
 path = "/"               # other spellings, templates, translations, dumps, editor backups
-deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql",   # the shared list (below)
+deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql",   # the shared list (below),
+                 ".db", ".sqlite", ".sqlite3", each with "-wal", "-shm" and "-journal",     # SQLite files too
                  ".install", ".module", ".theme", ".engine", ".profile", ".make", ".po", ".twig", ".yml", ".yaml",
-                 ".sqlite", ".sqlite3", ".db", ".tpl", ".xtmpl", ".sh",                      # Drupal's own
+                 ".tpl", ".xtmpl", ".sh",                                                    # Drupal's own
                  "/composer.json", "/composer.lock", "/package.json", "/package-lock.json",  # these names in any
                  "/yarn.lock", "/web.config"]                                                # directory
 
@@ -700,7 +701,10 @@ every shield refuse `.inc` (the include suffix PHP code ships as; a bare Apache 
 as text), editor or copy backups of anything: `.bak`, `.orig`, `.save`, `.swp`,
 `.swo`, `~`, and since alpha.20 logs and database dumps, `.log` and `.sql` (2026-09-23:
 a Grav site's `logs/grav.log` named the backup archive next to it; WordPress's
-`wp-content/debug.log` is the classic). A hand-written location still serves any of them
+`wp-content/debug.log` is the classic), and SQLite files, `.db`, `.sqlite` and `.sqlite3`
+(2026-10-01, Kanboard's `data/db.sqlite` under `app = "php"`), each with its journals `-wal`,
+`-shm` and `-journal` since 0.1.0-alpha.156 (`-wal` holds the rows not yet written back to the
+database; before, `data/db.sqlite-wal` was served while `data/db.sqlite` was refused). A hand-written location still serves any of them
 where a site means to. Drupal's list is that plus its own spellings. The root refuses the PHP
 spellings too, on every preset: when every `.php` runs, the suffix location takes the
 exact spelling first, so what reaches the root is `x.PHP` or `x.phtml`, which nothing
@@ -763,9 +767,9 @@ path = "/index.php"
 match = "exact"
 handler = "fastcgi"
 
-[[site.location]]        # the root: PHP spellings, .inc, editor backups, .log and .sql refused
+[[site.location]]        # the root: PHP spellings, .inc, editor backups, .log, .sql and SQLite files refused
 path = "/"
-deny_suffixes = [".php", ".phtml", ..., ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql"]
+deny_suffixes = [".php", ".phtml", ..., ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]
 
 # never answered, whatever they hold: Grav's recipe denies these directories whole, and a
 # backup archive under backup/ is the site (accounts, salt, configuration, pages); user/config/
@@ -3498,7 +3502,7 @@ the root is 404, never served as source (the preset's `.php` suffix location is 
 by a denying one). `cache` (PHP and static sites) names directories served straight from
 disk with `Cache-Control: public, max-age=N` (0 to a year), where nothing runs and no
 source backup is served (`deny_suffixes` = the PHP endings plus `.inc`, `.bak`, `~`,
-`.log`, `.sql`, `.sqlite`, `.sqlite3`, `.db`; below a directory the preset shields, Grav's
+`.log`, `.sql`, `.sqlite`, `.sqlite3`, `.db` and their journals, section 4's one list; below a directory the preset shields, Grav's
 `user/` or `wp-content/uploads/`, the shield's own refusals stay too, and a directory the preset
 never answers, Grav's `logs/` or `cache/`, is refused: 0.1.0-alpha.120, section 4). `immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox

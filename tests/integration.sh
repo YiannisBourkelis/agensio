@@ -591,8 +591,9 @@ curl() { command curl --http1.1 "$@"; }
 code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
 # One table of PHP-source and backup spellings planted under every preset's shield and root
 # and asserted refused on each (2026-09-20 report: testing each preset against its own list
-# let wordpress fall behind drupal: .inc and .php~ under uploads were served as source).
-SPELL="ag.PHP ag.PhP ag.php. ag.pht ag.phtm ag.php3 ag.php7 ag.PHTML ag.phar ag.php~ ag.inc ag.INC ag.inc~ ag.php.bak ag.php.orig ag.php.save ag.php.swp ag.php.swo ag.inc.bak ag.log ag.sql ag.LOG"
+# let wordpress fall behind drupal: .inc and .php~ under uploads were served as source), with
+# SQLite files and their journals (alpha.156: a .sqlite-wal was served beside its refused database).
+SPELL="ag.PHP ag.PhP ag.php. ag.pht ag.phtm ag.php3 ag.php7 ag.PHTML ag.phar ag.php~ ag.inc ag.INC ag.inc~ ag.php.bak ag.php.orig ag.php.save ag.php.swp ag.php.swo ag.inc.bak ag.log ag.sql ag.LOG ag.sqlite ag.sqlite-wal ag.db-journal ag.SQLITE3-SHM"
 shield_check() {  # label url-prefix directory
   for n in $SPELL; do printf '<?php echo "LEAK";' > "$3/$n"; done
   check "$1: PHP source and backups are refused in every spelling ($(echo $SPELL | wc -w | tr -d ' ') planted)" "$(for n in $SPELL; do echo -n '404 '; done)" "$(for n in $SPELL; do code "$2/$n"; echo -n ' '; done)"
@@ -1269,7 +1270,8 @@ if [ -n "$PHPFPM" ]; then
   check "rules that would widen the site are refused: an entry point on a static site, a cache on a proxy site, a front controller that is no entry point, a rule under a private path; an app change the rules no longer fit" "400 400 400 400 400" "$(cpost /v1/sites "{\"domain\":\"r1.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"rules\":{\"entry_points\":[\"/index.php\"]},\"confirm\":true}") $(cpost /v1/sites "{\"domain\":\"r2.test\",\"https\":\"none\",\"user\":null,\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"rules\":{\"cache\":[{\"path\":\"/x/\",\"max_age\":1}]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"entry_points\":[\"/index.php\"],\"front_controller\":\"/admin.php\"},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"private\":[\"/api/\"],\"entry_points\":[\"/api/x.php\"]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"confirm\":true}")"
   cpost /v1/sites/kb.test/delete '{"confirm":true,"reason":"rules"}' > /dev/null
 fi
-check "the php preset alone refuses SQLite files and web.config now" "404 404 404" "$(cpost /v1/sites "{\"domain\":\"kbp.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"rules\"}" > /dev/null; for p in /data/db.sqlite /data/other.db /web.config; do curl -sS -o /dev/null -w '%{http_code} ' -H 'Host: kbp.test' http://127.0.0.1:8096$p; done | sed 's/ $//'; cpost /v1/sites/kbp.test/delete '{"confirm":true}' > /dev/null)"
+echo 'wal' > bench/tmp/sites/kb.test/web/data/db.sqlite-wal; echo 'shm' > bench/tmp/sites/kb.test/web/data/db.sqlite-shm; touch -d '-1 minute' bench/tmp/sites/kb.test/web/data/db.sqlite-*
+check "the php preset alone refuses SQLite files with their journals (alpha.156) and web.config now" "404 404 404 404 404" "$(cpost /v1/sites "{\"domain\":\"kbp.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"rules\"}" > /dev/null; for p in /data/db.sqlite /data/db.sqlite-wal /data/db.sqlite-shm /data/other.db /web.config; do curl -sS -o /dev/null -w '%{http_code} ' -H 'Host: kbp.test' http://127.0.0.1:8096$p; done | sed 's/ $//'; cpost /v1/sites/kbp.test/delete '{"confirm":true}' > /dev/null)"
 # Root additions (2026-10-02, design section 20): a file beside the managed one, owned by whoever
 # owns the main configuration (this suite's account), extends a managed site with locations no
 # field covers; the site stays managed, and site_show tells an agent where the block goes.

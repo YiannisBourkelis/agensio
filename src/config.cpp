@@ -968,10 +968,18 @@ const std::vector<std::string> kDjangoRefusedEndings = {".py", ".pyc", ".pyo", "
 // databases and logs wherever they are: Kuma keeps kuma.db in data/).
 const std::vector<const char*> kNodeRefused = {"/.env", "/.git/", "/.npmrc", "/node_modules/", "/package.json", "/package-lock.json",
                                                "/npm-shrinkwrap.json", "/yarn.lock", "/pnpm-lock.yaml"};
-// Each SQLite ending with its journals (alpha.155: .sqlite had none, and its -wal holds the rows not yet checkpointed).
-const std::vector<std::string> kNodeRefusedEndings = {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite-wal", ".sqlite-shm",
-                                                      ".sqlite-journal", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
-                                                      ".log", ".key", ".sql", ".env"};
+// A SQLite database by each ending applications give it, with the journals beside it: -wal holds the rows not
+// yet written back, -journal a transaction's former pages, -shm the WAL's index (sqlite.org/tempfiles.html).
+// One list for every preset that refuses databases (alpha.155: Node's had no journals for .sqlite; alpha.156:
+// the PHP presets' none at all).
+const std::vector<std::string> kSqliteFiles = {".db",      ".db-wal",      ".db-shm",      ".db-journal",
+                                               ".sqlite",  ".sqlite-wal",  ".sqlite-shm",  ".sqlite-journal",
+                                               ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal"};
+const std::vector<std::string> kNodeRefusedEndings = [] {
+    std::vector<std::string> v = kSqliteFiles;
+    for (const char* s : {".log", ".key", ".sql", ".env"}) v.emplace_back(s);
+    return v;
+}();
 
 // A Laravel Rust or Laravel Go site (docs/design-site-operations.md 28.2): every request goes to the
 // application, which serves only public/ (and its public disk at /storage); the paths scanners probe
@@ -979,13 +987,16 @@ const std::vector<std::string> kNodeRefusedEndings = {".db", ".db-wal", ".db-shm
 // dumps, env files wherever they are).
 const std::vector<const char*> kBinaryRefused = {"/.env", "/.git/"};
 
-const std::vector<std::string> kSourceBackups = {".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~",
-                                                 // logs and database dumps (2026-09-23 live report: a Grav site's logs/grav.log
-                                                 // named its backup archive; WordPress's wp-content/debug.log is the classic)
-                                                 ".log", ".sql",
-                                                 // SQLite files (2026-10-01, the Kanboard proposal: under app = "php" its
-                                                 // data/db.sqlite was downloadable; drupal refused them already)
-                                                 ".sqlite", ".sqlite3", ".db"};
+const std::vector<std::string> kSourceBackups = [] {
+    std::vector<std::string> v = {".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~",
+                                  // logs and database dumps (2026-09-23 live report: a Grav site's logs/grav.log
+                                  // named its backup archive; WordPress's wp-content/debug.log is the classic)
+                                  ".log", ".sql"};
+    // SQLite files (2026-10-01, the Kanboard proposal: under app = "php" its data/db.sqlite was downloadable;
+    // drupal refused them already), with their journals since alpha.156 (data/db.sqlite-wal was served).
+    v.insert(v.end(), kSqliteFiles.begin(), kSqliteFiles.end());
+    return v;
+}();
 
 // Grav's own nginx recipe (webserver-configs/nginx.conf) and its user-folder-exposure
 // guidance (learn.getgrav.org/2/security/user-folder-exposure): below system/ and vendor/
@@ -1011,8 +1022,7 @@ const std::vector<std::string> kGravPublicMedia = {".jpg", ".jpeg", ".png",  ".g
 // the shared list can never fall behind here again: .log did, 2026-09-23).
 const std::vector<std::string> kDrupalSource = [] {
     std::vector<std::string> v = kSourceBackups;
-    for (const char* s : {".install", ".module", ".theme", ".engine", ".profile", ".make", ".po", ".twig", ".yml", ".yaml",
-                          ".sqlite", ".sqlite3", ".db", ".tpl", ".xtmpl",
+    for (const char* s : {".install", ".module", ".theme", ".engine", ".profile", ".make", ".po", ".twig", ".yml", ".yaml", ".tpl", ".xtmpl",
                           // the rest of its FilesMatch (10.5 and 11): shell scripts, and these names in any
                           // directory (a module's or a theme's own package.json too)
                           ".sh", "/composer.json", "/composer.lock", "/package.json", "/package-lock.json", "/yarn.lock", "/web.config"})
@@ -1039,7 +1049,7 @@ ProtectedName protected_name(std::string path) {
 
 const std::vector<PhpPreset> kPhpPresets = {
     // Plain PHP: any script runs, missing paths are 404, no front controller.
-    {"php", "Plain PHP: every .php under the root runs, missing paths are 404, no front controller; .inc, editor backups, logs, dumps and SQLite files are refused, web.config never served. An application's own rules (which .php run, private directories, cached assets, nice URLs) come as the site's `rules`.",
+    {"php", "Plain PHP: every .php under the root runs, missing paths are 404, no front controller; .inc, editor backups, logs, dumps and SQLite files with their journals are refused, web.config never served. An application's own rules (which .php run, private directories, cached assets, nice URLs) come as the site's `rules`.",
      "", false, {"index.php", "index.html"}, false, true, kSourceBackups, {}, {"/web.config"}, "", "", {}, "", {}, {}},
     // Laravel (and Statamic): one entry point; any other .php is refused, never served as
     // source (2026-09-19); Vite's hashed build output cached for a year.

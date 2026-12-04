@@ -3134,6 +3134,25 @@ static void test_presets() {
     const SiteConfig& p = pcfg.sites[0];
     CHECK(p.index.size() == 2 && Router::location(p, "/a/b.php").kind == HandlerKind::fastcgi);
     CHECK(Router::location(p, "/a/b.php").suffix && p.try_files.size() == 3 && p.try_files[2].status == 404);
+    // Every PHP preset refuses a SQLite database with its journals, on its root and under a shield (alpha.156: the
+    // list had .sqlite, .sqlite3 and .db alone, so under app = "php" Kanboard's data/db.sqlite-wal, the rows not
+    // yet written back, was served while data/db.sqlite was 404).
+    {
+        fs::create_directories(dir / "sq" / "public");
+        for (const char* app : {"php", "laravel", "drupal", "wordpress", "grav"}) {
+            write("sq.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"sq\"\napp = \"") + app +
+                                 "\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n");
+            Config sc = load_config(dir / "sq.toml");
+            for (const char* base : {"/data/db", "/wp-content/uploads/db"})
+                for (const char* e : {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+                                      ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal", ".SQLITE-WAL"}) {
+                    const std::string path = std::string(base) + e;
+                    const LocationConfig& l = Router::location(sc.sites[0], path);
+                    if (!refused_suffix(path, l.deny_suffixes)) std::printf("  %s serves %s (location %s)\n", app, path.c_str(), l.path.c_str());
+                    CHECK(l.kind == HandlerKind::static_ && refused_suffix(path, l.deny_suffixes));
+                }
+        }
+    }
 
     // Drupal: web/ is served, any .php runs, the front controller catches the rest, and what
     // Drupal's .htaccess protects is refused natively.
@@ -3237,7 +3256,7 @@ static void test_presets() {
     CHECK(Router::location(w, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);
     const LocationConfig& up = Router::location(w, "/wp-content/uploads/2026/shell.php");
     CHECK(up.path == "/wp-content/uploads/" && up.final && up.kind == HandlerKind::static_);
-    CHECK(up.deny_suffixes.size() == 25 && up.add_headers.size() == 1 && up.origin == "preset:wordpress");
+    CHECK(up.deny_suffixes.size() == 34 && up.add_headers.size() == 1 && up.origin == "preset:wordpress");  // 13 PHP spellings, 21 of kSourceBackups
     CHECK(Router::location(w, "/wp-includes/js/x.js").final);
     CHECK(Router::location(w, "/wp-admin/").path == "/");
     CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
@@ -8162,7 +8181,8 @@ static void test_control_sites() {
         for (const auto& r : php_row["refused_suffixes"].items()) refused += std::string(r.str()) + " ";
         for (const auto& r : php_row["never_served"].items()) never += std::string(r.str()) + " ";
         CHECK(php_row.get("app") == "php" && refused.find(".sqlite ") != std::string::npos && refused.find(".sqlite3 ") != std::string::npos &&
-              refused.find(".db ") != std::string::npos && never == "/web.config ");
+              refused.find(".db ") != std::string::npos && refused.find(".sqlite-wal ") != std::string::npos &&
+              refused.find(".db-journal ") != std::string::npos && never == "/web.config ");
     }
     CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 13 && catalog["presets"].items()[3]["no_php_under"].items().size() == 5);
     err.clear();
