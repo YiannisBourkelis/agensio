@@ -1964,7 +1964,10 @@ What the preset expands into, each overridable by a hand-written location or key
 project directory with the unit's environment, a fixed argument list each, no parameters:
 `migrate` (`migrate --force`), `migrate_status`, `queue_restart`, `schedule_run`,
 `schedule_interrupt`, `schedule_clear_cache`, `cache_clear`. The same as Laravel PHP's rows, where the
-program is root's `php` and the script the account's `artisan`.
+program is root's `php` and the script the account's `artisan`. A site without an account of its own runs
+none of them, as its unit is refused (the server, then the helper, refuse the row before anything waits
+for a code; 0.1.0-alpha.155: before, the install's account rule let it run as the server's account when
+that account owned the directory, the alpha.154 trial).
 
 What is new in the runner: a program that is the account's own file. It is opened and checked after the
 drop to the account, never as root: below the site's directory through the install's no-link walk, a

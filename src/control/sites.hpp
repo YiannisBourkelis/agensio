@@ -312,6 +312,10 @@ std::string unit_setting(std::string_view text, std::string_view key);
 // unit; `would_run`: the systemctl commands), each unit's file and its fate (written new, rewritten, kept), what it runs as
 // which account, then root's commands. Not escaped: the caller escapes the whole preview for the terminal.
 std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked);
+
+// Why a Laravel Rust or Laravel Go site without an account of its own runs no task of its binary and gets no unit
+// (security page row 66): one text for the server, the helper and site-unit.
+std::string binary_needs_account_error();
 // The lines of a crontab's text that run a Laravel site's scheduler (the helper reads the account's
 // crontab, /etc/crontab and /etc/cron.d as root; the account writes its own): a line, not a comment,
 // that runs schedule:run and names the project directory, or any such line when `any_line` (the

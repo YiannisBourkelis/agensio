@@ -2375,6 +2375,11 @@ std::string unit_setting(std::string_view text, std::string_view key) {
     return "";
 }
 
+std::string binary_needs_account_error() {
+    return "the site runs under no account of its own: give it one (site_update with user) first; the application's binary never runs as the "
+           "server's account or root";
+}
+
 std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked) {
     std::string t = std::string(action) + " the units of " + std::string(site) + ":\n";
     for (const auto& u : checked["units"].items()) {
@@ -2412,8 +2417,9 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
                                         "Laravel Rust; site_install's facts find it)");
     if ((node || binary) && !check_entry(site.entry, site.app).empty()) return fail.set("error", "entry: " + check_entry(site.entry, site.app));
     if (site.user.empty())
-        return fail.set("error", std::string("the site runs under no account of its own: give it one (site_update with user) first; ") + server +
-                                     " never runs as the server's account or root");
+        return fail.set("error", binary ? binary_needs_account_error()
+                                        : std::string("the site runs under no account of its own: give it one (site_update with user) first; ") + server +
+                                              " never runs as the server's account or root");
     const UpstreamAddress& a = site.proxy.address;
     const bool loopback = a.host == "127.0.0.1" || a.host == "::1" || a.host.starts_with("127.");
     if (!site.proxy.configured || a.unix || a.tls || !loopback || a.port == 0)

@@ -2679,6 +2679,10 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     // A Laravel Rust or Go site's binary runs only by the checksum a person approved (docs/design-site-operations.md 28.10):
     // the one this approved request is bound to, else the ledger's; the helper hashes the file it runs and refuses another.
     const bool site_binary = std::string_view(row->runtime) == tasks::kSiteBinary;
+    // Only ever as the site's own account (security page row 66): a site without one would run it as the server's account,
+    // whose files are every site's configuration (the alpha.154 trial). Refused before anything waits for a code.
+    if (site_binary && site->user.empty())
+        return answer(409, json::Value::object().set("ok", false).set("task", task).set("error", control::binary_needs_account_error()));
     std::string approved_sha256;
     if (site_binary) {
         if (approving_ && sitebinary::valid_sha256(body.get("binary_sha256"))) approved_sha256 = std::string(body.get("binary_sha256"));

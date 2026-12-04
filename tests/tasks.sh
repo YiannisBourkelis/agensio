@@ -637,6 +637,17 @@ check "the scheduler's own run of the changed binary: refused, never queued (the
 ctl health > $T/out
 check "health: site_binary_unapproved for the changed binary, with the task that asks for its approval" "warn yes" "$(j '[f["severity"] for f in d["findings"] if f["code"] == "site_binary_unapproved" and f.get("site") == "lg.test"][0]') $(j '"yes" if any("site_task lg.test migrate_status" in f["fix"] for f in d["findings"] if f["code"] == "site_binary_unapproved") else "no"')"
 for id in $(curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(" ".join(p["id"] for p in json.load(sys.stdin)["approvals"] if p["state"] == "waiting"))'); do "$BIN" ctl approve --reject "$id" --socket $CS > /dev/null; done
+# A Laravel Go site with no account of its own (the alpha.154 trial, F2): its directory the server's account's, which the
+# install's account rule accepts; its binary never runs as the server's account, and nothing is left waiting for a code.
+LN=$T/www/ln.test/app; mkdir -p $LN; cp /bin/echo $LN/app; chmod 750 $LN/app; chown -R agensio:agensio $T/www/ln.test
+ctl site-create --domain ln.test --app laravel-go --root $LN --no-user --upstream http://127.0.0.1:18394 --https none --listen-plain 127.0.0.1:18395 --yes --reason binary > /dev/null
+ctl site-update ln.test --entry app --yes --reason binary > /dev/null
+waiting() { curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["waiting"]))'; }
+CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"migrate_status","confirm":true,"reason":"binary"}' http://control/v1/sites/ln.test/task)
+check "a site with no account of its own: its binary's task is refused, giving it one; nothing waits, nothing ran" "409 yes 0 0" \
+  "$CODE $(j '"yes" if "no account of its own" in d.get("error", "") and "site_update with user" in d["error"] else d') $(waiting) $(grep -c 'sites/ln.test/task.*ran as' $T/logs/audit.log)"
+"$BIN" ctl site-task ln.test schedule_run --scheduled --yes --reason scheduler --socket $CS > $T/out; RC=$?
+check "its scheduler's run is refused the same way, nothing waits" "1 yes 0" "$RC $(j '"yes" if "no account of its own" in d.get("error", "") else d') $(waiting)"
 
 stop
 write_config 'task_downloads = false'

@@ -1610,6 +1610,8 @@ json::Value task_run(const json::Value& req, const Config& cfg, int helper_fd) {
     const tasks::Row* row = tasks::find(app, req.get("task"));
     if (!row) return fail("no task '" + std::string(req.get("task")) + "' for app = \"" + app + "\"");
     if (std::string bad = tasks::check_params(*row, req["params"]); !bad.empty()) return fail(bad);
+    // The site's own binary runs as the site's own account alone, never as the server's (the server refuses it first).
+    if (std::string_view(row->runtime) == tasks::kSiteBinary && site->user.empty()) return fail(control::binary_needs_account_error());
     const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
     std::string why;
     if (!control::safe_path(site_root, why)) return fail("the site's directory: " + why);

@@ -9,6 +9,15 @@
   (the alpha.154 trial on the test host; `docs/configuration.md` 4g said they were refused). The three
   are refused now, on Node sites too; the guide's Node section and the recipes name the journals.
 
+- **A compiled application's binary runs only as its site's own account.** A Laravel Rust or Laravel Go
+  site created without an account (`--no-user`) whose directory belonged to the server's account ran its
+  binary's tasks as the server's account, which reads every site's configuration: the tasks took the
+  install's account rule, the directory's owner, where `site-unit` already refused such a site and the
+  security page (row 66) promised the site's account alone (the alpha.154 trial on the test host). The
+  binary's tasks of such a site are refused now, the scheduler's run with them, before anything waits for
+  a code, with the line that gives the site an account (`site-update NAME --user`); the helper refuses
+  them again from the configuration on disk. The other presets' tasks keep the install's rule.
+
 ## 0.1.0-alpha.154 (2026-12-04)
 
 - **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and
