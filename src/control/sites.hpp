@@ -331,6 +331,11 @@ std::string service_preview(std::string_view site, std::string_view action, cons
 // ("a site's task", "Puma", "the application's binary") never runs as the server's account or root. One text for
 // the server, the helper and site-unit.
 std::string needs_account_error(std::string_view what);
+// A preset whose tasks are the site's own (tasks::has_tasks: rails, redmine, django, wagtail, node, laravel, laravel-rust,
+// laravel-go), app = "php" aside, whose rows are Laravel's for a Laravel application alone: such a site gets nothing done
+// without an account of its own. It runs no task and no unit, and takes no install (0.1.0-alpha.156): the files would be
+// the server account's, which neither its tasks nor an account given later could work on.
+bool account_required(std::string_view app);
 // Which program of a Laravel Rust or Go release an install makes the site's binary, as install::binary_release chooses
 // it: the site's entry, else (Go) app, else the one program at the release's top or in target/release/. For the person
 // approving the install, who cannot be shown its checksum before the archive is opened (the alpha.154 trial, F3).

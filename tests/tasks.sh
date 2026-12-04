@@ -663,9 +663,12 @@ check "a Rails site with no account of its own: no task runs, dry run or not, ne
 cp $T/create.out $T/out
 check "its site-create answer says so in place of the task chain" "yes no" \
   "$(j '"yes" if any(x.startswith("# rn.test runs under no account of its own") and "site-update rn.test --user NAME" in x for x in d["next_steps"]) else d["next_steps"]') $(grep -q 'site-task rn.test' $T/out && echo yes || echo no)"
-ctl site-install rn.test --file wb.tar --yes --reason every > $T/out
-check "an install into it: the files are the server account's, so the answer's first step gives the site its account before an install" "True yes" \
-  "$(j 'd["ok"]') $(j '"yes" if any(x.startswith("first: the site runs under no account of its own") and "while its directory is empty, then install" in x for x in d["next_steps"]) else d["next_steps"]')"
+# Nor an install (0.1.0-alpha.156, the owner's decision): its files would be the server account's, which neither its tasks
+# nor an account given later could work on. Refused before anything waits for a code, the dry run too.
+CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"wb.tar","dry_run":true,"confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/install)
+CODE2=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"wb.tar","confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/install)
+check "an install into it is refused, dry run or not, giving it an account first; nothing written, nothing waits, nothing audited as installing" "409 409 yes 0 0 0" \
+  "$CODE $CODE2 $(j '"yes" if "an install into a rails site never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d') $(ls -A $RN | wc -l | tr -d ' ') $(waiting) $(grep -c 'sites/rn.test/install.*installing' $T/logs/audit.log)"
 
 stop
 write_config 'task_downloads = false'

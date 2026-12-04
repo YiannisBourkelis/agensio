@@ -2406,6 +2406,8 @@ std::string release_program(std::string_view app, std::string_view entry) {
     return std::string(app == "laravel-go" ? "app, else " : "") + "the one program at the release's top or in target/release/";
 }
 
+bool account_required(std::string_view app) { return app != "php" && tasks::has_tasks(app); }
+
 std::string needs_account_error(std::string_view what) {
     return "the site runs under no account of its own: give it one (site_update with user) first; " + std::string(what) +
            " never runs as the server's account or root";
@@ -2648,13 +2650,14 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
         }
         if (!issued) cmds.push_back("# make sure " + spec.domain + " resolves to this server and port 80 is reachable; the certificate follows within a minute");
     }
-    // A preset's tasks and units run only as the site's own account (0.1.0-alpha.156): a site without one is told that,
-    // in place of chains each of whose steps would be refused; site_update's answer gives them once it has an account.
-    // Not on app = "php", whose rows are Laravel's for a Laravel application alone (site_tasks_list tells that apart).
-    const bool chains = !spec.user.empty() || spec.app == "php" || !tasks::has_tasks(spec.app);
+    // A preset's tasks and units run only as the site's own account, and its install waits for one (0.1.0-alpha.156): a
+    // site without one is told that, in place of chains each of whose steps would be refused; site_update's answer gives
+    // them once it has an account.
+    const bool chains = !spec.user.empty() || !account_required(spec.app);
     if (!chains)
-        cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them) and its service are "
-                       "refused, never run as the server's account: site-update " + spec.domain + " --user NAME gives it one, and that answer names the steps");
+        cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them), its service and an "
+                       "install into it are refused, never run as the server's account: site-update " + spec.domain + " --user NAME gives it one, and that "
+                       "answer names the steps");
     if (chains && spec.app == "redmine") {
         // Redmine from its release archive (2026-09-27 report: the database.yml and Puma walls),
         // the steps still open by what is on disk (alpha.33 report: an update of an installed

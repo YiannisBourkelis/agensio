@@ -8179,9 +8179,12 @@ static void test_control_sites() {
             unowned.user.clear();
             std::string all;
             for (const auto& st : next_steps(unowned, cfg, false)) all += st + "\n";
-            CHECK(all.find("# kuma.example.com runs under no account of its own, so its tasks (site-tasks kuma.example.com lists them) and its service are "
-                           "refused, never run as the server's account: site-update kuma.example.com --user NAME gives it one") != npos &&
+            CHECK(all.find("# kuma.example.com runs under no account of its own, so its tasks (site-tasks kuma.example.com lists them), its service and an "
+                           "install into it are refused, never run as the server's account: site-update kuma.example.com --user NAME gives it one") != npos &&
                   all.find("site-task ") == npos && all.find("npm_ci") == npos);
+            // The presets whose site takes no install without an account (0.1.0-alpha.156): those whose tasks are the site's own.
+            for (const char* app : {"rails", "redmine", "django", "wagtail", "node", "laravel", "laravel-rust", "laravel-go"}) CHECK(account_required(app));
+            for (const char* app : {"php", "static", "proxy", "wordpress", "drupal", "grav", ""}) CHECK(!account_required(app));
         }
         std::ofstream(nroot + "/package.json") << "{}";
         CHECK(first().find("the application is in place: site-task kuma.example.com npm_ci") != npos);

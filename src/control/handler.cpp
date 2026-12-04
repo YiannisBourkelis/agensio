@@ -660,7 +660,6 @@ struct SiteFacts {
     bool node_root = false;    // a Node site's whole application (2026-09-28)
     bool binary_root = false;  // a Laravel Rust or Go site's whole release (docs/design-site-operations.md 28.6)
     bool helper = false;       // the provisioning helper runs: the units are site_service install's (F14)
-    bool no_account = false;   // the site runs under no account of its own: its tasks and units are refused (0.1.0-alpha.156)
     std::string key, ruby_dir, node_dir, body_step, app, project, entry, home;
     std::string approver;      // who approved the install (its binary becomes the site's approved one)
     std::string served_sub;    // the served root's path below the project directory (Laravel's public), "" when they are one
@@ -1409,9 +1408,19 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
         done();
         return;
     }
+    const std::string app = site->app.empty() ? "static" : site->app;
+    // A site whose tasks and units are its own takes no install without an account of its own (0.1.0-alpha.156, the owner's
+    // decision): the files would be the server account's, which neither its tasks (refused, security page row 26) nor an
+    // account given later (site_layout takes over the site's directories, never the files in them) could work on. First, so
+    // the approval's dry run meets it and nobody is asked; a static or plain PHP site without an account still installs.
+    if (site->user.empty() && control::account_required(app)) {
+        reply(s, 409, json::Value::object().set("ok", false).set("error", control::needs_account_error("an install into a " + app + " site"))
+                          .set("hint", "give the site its account while its directory is empty (site_update with user), then install"));
+        done();
+        return;
+    }
     // The source: a URL, an upload, or the preset's official archive (with a version).
     std::string url(body.get("url")), file(body.get("file")), version(body.get("version"));
-    const std::string app = site->app.empty() ? "static" : site->app;
     if (url.empty() && file.empty()) {
         url = preset_source(app, version);
         if (url.empty()) {
@@ -1501,7 +1510,6 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     sf.node_root = node_app(app) && target == site_root;
     sf.binary_root = binary_app(app) && target == site_root;
     sf.helper = backend_->provision_available();
-    sf.no_account = site->user.empty();
     if (approving_) sf.approver = approving_->approver + " (approval " + approving_->id + ")";  // set only around this synchronous call
     if (site->root.size() > site_root.size() && site->root.starts_with(site_root + "/")) sf.served_sub = site->root.substr(site_root.size() + 1);
     sf.entry = site->entry;
@@ -1540,12 +1548,6 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
             json::Value steps = json::Value::array();
             if (!url.empty()) steps.push("the files came from " + std::string(r.get("url").empty() ? url : std::string(r.get("url"))) + "; sha256 " + std::string(r.get("sha256")));
             const json::Value facts = r["facts"];  // a copy: r.set below may move r's members
-            // The chains below are tasks and units, which run only as the site's own account (0.1.0-alpha.156); an account given
-            // later takes over the site's directory, not the files just installed (the helper's site_layout), so it comes first.
-            if (sf.no_account && (sf.binary_root || sf.rails_root || sf.python_root || sf.node_root))
-                steps.push("first: the site runs under no account of its own, so every site_task named here and its service are refused, never run as "
-                           "the server's account; the files just installed are the server account's, and an account given later (site_update with user) "
-                           "takes over the site's directory but not them: give the site its account while its directory is empty, then install");
             if (sf.binary_root) {
                 // A Laravel Rust or Go release (docs/design-site-operations.md 28.6): its binary is the site's approved one, a person
                 // having approved the install; then its environment, its migrations and its units.

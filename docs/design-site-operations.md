@@ -255,11 +255,12 @@ row for its framework exists.
   account rule, the directory's owner, which made the server's account run a site's code when
   it owned the directory (the alpha.154 trial found it for a compiled binary, 28.4). Without the
   helper a task runs as the account the server runs as, so only for a site whose `user` that is,
-  never as `server.user`. The answers lead there before a refusal: `next_steps` of such a site
-  say it in place of the task chain, an install into a Rails, Django, Node or compiled site without
-  an account says first that its files stay the server account's (`site_layout` takes over the
-  site's directories, never the files in them, so the account comes before the install), and the
-  Laravel scheduler's units are not rendered for it, as no other unit was.
+  never as `server.user`. Nor does such a site take an install when its preset has tasks
+  (`control::account_required`: Rails, Redmine, Django, Wagtail, Node, Laravel, Laravel Rust,
+  Laravel Go; the owner's decision of 2026-12-04): its files would be the server account's, and
+  `site_layout` takes over the site's directories, never the files in them, so the account comes
+  first. The answers lead there before a refusal: `next_steps` of such a site say it in place of
+  the task chain, and the Laravel scheduler's units are not rendered for it, as no other unit was.
 - `argv[0]` is an interpreter from `[control] runtimes` (decision 5; section 4b). What
   that interpreter then loads from the site (`Gemfile`, `vendor/bundle`, `bin/rails`,
   `node_modules`) is the site's code and runs as the site. A missing interpreter answers

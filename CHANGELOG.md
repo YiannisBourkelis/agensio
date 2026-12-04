@@ -28,11 +28,15 @@
   the configuration on disk; `site-tasks` answers `runs_as: null` and says why. Without the
   provisioning helper a task runs as the account the server runs as, so only for a site whose `user`
   that account is, and never as `server.user` (the owner's decision after the alpha.154 trial).
-  The answers say so before an agent meets the refusal: `site-create` and `site-update` of such a site
-  give that one line in place of the chain of tasks, and an install into a Rails, Django, Node or
-  compiled site without an account says first that the files it put there stay the server account's,
-  so the account comes before the install. The Laravel scheduler's units are no longer rendered for
-  such a site (`site-unit`, `site-service install`), as the other presets' units already were not.
+  Nor does such a site take an install: `site-install` into a Rails, Redmine, Django, Wagtail, Node,
+  Laravel, Laravel Rust or Laravel Go site without an account answers 409 before anything waits for a
+  code, dry run included, since the files would be the server account's, which neither its tasks nor
+  an account given later could work on (`site_layout` takes over a site's directories, never the files
+  in them); a static or plain PHP site without one installs as before (the owner's decision of
+  2026-12-04). The answers say so before an agent meets a refusal: `site-create` and `site-update` of
+  such a site give that one line in place of the chain of tasks. The Laravel scheduler's units are no
+  longer rendered for such a site (`site-unit`, `site-service install`), as the other presets' units
+  already were not.
   Upgrading: a Laravel site without an account whose scheduler timer is installed has every run
   refused from this version on; give the site an account, or remove the timer.
 
