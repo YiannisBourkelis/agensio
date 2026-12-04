@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-alpha.155 (unreleased)
+
+- **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go
+  presets answer 404 at the edge for any path ending in a database's name, and `.db` and `.sqlite3`
+  came with their `-wal`, `-shm` and `-journal`, but `.sqlite` came alone: `/db.sqlite-wal`, which
+  holds the rows not yet written back, and its `-shm` and `-journal` were forwarded to the application
+  (the alpha.154 trial on the test host; `docs/configuration.md` 4g said they were refused). The three
+  are refused now, on Node sites too; the guide's Node section and the recipes name the journals.
+
 ## 0.1.0-alpha.154 (2026-12-04)
 
 - **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and

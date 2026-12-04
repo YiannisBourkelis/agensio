@@ -43,8 +43,8 @@ add_headers = { "Cache-Control" = "public, max-age=86400" }
 two kinds. `/assets/` comes from disk, which costs the application nothing; keep it only when
 the application serves that directory as it is. And the project's own files are a `404` from
 agensio, never forwarded: `/.env`, `/.git/`, `/.npmrc`, `/node_modules/`, `/package.json` and
-the lockfiles, and any path ending in `.db`, `.sqlite`, `.sqlite3`, `.log`, `.key`, `.sql` or
-`.env`. Node closes a kept connection after 5 s without a request, while agensio keeps one for
+the lockfiles, and any path ending in `.db`, `.sqlite`, `.sqlite3` (with their journals),
+`.log`, `.key`, `.sql` or `.env`. Node closes a kept connection after 5 s without a request, while agensio keeps one for
 30 s by default; a request sent at the moment Node closes gets `502`, unless it is a GET or
 HEAD, which is retried once. With `idle_timeout = 4` agensio closes first. Raising the
 application's own `server.keepAliveTimeout` above 30 s does the same.
@@ -124,7 +124,8 @@ agensio serves from `public/build/` with a year's immutable lifetime, as Vite na
 its content; the application never sees those requests. Answers are streamed, so the framework's
 event streams pass as they are written, and a form with files may be 16 MB, the framework's own
 limit, where agensio's default is 1 MB. `/.env`, `/.git/` and paths ending in `.db`, `.sqlite`,
-`.log`, `.key`, `.sql` or `.env` are a `404` from agensio, never forwarded.
+`.sqlite3` (with their journals), `.log`, `.key`, `.sql` or `.env` are a `404` from agensio, never
+forwarded.
 
 The application must trust agensio and be told its name, as its deployment guide says for any
 proxy: `middleware.trust_proxies(["127.0.0.1"])` in `src/app.rs` or `m.Proxies =

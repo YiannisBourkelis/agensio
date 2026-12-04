@@ -1135,8 +1135,8 @@ on a loopback port; agensio forwards every request to it, WebSocket upgrades inc
 serves its own files), and answers these itself with a 404, never forwarded: `/.env`,
 `/.git/`, `/.npmrc`, `/node_modules/`, `/package.json`, `/package-lock.json`,
 `/npm-shrinkwrap.json`, `/yarn.lock`, `/pnpm-lock.yaml`, and any path ending in `.db`,
-`.db-wal`, `.db-shm`, `.db-journal`, `.sqlite`, `.sqlite3` (and its `-wal`, `-shm`,
-`-journal`), `.log`, `.key`, `.sql` or `.env`. `root` is the project directory (where
+`.sqlite`, `.sqlite3` (each with its `-wal`, `-shm` and `-journal`; `.sqlite`'s since
+0.1.0-alpha.155), `.log`, `.key`, `.sql` or `.env`. `root` is the project directory (where
 `package.json` lives) and `entry` the file `node` runs, relative to it. `entry` may wait
 until the application is installed: `site-install`'s facts guess it from `package.json`
 (the start script, one level of `npm run NAME`, else `main`).
@@ -1218,8 +1218,9 @@ What the preset does:
   public, max-age=31536000, immutable` (Vite names each file by its content), as Laravel PHP's
   preset does. A file not there is a 404 from agensio. The rest of `public/` (`favicon.ico`,
   `robots.txt`) and the public disk at `/storage` stay the application's, whose routes come first.
-- `/.env` and `/.git/`, and any path ending in `.db`, `.sqlite`, `.sqlite3` (and their journals),
-  `.log`, `.key`, `.sql` or `.env`, are answered 404 by agensio and never forwarded.
+- `/.env` and `/.git/`, and any path ending in `.db`, `.sqlite`, `.sqlite3` (each with its `-wal`,
+  `-shm` and `-journal`; `.sqlite`'s since 0.1.0-alpha.155, before which they were forwarded), `.log`,
+  `.key`, `.sql` or `.env`, are answered 404 by agensio and never forwarded.
 - **Answers are streamed** (`proxy = { buffering = false }` unless the site sets it): server-sent
   events (`EventStream`) pass as they are written. An answer that arrives whole still leaves in one
   write.

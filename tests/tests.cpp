@@ -5537,6 +5537,11 @@ static void test_tasks() {
               Router::location(ns, "/.npmrc").handler == "deny" &&
               refused_suffix("/data/kuma.db", Router::location(ns, "/data/kuma.db").deny_suffixes) &&
               !refused_suffix("/assets/index.js", Router::location(ns, "/assets/index.js").deny_suffixes));
+        // Every database ending with its journals: a .sqlite file's -wal holds the rows not yet checkpointed (the
+        // alpha.154 trial: .db and .sqlite3 had theirs, .sqlite had none).
+        for (const char* p : {"/data/kuma.db-wal", "/data/kuma.db-shm", "/data/kuma.db-journal", "/db.sqlite", "/db.sqlite-wal", "/db.sqlite-shm",
+                              "/db.sqlite-journal", "/db.sqlite3", "/db.sqlite3-wal", "/db.sqlite3-shm", "/db.sqlite3-journal"})
+            CHECK(refused_suffix(p, Router::location(ns, p).deny_suffixes));
         CHECK(control::service_unit(ns, nc).get("error").find("names no entry") != npos);
         write("n2.toml", "[control]\nruntimes = { node = \"/opt/node/bin\" }\n" + nd + "entry = \"server/server.js\"\n");
         const Config nc2 = load_config(dir / "n2.toml");
@@ -5564,6 +5569,11 @@ static void test_tasks() {
             CHECK(Router::location(ls, "/").kind == HandlerKind::proxy && Router::location(ls, "/storage/avatars/1.png").kind == HandlerKind::proxy &&
                   Router::location(ls, "/favicon.ico").kind == HandlerKind::proxy && Router::location(ls, "/.env").handler == "deny" &&
                   Router::location(ls, "/.git/config").handler == "deny" && refused_suffix("/storage/app/database.sqlite", Router::location(ls, "/x").deny_suffixes));
+            // The SQLite journals with their databases, as docs/configuration.md 4g says (the alpha.154 trial forwarded
+            // /db.sqlite-journal, -wal and -shm while .db's and .sqlite3's were refused).
+            for (const char* p : {"/db.sqlite-wal", "/db.sqlite-shm", "/db.sqlite-journal", "/database/database.sqlite-journal",
+                                  "/database/database.sqlite-wal", "/x.db-wal", "/x.sqlite3-shm"})
+                CHECK(refused_suffix(p, Router::location(ls, p).deny_suffixes));
             CHECK(ls.max_body_size == 16u * 1024 * 1024 && !Router::location(ls, "/").proxy.options.buffering);
             // The site's own values win over the preset's.
             write("lg2.toml", lg + "max_body_size = \"64MB\"\nproxy = { buffering = true }\n");

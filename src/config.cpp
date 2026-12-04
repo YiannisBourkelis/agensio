@@ -968,8 +968,10 @@ const std::vector<std::string> kDjangoRefusedEndings = {".py", ".pyc", ".pyo", "
 // databases and logs wherever they are: Kuma keeps kuma.db in data/).
 const std::vector<const char*> kNodeRefused = {"/.env", "/.git/", "/.npmrc", "/node_modules/", "/package.json", "/package-lock.json",
                                                "/npm-shrinkwrap.json", "/yarn.lock", "/pnpm-lock.yaml"};
-const std::vector<std::string> kNodeRefusedEndings = {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".sqlite3-wal",
-                                                      ".sqlite3-shm", ".sqlite3-journal", ".log", ".key", ".sql", ".env"};
+// Each SQLite ending with its journals (alpha.155: .sqlite had none, and its -wal holds the rows not yet checkpointed).
+const std::vector<std::string> kNodeRefusedEndings = {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite-wal", ".sqlite-shm",
+                                                      ".sqlite-journal", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
+                                                      ".log", ".key", ".sql", ".env"};
 
 // A Laravel Rust or Laravel Go site (docs/design-site-operations.md 28.2): every request goes to the
 // application, which serves only public/ (and its public disk at /storage); the paths scanners probe
