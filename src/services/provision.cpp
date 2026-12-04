@@ -1387,8 +1387,11 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
     if (units.empty()) return fail(render.get("error").empty() ? "site " + key + " has no unit agensio renders" : std::string(render.get("error")));
     const char* systemctl = find_binary({"/usr/bin/systemctl", "/bin/systemctl"});
     if (!systemctl) return fail("systemctl is not installed on this host: the units are root's to put in place (site_service_unit)");
-    // The site's binary, as its account: what would start is the file a person approved, or nothing starts.
+    // The site's binary, as its account: what would start is the file a person approved, or nothing starts. A binary no person
+    // approved is refused once the units and what the action would run are known, so the refusal, which the server stores for a
+    // person's code, carries them for the preview (the alpha.153 trial, F4).
     const bool starts = action == "install" || action == "start" || action == "restart";
+    std::string binary_refusal;
     if (starts && binary_app(site->app)) {
         const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
         std::string why;
@@ -1414,10 +1417,10 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
         reply.set("binary", checked["binary"]);
         const std::string approved(req.get("approved_sha256"));
         reply.set("binary_approved", !approved.empty() && approved == checked["binary"].get("sha256"));
-        if (!reply["binary_approved"].boolean() && !req["dry_run"].boolean())
-            return reply.set("ok", false).set("binary_unapproved", true)
-                .set("error", "the site's binary " + std::string(checked["binary"].get("path")) + (approved.empty() ? " was never approved by a person" : " is not the one a person approved") +
-                                  ": nothing was " + (action == "install" ? "installed" : action + "ed"));
+        if (!reply["binary_approved"].boolean())
+            binary_refusal = "the site's binary " + std::string(checked["binary"].get("path")) +
+                             (approved.empty() ? " was never approved by a person" : " is not the one a person approved") + ": nothing was " +
+                             (action == "install" ? "installed" : action + "ed");
     }
     // Each unit's file as it is now: agensio's for this site, absent, or someone else's. A file agensio may not touch refuses
     // an install or a removal, a dry run included, with every unit's state said.
@@ -1431,6 +1434,9 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
         const std::string now = exists && S_ISREG(st.st_mode) ? read_small_file(path, 64 * 1024) : std::string();
         const std::string owner = control::rendered_unit_site(now);
         json::Value row = json::Value::object().set("unit", u.name).set("kind", u.kind).set("path", path);
+        // What the unit runs and as whom, from agensio's render (a timer: its calendar and the unit it starts).
+        for (const auto& [field, key] : {std::pair{"runs", "ExecStart"}, std::pair{"as", "User"}, std::pair{"on_calendar", "OnCalendar"}, std::pair{"starts", "Unit"}})
+            if (std::string v = control::unit_setting(u.text, key); !v.empty()) row.set(field, std::move(v));
         if (exists && (!S_ISREG(st.st_mode) || owner.empty())) {
             list.push(row.set("state", "root's own"));
             if ((action == "install" || action == "remove") && refused.empty())
@@ -1450,6 +1456,44 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
     }
     reply.set("units", list);
     if (!refused.empty()) return fail(refused);
+    // What runs: the server's and the queue worker's units, and a scheduler's timer; a scheduler's service is started by its timer.
+    auto runs = [](const control::RenderedUnit& u) { return u.kind != "scheduler" || u.name.ends_with(".timer"); };
+    auto has = [](const std::vector<std::string>& v, const std::string& n) { return std::find(v.begin(), v.end(), n) != v.end(); };
+    // What the action does, decided once: the systemctl commands a dry run reports (the approval's preview shows them) and the run
+    // carries out, in this order. install: written, the changed units; systemd reloaded when any was; every unit that runs enabled
+    // and started; one already there and rendered anew restarted, so it runs the new text (a timer: its schedule).
+    std::vector<std::string> enable{"enable", "--now"}, restart{"restart"}, act{action}, disable{"disable", "--now"};
+    if (action == "install") {
+        for (const auto& u : units) {
+            if (!runs(u)) continue;
+            enable.push_back(u.name);
+            if (has(ours, u.name) && has(changed, u.name)) restart.push_back(u.name);
+        }
+    } else if (action == "start" || action == "stop" || action == "restart") {
+        for (const auto& u : units)
+            if (has(ours, u.name) && (runs(u) || action == "stop")) act.push_back(u.name);
+        // Refused before a dry run says yes or a person is asked about it (design 27.3: never about a change that fails anyway).
+        if (act.size() == 1) return fail("none of the site's units is installed: site_service install puts them in place");
+    } else if (action == "remove") {
+        disable.insert(disable.end(), ours.begin(), ours.end());
+    }
+    json::Value would = json::Value::array();
+    auto line = [](const std::vector<std::string>& args) {
+        std::string l = "systemctl";
+        for (const auto& a : args) l += " " + a;
+        return l;
+    };
+    if (action == "install") {
+        if (!changed.empty()) would.push("systemctl daemon-reload");
+        would.push(line(enable));
+        if (restart.size() > 1) would.push(line(restart));
+    } else if (action == "remove") {
+        if (!ours.empty()) would.push(line(disable)).push("systemctl daemon-reload");
+    } else {
+        would.push(line(act));
+    }
+    reply.set("would_run", std::move(would));
+    if (!binary_refusal.empty() && !req["dry_run"].boolean()) return reply.set("ok", false).set("binary_unapproved", true).set("error", binary_refusal);
     if (req["dry_run"].boolean()) return reply.set("ok", true).set("dry_run", true);
     // What the units need of the account before they start: its home and its tmp/, which they may write (ReadWritePaths)
     // and which systemd refuses to start them without; the helper makes them as it does before a task.
@@ -1459,44 +1503,27 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
         if (pw && !ensure_home(cfg, pw->pw_name, pw->pw_uid, pw->pw_gid, why)) return fail("the account's home: " + why);
     }
     json::Value ran = json::Value::array();
-    auto ctl = [&](std::vector<std::string> args) {
+    auto ctl = [&](const std::vector<std::string>& args) {
         std::string out;
         const int rc = run(systemctl, args, out, 8192);
-        std::string line = "systemctl";
-        for (const auto& a : args) line += " " + a;
-        ran.push(json::Value::object().set("command", line).set("exit", rc).set("output", tasks::clean_text(out.substr(0, 2048))));
+        ran.push(json::Value::object().set("command", line(args)).set("exit", rc).set("output", tasks::clean_text(out.substr(0, 2048))));
         return rc == 0;
     };
-    // What runs: the server's and the queue worker's units, and a scheduler's timer; a scheduler's service is started by its timer.
-    auto runs = [](const control::RenderedUnit& u) { return u.kind != "scheduler" || u.name.ends_with(".timer"); };
     bool ok = true;
     if (action == "install") {
         for (const auto& u : units) {
-            if (std::find(changed.begin(), changed.end(), u.name) == changed.end()) continue;
+            if (!has(changed, u.name)) continue;
             if (const std::string why = write_file_atomic("/etc/systemd/system/" + u.name, u.text, 0644); !why.empty()) return fail(why).set("written", strings_json(written));
             written.push_back(u.name);
         }
         if (!written.empty()) ok = ctl({"daemon-reload"});
-        std::vector<std::string> enable{"enable", "--now"}, restart{"restart"};
-        for (const auto& u : units) {
-            if (!runs(u)) continue;
-            enable.push_back(u.name);
-            // A unit already there and now rendered anew runs the new text from a restart (a timer: its schedule).
-            if (std::find(ours.begin(), ours.end(), u.name) != ours.end() && std::find(written.begin(), written.end(), u.name) != written.end()) restart.push_back(u.name);
-        }
         ok = ok && ctl(enable);
         if (restart.size() > 1) ok = ctl(restart) && ok;
     } else if (action == "start" || action == "stop" || action == "restart") {
-        std::vector<std::string> args{action};
-        for (const auto& u : units)
-            if (std::find(ours.begin(), ours.end(), u.name) != ours.end() && (runs(u) || action == "stop")) args.push_back(u.name);
-        if (args.size() == 1) return fail("none of the site's units is installed: site_service install puts them in place");
-        ok = ctl(args);
+        ok = ctl(act);
     } else if (action == "remove") {
         if (!ours.empty()) {
-            std::vector<std::string> args{"disable", "--now"};
-            args.insert(args.end(), ours.begin(), ours.end());
-            ok = ctl(args);
+            ok = ctl(disable);
             for (const auto& u : ours)
                 if (::unlink(("/etc/systemd/system/" + u).c_str()) == 0) written.push_back(u);
             ok = ctl({"daemon-reload"}) && ok;

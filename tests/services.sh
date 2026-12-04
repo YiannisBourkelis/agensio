@@ -105,7 +105,15 @@ install -o s1 -g s1 -m 750 $T/src/app1 $APP/app
 ctl site-update sv1.test --entry app --yes --reason svc > /dev/null
 ctl site-env-set sv1.test --set DATABASE_URL=sqlite:storage/app.sqlite --yes --reason svc > /dev/null
 check "dry run: three units absent, the binary not approved" "200 absent absent absent absent False" "$(service sv1.test install ',"dry_run":true') $(j '" ".join(u["state"] for u in d["units"])') $(j 'd["binary_approved"]')"
+# What the person approving an install reads, and the agent's dry run says (the alpha.153 trial, F4: the request's raw JSON): each
+# unit's file, what it runs and as whom, and the systemctl commands the helper runs.
+check "dry run: each unit's program and account, and the systemctl commands an install runs" \
+  "$APP/app s1 $APP/app queue:work s1 agensio systemctl daemon-reload|systemctl enable --now agensio-app-s1.service agensio-queue-s1.service agensio-schedule-sv1.test.timer" \
+  "$(service sv1.test install ',"dry_run":true' > /dev/null; j 'd["units"][0]["runs"], d["units"][0]["as"], d["units"][1]["runs"], d["units"][1]["as"], d["units"][2]["as"], "|".join(d["would_run"])' | tr -d "(),'")"
 check "install: one approval for the units and the binary, naming its SHA-256" "202 2 yes" "$(service sv1.test install) $(j 'len(d["needs_approval"])') $(j '"yes" if "'$(sha256sum $T/src/app1 | cut -d" " -f1)'" in d["needs_approval"][1] else d["needs_approval"]')"
+check "install: the preview names each unit's file, what it runs as whom, and root's commands, not the request" "yes yes yes yes no" \
+  "$(for want in 'writes /etc/systemd/system/agensio-app-s1.service (new)' "runs $APP/app as s1" 'starts agensio-schedule-sv1.test.service on the calendar *-*-* *:*:00' 'systemctl enable --now agensio-app-s1.service'; do
+       W="$want" python3 -c "import json,os; print('yes' if os.environ['W'] in json.load(open('$T/out'))['preview'] else json.load(open('$T/out'))['preview'])"; done | tr '\n' ' ')$(j '"yes" if d["preview"].startswith("POST ") else "no"')"
 ID=$(j 'd["id"]'); approve "$ID" > $T/approved
 check "approved: the units written by agensio, enabled and started; the binary is the site's approved one" "True yes active active active yes" \
   "$(python3 -c "import json; print(json.load(open('$T/approved'))['results'][0]['result']['ok'])") $(head -1 /etc/systemd/system/agensio-app-s1.service | grep -q '^# agensio: the application service of sv1.test' && echo yes) $(active agensio-app-s1.service agensio-queue-s1.service agensio-schedule-sv1.test.timer) $(python3 -c "import json; print('yes' if json.load(open('$T/state/.server/approved-binaries'))['sv1.test']['how'] == 'service' else 'no')")"
@@ -119,6 +127,8 @@ check "install again, nothing changed: no approval of the binary needed, every u
 # Another binary in its place: a restart waits for its approval, then runs it.
 install -o s1 -g s1 -m 750 $T/src/app2 $APP/app.new && mv -f $APP/app.new $APP/app
 check "another binary: the restart waits for a person's code, the old process still serving" "202 yes version=1" "$(service sv1.test restart) $(j '"yes" if any("changed since a person approved it" in r for r in d["needs_approval"]) else d["needs_approval"]') $(curl -s -H 'Host: sv1.test' http://127.0.0.1:18500/ | cut -d' ' -f1)"
+check "another binary: the restart's preview names the units and the command" "yes" \
+  "$(j '"yes" if d["preview"].startswith("restart the units of sv1.test") and "systemctl restart agensio-app-s1.service agensio-queue-s1.service" in d["preview"] else d["preview"]')"
 approve "$(j 'd["id"]')" > /dev/null
 for _ in $(seq 1 30); do [ "$(curl -s -H 'Host: sv1.test' http://127.0.0.1:18500/ | cut -d' ' -f1)" = version=2 ] && break; sleep 0.2; done
 check "approved: restarted on the new binary" "version=2" "$(curl -s -H 'Host: sv1.test' http://127.0.0.1:18500/ | cut -d' ' -f1)"
@@ -146,6 +156,8 @@ install -o s2 -g s2 -m 750 $T/src/app1 $T/www/sv2.test/app/app; ctl site-update 
 printf '[Unit]\nDescription=root s own\n[Service]\nExecStart=/bin/true\n' > /etc/systemd/system/agensio-app-s2.service
 check "a unit root wrote is root's own: the dry run says so, the install is refused at once (nothing waits for a person), the file stays" "409 root's own 409 yes Description=root s own" \
   "$(service sv2.test install ',"dry_run":true') $(j 'd["units"][0]["state"]') $(service sv2.test install) $(j '"yes" if "not a unit agensio rendered" in d.get("error", "") and "id" not in d else d') $(sed -n 2p /etc/systemd/system/agensio-app-s2.service)"
+check "start with no unit of agensio's in place: refused, its dry run too, which says no call would do it" "409 no 409 yes" \
+  "$(service sv2.test start ',"dry_run":true') $(j '"yes" if "hint" in d else "no"') $(service sv2.test start) $(j '"yes" if "units is installed" in d.get("error", "") else d')"
 
 # Deleted with its files: its units are stopped and removed first.
 ctl site-delete sv1.test --files --yes --reason svc > $T/out; RC=$?

@@ -2054,7 +2054,12 @@ scheduler); the `service = { ... }` key and its runtimes stay to be built.
   site-service NAME install|start|stop|restart` (`site-service NAME` alone stays the status). `install`
   is the admin's and waits for a person's code ("installs the site's units: its application starts now
   and at every boot as ACCOUNT"); `start`, `stop` and `restart` are the operator's (decision 7) and wait
-  only for the binary of 28.10. Each is audited.
+  only for the binary of 28.10. Each is audited. The person approving reads, in the approval's preview,
+  each unit's file and whether it is new, rewritten or kept, what each runs and as which account, and the
+  systemctl commands, from the helper's dry run, which reports them as it decides them for the run
+  (`would_run`; 0.1.0-alpha.154, the alpha.153 trial's F4: the preview was the request's JSON). An action
+  that would fail (`start` with no unit of agensio's in place, a unit file root wrote) is refused before a
+  person is asked, its dry run too.
 - **Without the helper or systemd**, the answer is the units as text and root's commands, as
   `site_service_unit` gives today.
 - **Tests**: `tests/services.sh` in `agensio-devbox:systemd` (the devbox with systemd as PID 1 and

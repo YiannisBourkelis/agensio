@@ -2349,6 +2349,7 @@ std::string ControlHandler::checked_preview(std::string_view path, std::string_v
         if (checked["unwrapped"].is_string()) t += "unwraps " + std::string(checked.get("unwrapped")) + "\n";
         return t + "every file of the archive lands below it; a .php among them runs on a PHP site\n";
     }
+    if (action == "service" && checked["units"].is_array()) return control::service_preview(checked.get("site"), body.get("action"), checked);
     if (action == "copy") {
         std::string t = "copy " + std::string(checked.get("from")) + "\n  to " + std::string(checked.get("to")) + " as " + std::string(checked.get("as")) + ", mode " + std::string(checked.get("mode")) + "\n";
         if (!checked["would_replace"].is_null()) t += "replaces the file there (" + std::to_string(static_cast<long>(checked["would_replace"]["bytes"].num())) + " bytes)\n";
@@ -2985,7 +2986,9 @@ void ControlHandler::site_service_action(Stream& s, std::string_view name, const
         }
         if (!dry_run && r["binary"].is_object() && r["ok"].boolean()) remember_binary(key, r["binary"], approved_run ? approver : std::string(), "service");
         if (dry_run) {
-            reply(s, r["ok"].boolean() ? 200 : 409, r.set("dry_run", true).set("hint", "nothing was done; the same call without dry_run does it"));
+            // A refusal's dry run is refused as the call would be: no hint that the call would do it.
+            if (r["ok"].boolean()) r.set("hint", "nothing was done; the same call without dry_run does it");
+            reply(s, r["ok"].boolean() ? 200 : 409, r.set("dry_run", true));
             done();
             return;
         }

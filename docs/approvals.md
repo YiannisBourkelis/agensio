@@ -26,16 +26,16 @@ after it was queued.
 | `site_auth_user_set`: who may log in; a generated password is handed out once, by id | 0.1.0-alpha.120 |
 | fewer records of a site (`site_update` or `site_create`): an `access_log_exclude_paths` entry added or widened (requests there leave no access-log line and no client address in the error log) and `access_log_keep_days` set or lowered (the rotated lines past it are deleted); removing a path or raising the days does not wait (docs/configuration.md 8b) | 0.1.0-alpha.128 |
 | `trash_delete`, `trash_expire`: nothing brings the files back | 0.1.0-alpha.120 |
-| a Laravel Rust or Laravel Go site's binary run by a task, once per binary: the first `site_task` after a new binary waits, naming the binary's SHA-256, size and machine, and once approved that checksum is the site's (`<state_dir>/.server/approved-binaries`), so later tasks of the same binary run at once; another binary in its place waits again, and the approved run refuses a binary that changed after the approval was asked for. The scheduler's own runs are refused instead of waiting. A binary `site_install` put in place is approved with the install (`docs/design-site-operations.md` 28.10) | 0.1.0-alpha.153 |
+| a Laravel Rust or Laravel Go site's binary run by a task, once per binary: the first `site_task` after a new binary waits, naming the binary's SHA-256, size and machine, and once approved that checksum is the site's (`<state_dir>/.server/approved-binaries`), so later tasks of the same binary run at once; another binary in its place waits again, and the approved run refuses a binary that changed after the approval was asked for. The scheduler's own runs are refused instead of waiting. A binary `site_install` put in place is approved with the install (`docs/design-site-operations.md` 28.10). `site_service` `install`, `start` and `restart` of a binary no person approved wait the same way | 0.1.0-alpha.153 |
+| `site_service` `install` (`agensio ctl site-service NAME install`): the site's units for systemd, so its application starts now and at every boot; the preview names each unit's file and whether it is new, rewritten or kept, what each unit runs and as which account, and the systemctl commands the helper runs (since 0.1.0-alpha.154; before, the request's JSON); with a binary no person approved, one code covers both (`docs/design-site-operations.md` 28.9) | 0.1.0-alpha.153 |
 
-That is the whole list of `docs/design-site-operations.md` 27.2, and the fewer records the owner added
-to it on 2026-11-05. Everything else is made at once with
+That is the whole list of `docs/design-site-operations.md` 27.2, the fewer records the owner added
+to it on 2026-11-05, and the units and binaries of its section 28. Everything else is made at once with
 the caller's `confirm`: HSTS, response headers, compression, `canonical`, redirects within the site,
 `login_paths`, MIME types, limits, a protection added or narrowed, disable and enable, reload,
-`cert-renew`, `site_delete` (to the trash), the other site tasks (a binary's tasks once its checksum is approved), and a new site into an empty
-directory. None of it runs code, moves a secret or data off the host, grants access, or destroys
-beyond undo. Everything else is made at once, as before, with
-the caller's `confirm`: none of it runs code, moves a secret off the host, grants access, or destroys
+`cert-renew`, `site_delete` (to the trash), the other site tasks (a binary's tasks once its checksum is approved),
+`site_service` `start`, `stop` and `restart` of installed units (a binary's once its checksum is approved), and a new
+site into an empty directory. None of it runs code, moves a secret or data off the host, grants access, or destroys
 beyond undo.
 
 A dry run (`dry_run: true`, `--dry-run`) is never held: it answers as it always did and, when the

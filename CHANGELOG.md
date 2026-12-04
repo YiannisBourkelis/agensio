@@ -38,6 +38,21 @@
   `command=` of an agent's key), `docs/approvals.md` and the recipes now write `/usr/sbin/agensio`, and
   `docs/mcp.md` says why. The unit test holds every guide to it.
 
+- **The person approving `site-service install` reads what it does.** The approval of a site's units showed
+  the request itself, `POST /v1/sites/NAME/service {"action":"install"}`, and not the units, what they
+  run or as whom (the alpha.153 trial on the test host). The preview now names each unit's file and
+  whether it is new, rewritten or kept, what each unit runs and as which account (the scheduler's runs
+  agensio's `ctl` as the server's account, the others the application as the site's), a timer's
+  calendar, and the systemctl commands the helper runs; a restart that waits for a new binary names its
+  units and its command. The helper decides those commands once, before a dry run answers, and the run
+  carries them out, so the preview and the dry run (`would_run`, and each unit's `runs` and `as`) say
+  exactly what happens (`control::service_preview`, `unit_setting`). With no unit of agensio's in
+  place, a `start`, `stop` or `restart` was answered yes by its dry run, and a `start` or `restart` of
+  a Laravel Rust or Go site whose binary no person had approved was queued for a person's code although
+  it could only fail; both are now refused at once, and a refused dry run no longer adds that the same
+  call without `dry_run` does it. `docs/approvals.md`, which had no row for `site-service install`,
+  has one.
+
 ## 0.1.0-alpha.153 (2026-12-04)
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two

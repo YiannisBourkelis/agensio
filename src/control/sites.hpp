@@ -304,6 +304,14 @@ std::vector<RenderedUnit> rendered_units(const json::Value& render);
 // service of SITE (...)", "# agensio: the Laravel scheduler of SITE, ..."); "" for any other file: root's own unit,
 // which agensio never replaces or removes.
 std::string rendered_unit_site(std::string_view text);
+// The value of a unit's first `KEY=` line ("ExecStart", "User", a timer's "OnCalendar" and "Unit"), "" when it has none:
+// what a unit runs and as whom, read from agensio's own render for the helper's answer and the person's preview.
+std::string unit_setting(std::string_view text, std::string_view key);
+// What site_service's ACTION does to the site's units, for the person approving it (the alpha.153 trial, F4: the request's
+// JSON): from the helper's dry run (`units`: each file's path and state, what it runs and as whom, a timer's calendar and
+// unit; `would_run`: the systemctl commands), each unit's file and its fate (written new, rewritten, kept), what it runs as
+// which account, then root's commands. Not escaped: the caller escapes the whole preview for the terminal.
+std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked);
 // The lines of a crontab's text that run a Laravel site's scheduler (the helper reads the account's
 // crontab, /etc/crontab and /etc/cron.d as root; the account writes its own): a line, not a comment,
 // that runs schedule:run and names the project directory, or any such line when `any_line` (the

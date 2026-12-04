@@ -2364,6 +2364,38 @@ std::string rendered_unit_site(std::string_view text) {
     return valid_domain(rest) ? std::string(rest) : std::string();
 }
 
+std::string unit_setting(std::string_view text, std::string_view key) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t end = std::min(text.find('\n', at), text.size());
+        const std::string_view line = text.substr(at, end - at);
+        if (line.size() > key.size() && line.starts_with(key) && line[key.size()] == '=') return std::string(line.substr(key.size() + 1));
+        at = end + 1;
+    }
+    return "";
+}
+
+std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked) {
+    std::string t = std::string(action) + " the units of " + std::string(site) + ":\n";
+    for (const auto& u : checked["units"].items()) {
+        const std::string state(u.get("state")), path(u.get("path"));
+        if (action != "install") t += "  " + std::string(u.get("unit")) + (state == "absent" ? " (not installed)" : "") + "\n";
+        else if (state == "absent") t += "  writes " + path + " (new)\n";
+        else if (state == "changed") t += "  rewrites " + path + " (its text changed)\n";
+        else if (state == "current") t += "  keeps " + path + " (unchanged)\n";
+        else t += "  " + path + " (" + state + ")\n";
+        if (!u.get("runs").empty())
+            t += "    runs " + std::string(u.get("runs")) + (u.get("as").empty() ? std::string() : " as " + std::string(u.get("as"))) + "\n";
+        else if (!u.get("on_calendar").empty())
+            t += "    starts " + std::string(u.get("starts")) + " on the calendar " + std::string(u.get("on_calendar")) + "\n";
+    }
+    if (!checked["would_run"].items().empty()) {
+        t += "then, as root:\n";
+        for (const auto& c : checked["would_run"].items()) t += "  " + std::string(c.str()) + "\n";
+    }
+    return t;
+}
+
 json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     if (schedule_app(site.app)) return schedule_units(site, cfg);  // a Laravel site: its scheduler (a Laravel Rust or Go site's comes with its units)
     json::Value fail = json::Value::object().set("ok", false);

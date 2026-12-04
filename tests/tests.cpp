@@ -5626,6 +5626,43 @@ static void test_tasks() {
                   control::rendered_unit_site("# agensio: the application service of ../etc (x)\n").empty() &&
                   control::rendered_unit_site("#  agensio: the application service of shop.test (x)\n").empty() &&
                   control::rendered_unit_site("# agensio: the Laravel scheduler of a.test, rendered\n") == "a.test" && control::rendered_units(json::Value::object()).empty());
+            // What a unit runs and as whom, read from the render itself for the helper's answer (the alpha.153 trial, F4); a timer's
+            // calendar and unit, never the [Unit] section's header.
+            CHECK(control::unit_setting(ru[0].text, "ExecStart") == lc4.sites[0].root + "/app" && control::unit_setting(ru[0].text, "User") == "shop" &&
+                  control::unit_setting(ru[1].text, "User") == (lc4.user.empty() ? std::string("root") : lc4.user));
+            CHECK(control::unit_setting(ru[2].text, "OnCalendar") == "*-*-* *:*:00" && control::unit_setting(ru[2].text, "Unit") == "agensio-schedule-shop.test.service" &&
+                  control::unit_setting(ru[2].text, "ExecStart").empty() && control::unit_setting("[Unit]\nUnitX=1\n", "Unit").empty() &&
+                  control::unit_setting("User=a\nUser=b\n", "User") == "a" && control::unit_setting("", "User").empty());
+            // The person approving an install reads each unit's file and fate, what it runs as whom, then root's commands; a
+            // restart names the units and its command. From the helper's dry run, whose rows the render gave.
+            {
+                json::Value dry = json::Value::object().set("site", "shop.test").set("units", json::Value::array()
+                    .push(json::Value::object().set("unit", "agensio-app-shop.service").set("path", "/etc/systemd/system/agensio-app-shop.service").set("state", "changed")
+                              .set("runs", "/srv/shop/app").set("as", "shop"))
+                    .push(json::Value::object().set("unit", "agensio-queue-shop.service").set("path", "/etc/systemd/system/agensio-queue-shop.service").set("state", "absent")
+                              .set("runs", "/srv/shop/app queue:work").set("as", "shop"))
+                    .push(json::Value::object().set("unit", "agensio-schedule-shop.test.timer").set("path", "/etc/systemd/system/agensio-schedule-shop.test.timer")
+                              .set("state", "current").set("on_calendar", "*-*-* *:*:00").set("starts", "agensio-schedule-shop.test.service")));
+                dry.set("would_run", json::Value::array().push("systemctl daemon-reload").push("systemctl enable --now agensio-app-shop.service agensio-queue-shop.service")
+                                         .push("systemctl restart agensio-app-shop.service"));
+                const std::string p = control::service_preview("shop.test", "install", dry);
+                if (p.find("rewrites") == npos) std::printf("%s", p.c_str());
+                CHECK(p == "install the units of shop.test:\n"
+                           "  rewrites /etc/systemd/system/agensio-app-shop.service (its text changed)\n"
+                           "    runs /srv/shop/app as shop\n"
+                           "  writes /etc/systemd/system/agensio-queue-shop.service (new)\n"
+                           "    runs /srv/shop/app queue:work as shop\n"
+                           "  keeps /etc/systemd/system/agensio-schedule-shop.test.timer (unchanged)\n"
+                           "    starts agensio-schedule-shop.test.service on the calendar *-*-* *:*:00\n"
+                           "then, as root:\n"
+                           "  systemctl daemon-reload\n"
+                           "  systemctl enable --now agensio-app-shop.service agensio-queue-shop.service\n"
+                           "  systemctl restart agensio-app-shop.service\n");
+                dry.set("would_run", json::Value::array().push("systemctl restart agensio-app-shop.service agensio-queue-shop.service"));
+                const std::string r = control::service_preview("shop.test", "restart", dry);
+                CHECK(r.starts_with("restart the units of shop.test:\n  agensio-app-shop.service\n    runs /srv/shop/app as shop\n  agensio-queue-shop.service (not installed)\n") &&
+                      r.ends_with("then, as root:\n  systemctl restart agensio-app-shop.service agensio-queue-shop.service\n") && r.find("writes") == npos);
+            }
             // The units of the other presets are what they were (one, no KillSignal line).
             const std::string nunit(control::service_unit(nc2.sites[0], nc2).get("unit"));
             CHECK(nunit.find("KillSignal") == npos && nunit.find("Restart=on-failure\nRestartSec=2\nKillMode=mixed\nTimeoutStopSec=30\nUMask=0027\n") != npos &&
