@@ -931,6 +931,9 @@ bool node_app(std::string_view app) noexcept;
 // "laravel-go"; docs/design-site-operations.md 28): everything to the upstream but the built frontend,
 // which is served from public/build/; the binary's own commands as tasks.
 bool binary_app(std::string_view app) noexcept;
+// The request-body limit a preset gives a site that sets none, 0 for the server's: 16 MB for Laravel Rust and
+// Laravel Go, a form with files as their requests guide takes it (docs/design-site-operations.md 28.2).
+std::size_t preset_max_body_size(std::string_view app) noexcept;
 // An entry `entry = "..."` takes: a relative path inside the project directory of letters, digits and
 // . _ - /, no "..", no "//", no segment starting with '.'; for app = "node" ending in .js, .mjs or .cjs
 // (the file node runs), for a binary_app any name (the binary). "" or why.

@@ -2813,7 +2813,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     site.root = root ? resolve_root(base_dir, *root, where) : std::string();
     // Laravel Rust and Laravel Go take a form with files up to 16 MB (their requests guide): the preset's
     // default, so agensio does not refuse what the application would take (docs/design-site-operations.md 28.2).
-    site.max_body_size = size_node(t["max_body_size"], binary_app(site.app) ? 16u * 1024 * 1024 : 0, (where + ".max_body_size").c_str());
+    site.max_body_size = size_node(t["max_body_size"], preset_max_body_size(site.app), (where + ".max_body_size").c_str());
     if (auto p = t["project"].value<std::string>()) {
         if (!python_app(site.app)) fail(where + ".project names a Django project's package: it goes with app = \"django\" or \"wagtail\"");
         if (const std::string why = check_project_name(*p); !why.empty()) fail(where + ".project: " + why);
@@ -3277,6 +3277,7 @@ bool python_app(std::string_view app) noexcept { return app == "django" || app =
 bool service_app(std::string_view app) noexcept { return rails_app(app) || python_app(app) || node_app(app) || binary_app(app); }
 bool node_app(std::string_view app) noexcept { return app == "node"; }
 bool binary_app(std::string_view app) noexcept { return app == "laravel-rust" || app == "laravel-go"; }
+std::size_t preset_max_body_size(std::string_view app) noexcept { return binary_app(app) ? 16u * 1024 * 1024 : 0; }
 
 std::string check_entry(std::string_view e, std::string_view app) {
     const bool binary = binary_app(app);

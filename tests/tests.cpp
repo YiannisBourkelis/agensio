@@ -8780,6 +8780,18 @@ static void test_control_sites() {
             SiteSpec big = ok;
             big.settings = json::Value::object().set("max_body_size", "100MB");
             CHECK(next_steps(big, loaded).size() == 1);
+            // Laravel Rust and Go take 16 MB from their preset, the frameworks' own limit, never the
+            // server's 1 MB (the alpha.153 trial: both presets were told 1 MB).
+            for (const char* app : {"laravel-rust", "laravel-go"}) {
+                SiteSpec bin = ok;
+                bin.app = app;
+                bool said = false;
+                for (const auto& st : next_steps(bin, loaded)) {
+                    CHECK(st.find("1MB") == std::string::npos);
+                    said = said || st.find("above 16MB, the preset's default (the framework's own limit), get 413") != std::string::npos;
+                }
+                CHECK(said);
+            }
         }
         // The application's own rules (2026-10-01, the Kanboard proposal): checked against the
         // preset, rendered as locations the loader already knows, only ever narrowing the site.
@@ -16254,6 +16266,8 @@ static void test_mcp_texts() {
     // Path redirects are site_update's redirects field (alpha.83), never a root additions file.
     CHECK(update.find("is redirects (the field says how") != std::string::npos && update.find("never a root additions file") != std::string::npos &&
           ins.find("(a redirect,") == std::string::npos);
+    // The body limit a site has unless it sets one: Laravel Rust and Go's preset gives 16 MB (the alpha.153 trial).
+    CHECK(update.find("1 MB unless set)") == std::string::npos && update.find("16 MB on laravel-rust and laravel-go") != std::string::npos);
 }
 
 static void test_packaged_logrotate() {

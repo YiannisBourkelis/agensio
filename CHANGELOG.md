@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.154 (unreleased)
+
+- **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and
+  `site-update` said such a site accepts request bodies up to the server's default, 1 MB, and
+  `site_update`'s description said 1 MB unless set; the preset gives these sites 16 MB, the frameworks'
+  own limit for a form with files, and both now say so (the alpha.153 trial on the test host). The
+  preset's limit has one name, `preset_max_body_size`, read by the loader and by the next step.
+
 ## 0.1.0-alpha.153 (2026-12-04)
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two

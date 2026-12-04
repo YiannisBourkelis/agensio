@@ -2672,10 +2672,14 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
     }
     // The body limit, before the first upload meets it (2026-09-27 report: a 2.75 MB cover got
     // 413 on a site nobody had told about the 1 MB default); only while the site has none of
-    // its own (alpha.33 report: a site at 100 MB was told how to raise it to 100 MB).
-    if (!spec.app.empty() && spec.app != "static" && !(spec.settings.is_object() && spec.settings["max_body_size"].is_string()))
-        cmds.push_back("# request bodies (uploads included) above " + size_text(cfg.max_body_size) + ", the server's default, get 413 before the application sees "
-                       "them; site-update " + spec.domain + " --set max_body_size=100MB raises it, up to [control] site_limits");
+    // its own (alpha.33 report: a site at 100 MB was told how to raise it to 100 MB). The limit is
+    // the preset's where it has one (the alpha.153 trial: Laravel Rust and Go were told 1 MB).
+    if (!spec.app.empty() && spec.app != "static" && !(spec.settings.is_object() && spec.settings["max_body_size"].is_string())) {
+        const std::size_t preset = preset_max_body_size(spec.app);
+        cmds.push_back("# request bodies (uploads included) above " + size_text(preset ? preset : cfg.max_body_size) +
+                       (preset ? ", the preset's default (the framework's own limit), get 413" : ", the server's default, get 413") +
+                       " before the application sees them; site-update " + spec.domain + " --set max_body_size=100MB raises it, up to [control] site_limits");
+    }
     return cmds;
 }
 
