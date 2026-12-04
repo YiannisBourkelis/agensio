@@ -658,6 +658,7 @@ struct SiteFacts {
     bool python_root = false;  // a Django or Wagtail site's whole project (2026-09-28)
     bool node_root = false;    // a Node site's whole application (2026-09-28)
     bool binary_root = false;  // a Laravel Rust or Go site's whole release (docs/design-site-operations.md 28.6)
+    bool helper = false;       // the provisioning helper runs: the units are site_service install's (F14)
     std::string key, ruby_dir, node_dir, body_step, app, project, entry, home;
     std::string approver;      // who approved the install (its binary becomes the site's approved one)
     std::string served_sub;    // the served root's path below the project directory (Laravel's public), "" when they are one
@@ -1496,6 +1497,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     sf.project = site->project;
     sf.node_root = node_app(app) && target == site_root;
     sf.binary_root = binary_app(app) && target == site_root;
+    sf.helper = backend_->provision_available();
     if (approving_) sf.approver = approving_->approver + " (approval " + approving_->id + ")";  // set only around this synchronous call
     if (site->root.size() > site_root.size() && site->root.starts_with(site_root + "/")) sf.served_sub = site->root.substr(site_root.size() + 1);
     sf.entry = site->entry;
@@ -1562,8 +1564,8 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
                 steps.push("site_env_set with set: {\"DATABASE_URL\": ...} for the application's database; then site_task migrate_force");
                 steps.push("the application must trust 127.0.0.1 as its proxy (trust_proxies in src/app.rs, Proxies in bootstrap/app.go) and APP_URL is "
                            "the site's https:// name (the unit sets it from the site's names)");
-                steps.push("then the units: site_service_unit gives them for root to install (the server's, and the queue worker's and the scheduler's "
-                           "with queue_worker and scheduler)");
+                steps.push("then the units (the server's, and the queue worker's and the scheduler's with queue_worker and scheduler): " +
+                           control::units_install_step(sf.key, sf.helper));
             } else if (sf.rails_root) {
                 if (const std::string pin(facts.get("ruby_version")); !pin.empty()) {
                     const std::string have(facts.get("runtime_ruby"));
@@ -1586,7 +1588,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
                 const bool no_db = !facts["database_yml"].boolean();
                 const std::string db = no_db ? "site_env_set with set: {\"DATABASE_URL\": \"sqlite3:db/production.sqlite3\"} (or postgresql://USER:PASSWORD@HOST/NAME), "
                                                "site_task database_config, " : "";
-                const std::string unit = "then the application server: site_service_unit gives its systemd unit for root to install";
+                const std::string unit = "then the application server: " + control::units_install_step(sf.key, sf.helper);
                 if (sf.app == "redmine")
                     steps.push(db + "site_task gemfile_local, bundle_install, db_migrate, load_default_data with params {\"lang\": \"en\"}, assets_precompile; " + unit);
                 else
@@ -1598,7 +1600,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
                            "it must bring one, or pip_install gives the packages it needs)") + ", pip_install with packages \"gunicorn\" (the user confirms it), "
                            "django_settings, migrate, collectstatic; "
                            "site_env_set with generate: [\"DJANGO_SUPERUSER_PASSWORD\"] and site_task createsuperuser for the first admin; then the "
-                           "application server: site_service_unit gives its systemd unit for root to install");
+                           "application server: " + control::units_install_step(sf.key, sf.helper));
                 bool found = false;
                 std::string names;
                 for (const auto& p : facts["wsgi_packages"].items()) {
@@ -1642,7 +1644,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
                     steps.push("site_update with entry \"" + guess + "\": the file node runs (package.json's start script names it)");
                 else if (guess.empty() && sf.entry.empty())
                     steps.push("site_update with entry: the file node runs, relative to the project (package.json names none in its start script or main)");
-                steps.push("then the application server: site_service_unit gives its systemd unit for root to install");
+                steps.push("then the application server: " + control::units_install_step(sf.key, sf.helper));
                 if (kuma)
                     steps.push("Uptime Kuma creates its admin account in the browser on the first visit: whoever opens the site first becomes its "
                                "admin, so the user opens https://" + sf.key + "/ right after the service starts");
@@ -1833,7 +1835,7 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
         json::Value r = json::Value::object().set("ok", !blocking).set("dry_run", true).set("file", file.string())
                             .set("would_write", rendered).set("problems", problems_json(problems))
                             .set("run_as_root", commands_of(problems, false)).set("spec", spec.to_json())
-                            .set("next_steps", strings(control::next_steps(spec, cfg))).set("warnings", warnings);
+                            .set("next_steps", strings(control::next_steps(spec, cfg, backend_->provision_available()))).set("warnings", warnings);
         if (helper_fixes_all(problems, backend_->provision_available())) r.set("helper_fixes", true);
         reply(s, 200, r);
         return false;
@@ -1866,7 +1868,7 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
         // The rest of the root work, when the helper is there: the site's log to its group. The php-fpm
         // pool came with the reload. next_steps then holds only what remains.
         const Config& cfg = backend_->running();
-        std::vector<std::string> steps = control::next_steps(spec, cfg);
+        std::vector<std::string> steps = control::next_steps(spec, cfg, backend_->provision_available());
         if (backend_->provision_available() && !spec.user.empty() && !spec.access_log.empty()) {
             const std::string group = spec.group.empty() ? spec.user : spec.group;
             const json::Value r = backend_->provision(json::Value::object().set("op", "log_own").set("file", spec.access_log).set("group", group));
@@ -2098,7 +2100,7 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         json::Value done_now = done;
         if (held_now) done_now.push("the site's file was set aside; rendered again from its first line with this version");
         done_now.push("site file " + file.string() + " written, agensio reloaded");
-        std::vector<std::string> steps = control::next_steps(spec, backend_->running());
+        std::vector<std::string> steps = control::next_steps(spec, backend_->running(), backend_->provision_available());
         pool_report(s, o, spec.domain, what, done_now, steps);
         for (const auto& p : protection_steps()) steps.push_back(p);
         json::Value all_warnings = warnings;
@@ -3090,10 +3092,11 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
             const bool duplicate = (on && crons) || crons > 1;
             if (duplicate) steps.push("two schedulers run every scheduled command twice: keep one (health site_schedule_duplicate says how); make no other");
             else if (on || crons) steps.push("a scheduler exists: make no other");
-            else steps.push("no scheduler runs: site_service_unit " + key + " renders agensio's; root installs it once with its run_as_root lines");
-            if (installed && v["enabled"].boolean() == false && !crons) steps.push("as root: systemctl enable --now " + std::string(v.get("timer_unit")));
+            else steps.push("no scheduler runs: " + control::units_install_step(key, true) + ", agensio's timer among them");
+            if (installed && v["enabled"].boolean() == false && !crons)
+                steps.push("site_service " + key + " install enables and starts " + std::string(v.get("timer_unit")) + " (it waits for the person's code)");
             if (v["matches_render"].type() == json::Value::Type::boolean && !v["matches_render"].boolean())
-                steps.push("the installed units are not what site_service_unit renders now: root installs the render again");
+                steps.push("the installed units are not what site_service_unit renders now: site_service " + key + " install writes the render again (it waits for the person's code)");
             // A command started with runInBackground() is ended when schedule:run exits, as whatever a
             // task leaves running is (the alpha.126 report, problem 4): said where the scheduler is looked at.
             const auto it = schedule_.find(key);
@@ -3189,10 +3192,11 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
             std::string summary;
             if (load == "not-found") {
                 summary = "no unit " + unit + " on this host: nothing runs the application";
-                steps.push("site_service_unit " + key + " renders it; root installs it with the three commands in that answer");
+                steps.push(control::units_install_step(key, true));
             } else if (active == "active") {
                 summary = "running (" + sub + ") since " + std::string(st.get("ActiveEnterTimestamp")) + ", pid " + std::string(st.get("MainPID"));
-                if (st.get("UnitFileState") != "enabled") steps.push("as root: systemctl enable " + unit + " (it does not start at boot now)");
+                if (st.get("UnitFileState") != "enabled")
+                    steps.push("site_service " + key + " install enables " + unit + " at boot, where it does not start now (it waits for the person's code)");
             } else if (active == "failed" || (active == "activating" && sub == "auto-restart")) {
                 summary = unit + " failed (" + std::string(st.get("Result")) + ", exit status " + std::string(st.get("ExecMainStatus")) + ")";
                 steps.push("site_service_logs " + key + " shows why");
@@ -3210,7 +3214,7 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                 const std::string q(other.get("unit")), qload(other["state"].get("LoadState")), qactive(other["state"].get("ActiveState"));
                 if (qload == "not-found") {
                     summary += "; no queue worker " + q + " on this host: queued jobs wait";
-                    steps.push("site_service_unit " + key + " renders the queue worker with the server; root installs it the same way");
+                    steps.push("the queue worker: " + control::units_install_step(key, true));
                 } else {
                     summary += "; the queue worker " + q + " is " + qactive;
                     if (qactive != "active") steps.push("as root: systemctl enable --now " + q + " (site_service_logs " + key + " shows its lines)");
@@ -3225,7 +3229,7 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                                                                                                     : "; the scheduler " + timer + " is not installed";
                 if (crons) summary += "; cron runs schedule:run for this site too";
                 if (on && crons) steps.push("two schedulers run every scheduled task twice: keep one (health site_schedule_duplicate says how)");
-                else if (!on && !crons) steps.push("site_service_unit " + key + " renders the scheduler with the server; root installs it the same way");
+                else if (!on && !crons) steps.push("the scheduler: " + control::units_install_step(key, true));
             }
             r.set("summary", summary);
             if (!steps.items().empty()) r.set("next_steps", std::move(steps));

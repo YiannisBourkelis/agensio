@@ -582,21 +582,24 @@ agensio ctl site-env app.example.com                  # names, lengths and finge
 agensio ctl site-task app.example.com optimize --yes --reason "new .env"
 ```
 
-The scheduler, once, by root: agensio renders it, and it runs `schedule:run` in whichever release is
-live, so a deploy needs nothing more of root.
+The scheduler, once: agensio renders it and puts it in place, and it runs `schedule:run` in whichever
+release is live, so a deploy needs nothing more of root.
 
 ```sh
 agensio ctl site-service app.example.com      # is a scheduler there already? (a timer, or a cron line)
-agensio ctl site-unit app.example.com --out /etc/systemd/system/agensio-schedule-app.example.com.service
-agensio ctl site-unit app.example.com --out /etc/systemd/system/agensio-schedule-app.example.com.timer
-systemctl daemon-reload && systemctl enable --now agensio-schedule-app.example.com.timer
+agensio ctl site-service app.example.com install --yes --reason scheduler   # the timer in place and started; waits for a code
 ```
+
+On a host without the provisioning helper root puts the two units `site-unit` renders in place
+instead (`--out` for the `.service` and the `.timer`, then `systemctl daemon-reload` and
+`systemctl enable --now` the timer).
 
 **MCP:** `site_install` with `path` and `create_path`, `site_update` with `served_dir`,
 `site_path_delete` with `recursive`, then `approvals_ask` once for the three; `site_env_set` for
 every secret of the `.env`; `site_task` with
 `migrate_force` and `optimize` after it; `site_tasks_list` names the release and the PHP binary the
-tasks use; `site_service_status` before `site_service_unit`, so a scheduler is never made twice.
+tasks use; `site_service_status` before `site_service` with `action` "install", so a scheduler is never
+made twice.
 
 **Reference:** [Laravel](../configuration.md#3-laravel-app--laravel),
 [Plain PHP](../configuration.md#2-plain-php-app--php),

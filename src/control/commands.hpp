@@ -279,7 +279,7 @@ std::vector<Finding> env_findings(const json::Value& inspected);
 // a rule asked over plain HTTP on a listener the network reaches (auth_plain_http); and the users
 // files under <config dir>/auth/ no site owns (auth_users_orphan). health_findings includes them.
 std::vector<Finding> auth_findings(const Config& cfg, std::time_t now);
-// The helper's app_check as findings, per site: no unit (info, with site_service_unit),
+// The helper's app_check as findings, per site: no unit (info, with site_service install),
 // stopped, failed or restarting (warn, with site_service_logs and the root line); nothing
 // when active, and nothing at all for a reply that is not ok (a busy helper). With the ledger of
 // approved binaries (control/binaries.hpp, all()): a Laravel Rust or Go site whose binary on disk is not

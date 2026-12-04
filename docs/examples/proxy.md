@@ -58,7 +58,7 @@ Express reads it into `req.ip` only with `app.set("trust proxy", "loopback")`.
 agensio -t -c /etc/agensio/agensio.toml && agensio reload    # warns until something listens on 127.0.0.1:3000
 agensio ctl path-check notes.example.com /api/notes          # goes to the application
 agensio ctl path-check notes.example.com /node_modules/      # 404 from agensio, never forwarded
-agensio ctl site-unit notes.example.com                      # the systemd unit for root, HOST and PORT from upstream
+agensio ctl site-unit notes.example.com                      # the systemd unit site-service installs, HOST and PORT from upstream
 ```
 
 The rendered unit runs root's `node` (`[control] runtimes.node`) on `entry` as the site's
@@ -73,9 +73,12 @@ agensio ctl site-create --domain notes.example.com --app node --root /var/www/no
 agensio ctl site-install notes.example.com --url https://example.com/releases/notes-1.4.0.tar.gz --sha256 <published sha256> --yes --reason "notes application"
 agensio ctl site-task notes.example.com npm_ci --yes --reason "notes application"
 agensio ctl site-update notes.example.com --entry server.js --yes --reason "notes application"
-agensio ctl site-unit notes.example.com --out /etc/systemd/system/agensio-app-notes.service   # as root
-systemctl daemon-reload && systemctl enable --now agensio-app-notes.service
+agensio ctl site-service notes.example.com install --yes --reason "notes application"   # the unit put in place and started; waits for a code
 ```
+
+Without the provisioning helper (agensio not started as root) `site-service` answers with
+root's lines instead: the unit written by `site-unit --out`, then `systemctl daemon-reload` and
+`systemctl enable --now`.
 
 The `/assets/` location goes into the site's root additions file (see
 [one path of a PHP site](#one-path-of-a-php-site-sent-to-another-service)). For the keep-alive
@@ -84,8 +87,8 @@ of the `/` location, and a `/` location of your own replaces the preset's, with 
 endings.
 
 **MCP:** `site_create` with `app` "node", `root`, `user` and `upstream`; `site_install`;
-`site_task` with `task` "npm_ci"; `site_update` with `entry`; `site_service_unit` for root's
-unit, `site_service_status` for whether it runs.
+`site_task` with `task` "npm_ci"; `site_update` with `entry`; `site_service` with `action`
+"install" (then `approvals_ask`), `site_service_status` for whether it runs.
 
 **Reference:** [Node.js](../configuration.md#4f-nodejs-app--node),
 [Reverse proxy](../configuration.md#12-reverse-proxy).
@@ -213,7 +216,7 @@ it is a `413` the application never sees.
 ```sh
 agensio ctl path-check projects.example.com /assets/application.css    # the file below public/assets/, or 404
 agensio ctl path-check projects.example.com /config/master.key         # 404, refused by the preset
-agensio ctl site-unit projects.example.com                             # Puma's unit for root
+agensio ctl site-unit projects.example.com                             # Puma's unit, as site-service installs it
 agensio ctl site-service projects.example.com                          # whether that unit runs
 ```
 
@@ -224,8 +227,7 @@ environment Puma gets from the unit:
 agensio ctl site-create --domain projects.example.com --app rails --root /var/www/projects.example.com/app --user projects --upstream http://127.0.0.1:3000 --yes --reason "projects application"
 agensio ctl site-install projects.example.com --url https://example.com/releases/projects-2.1.0.tar.gz --sha256 <published sha256> --yes --reason "projects application"
 for t in bundle_install db_prepare assets_precompile; do agensio ctl site-task projects.example.com $t --yes --reason "projects application"; done
-agensio ctl site-unit projects.example.com --out /etc/systemd/system/agensio-app-projects.service   # as root
-systemctl daemon-reload && systemctl enable --now agensio-app-projects.service
+agensio ctl site-service projects.example.com install --yes --reason "projects application"   # Puma's unit put in place and started; waits for a code
 ```
 
 `site-install` generates `SECRET_KEY_BASE` into the site's environment when the archive has no
@@ -235,8 +237,8 @@ Rails credentials. The `/assets/` location goes into the site's root additions f
 line for root.
 
 **MCP:** `site_create` with `app` "rails"; `site_install`; `site_task` with `task`
-"bundle_install", "db_prepare", "assets_precompile"; `site_service_unit`, then
-`site_service_status` and `site_service_logs`.
+"bundle_install", "db_prepare", "assets_precompile"; `site_service` with `action` "install"
+(then `approvals_ask`), then `site_service_status` and `site_service_logs`.
 
 **Reference:** [Proxied applications and Rails](../configuration.md#4b-proxied-applications-app--proxy),
 [the unit by hand](puma.service).
@@ -281,7 +283,7 @@ client sends it. Without `max_body_size` every image above 1 MB is a `413` Wagta
 agensio ctl path-check cms.example.com /static/css/site.css           # the file below static/, or 404
 agensio ctl path-check cms.example.com /media/documents/report.pdf    # 404: documents go through Wagtail's view
 agensio ctl path-check cms.example.com /admin/                        # goes to the application
-agensio ctl site-unit cms.example.com                                 # Gunicorn's unit for root
+agensio ctl site-unit cms.example.com                                 # Gunicorn's unit, as site-service installs it
 ```
 
 **On a managed site.** An existing project, uploaded as an archive with `manage.py` at its top:
@@ -293,13 +295,13 @@ agensio ctl site-install cms.example.com --file mysite.tar.gz --yes --reason "wa
 for t in venv_create pip_install_requirements; do agensio ctl site-task cms.example.com $t --yes --reason "wagtail site"; done
 agensio ctl site-task cms.example.com pip_install --param "packages=gunicorn" --yes --reason "wagtail site"   # shows what it installs, asks for your app's code
 for t in django_settings migrate collectstatic; do agensio ctl site-task cms.example.com $t --yes --reason "wagtail site"; done
-agensio ctl site-unit cms.example.com --out /etc/systemd/system/agensio-app-cms.service   # as root, then enable it
+agensio ctl site-service cms.example.com install --yes --reason "wagtail site"   # Gunicorn's unit put in place and started; waits for a code
 ```
 
 **MCP:** `site_create` with `app` "wagtail", `project` and `settings`
 `{"max_body_size": "50MB"}`; `site_install`; `site_task` for each task; "pip_install" waits for
 the person's approval with a code (`approvals_ask`, or `agensio ctl approve` on the server);
-`site_service_unit` for root's unit.
+`site_service` with `action` "install", which waits for a code too.
 
 **Reference:** [Django and Wagtail](../configuration.md#4e-django-and-wagtail-app--django-app--wagtail).
 

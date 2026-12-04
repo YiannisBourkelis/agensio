@@ -2283,7 +2283,8 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
                            .push("systemctl enable --now " + timer);
     return json::Value::object().set("ok", true).set("site", name).set("kind", "scheduler").set("unit_name", timer).set("units", std::move(units))
         .set("run_as_root", std::move(cmds))
-        .set("hint", "root installs both once with run_as_root; site_service_status " + name + " says whether a scheduler is installed (this timer, or a cron line "
+        .set("hint", "site_service install puts both in place and starts the timer, or root once with run_as_root on a host without the provisioning helper; "
+                     "site_service_status " + name + " says whether a scheduler is installed (this timer, or a cron line "
                      "that runs schedule:run) before anyone makes another, since two would run every scheduled command twice");
 }
 
@@ -2484,7 +2485,8 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
         cmds.push("systemctl daemon-reload").push("systemctl enable --now " + enable);
         return json::Value::object().set("ok", true).set("site", name).set("unit_name", unit_name).set("path", "/etc/systemd/system/" + unit_name)
             .set("unit", u).set("units", std::move(units)).set("run_as_root", cmds)
-            .set("hint", "root installs them with run_as_root (each runs the site's binary as " + site.user + ", never as root); after a change to the site's "
+            .set("hint", "site_service install puts them in place and starts them, or root with run_as_root on a host without the provisioning helper (each "
+                         "runs the site's binary as " + site.user + ", never as root); after a change to the site's "
                          "environment or a new binary, root runs systemctl restart " + enable +
                          ". The application must trust 127.0.0.1 as its proxy (trust_proxies in src/app.rs, Proxies in bootstrap/app.go)");
     }
@@ -2539,7 +2541,8 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
                            .push("agensio ctl site-unit " + name + " --out /etc/systemd/system/" + unit_name)
                            .push("systemctl daemon-reload")
                            .push("systemctl enable --now " + unit_name);
-    std::string hint = "root installs it with run_as_root (the unit runs " + std::string(server) + " as " + site.user + ", never as root); after a change to the site's "
+    std::string hint = "site_service install puts it in place and starts it, or root with run_as_root on a host without the provisioning helper (the unit runs " +
+                       std::string(server) + " as " + site.user + ", never as root); after a change to the site's "
                        "environment" + std::string(python ? ", its names (an alias)" : "") + " or its " + (python ? "Python" : "Ruby") +
                        ", root renders it again and runs systemctl restart " + unit_name;
     if (python) hint += "; the tasks it needs first: venv_create, pip_install_requirements, pip_install with packages \"gunicorn\", django_settings, migrate, collectstatic";
@@ -2548,7 +2551,13 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
         .set("unit", u).set("run_as_root", cmds).set("hint", hint);
 }
 
-std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
+std::string units_install_step(std::string_view site, bool helper, bool ctl) {
+    const std::string s(site);
+    if (helper) return (ctl ? "site-service " : "site_service ") + s + " install puts the site's units in place and starts them (it waits for the person's code)";
+    return (ctl ? "site-unit " : "site_service_unit ") + s + " renders the site's units; root installs them with the run_as_root lines of that answer";
+}
+
+std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, bool helper) {
     std::vector<std::string> cmds;
     const bool php = php_app(spec.app);
     // Two entries, not one `a && b`: `agensio pools` exits 3 when it wrote files, which is
@@ -2575,7 +2584,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
         auto file = [&](const char* rel) { return !spec.root.empty() && std::filesystem::is_regular_file(spec.root + rel, ec); };
         auto dir = [&](const char* rel) { return !spec.root.empty() && std::filesystem::is_directory(spec.root + rel, ec); };
         const bool gemfile = file("/Gemfile");
-        const std::string service = "then the service: site-unit " + spec.domain + " renders its unit for root, site-service " + spec.domain + " shows whether it runs";
+        const std::string service = "then the service: " + units_install_step(spec.domain, helper, true) + ", site-service " + spec.domain + " shows whether it runs";
         const std::string env = "site-env-set " + spec.domain + " --set DATABASE_URL=sqlite3:db/production.sqlite3 (or postgresql://USER:PASSWORD@HOST/NAME)";
         if (!gemfile) {
             cmds.push_back("# Redmine: site-install " + spec.domain + " --version 7.0.1 --sha256 <the value redmine.org publishes>, then " + env + ", then site-task " +
@@ -2601,8 +2610,8 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
         std::error_code ec;
         auto file = [&](const char* rel) { return !spec.root.empty() && std::filesystem::is_regular_file(spec.root + rel, ec); };
         const std::string d = spec.domain;
-        const std::string service = "then the service: site-unit " + d + " renders its unit for root (root's node on the entry, bound to " +
-                                    (spec.upstream.empty() ? std::string("the upstream") : spec.upstream) + "), site-service " + d + " shows whether it runs";
+        const std::string service = "then the service (root's node on the entry, bound to " + (spec.upstream.empty() ? std::string("the upstream") : spec.upstream) +
+                                    "): " + units_install_step(d, helper, true) + ", site-service " + d + " shows whether it runs";
         const std::string entry = spec.entry.empty() ? "site-update " + d + " --entry FILE (the file node runs: package.json's start script names it; "
                                                                            "site-install's facts guess it), "
                                                      : std::string();
@@ -2626,7 +2635,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
         std::error_code ec;
         auto file = [&](const char* rel) { return !spec.root.empty() && std::filesystem::is_regular_file(spec.root + rel, ec); };
         const std::string d = spec.domain;
-        const std::string service = "then the service: site-unit " + d + " renders its Gunicorn unit for root, site-service " + d + " shows whether it runs";
+        const std::string service = "then the service (Gunicorn): " + units_install_step(d, helper, true) + ", site-service " + d + " shows whether it runs";
         const std::string settings = "site-env-set " + d + " --generate DJANGO_SECRET_KEY, site-task " + d + " django_settings";
         const std::string admin = "site-env-set " + d + " --generate DJANGO_SUPERUSER_PASSWORD, site-task " + d +
                                   " createsuperuser --param username=admin --param email=ADDRESS";
@@ -2654,7 +2663,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg) {
         const bool bundled = gemfile && std::filesystem::is_directory(spec.root + "/vendor/bundle", bundle_ec);
         std::error_code db_ec;
         const bool dbyml = gemfile && std::filesystem::exists(spec.root + "/config/database.yml", db_ec);
-        const std::string puma = "run Puma on " + spec.upstream + " (site-unit " + spec.domain + " renders its unit for root; it loads the site's environment file)";
+        const std::string puma = "run Puma on " + spec.upstream + ": " + units_install_step(spec.domain, helper, true) + " (its unit loads the site's environment file)";
         if (gemfile && !dbyml && !bundled)
             cmds.push_back("# the application is in place without config/database.yml: site-env-set " + spec.domain + " --set DATABASE_URL=sqlite3:db/production.sqlite3 "
                            "(or postgresql://...), site-task " + spec.domain + " database_config, then bundle_install, db_prepare and assets_precompile; then " + puma);

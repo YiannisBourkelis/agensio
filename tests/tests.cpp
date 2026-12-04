@@ -5902,6 +5902,9 @@ static void test_appenv() {
               code_of("d") == "warn site_service_down" && code_of("e") == "warn site_service_failed");
         for (const auto& f : sf)
             if (f.site == "c") CHECK(f.fix.find("site_service_logs c") != std::string::npos && f.fix.find("systemctl restart agensio-app-c.service") != std::string::npos);
+        // A missing unit is site_service install's (F14): these findings exist only where the helper answered.
+        for (const auto& f : sf)
+            if (f.site == "b") CHECK(f.fix.find("site_service b install puts the site's units in place") != std::string::npos && f.fix.find("root installs") == std::string::npos);
         CHECK(control::service_findings(json::Value::object().set("ok", false).set("busy", true)).empty());
         // The Laravel schedulers (2026-11-04): agensio's timer and a cron line both, or two cron lines, run every
         // scheduled command twice; an installed unit that is not the render is noted; one scheduler says nothing.
@@ -5917,6 +5920,10 @@ static void test_appenv() {
         std::string got;
         for (const auto& f : sch) got += f.site + ":" + f.code + " ";
         CHECK(got == "both.test:site_schedule_duplicate crons.test:site_schedule_duplicate old.test:site_schedule_unit_stale ");
+        for (const auto& f : sch) {
+            if (f.site == "crons.test") CHECK(f.fix.find("agensio's timer (site_service crons.test install") != std::string::npos);
+            if (f.site == "old.test") CHECK(f.fix.find("site_service old.test install writes the render again") != std::string::npos && f.fix.find("root installs") == std::string::npos);
+        }
         for (const auto& f : sch)
             if (f.site == "both.test") CHECK(f.message.find("runs 2 times every minute") != std::string::npos && f.message.find("/etc/cron.d/app line 3") != std::string::npos &&
                                              f.message.find("schedule:run") == std::string::npos && f.fix.find("systemctl disable --now agensio-schedule-both.test.timer") != std::string::npos);
@@ -8045,7 +8052,7 @@ static void test_control_sites() {
         CHECK(json::parse(R"({"domain":"p.example.com","https":"none","no_user":true,"app":"static","root":"/var/www/p","project":"blog"})", b, e) &&
               (apply_request(b, cfg, plain, e), e.find("goes with app") != npos));
         auto step = [&] {
-            for (const auto& st : next_steps(ds, cfg))
+            for (const auto& st : next_steps(ds, cfg, false))
                 if (st.find("site-task") != npos) return st;
             return std::string();
         };
@@ -8074,7 +8081,7 @@ static void test_control_sites() {
         ns.root = nroot;
         ns.upstream = "http://127.0.0.1:3009";
         auto first = [&] {
-            for (const auto& st : next_steps(ns, cfg))
+            for (const auto& st : next_steps(ns, cfg, false))
                 if (st.find("site-task") != npos || st.find("site-update") != npos || st.find("site-install") != npos) return st;
             return std::string();
         };
@@ -8769,24 +8776,24 @@ static void test_control_sites() {
         Config pool_cfg = loaded;
         pool_cfg.php_runtimes.push_back({"8.3", "/usr/sbin/php-fpm", "/etc/php-fpm.conf", "/etc/php-fpm.d", "php-fpm", ""});  // RHEL's own
         pool_cfg.php_version = "8.3";
-        const auto steps = next_steps(pooled, pool_cfg);
+        const auto steps = next_steps(pooled, pool_cfg, false);
         CHECK(steps.size() >= 2 && steps[0] == "agensio pools" && steps[1] == "systemctl reload php-fpm");
         for (const auto& st : steps) CHECK(st.find("&&") == std::string::npos);
         CHECK(pre[1].find("-type d -exec chown no-such-user-zz:") != std::string::npos && pre[1].find("chmod 2750") != std::string::npos && pre[0].find("/var/www") == std::string::npos);
         // The port-80 note for auto certificates, and the body limit before the first upload.
-        CHECK(next_steps(ok, loaded).size() == 2 && next_steps(ok, loaded)[1].find("above 1MB, the server's default, get 413") != std::string::npos);
+        CHECK(next_steps(ok, loaded, false).size() == 2 && next_steps(ok, loaded, false)[1].find("above 1MB, the server's default, get 413") != std::string::npos);
         {
             // A site with its own limit chose it already: no line (alpha.33 report, P4 c).
             SiteSpec big = ok;
             big.settings = json::Value::object().set("max_body_size", "100MB");
-            CHECK(next_steps(big, loaded).size() == 1);
+            CHECK(next_steps(big, loaded, false).size() == 1);
             // Laravel Rust and Go take 16 MB from their preset, the frameworks' own limit, never the
             // server's 1 MB (the alpha.153 trial: both presets were told 1 MB).
             for (const char* app : {"laravel-rust", "laravel-go"}) {
                 SiteSpec bin = ok;
                 bin.app = app;
                 bool said = false;
-                for (const auto& st : next_steps(bin, loaded)) {
+                for (const auto& st : next_steps(bin, loaded, false)) {
                     CHECK(st.find("1MB") == std::string::npos);
                     said = said || st.find("above 16MB, the preset's default (the framework's own limit), get 413") != std::string::npos;
                 }
@@ -9016,7 +9023,28 @@ static void test_control_sites() {
             }
             SiteSpec st = ok;
             st.app = "static";
-            CHECK(next_steps(st, loaded).size() == 1);
+            CHECK(next_steps(st, loaded, false).size() == 1);
+        }
+        // The application's unit (F14, the alpha.153 trial): where the helper runs it is site-service install,
+        // which puts agensio's render in place and starts it; root's site-unit lines only without the helper.
+        {
+            namespace fs = std::filesystem;
+            const fs::path er = fs::temp_directory_path() / ("agensio-unitnext-" + std::to_string(::getpid()));
+            fs::create_directories(er);
+            for (const char* app : {"rails", "redmine", "django", "wagtail", "node"}) {
+                SiteSpec us = ok;
+                us.app = app;
+                us.root = er.string();
+                us.upstream = "http://127.0.0.1:3003";
+                us.project = "blog";
+                std::string with, without;
+                for (const auto& st : next_steps(us, loaded, true)) with += st + "\n";
+                for (const auto& st : next_steps(us, loaded, false)) without += st + "\n";
+                CHECK(with.find("site-service shop.test install puts the site's units in place and starts them") != std::string::npos &&
+                      with.find("for root") == std::string::npos && with.find("site-unit") == std::string::npos);
+                CHECK(without.find("site-unit shop.test renders the site's units; root installs them") != std::string::npos);
+            }
+            fs::remove_all(er);
         }
         // A Rails site's chain follows what is on disk (2026-09-27 report).
         {
@@ -9028,7 +9056,7 @@ static void test_control_sites() {
             rs.root = rr.string();
             rs.upstream = "http://127.0.0.1:3001";
             auto rails_step = [&] {
-                for (const auto& st : next_steps(rs, loaded))
+                for (const auto& st : next_steps(rs, loaded, false))
                     if (st.find("site-task") != std::string::npos) return st;
                 return std::string();
             };
@@ -9053,7 +9081,7 @@ static void test_control_sites() {
             rs.root = rr.string();
             rs.upstream = "http://127.0.0.1:3002";
             auto step = [&] {
-                for (const auto& st : next_steps(rs, loaded))
+                for (const auto& st : next_steps(rs, loaded, false))
                     if (st.find("Redmine") != std::string::npos) return st;
                 return std::string();
             };

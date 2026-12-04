@@ -480,8 +480,9 @@ later read old keys from `APP_PREVIOUS_KEYS`); the preview and the answer warn. 
 change as the write would and writes nothing; a dry run needs no `--yes`. Names are upper-case: a line
 of the `.env` under another name (phpdotenv reads lower-case ones too) is changed with `site_file_edit`.
 
-**The scheduler** (2026-11-04): `agensio ctl site-unit NAME` on a Laravel site renders two units for
-root to install once, `agensio-schedule-NAME.timer` (every minute) and the oneshot
+**The scheduler** (2026-11-04): `agensio ctl site-unit NAME` on a Laravel site renders two units,
+which `site-service NAME install` puts in place once (root, on a host without the provisioning
+helper), `agensio-schedule-NAME.timer` (every minute) and the oneshot
 `agensio-schedule-NAME.service` it starts, which runs `agensio ctl site-task NAME schedule_run
 --scheduled` as the server's own account over the control socket. agensio then runs `php artisan
 schedule:run` like any of the site's tasks: as the site's account, in the live release, with the site's
@@ -892,12 +893,13 @@ user = "ag5"
 upstream = "http://127.0.0.1:3000"      # where Puma listens; keep it on loopback
 ```
 
-The application server itself is not started by agensio yet (roadmap F14): until then a
-systemd unit runs Puma as the site's account with the environment the tasks use, rendered
+A systemd unit runs Puma as the site's account with the environment the tasks use, rendered
 for the site by `agensio ctl site-unit NAME` (MCP `site_service_unit`): its account, its
 directory, the loopback port of its `upstream`, the Ruby of `[control] runtimes` first on
 `PATH` and in `ExecStart` (the one its bundle was built with), and the site's environment
-file. Root puts it in place:
+file. `agensio ctl site-service NAME install` (MCP `site_service`) puts it in place and starts
+it ("The units through the control plane" below); on a host without the provisioning helper
+root does:
 
 ```sh
 agensio ctl site-unit ag7.example.com --out /etc/systemd/system/agensio-app-ag7.service
@@ -986,7 +988,7 @@ agensio ctl site-env-set pm.example.com --set DATABASE_URL=sqlite3:db/production
 for t in database_config gemfile_local bundle_install db_migrate; do agensio ctl site-task pm.example.com $t --yes --reason redmine; done
 agensio ctl site-task pm.example.com load_default_data --param lang=en --yes --reason redmine
 agensio ctl site-task pm.example.com assets_precompile --yes --reason redmine
-agensio ctl site-unit pm.example.com --out /etc/systemd/system/agensio-app-pm.service   # as root, then enable it
+agensio ctl site-service pm.example.com install --yes --reason redmine   # the unit in place and started; waits for a code
 ```
 
 ## 4e. Django and Wagtail: `app = "django"`, `app = "wagtail"`
@@ -1104,9 +1106,10 @@ it from the application (`UnsetEnvironment=` for the three `DJANGO_SUPERUSER_*` 
 and directory, the environment above, the site's environment file, and
 `ExecStart=@<runtimes.python3>/python3 <venv>/bin/python -m gunicorn PROJECT.wsgi:application
 --bind 127.0.0.1:PORT --workers 2` (systemd's `@` passes the second word as `argv[0]`: root's
-interpreter as the site's virtualenv), with the hardening of the Rails unit. Root installs
-it with the three commands in its answer; after a change of the site's names or its
-Python, root renders it again. `site-service` and `site-service-logs` read it as for Rails.
+interpreter as the site's virtualenv), with the hardening of the Rails unit. `site-service NAME install`
+puts it in place and starts it (root, with the three commands of its answer, on a host
+without the provisioning helper), and again after a change of the site's names or its
+Python. `site-service` and `site-service-logs` read it as for Rails.
 
 An existing project goes in with `site-install` (its `manage.py` at the archive's top); the
 answer generates `DJANGO_SECRET_KEY` into the site's environment, lists the tasks from
@@ -1122,7 +1125,7 @@ for t in startproject pip_install_requirements; do agensio ctl site-task ag8.exa
 agensio ctl site-env-set ag8.example.com --generate DJANGO_SECRET_KEY --generate DJANGO_SUPERUSER_PASSWORD --yes --reason wagtail
 for t in django_settings migrate collectstatic; do agensio ctl site-task ag8.example.com $t --yes --reason wagtail; done
 agensio ctl site-task ag8.example.com createsuperuser --param username=admin --param email=admin@example.com --yes --reason wagtail
-agensio ctl site-unit ag8.example.com --out /etc/systemd/system/agensio-app-ag8.service   # as root, then enable it
+agensio ctl site-service ag8.example.com install --yes --reason wagtail   # the unit in place and started; waits for a code
 ```
 
 ## 4f. Node.js: `app = "node"`
@@ -1191,7 +1194,7 @@ agensio ctl site-task ag9.example.com npm_ci --yes --reason kuma
 agensio ctl site-task ag9.example.com npm_run --param script=download-dist --yes --reason kuma
 agensio ctl site-env-set ag9.example.com --set DATA_DIR=/var/lib/agensio/ag9/data/ --set UPTIME_KUMA_DB_TYPE=sqlite --yes --reason kuma
 agensio ctl site-update ag9.example.com --entry server/server.js --yes --reason kuma
-agensio ctl site-unit ag9.example.com --out /etc/systemd/system/agensio-app-ag9.service   # as root, then enable it
+agensio ctl site-service ag9.example.com install --yes --reason kuma   # the unit in place and started; waits for a code
 ```
 
 Kuma, like WordPress's installer and Writebook's first run, creates its admin in the browser

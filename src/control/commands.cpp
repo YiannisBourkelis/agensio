@@ -2707,7 +2707,7 @@ std::vector<Finding> service_findings(const json::Value& check, const json::Valu
             out.push_back(Finding{"info", "site_service_missing", site,
                                   "no unit " + unit + (r.get("kind") == "queue" ? ": nothing works the application's queue, so its queued jobs wait"
                                                                                  : ": nothing runs the application, and every request to it answers 502"),
-                                  "site_service_unit " + site + " renders it; root installs it with the commands in its answer"});
+                                  units_install_step(site, true)});
         } else if (active == "failed") {
             out.push_back(Finding{"warn", "site_service_failed", site, unit + " failed (" + result + ", status " + std::string(st.get("ExecMainStatus")) + ", since " +
                                                                             std::string(st.get("InactiveEnterTimestamp")) + "): " + effect,
@@ -2733,12 +2733,13 @@ std::vector<Finding> service_findings(const json::Value& check, const json::Valu
                                   "the Laravel scheduler of " + site + " runs " + std::to_string(crons + (timer_on ? 1 : 0)) + " times every minute: " +
                                       (timer_on ? "agensio's " + timer + " and " : std::string()) + "cron (" + where + "), so every scheduled command runs that often",
                                   "keep one: " + std::string(timer_on ? "the cron line out (root's: crontab -u ACCOUNT -e, or the file in /etc/cron.d), or, as root, systemctl disable --now " + timer
-                                                                      : "remove all but one of the cron lines (root's), or replace them with agensio's timer (site_service_unit " + site + ")")});
+                                                                      : "remove all but one of the cron lines (root's), or replace them with agensio's timer (site_service " + site +
+                                                                            " install, which waits for the person's code)")});
         }
         if (r["installed"].boolean() && r["matches_render"].type() == json::Value::Type::boolean && !r["matches_render"].boolean())
             out.push_back(Finding{"info", "site_schedule_unit_stale", site,
                                   timer + " or its service is not what site_service_unit renders now (another agensio binary, control socket or account): it may ask the wrong one",
-                                  "root installs the render again: site_service_unit " + site + " gives the lines (--out for both units, then systemctl daemon-reload)"});
+                                  "site_service " + site + " install writes the render again (it waits for the person's code)"});
     }
     return out;
 }

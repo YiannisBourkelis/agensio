@@ -8,6 +8,17 @@
   own limit for a form with files, and both now say so (the alpha.153 trial on the test host). The
   preset's limit has one name, `preset_max_body_size`, read by the loader and by the next step.
 
+- **The units are `site-service install`'s wherever the helper runs.** Since alpha.153 agensio puts a
+  site's units in place and runs them (F14), but the answers written before it still sent the agent to
+  root for them: the next steps of `site-install`, `site-create` and `site-update`, `site-service`'s
+  answer on a missing unit, queue worker or scheduler, health's `site_service_missing` and its scheduler
+  findings, the tool texts, `docs/mcp.md`, the configuration guide and three recipes. They name
+  `site-service NAME install` (MCP `site_service` with `action` "install") where the provisioning helper
+  runs, and root's lines from `site-unit` only on a host without it (`units_install_step`; `next_steps`
+  is told which). The rendered units' own header comments, which still speak of F14 as to come, are
+  left as they are: they are part of a unit's text, and a change would mark every installed unit as
+  changed and restart its application at the next install.
+
 ## 0.1.0-alpha.153 (2026-12-04)
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two

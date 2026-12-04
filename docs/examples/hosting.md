@@ -446,11 +446,12 @@ files that appeared since) and only with the account at the uid the files carry;
 answer gives root the `useradd --uid` line.
 
 Easy to get wrong: the account is never removed (`trash` says when no site uses it any more,
-for root's `userdel`). Deleting with files is refused while the site's application service
-runs (the answer carries root's `systemctl` lines), for a directory outside `sites_root`, and
-on a server without the root helper, where the files are removed by hand. A restore does not
-bring back the service that runs a Rails, Django or Node application: `site-unit` renders its
-unit again for root.
+for root's `userdel`). Deleting stops and removes the units agensio put in place first;
+deleting with files is refused while a unit root wrote by hand still runs (the answer carries
+root's `systemctl` lines), for a directory outside `sites_root`, and on a server without the
+root helper, where the files are removed by hand. A restore does not bring back the service
+that runs a Rails, Django or Node application: `site-service NAME install` puts its unit in
+place again.
 
 **Check it.**
 

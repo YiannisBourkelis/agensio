@@ -252,8 +252,14 @@ struct Problem {
 std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool privileged);
 // The commands of the blocking problems (what the older callers and the tests use).
 std::vector<std::string> prerequisites(const SiteSpec& spec, const Config& cfg);
-// What to run after the site is live (generated pool files, php-fpm reload).
-std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg);
+// What to run after the site is live (generated pool files, php-fpm reload). `helper`: the provisioning
+// helper runs, so the application's units are site_service's (units_install_step).
+std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, bool helper);
+// The step that puts a site's units in place (F14), as an answer names it: where the provisioning helper
+// runs, site_service install (agensio's render written, enabled and started once the person gave the code
+// from their authenticator app); without it root's, from site_service_unit's run_as_root lines. `ctl`
+// spells agensio ctl's commands, as next_steps' lines do, in place of the tools' names.
+std::string units_install_step(std::string_view site, bool helper, bool ctl = false);
 
 // The systemd unit that runs a Rails site's Puma or a Django site's Gunicorn until agensio
 // manages it (roadmap F14):
