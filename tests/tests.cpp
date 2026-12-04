@@ -9,6 +9,7 @@
 #include <fstream>
 #include <limits>
 #include <iterator>
+#include <regex>
 #include <string>
 #include <map>
 #include <set>
@@ -16259,7 +16260,7 @@ static void test_mcp_texts() {
     if (texts.instructions.size() > 2048) std::printf("MCP instructions: %zu characters, a host shows 2048\n", texts.instructions.size());
     CHECK(texts.instructions.size() <= 2048);
     std::set<std::string> names;
-    std::string update, php_versions, ask, approvals, env_set;
+    std::string update, php_versions, ask, approvals, env_set, uploads;
     for (const auto& [name, description] : texts.tools) {
         names.insert(name);
         if (name == "site_update") update = description;
@@ -16267,6 +16268,7 @@ static void test_mcp_texts() {
         if (name == "approvals_ask") ask = description;
         if (name == "approvals_list") approvals = description;
         if (name == "site_env_set") env_set = description;
+        if (name == "uploads_list") uploads = description;
         if (description.size() > 16384) std::printf("MCP tool %s: %zu characters, a host shows 16384\n", name.c_str(), description.size());
         CHECK(description.size() <= 16384 && description.find("server instructions") == std::string::npos);
         CHECK(description.find("(a redirect,") == std::string::npos);
@@ -16303,6 +16305,24 @@ static void test_mcp_texts() {
     CHECK(update.find("1 MB unless set)") == std::string::npos && update.find("16 MB on laravel-rust and laravel-go") != std::string::npos);
     // The application reads its environment at a restart, which is site_service's since F14 (the alpha.153 trial).
     CHECK(env_set.find("until agensio manages the service") == std::string::npos && env_set.find("site_service with action restart") != std::string::npos);
+    // A command over ssh names agensio by its path (the alpha.153 trial): sshd runs it without a login shell, and on
+    // Debian an ordinary account's PATH then lacks /usr/sbin, where the packages install it ("agensio: command not found").
+    CHECK(uploads.find("ssh admin@host /usr/sbin/agensio ctl upload NAME < file") != std::string::npos);
+    {
+        const std::regex bare(R"(ssh [^`\n]*[ \t]agensio[ \t]|command="agensio |", "agensio", "mcp")");
+        std::vector<std::filesystem::path> docs{std::filesystem::path(AGENSIO_SOURCE_DIR) / "README.md"};
+        for (const char* dir : {"docs", "docs/examples"})
+            for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(AGENSIO_SOURCE_DIR) / dir))
+                if (e.path().extension() == ".md" && !e.path().filename().string().starts_with("design-")) docs.push_back(e.path());
+        for (const auto& d : docs) {
+            std::ifstream in(d);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::smatch m;
+            const bool found = std::regex_search(text, m, bare);
+            if (found) std::printf("%s: \"%s\" over ssh without the path\n", d.filename().c_str(), m.str().c_str());
+            CHECK(!found);
+        }
+    }
 }
 
 static void test_packaged_logrotate() {

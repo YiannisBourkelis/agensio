@@ -122,7 +122,7 @@ void usage(std::ostream& out = std::cout) {
                  "                      Uploads: upload NAME [FILE] (stdin by default) | uploads | uploads-delete NAME\n"
                  "  mcp                 Model Context Protocol server on stdin/stdout for an AI agent host,\n"
                  "                      exposing the control commands as tools as the invoking user\n"
-                 "                      (spawn it locally or over SSH: ssh admin@host agensio mcp)\n"
+                 "                      (spawn it locally or over SSH: ssh admin@host /usr/sbin/agensio mcp)\n"
                  "  protection          render the host protection files from the configuration alone, no server\n"
                  "                      needed: --nft | --jail | --unit | --filter NAME print one file, --out FILE writes it\n"
                  "                      (whole, 0644); --defaults renders the packaged copies (ports 80 and 443) instead of\n"

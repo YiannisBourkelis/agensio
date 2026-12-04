@@ -146,8 +146,11 @@ look at; `agensio ctl logs --since 3h` shows recent errors.
 laptop, with Claude Code or Claude Desktop, one entry per server:
 
 ```json
-{ "mcpServers": { "vps1": { "command": "ssh", "args": ["admin@vps1.example.com", "agensio", "mcp"] } } }
+{ "mcpServers": { "vps1": { "command": "ssh", "args": ["admin@vps1.example.com", "/usr/sbin/agensio", "mcp"] } } }
 ```
+
+`/usr/sbin/agensio`, the path the packages install: a command over SSH runs without a login shell,
+and on Debian an ordinary account's `PATH` then lacks `/usr/sbin`.
 
 The agent runs as your SSH account, sees only the tools your role allows, asks before
 every change, and hands anything that needs root back to you as commands. How it is

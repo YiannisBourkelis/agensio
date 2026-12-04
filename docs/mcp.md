@@ -62,8 +62,8 @@ agent host  --stdin/stdout-->  agensio mcp  --unix socket-->  agensio (control A
   refusal had none). Bridges before 0.1.0-alpha.26 cannot tell; reconnect them once after
   upgrading. In Claude Code `/mcp` reconnects a server.
 - **Files cannot travel through the bridge**: a tool argument is JSON inside the model's
-  context, so an archive on your machine reaches the server by `ssh admin@host agensio
-  ctl upload NAME < file` (the same SSH session the bridge uses), and the agent then
+  context, so an archive on your machine reaches the server by `ssh admin@host
+  /usr/sbin/agensio ctl upload NAME < file` (the same SSH session the bridge uses), and the agent then
   installs it with `site_install` and `file: NAME`. `uploads_list` shows what is stored.
 - Otherwise, anything that needs root (creating a system account, making a directory, restarting
   the service, reloading php-fpm) is never executed: the server answers with the exact
@@ -82,14 +82,17 @@ Claude Code (`~/.claude.json` or the project's `.mcp.json`):
   "mcpServers": {
     "vps1": {
       "command": "ssh",
-      "args": ["-o", "BatchMode=yes", "admin@vps1.example.com", "agensio", "mcp"]
+      "args": ["-o", "BatchMode=yes", "admin@vps1.example.com", "/usr/sbin/agensio", "mcp"]
     }
   }
 }
 ```
 
 Claude Desktop (`claude_desktop_config.json`) takes the same `mcpServers` block. Any
-other host: the command is `ssh admin@vps1.example.com agensio mcp`, transport stdio.
+other host: the command is `ssh admin@vps1.example.com /usr/sbin/agensio mcp`, transport stdio.
+The full path, where the packages install it, because a command over SSH runs without a login
+shell, and on Debian an ordinary account's `PATH` then lacks `/usr/sbin` (`agensio: command not
+found`); a build installed elsewhere is named by its own path.
 One entry per server is the right granularity. The SSH account needs a role: put it in
 the `admins` group of `[control]`, or use the service user or root.
 
@@ -110,7 +113,7 @@ make every other change your account may make, outside the tools' descriptions. 
 own key and limit it in the server account's `~/.ssh/authorized_keys`:
 
 ```
-command="agensio mcp",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... agent@laptop
+command="/usr/sbin/agensio mcp",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... agent@laptop
 ```
 
 The MCP entry then needs no `agensio mcp` of its own (the server runs it for that key

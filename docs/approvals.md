@@ -94,7 +94,7 @@ list shows every admin, gets a note naming the account, and the audit log record
 the first that fails: the ones after it are `skipped`, not run, each saying which change failed, so a
 deploy queued as an install, the switch to it and the deletes of older releases never switches to a
 release that did not install (since 0.1.0-alpha.124; before, every change ran whatever the one before
-it did). Over SSH, `ssh -t HOST agensio ctl approve ID ...` works: the code is read from the terminal
+it did). Over SSH, `ssh -t HOST /usr/sbin/agensio ctl approve ID ...` works: the code is read from the terminal
 `-t` gives.
 
 - `agensio ctl approve ID ...` approves only those; `--list` shows without asking; `--show ID` prints one

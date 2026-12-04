@@ -30,6 +30,14 @@
   enables it. The rendered unit's hint no longer asks a Node site to change its Ruby, and says that
   `install` restarts only a unit whose text changed, so a change to the environment is a `restart`.
 
+- **A command over SSH names agensio by its path.** `uploads_list`'s description told the agent to have
+  the user send an archive with `ssh admin@host agensio ctl upload NAME < file`, which on the test host
+  answered `agensio: command not found`: sshd runs a command without a login shell, and on Debian an
+  ordinary account's `PATH` then lacks `/usr/sbin`, where the packages install agensio (the alpha.153
+  trial). That text, `agensio --help`, the README, `docs/mcp.md` (the MCP entry's `args`, the
+  `command=` of an agent's key), `docs/approvals.md` and the recipes now write `/usr/sbin/agensio`, and
+  `docs/mcp.md` says why. The unit test holds every guide to it.
+
 ## 0.1.0-alpha.153 (2026-12-04)
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two

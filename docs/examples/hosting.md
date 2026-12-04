@@ -299,7 +299,7 @@ From your own machine: the archive travels over SSH, then installs by its name; 
 plugin goes into a new directory of its own:
 
 ```sh
-ssh admin@host.example.com agensio ctl upload shop-theme.zip < shop-theme.zip    # operator role, no --yes
+ssh admin@host.example.com /usr/sbin/agensio ctl upload shop-theme.zip < shop-theme.zip    # operator role, no --yes; the full path over ssh
 agensio ctl uploads
 agensio ctl site-install shop.example.com --file shop-theme.zip --path wp-content/themes/shop-theme --create-path --yes --reason "the shop's theme"
 agensio ctl uploads-delete shop-theme.zip --yes --reason "installed"
@@ -524,7 +524,7 @@ On the server, give the agent its own key on your account (here `anna`, in the
 
 ```text
 # ~anna/.ssh/authorized_keys on the server
-command="agensio mcp",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... agent@laptop
+command="/usr/sbin/agensio mcp",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... agent@laptop
 ```
 
 On your machine, a host entry for that key and the MCP server entry (Claude Code:
@@ -560,7 +560,7 @@ key, without the restriction, for your terminal.
 
 Easy to get wrong: archives do not travel through the bridge (a file of up to 180 KB does, with
 the file tools below); an archive on your machine goes up
-with `ssh anna@host1.example.com agensio ctl upload NAME < FILE`, with your own key, and the
+with `ssh anna@host1.example.com /usr/sbin/agensio ctl upload NAME < FILE`, with your own key, and the
 agent installs it by name. After an upgrade, reconnect the MCP server in the agent host: a
 bridge keeps the tools and texts it started with, and its answers say when the server's version
 differs. The agent cannot edit the main file, a hand-written site file or a root additions file,
@@ -570,7 +570,7 @@ into the trash; it hands you those as exact lines.
 **Check it.**
 
 ```sh
-ssh anna@host1.example.com agensio ctl status | grep -o '"role":"[a-z]*"'   # your own key: the role the agent will have
+ssh anna@host1.example.com /usr/sbin/agensio ctl status | grep -o '"role":"[a-z]*"'   # your own key: the role the agent will have
 tail -f /var/log/agensio/audit.log                                          # on the server, while the agent works
 ```
 

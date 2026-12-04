@@ -571,7 +571,7 @@ agensio ctl site-task app.example.com optimize --yes --reason "release 20261104-
 
 `agensio ctl approve` shows the three changes and asks one code for them; they run in the order they
 were queued, and the first that fails stops the rest, so a release that did not install is never
-switched to. Over SSH it needs a terminal: `ssh -t host agensio ctl approve`. A deleted release goes
+switched to. Over SSH it needs a terminal: `ssh -t host /usr/sbin/agensio ctl approve`. A deleted release goes
 into the site's history (`[control] file_history`) and leaves the disk when that is pruned. The
 `.env` is written by `site-env-set`, never through a file write, so a secret never passes through an
 agent: once at setup, and again whenever a setting changes, followed by `optimize`:

@@ -1,6 +1,6 @@
 // `agensio mcp` (F5): a Model Context Protocol server on stdin/stdout that exposes the
 // control API as tools. It is spawned by the agent host (locally, or over SSH:
-// `ssh admin@vps agensio mcp`), connects to the control socket as the invoking user, and
+// `ssh admin@vps /usr/sbin/agensio mcp`), connects to the control socket as the invoking user, and
 // holds no secret of its own. It is not a listener: nothing can connect to it.
 #pragma once
 
