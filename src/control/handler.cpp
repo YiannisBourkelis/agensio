@@ -849,6 +849,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
                 }
             }
         }
+        if (site_path && action == "install") actx.release_binary = release_binary(name, body);
         if (path == "/v1/sites") {
             actx.site_names.push_back(std::string(body.get("domain")));
             // Whether a PHP preset or a static site would serve, or run, files already there: one read of the root.
@@ -2347,7 +2348,13 @@ std::string ControlHandler::checked_preview(std::string_view path, std::string_v
         if (!body.get("sha256").empty()) t += "sha256 required: " + std::string(body.get("sha256")) + "\n";
         for (const auto& w : checked["would_create"].items()) t += "  creates " + (w.is_string() ? std::string(w.str()) : std::string(w.get("path"))) + "\n";
         if (checked["unwrapped"].is_string()) t += "unwraps " + std::string(checked.get("unwrapped")) + "\n";
-        return t + "every file of the archive lands below it; a .php among them runs on a PHP site\n";
+        t += "every file of the archive lands below it; a .php among them runs on a PHP site\n";
+        std::string_view name = path.substr(std::min<std::size_t>(path.size(), 10));  // /v1/sites/NAME/install
+        name = name.substr(0, name.find('/'));
+        if (const std::string program = release_binary(name, body); !program.empty())
+            t += "its program (" + program + ") becomes the site's approved binary: the site's tasks and units run it as the site's account "
+                 "without another code; the install's answer names its SHA-256\n";
+        return t;
     }
     if (action == "service" && checked["units"].is_array()) return control::service_preview(checked.get("site"), body.get("action"), checked);
     if (action == "copy") {
@@ -2364,6 +2371,13 @@ std::string ControlHandler::checked_preview(std::string_view path, std::string_v
         return t + control::unified_diff(before, after, 0);
     }
     return "";
+}
+
+std::string ControlHandler::release_binary(std::string_view name, const json::Value& body) {
+    const SiteConfig* site = backend_ ? control::find_site(backend_->running(), name) : nullptr;
+    // Into the site's directory itself, as the install handler sends binary_app (a path below it installs no release).
+    if (!site || !binary_app(site->app) || !body.get("path").empty()) return "";
+    return control::release_program(site->app, site->entry);
 }
 
 bool ControlHandler::secret_file(std::string_view name, std::string_view rel) {

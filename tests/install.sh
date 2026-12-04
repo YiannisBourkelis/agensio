@@ -107,6 +107,12 @@ LGR=$T/pub/lg-release; mkdir -p $LGR/public/build; cp /bin/echo $LGR/app; chmod 
 tar -C $LGR -czf $T/pub/lg.tgz .
 ctl site-create --domain t8.test --app laravel-go --root $T/www/t8.test/app --user t8 --upstream http://127.0.0.1:18296 --https none --listen-plain 127.0.0.1:18299 --yes --reason lg > /dev/null
 ctl upload lg.tgz $T/pub/lg.tgz > /dev/null
+# What the person approving reads (the alpha.154 trial, F3): the install also makes the release's program the site's
+# approved binary, which no line of the approval said.
+OUT=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"lg.tgz","confirm":true,"reason":"lg"}' http://control/v1/sites/t8.test/install)
+check "a release's install waits saying its program becomes the site's approved binary, run by tasks and units without another code; the preview says it too" "202 yes yes" \
+  "$OUT $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if any('approved binary' in r and 'app, else the one program' in r and 'without another code' in r for r in d['needs_approval']) else d['needs_approval'])") $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if 'becomes the site\'s approved binary' in d['preview'] and 'names its SHA-256' in d['preview'] else d['preview'])")"
+"$BIN" ctl approve --reject "$(python3 -c "import json; print(json.load(open('$T/out'))['id'])")" --socket $CS > /dev/null
 ctl site-install t8.test --file lg.tgz --yes --reason lg > $T/out; rc=$?
 LGSHA=$(sha256sum /bin/echo | cut -d' ' -f1)
 check "a Laravel Go release: installed as t8, its binary found (app), hashed, made the site's approved one; storage/ made; APP_KEY generated" "0 app $LGSHA True True yes yes" \

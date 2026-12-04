@@ -552,6 +552,10 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         const std::string url(body.get("url")), file(body.get("file")), target(body.get("path"));
         out.push_back("installs an application's files into the site" + (target.empty() ? std::string() : " under " + target) + " from " +
                       (!url.empty() ? url : !file.empty() ? "the upload " + file : std::string("its preset's official archive")) + ": whatever they hold, the site then serves or runs them");
+        // A Laravel Rust or Go release (docs/design-site-operations.md 28.10): the approval of the install is the binary's too.
+        if (!ctx.release_binary.empty())
+            out.push_back("makes the release's program the site's approved binary (" + ctx.release_binary +
+                          "): the site's tasks and units then run it as the site's account without another code");
     }
     // A site's units put in place (F14, docs/design-site-operations.md 28.9): its application then runs now and at every boot.
     if (site_path && action == "service" && body.get("action") == "install")

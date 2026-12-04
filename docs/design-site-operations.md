@@ -2077,7 +2077,10 @@ A site's binary runs only once a person has approved that exact file.
 - **The ledger**: `<state_dir>/.server/approved-binaries`, the server's own file (JSON: per site the
   SHA-256, the size, the file's identity on disk, when, by whom, how). A binary is approved by an
   approved `site_install` that left it, or by a person's code for a task or a service action that runs
-  it.
+  it. The install's checksum is unknown until the archive is opened, so its approval says which program
+  it takes (`control::release_program`: the entry, else Go's `app`, else the one program at the top or in
+  `target/release/`) and its answer names the SHA-256 (0.1.0-alpha.155, the alpha.154 trial: before,
+  nothing the person read said that the install approved a binary).
 - **The check is where the binary runs**: the helper, as the site's account, opens the binary
   (28.4), hashes that descriptor, and runs it, or starts its unit, only when the hash is the one the
   server sent as approved. Else it refuses with the binary's facts (path, SHA-256, size, machine) and

@@ -316,6 +316,10 @@ std::string service_preview(std::string_view site, std::string_view action, cons
 // Why a Laravel Rust or Laravel Go site without an account of its own runs no task of its binary and gets no unit
 // (security page row 66): one text for the server, the helper and site-unit.
 std::string binary_needs_account_error();
+// Which program of a Laravel Rust or Go release an install makes the site's binary, as install::binary_release chooses
+// it: the site's entry, else (Go) app, else the one program at the release's top or in target/release/. For the person
+// approving the install, who cannot be shown its checksum before the archive is opened (the alpha.154 trial, F3).
+std::string release_program(std::string_view app, std::string_view entry);
 // The lines of a crontab's text that run a Laravel site's scheduler (the helper reads the account's
 // crontab, /etc/crontab and /etc/cron.d as root; the account writes its own): a line, not a comment,
 // that runs schedule:run and names the project directory, or any such line when `any_line` (the

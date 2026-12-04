@@ -254,6 +254,9 @@ private:
                              std::vector<std::string>& reasons);
     // Whether a read of `rel` on the site reveals a credential or database file.
     bool secret_file(std::string_view site, std::string_view rel);
+    // The program an install's `body` makes the site's approved binary (a Laravel Rust or Go release into the site's
+    // directory, docs/design-site-operations.md 28.10), as control::release_program says it; "" for any other install.
+    std::string release_binary(std::string_view site, const json::Value& body);
     // Files found to be private keys by their first line on a read that was not approved (2026-11-04): the
     // content was withheld, and the next read of the path waits for approval like a .env's. "site\npath".
     std::set<std::string> key_files_;

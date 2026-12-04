@@ -11883,6 +11883,18 @@ static void test_pending_changes() {
     };
     CHECK(reasons("/v1/sites/a.test/install", "install", R"({"url":"https://x.example/a.tgz"})").find("installs an application's files") != std::string::npos);
     CHECK(reasons("/v1/sites/a.test/install", "install", R"({"file":"a.tgz","path":"wp-content/plugins/x"})").find("under wp-content/plugins/x from the upload a.tgz") != std::string::npos);
+    {
+        // A Laravel Rust or Go release (the alpha.154 trial, F3): the install's approval is its program's, and says which.
+        control::ApprovalContext rb;
+        rb.release_binary = control::release_program("laravel-go", "");
+        CHECK(rb.release_binary == "app, else the one program at the release's top or in target/release/" &&
+              control::release_program("laravel-rust", "") == "the one program at the release's top or in target/release/" &&
+              control::release_program("laravel-rust", "target/release/shop") == "target/release/shop");
+        const std::string r = reasons("/v1/sites/l.test/install", "install", R"({"file":"lg.tgz"})", rb);
+        CHECK(r.find(" | makes the release's program the site's approved binary (app, else the one program at the release's top or in target/release/): the "
+                     "site's tasks and units then run it as the site's account without another code | ") != std::string::npos);
+        CHECK(reasons("/v1/sites/l.test/install", "install", R"({"file":"lg.tgz"})").find("approved binary") == std::string::npos);
+    }
     CHECK(reasons("/v1/sites/a.test/copy", "copy", R"({"from":"a","to":"b"})").find("copies a to b") != std::string::npos);
     CHECK(reasons("/v1/sites/a.test/env", "env", R"({"set":{"DATABASE_URL":"x"},"generate":["KEY"]})").find("environment (DATABASE_URL, KEY)") != std::string::npos);
     CHECK(reasons("/v1/sites/a.test/env", "env", R"({"reveal":["A","B"]})").find("reveals the values of A, B") != std::string::npos);

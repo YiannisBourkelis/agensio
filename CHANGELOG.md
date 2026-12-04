@@ -24,6 +24,16 @@
   that warning; it belongs to the row that installs what the caller names, and only that row carries it
   now (found in the alpha.154 trial's answers).
 
+- **The person approving a release's install is told it approves its binary.** Installing a Laravel
+  Rust or Laravel Go release makes its program the site's approved binary, which the site's tasks and
+  units then run without another code (`docs/design-site-operations.md` 28.10), but the approval said
+  only that files would be installed. Its reasons and preview now say that the release's program
+  becomes the site's approved binary, and which program the install takes: the site's `entry`, else
+  `app` for Go, else the one program at the release's top or in `target/release/` (the alpha.154 trial
+  on the test host). Its SHA-256 cannot be known before the archive is opened; the install's answer
+  names it, and `site_install`'s description asks the agent to have the user compare it with their
+  build.
+
 ## 0.1.0-alpha.154 (2026-12-04)
 
 - **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and

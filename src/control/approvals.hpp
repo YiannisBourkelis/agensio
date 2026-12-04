@@ -116,6 +116,8 @@ struct ApprovalContext {
     std::string root_php;
     // root_state of a static or PHP site's site_create: entries there, or a directory the server cannot read, wait.
     RootState root = RootState::empty;
+    // An install that makes its release's program the site's approved binary: that program, as release_program names it.
+    std::string release_binary;
 };
 // Why a mutation waits for approval, in the server's words; empty when it does not. `action` is the
 // part after /v1/sites/NAME/. A dry run gets the same reasons: the handler runs it as it is and says

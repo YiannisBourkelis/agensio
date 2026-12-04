@@ -2375,6 +2375,11 @@ std::string unit_setting(std::string_view text, std::string_view key) {
     return "";
 }
 
+std::string release_program(std::string_view app, std::string_view entry) {
+    if (!entry.empty()) return std::string(entry);
+    return std::string(app == "laravel-go" ? "app, else " : "") + "the one program at the release's top or in target/release/";
+}
+
 std::string binary_needs_account_error() {
     return "the site runs under no account of its own: give it one (site_update with user) first; the application's binary never runs as the "
            "server's account or root";
