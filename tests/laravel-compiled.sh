@@ -111,7 +111,7 @@ lc() {  # lc KIND DOMAIN ACCOUNT BINARY-IN-THE-BED DATABASE_URL
     "$(req $d /$asset -o /dev/null -w '%{http_code}') $(head_of $d /$asset; grep -qi '^cache-control: public, max-age=31536000, immutable$' $T/head && echo yes) $(grep -qi '^x-frame-options' $T/head && echo yes || echo no)"
   req $d /api/bed/ip -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Forwarded-Proto: http' > $T/out
   check "$kind: the application sees the client's own address and https, never what the client claimed" "$IP True yes" "$(j 'd["ip"], d["secure"], "yes" if d["origin"].startswith("https://'$d'.test") else d["origin"]')"
-  check "$kind: the project's .env and .git are 404 from agensio, never forwarded" "404 404" "$(req $d /.env -o /dev/null -w '%{http_code}') $(req $d /.git/config -o /dev/null -w '%{http_code}')"
+  check "$kind: the project's .env, its other .env files (alpha.156) and .git are 404 from agensio, never forwarded" "404 404 404 404" "$(req $d /.env -o /dev/null -w '%{http_code}') $(req $d /.env.production -o /dev/null -w '%{http_code}') $(req $d /.env.backup -o /dev/null -w '%{http_code}') $(req $d /.git/config -o /dev/null -w '%{http_code}')"
   # Server-sent events: three ticks a second apart, each passed on as written.
   python3 - "$IP" $d.test > $T/events <<'PY'
 import http.client, socket, ssl, sys, time

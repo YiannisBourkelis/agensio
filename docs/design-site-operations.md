@@ -1928,7 +1928,9 @@ What the preset expands into, each overridable by a hand-written location or key
   application never sees these requests. The rest of `public/` (`favicon.ico`, `robots.txt`) stays the
   application's, since its routes come before its files and agensio cannot know them.
 - Refused at the edge, never forwarded: `/.env`, `/.git/`, and the SQLite endings (`.sqlite`,
-  `.sqlite3`, `.db` and their journals) as for `node`. Nothing under `/storage/`: that is the public disk.
+  `.sqlite3`, `.db` and their journals) as for `node`; since 0.1.0-alpha.156 every path that begins
+  with `/.env` (`/.env.production`, `/.env.backup`: the alpha.154 trial found them forwarded, where the
+  Laravel PHP preset refuses them as dotfiles). Nothing under `/storage/`: that is the public disk.
 - Defaults the site may change: `max_body_size = "16MB"` (the framework's limit for a form with
   files; agensio's own is 1 MB) and `proxy = { buffering = false }` (28.8.2). Compression stays off
   as on every site (28.8.1); the install answer and the recipe say how to turn it on.

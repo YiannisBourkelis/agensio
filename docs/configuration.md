@@ -1222,9 +1222,13 @@ What the preset does:
   public, max-age=31536000, immutable` (Vite names each file by its content), as Laravel PHP's
   preset does. A file not there is a 404 from agensio. The rest of `public/` (`favicon.ico`,
   `robots.txt`) and the public disk at `/storage` stay the application's, whose routes come first.
-- `/.env` and `/.git/`, and any path ending in `.db`, `.sqlite`, `.sqlite3` (each with its `-wal`,
-  `-shm` and `-journal`; `.sqlite`'s since 0.1.0-alpha.155, before which they were forwarded), `.log`,
-  `.key`, `.sql` or `.env`, are answered 404 by agensio and never forwarded.
+- `/.env` and every path that begins with it (`/.env.production`, `/.env.backup`, `/.env.local`: since
+  0.1.0-alpha.156, before which they were forwarded; the Laravel PHP preset refuses them as dotfiles),
+  `/.git/`, and any path ending in `.db`, `.sqlite`, `.sqlite3` (each with its `-wal`, `-shm` and
+  `-journal`; `.sqlite`'s since 0.1.0-alpha.155, before which they were forwarded), `.log`, `.key`,
+  `.sql` or `.env`, are answered 404 by agensio and never forwarded. Other files the application does
+  not serve (`.pem`, a compressed dump, a rotated log) are the application's to answer: it serves only
+  `public/`.
 - **Answers are streamed** (`proxy = { buffering = false }` unless the site sets it): server-sent
   events (`EventStream`) pass as they are written. An answer that arrives whole still leaves in one
   write.

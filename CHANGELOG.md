@@ -13,6 +13,12 @@
   `site_update` of the site). It costs a static answer of a PHP site about 8 ns
   (`bench/results/refused-suffix-20261204.md`).
 
+- **A Laravel Rust or Laravel Go site refuses every `.env` file at its root.** The presets answered 404
+  for `/.env` alone, so `/.env.production`, `/.env.backup` and `/.env.local` were forwarded to the
+  application, where the Laravel PHP preset refuses them as dotfiles (the alpha.154 trial on the test
+  host). Every path that begins with `/.env` is 404 from agensio now, never forwarded; `.pem`, compressed
+  dumps and rotated logs stay the application's to answer, which serves only `public/`.
+
 ## 0.1.0-alpha.155 (2026-12-04)
 
 - **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go

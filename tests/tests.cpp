@@ -5593,6 +5593,15 @@ static void test_tasks() {
             for (const char* p : {"/db.sqlite-wal", "/db.sqlite-shm", "/db.sqlite-journal", "/database/database.sqlite-journal",
                                   "/database/database.sqlite-wal", "/x.db-wal", "/x.sqlite3-shm"})
                 CHECK(refused_suffix(p, Router::location(ls, p).deny_suffixes));
+            // Every name that begins with /.env, as the Laravel PHP preset refuses them as dotfiles (the alpha.154 trial
+            // forwarded /.env.backup and /.env.production to the application); a dot file of another name is the
+            // application's to answer, and /.well-known/ stays its.
+            for (const char* p : {"/.env.backup", "/.env.production", "/.env.local", "/.env.example", "/.envrc", "/.env/x"}) {
+                if (Router::location(ls, p).handler != "deny") std::printf("  %s forwards %s\n", app, p);
+                CHECK(Router::location(ls, p).handler == "deny" && Router::location(ls, p).origin == "preset:" + std::string(app));
+            }
+            CHECK(Router::location(ls, "/.well-known/security.txt").kind == HandlerKind::proxy && Router::location(ls, "/.environ").handler == "deny" &&
+                  refused_suffix("/api/.env", Router::location(ls, "/api/.env").deny_suffixes));
             CHECK(ls.max_body_size == 16u * 1024 * 1024 && !Router::location(ls, "/").proxy.options.buffering);
             // The site's own values win over the preset's.
             write("lg2.toml", lg + "max_body_size = \"64MB\"\nproxy = { buffering = true }\n");

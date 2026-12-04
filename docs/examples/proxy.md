@@ -123,9 +123,9 @@ upstream = "http://127.0.0.1:8000"         # the application's SERVER_HOST and S
 agensio serves from `public/build/` with a year's immutable lifetime, as Vite names each file by
 its content; the application never sees those requests. Answers are streamed, so the framework's
 event streams pass as they are written, and a form with files may be 16 MB, the framework's own
-limit, where agensio's default is 1 MB. `/.env`, `/.git/` and paths ending in `.db`, `.sqlite`,
-`.sqlite3` (with their journals), `.log`, `.key`, `.sql` or `.env` are a `404` from agensio, never
-forwarded.
+limit, where agensio's default is 1 MB. `/.env` and every path beginning with it (`/.env.production`,
+`/.env.backup`), `/.git/` and paths ending in `.db`, `.sqlite`, `.sqlite3` (with their journals),
+`.log`, `.key`, `.sql` or `.env` are a `404` from agensio, never forwarded.
 
 The application must trust agensio and be told its name, as its deployment guide says for any
 proxy: `middleware.trust_proxies(["127.0.0.1"])` in `src/app.rs` or `m.Proxies =
@@ -140,7 +140,7 @@ second, it answers `400` to the site's name. Compression is off as on every site
 agensio -t -c /etc/agensio/agensio.toml && agensio reload    # warns until something listens on 127.0.0.1:8000
 agensio ctl path-check shop.example.com /build/assets/app.js # from disk, a year, immutable
 agensio ctl path-check shop.example.com /dashboard           # goes to the application
-agensio ctl path-check shop.example.com /.env                # 404 from agensio, never forwarded
+agensio ctl path-check shop.example.com /.env.production     # 404 from agensio, never forwarded
 ```
 
 **The units.** `site-service NAME install` puts them in place and starts them through the root

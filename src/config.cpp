@@ -984,8 +984,10 @@ const std::vector<std::string> kNodeRefusedEndings = [] {
 // A Laravel Rust or Laravel Go site (docs/design-site-operations.md 28.2): every request goes to the
 // application, which serves only public/ (and its public disk at /storage); the paths scanners probe
 // first are answered 404 by agensio, never forwarded, and the endings are Node's (databases, logs, keys,
-// dumps, env files wherever they are).
-const std::vector<const char*> kBinaryRefused = {"/.env", "/.git/"};
+// dumps, env files wherever they are). A trailing '*' is a prefix: every name that begins with /.env
+// (.env.production, .env.backup, .env.local), which the Laravel PHP preset refuses as dotfiles
+// (alpha.156: the alpha.154 trial found them forwarded).
+const std::vector<const char*> kBinaryRefused = {"/.env*", "/.git/"};
 
 const std::vector<std::string> kSourceBackups = [] {
     std::vector<std::string> v = {".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~",
@@ -1238,13 +1240,16 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             served("/media/", {{"X-Content-Type-Options", "nosniff"},
                                {"Content-Security-Policy", "script-src 'none'; form-action 'none'; base-uri 'none'"}});
         }
+        // A path refused whole: exact, a directory (a trailing '/') or every path that begins with it (a trailing '*').
         auto refuse = [&](const char* p, const std::string& origin) {
-            const std::string path = p;
+            std::string path = p;
             const bool dir = path.back() == '/';
-            if (has(path, !dir, false)) return;  // a hand-written location wins
+            const bool prefix = path.back() == '*';
+            if (prefix) path.pop_back();
+            if (has(path, !dir && !prefix, false)) return;  // a hand-written location wins
             LocationConfig loc;
             loc.path = path;
-            loc.exact = !dir;
+            loc.exact = !dir && !prefix;
             loc.root = site.root;
             loc.index = site.index;
             loc.hidden_files = site.hidden_files;
