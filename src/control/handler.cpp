@@ -436,14 +436,15 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
             const auto it = running_tasks_.find(site->server_names.front());
             body.set("running", it == running_tasks_.end() ? json::Value(nullptr) : json::Value(it->second))
                 .set("downloads", cfg.control.task_downloads).set("timeout_cap", static_cast<double>(cfg.control.task_timeout))
-                .set("runs_as", site->user.empty() ? json::Value("the owner of the site's directory") : json::Value(site->user))
+                .set("runs_as", site->user.empty() ? json::Value(nullptr) : json::Value(site->user))
                 .set("directory", directory);
+            if (site->user.empty()) body.set("refused", control::needs_account_error("a site's task"));  // every task (0.1.0-alpha.156)
             if (!link_note.empty()) body.set("note", link_note);
             if (node_app(app)) body.set("entry", site->entry.empty() ? json::Value(nullptr) : json::Value(site->entry));
             if (python_app(app))
                 body.set("project", site->project)
                     .set("virtualenv", (cfg.state_dir.empty() ? std::string("<state_dir>") : cfg.state_dir) + "/" +
-                                           (site->user.empty() ? std::string("<the server's account>") : site->user) + "/venvs/" + site->server_names.front());
+                                           (site->user.empty() ? std::string("<the site's account>") : site->user) + "/venvs/" + site->server_names.front());
         } else {
             body.set("hint", "tasks belong to a preset: app = \"rails\", \"redmine\", \"django\" and \"wagtail\" have them. This site's app has none, "
                              "and agensio runs no other command.");
@@ -659,6 +660,7 @@ struct SiteFacts {
     bool node_root = false;    // a Node site's whole application (2026-09-28)
     bool binary_root = false;  // a Laravel Rust or Go site's whole release (docs/design-site-operations.md 28.6)
     bool helper = false;       // the provisioning helper runs: the units are site_service install's (F14)
+    bool no_account = false;   // the site runs under no account of its own: its tasks and units are refused (0.1.0-alpha.156)
     std::string key, ruby_dir, node_dir, body_step, app, project, entry, home;
     std::string approver;      // who approved the install (its binary becomes the site's approved one)
     std::string served_sub;    // the served root's path below the project directory (Laravel's public), "" when they are one
@@ -1499,6 +1501,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     sf.node_root = node_app(app) && target == site_root;
     sf.binary_root = binary_app(app) && target == site_root;
     sf.helper = backend_->provision_available();
+    sf.no_account = site->user.empty();
     if (approving_) sf.approver = approving_->approver + " (approval " + approving_->id + ")";  // set only around this synchronous call
     if (site->root.size() > site_root.size() && site->root.starts_with(site_root + "/")) sf.served_sub = site->root.substr(site_root.size() + 1);
     sf.entry = site->entry;
@@ -1537,6 +1540,12 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
             json::Value steps = json::Value::array();
             if (!url.empty()) steps.push("the files came from " + std::string(r.get("url").empty() ? url : std::string(r.get("url"))) + "; sha256 " + std::string(r.get("sha256")));
             const json::Value facts = r["facts"];  // a copy: r.set below may move r's members
+            // The chains below are tasks and units, which run only as the site's own account (0.1.0-alpha.156); an account given
+            // later takes over the site's directory, not the files just installed (the helper's site_layout), so it comes first.
+            if (sf.no_account && (sf.binary_root || sf.rails_root || sf.python_root || sf.node_root))
+                steps.push("first: the site runs under no account of its own, so every site_task named here and its service are refused, never run as "
+                           "the server's account; the files just installed are the server account's, and an account given later (site_update with user) "
+                           "takes over the site's directory but not them: give the site its account while its directory is empty, then install");
             if (sf.binary_root) {
                 // A Laravel Rust or Go release (docs/design-site-operations.md 28.6): its binary is the site's approved one, a person
                 // having approved the install; then its environment, its migrations and its units.
@@ -2667,6 +2676,12 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     }
     const json::Value params = body["params"].is_null() ? json::Value::object() : body["params"];
     if (std::string bad = tasks::check_params(*row, params); !bad.empty()) return answer(400, json::Value::object().set("error", bad).set("task", task));
+    // Only ever as the site's own account (security page row 26): a site without one ran its tasks as its directory's owner,
+    // the server's account when that owned it, whose files are every site's configuration (the alpha.154 trial found it for
+    // the binary's; 0.1.0-alpha.156 for every task, the owner's decision). Refused before anything waits for a code, the
+    // scheduler's runs too; the helper refuses it again from the file on disk.
+    if (site->user.empty())
+        return answer(409, json::Value::object().set("ok", false).set("task", task).set("error", control::needs_account_error("a site's task")));
     const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
     std::string why;
     if (site_root.empty() || !control::safe_path(site_root, why))
@@ -2693,10 +2708,6 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     // A Laravel Rust or Go site's binary runs only by the checksum a person approved (docs/design-site-operations.md 28.10):
     // the one this approved request is bound to, else the ledger's; the helper hashes the file it runs and refuses another.
     const bool site_binary = std::string_view(row->runtime) == tasks::kSiteBinary;
-    // Only ever as the site's own account (security page row 66): a site without one would run it as the server's account,
-    // whose files are every site's configuration (the alpha.154 trial). Refused before anything waits for a code.
-    if (site_binary && site->user.empty())
-        return answer(409, json::Value::object().set("ok", false).set("task", task).set("error", control::binary_needs_account_error()));
     std::string approved_sha256;
     if (site_binary) {
         if (approving_ && sitebinary::valid_sha256(body.get("binary_sha256"))) approved_sha256 = std::string(body.get("binary_sha256"));
@@ -2720,7 +2731,7 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         }
         scheduling_.insert(key);
         json::Value sreq = json::Value::object().set("op", "task_run").set("site", key).set("task", task).set("params", params).set("dry_run", false)
-                               .set("app", app).set("root", setup.dir).set("secrets", site_secrets(*site, setup.dir));
+                               .set("app", app).set("root", setup.dir).set("user", site->user).set("secrets", site_secrets(*site, setup.dir));
         if (!setup.program.empty()) sreq.set("program", setup.program);
         // Never queued for approval: a changed binary would leave a waiting change every minute. Refused, recorded with the
         // run, and health says why (site_binary_unapproved).
@@ -2776,7 +2787,7 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         if (const auto it = running_tasks_.find(key); it != running_tasks_.end())
             return answer(409, json::Value::object().set("error", "a task is already running on this site: " + it->second + "; one task per site at a time").set("running", it->second));
     json::Value req = json::Value::object().set("op", "task_run").set("site", key).set("task", task).set("params", params).set("dry_run", dry_run)
-                          .set("app", app).set("root", setup.dir).set("secrets", site_secrets(*site, setup.dir));
+                          .set("app", app).set("root", setup.dir).set("user", site->user).set("secrets", site_secrets(*site, setup.dir));
     if (!setup.program.empty()) req.set("program", setup.program);
     if (site_binary) req.set("entry", site->entry).set("base_url", app_context(cfg, *site).base_url).set("approved_sha256", approved_sha256);
     // Who approved this run, kept for the ledger: approving_ is set only around the synchronous call.

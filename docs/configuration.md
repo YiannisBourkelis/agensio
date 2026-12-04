@@ -486,7 +486,9 @@ helper), `agensio-schedule-NAME.timer` (every minute) and the oneshot
 `agensio-schedule-NAME.service` it starts, which runs `agensio ctl site-task NAME schedule_run
 --scheduled` as the server's own account over the control socket. agensio then runs `php artisan
 schedule:run` like any of the site's tasks: as the site's account, in the live release, with the site's
-PHP version, so nothing in the units names a release and a switch needs nothing of root. A scheduled
+PHP version, so nothing in the units names a release and a switch needs nothing of root. A site
+without an account of its own gets no units (since 0.1.0-alpha.156: its tasks are refused, so a timer
+would be refused every minute; one installed before that is, until the site has an account). A scheduled
 run holds no task slot (a deploy's `migrate_force` is never refused for it), is skipped while a task
 runs on the site or the previous minute's still runs, keeps its record apart from the deploy's output,
 and is named in the audit log only when its outcome changes; `ctl --scheduled` prints the run's record,
@@ -3437,7 +3439,7 @@ uid, gid, role, command and outcome. Rotated with the other logs (`SIGUSR1`).
 | `site-service NAME` | viewer | for a Laravel site its scheduler (section 3: the timer as installed, cron lines that run `schedule:run`, the recorded runs, `duplicate`); otherwise whether a Rails, Redmine, Django, Wagtail or Node site's application service runs: `agensio-app-USER.service`, derived from the site's account, read by the provisioning helper with `systemctl show` (`state`: `LoadState`, `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, `MainPID`, the enter timestamps, `MemoryCurrent`, `NRestarts`, `UnitFileState`), with `summary` and `next_steps` (`site-unit` when the unit is missing, `site-service-logs` and `systemctl restart` when it failed, `systemctl enable --now` when it is stopped); 409 for a site without its own account, a non-Rails site or a server without the helper; 503 `busy` while the helper runs a task |
 | `site-service-logs NAME [--lines N] [--since 3h] [--raw]` | admin | the unit's journal (`journalctl -u UNIT -n N -o short-iso`, N from 1 to 1000, 200 by default; `--since` a number and `s`, `m`, `h` or `d`), newest last, the newest 256 KB at most; every read audited; `--raw` prints the lines alone |
 | `site-task-output NAME [--offset N] [--length N] [--raw]` | admin | the whole output of the site's last task (see `site-task`), up to 64 KB per call from `offset`, with `next_offset` (null at the end), `kept_all` (false when the task printed more than the 1 MB kept) and the task's name and time; 404 when no task ran since the server started |
-| `site-tasks NAME` | viewer | the named tasks the site's preset offers (`app = "rails"`: seven; `"redmine"`: eight; `"django"` and `"wagtail"`: nine each, with the site's `project` and `virtualenv`; `"node"`: two, with its `entry`; `"laravel"`, or a Laravel application on `"php"`: eight, in the release that holds `artisan`), each with its summary, its parameters (name, meaning, pattern, required), whether it downloads, whether the directory must be empty, its effective time limit (the row's, capped by `[control] task_limits.timeout`) and its `interpreter`: the program, whether the interpreter rule accepts it and, when not, why and the package command; `run_as_root` at the top lists every missing package once, so root installs them before the first task; the account that runs them (`runs_as`), the directory, the task running now; a site of another preset has none |
+| `site-tasks NAME` | viewer | the named tasks the site's preset offers (`app = "rails"`: seven; `"redmine"`: eight; `"django"` and `"wagtail"`: nine each, with the site's `project` and `virtualenv`; `"node"`: two, with its `entry`; `"laravel"`, or a Laravel application on `"php"`: eight, in the release that holds `artisan`), each with its summary, its parameters (name, meaning, pattern, required), whether it downloads, whether the directory must be empty, its effective time limit (the row's, capped by `[control] task_limits.timeout`) and its `interpreter`: the program, whether the interpreter rule accepts it and, when not, why and the package command; `run_as_root` at the top lists every missing package once, so root installs them before the first task; the account that runs them (`runs_as`; `null` for a site without one, which runs none, and `refused` says why), the directory, the task running now; a site of another preset has none |
 | `settings [NAME]` | viewer | the per-site limits `site-create` and `site-update` accept under `settings`: for each key its type, unit and spellings, meaning, default and its origin, minimum, the ceiling from `[control] site_limits`, what changing it costs (agensio reload, php-fpm reload) and what it derives; with a site, the current value and whether it comes from the site, the server or a built-in default. `site NAME` reports the same `settings` |
 | `health` | viewer | findings with `severity`, `code`, `site`, `message`, `fix` (also `files_unreadable`: files under a document root, the preset's upload directory first, that the server's account cannot open and that answer 404 with no log line; `php_tmp_missing`; `php_fpm_hard_reload`; `php_pool_resident`, judged from the pool file php-fpm runs; `preset_mismatch`: the files under a site's directory belong to another application than its `app` says, with the application detected and the `app` to set; `archives_in_root`: backup archives and database dumps under a served tree, the directories a preset never answers excepted; `site_env_unsafe`: the site environments' directory is not root's alone, or a site's file is open to others, not root's or has a second link (checked by the helper, read-only), with the `chown`/`chmod` line; `site_env_orphan`: a deleted site's environment file, with its `rm -f`; `site_env_unchecked`: the helper was busy with a task): configuration on disk invalid or failing the hosting rules, restart-only settings changed, running as root, certificate unreadable / still the placeholder / expired / expiring within 14 days (manual), `tls = "auto"` with nothing answering plain HTTP on port 80 for the names, a TLS site on another port than 443 whose plain HTTP is not redirected, application sites sharing the server's account, generated pools out of date, errors in the last 24 hours. `ok` is true when nothing above info level was found |
 
@@ -3686,14 +3688,16 @@ directory first on its `PATH` and its `bundle` in `ExecStart` (`docs/examples/pu
 `rustc` is only for YJIT; one runtime directory serves every site of the host, so sites
 that pin different versions share the newest only when their Gemfiles allow it.
 
-A task runs as the site's `user`, or for a site without one as the owner of the site's
-directory when that is a site account or the server's own, the account rule of
-`site-install`; never as root or a login account. With the provisioning helper the helper
-looks the site up in the configuration on disk itself (its app, directory and user: the
-server sends names and parameters only), creates the account's home when it is missing
-(`<state_dir>/<user>`, `0700`, with `tmp/`) and runs the task in a child that has become
-the account; without the helper it runs as the server's own account, in a directory that
-account owns. The environment is built, never inherited: `PATH` (the runtime's directory
+A task runs as the site's `user` and as no other account: a site without one runs no task,
+refused before anything waits for a code, with the line that gives it one (`site-update NAME
+--user`; since 0.1.0-alpha.156: before, such a site's tasks ran as the owner of its directory, the
+account rule of `site-install`, which was the server's own account when that owned it). With the
+provisioning helper the helper looks the site up in the configuration on disk itself (its app,
+directory and user: the server sends names and parameters only), refuses a site without an
+account again, creates the account's home when it is missing (`<state_dir>/<user>`, `0700`, with
+`tmp/`) and runs the task in a child that has become the account; without the helper it runs as
+the account the server runs as, so only for a site whose `user` that account is, in a directory it
+owns, and never as `server.user`. The environment is built, never inherited: `PATH` (the runtime's directory
 first), `HOME`, `TMPDIR`, `LANG=C.UTF-8`, the preset's variables, then the site's own from
 its environment file (below), which never replace one of these. The working directory
 is reached without following a symlink; stdin is `/dev/null`; the umask is `027` (files

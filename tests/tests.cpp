@@ -4359,6 +4359,11 @@ static void test_served_dir() {
         Config nosock = sc;
         nosock.control.enabled = false;
         CHECK(control::service_unit(nosock.sites[0], nosock).get("error").find("control socket") != std::string_view::npos);
+        // schedule_run is a site task, which a site without an account of its own never runs (0.1.0-alpha.156): no timer is rendered for it.
+        SiteConfig unowned = sc.sites[0];
+        unowned.user.clear();
+        const json::Value nu = control::service_unit(unowned, sc);
+        CHECK(!nu["ok"].boolean() && nu.get("error").find("no account of its own") != std::string_view::npos && nu["units"].is_null());
     }
     fs::remove_all(dir);
 }
@@ -8160,6 +8165,7 @@ static void test_control_sites() {
         ns.app = "node";
         ns.root = nroot;
         ns.upstream = "http://127.0.0.1:3009";
+        ns.user = "kuma";
         auto first = [&] {
             for (const auto& st : next_steps(ns, cfg, false))
                 if (st.find("site-task") != npos || st.find("site-update") != npos || st.find("site-install") != npos) return st;
@@ -8167,6 +8173,16 @@ static void test_control_sites() {
         };
         std::filesystem::create_directories(nroot);
         CHECK(first().find("a Node application: site-install kuma.example.com") != npos && first().find("--entry FILE") != npos);
+        // Without an account of its own every task and the unit are refused (0.1.0-alpha.156): one line says so, no chain.
+        {
+            SiteSpec unowned = ns;
+            unowned.user.clear();
+            std::string all;
+            for (const auto& st : next_steps(unowned, cfg, false)) all += st + "\n";
+            CHECK(all.find("# kuma.example.com runs under no account of its own, so its tasks (site-tasks kuma.example.com lists them) and its service are "
+                           "refused, never run as the server's account: site-update kuma.example.com --user NAME gives it one") != npos &&
+                  all.find("site-task ") == npos && all.find("npm_ci") == npos);
+        }
         std::ofstream(nroot + "/package.json") << "{}";
         CHECK(first().find("the application is in place: site-task kuma.example.com npm_ci") != npos);
         std::filesystem::create_directories(nroot + "/node_modules");
@@ -8862,12 +8878,23 @@ static void test_control_sites() {
         for (const auto& st : steps) CHECK(st.find("&&") == std::string::npos);
         CHECK(pre[1].find("-type d -exec chown no-such-user-zz:") != std::string::npos && pre[1].find("chmod 2750") != std::string::npos && pre[0].find("/var/www") == std::string::npos);
         // The port-80 note for auto certificates, and the body limit before the first upload.
-        CHECK(next_steps(ok, loaded, false).size() == 2 && next_steps(ok, loaded, false)[1].find("above 1MB, the server's default, get 413") != std::string::npos);
+        // A Laravel site on an existing pool without an account of its own: its artisan tasks are refused, one line says so (0.1.0-alpha.156).
+        CHECK(next_steps(ok, loaded, false).size() == 3 && next_steps(ok, loaded, false)[1].starts_with("# shop.test runs under no account of its own") &&
+              next_steps(ok, loaded, false)[2].find("above 1MB, the server's default, get 413") != std::string::npos);
+        {
+            SiteSpec owned = ok;
+            owned.user = "shop";
+            for (const auto& st : next_steps(owned, loaded, false)) CHECK(st.find("no account of its own") == std::string::npos);
+            // app = "php": Laravel's rows only for a Laravel application on it, so no line for a site without an account.
+            SiteSpec php = ok;
+            php.app = "php";
+            for (const auto& st : next_steps(php, loaded, false)) CHECK(st.find("no account of its own") == std::string::npos);
+        }
         {
             // A site with its own limit chose it already: no line (alpha.33 report, P4 c).
             SiteSpec big = ok;
             big.settings = json::Value::object().set("max_body_size", "100MB");
-            CHECK(next_steps(big, loaded, false).size() == 1);
+            CHECK(next_steps(big, loaded, false).size() == 2);
             // Laravel Rust and Go take 16 MB from their preset, the frameworks' own limit, never the
             // server's 1 MB (the alpha.153 trial: both presets were told 1 MB).
             for (const char* app : {"laravel-rust", "laravel-go"}) {
@@ -9115,6 +9142,7 @@ static void test_control_sites() {
             for (const char* app : {"rails", "redmine", "django", "wagtail", "node"}) {
                 SiteSpec us = ok;
                 us.app = app;
+                us.user = "shop";
                 us.root = er.string();
                 us.upstream = "http://127.0.0.1:3003";
                 us.project = "blog";
@@ -9134,6 +9162,7 @@ static void test_control_sites() {
             fs::create_directories(rr);
             SiteSpec rs = ok;
             rs.app = "rails";
+            rs.user = "shop";
             rs.root = rr.string();
             rs.upstream = "http://127.0.0.1:3001";
             auto rails_step = [&] {
@@ -9159,6 +9188,7 @@ static void test_control_sites() {
             fs::create_directories(rr);
             SiteSpec rs = ok;
             rs.app = "redmine";
+            rs.user = "shop";
             rs.root = rr.string();
             rs.upstream = "http://127.0.0.1:3002";
             auto step = [&] {

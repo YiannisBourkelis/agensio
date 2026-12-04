@@ -2073,8 +2073,9 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
 void Server::task_async(const json::Value& req, std::function<void(json::Value)> done) {
     // Off the worker: a task runs for minutes (bundle install). With the helper the task runs
     // as the site's account, and the helper is told names only; without it, as this
-    // process's own account, which tasks::execute requires to own the site's directory. The
-    // task keys come from the configuration running now (reloadable), read here on worker 0.
+    // process's own account, only when that is the site's `user` (and not server.user), and
+    // tasks::execute requires it to own the site's directory. The task keys come from the
+    // configuration running now (reloadable), read here on worker 0.
     const ControlConfig ctl = running().control;
     std::thread([this, req, ctl, done = std::move(done)] {
         json::Value r;
@@ -2093,6 +2094,17 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
                 r = json::Value::object().set("ok", false).set("error", "no such task");
             } else if (!pw) {
                 r = json::Value::object().set("ok", false).set("error", "this process's account has no name");
+            } else if (!cfg_.user.empty() && cfg_.user == pw->pw_name) {
+                // Without the helper a task runs as this process's account: only when that is the site's own, a server run
+                // by one account for its own sites, never server.user's (0.1.0-alpha.156; security page row 26).
+                r = json::Value::object().set("ok", false).set("error", "without the provisioning helper a task runs as the account the server runs as (" +
+                                                                            std::string(pw->pw_name) + ", server.user), which runs no site's task: start the "
+                                                                            "server as root, whose helper runs each task as its site's account");
+            } else if (req.get("user") != pw->pw_name) {
+                r = json::Value::object().set("ok", false).set("error", "without the provisioning helper a task runs as the account the server runs as (" +
+                                                                            std::string(pw->pw_name) + "), and this site's account is " +
+                                                                            std::string(req.get("user")) + ": start the server as root, whose helper runs each "
+                                                                            "task as its site's account");
             } else if (appenv::valid_site(req.get("site")) && !appenv::read(appenv::dir_of(cfg_.config_path), req.get("site"), ::geteuid(), vars, est)) {
                 r = json::Value::object().set("ok", false).set("error", "the site's environment: " + est.error);
                 if (!est.fix.empty()) r.set("run_as_root", json::Value::array().push(est.fix));

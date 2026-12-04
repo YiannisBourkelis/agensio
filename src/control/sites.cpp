@@ -2231,6 +2231,8 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
     const TaskSetup ts = task_setup(cfg, site, *row);
     std::error_code ec;
     if (binary && site.entry.empty()) return fail.set("error", "the site names no entry, its binary, which the scheduler runs: site_update with entry");
+    // schedule_run is a site task: refused for a site without an account of its own (0.1.0-alpha.156), so no timer is rendered to be refused every minute.
+    if (site.user.empty()) return fail.set("error", needs_account_error("the scheduler's schedule_run"));
     if (!binary && std::filesystem::symlink_status(std::filesystem::path(ts.dir) / "artisan", ec).type() != std::filesystem::file_type::regular)
         return fail.set("error", "no artisan file in " + ts.dir + " (the directory Laravel's tasks run in, from served_dir up): " +
                                      (ts.link.empty() ? std::string("this is no Laravel application") : linked_release_note(ts)) + ", so no scheduler is rendered");
@@ -2380,9 +2382,9 @@ std::string release_program(std::string_view app, std::string_view entry) {
     return std::string(app == "laravel-go" ? "app, else " : "") + "the one program at the release's top or in target/release/";
 }
 
-std::string binary_needs_account_error() {
-    return "the site runs under no account of its own: give it one (site_update with user) first; the application's binary never runs as the "
-           "server's account or root";
+std::string needs_account_error(std::string_view what) {
+    return "the site runs under no account of its own: give it one (site_update with user) first; " + std::string(what) +
+           " never runs as the server's account or root";
 }
 
 std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked) {
@@ -2422,9 +2424,7 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
                                         "Laravel Rust; site_install's facts find it)");
     if ((node || binary) && !check_entry(site.entry, site.app).empty()) return fail.set("error", "entry: " + check_entry(site.entry, site.app));
     if (site.user.empty())
-        return fail.set("error", binary ? binary_needs_account_error()
-                                        : std::string("the site runs under no account of its own: give it one (site_update with user) first; ") + server +
-                                              " never runs as the server's account or root");
+        return fail.set("error", needs_account_error(server));
     const UpstreamAddress& a = site.proxy.address;
     const bool loopback = a.host == "127.0.0.1" || a.host == "::1" || a.host.starts_with("127.");
     if (!site.proxy.configured || a.unix || a.tls || !loopback || a.port == 0)
@@ -2624,7 +2624,14 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
         }
         if (!issued) cmds.push_back("# make sure " + spec.domain + " resolves to this server and port 80 is reachable; the certificate follows within a minute");
     }
-    if (spec.app == "redmine") {
+    // A preset's tasks and units run only as the site's own account (0.1.0-alpha.156): a site without one is told that,
+    // in place of chains each of whose steps would be refused; site_update's answer gives them once it has an account.
+    // Not on app = "php", whose rows are Laravel's for a Laravel application alone (site_tasks_list tells that apart).
+    const bool chains = !spec.user.empty() || spec.app == "php" || !tasks::has_tasks(spec.app);
+    if (!chains)
+        cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them) and its service are "
+                       "refused, never run as the server's account: site-update " + spec.domain + " --user NAME gives it one, and that answer names the steps");
+    if (chains && spec.app == "redmine") {
         // Redmine from its release archive (2026-09-27 report: the database.yml and Puma walls),
         // the steps still open by what is on disk (alpha.33 report: an update of an installed
         // Redmine repeated the whole chain from site-install).
@@ -2653,7 +2660,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
             cmds.push_back("# Redmine is unpacked: " + (dbyml ? std::string() : env + ", then ") + "site-task " + spec.domain + " " + open + "; " + service);
         }
     }
-    if (node_app(spec.app)) {
+    if (chains && node_app(spec.app)) {
         // Node (2026-09-28): the steps still open, by what the project directory holds.
         std::error_code ec;
         auto file = [&](const char* rel) { return !spec.root.empty() && std::filesystem::is_regular_file(spec.root + rel, ec); };
@@ -2676,7 +2683,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
             cmds.push_back("# the application is in place: site-task " + d + " npm_ci after its lockfile changed (an upgrade), npm_run for the steps "
                            "an upgrade documents; restart its service after each");
     }
-    if (python_app(spec.app)) {
+    if (chains && python_app(spec.app)) {
         // Django and Wagtail (2026-09-28): the chain still open, by what the project directory
         // holds (the server reads it through its group; the virtualenv in the account's 0700
         // home it cannot see, so venv_create is named whenever the packages are).
@@ -2703,7 +2710,7 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
                            "pip_install_requirements after a requirements.txt change; restart its service after each");
         }
     }
-    if (spec.app == "rails") {
+    if (chains && spec.app == "rails") {
         // What is on disk decides the chain (2026-09-27 report: an update of a site that held
         // an application repeated "gem_install_rails, then rails_new", which would be refused).
         std::error_code gem_ec, bundle_ec;

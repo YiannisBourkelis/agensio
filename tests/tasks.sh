@@ -650,11 +650,35 @@ check "a site with no account of its own: its binary's task is refused, giving i
   "$CODE $(j '"yes" if "no account of its own" in d.get("error", "") and "site_update with user" in d["error"] else d') $(waiting) $(grep -c 'sites/ln.test/task.*ran as' $T/logs/audit.log)"
 "$BIN" ctl site-task ln.test schedule_run --scheduled --yes --reason scheduler --socket $CS > $T/out; RC=$?
 check "its scheduler's run is refused the same way, nothing waits" "1 yes 0" "$RC $(j '"yes" if "no account of its own" in d.get("error", "") else d') $(waiting)"
+# Every task, not the binary's alone (0.1.0-alpha.156, the owner's decision): a Rails site without an account whose
+# directory is the server's account's ran its tasks as that account, the install's rule; now none runs, dry run included.
+RN=$T/www/rn.test/app; mkdir -p $RN; chown -R agensio:agensio $T/www/rn.test
+ctl site-create --domain rn.test --app rails --root $RN --no-user --upstream http://127.0.0.1:18393 --https none --listen-plain 127.0.0.1:18395 --yes --reason every > $T/create.out
+CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"db_migrate","dry_run":true,"confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/task)
+D=$(j '"yes" if "a site\x27s task never runs as the server\x27s account" in d.get("error", "") and "site_update with user" in d["error"] else d')
+CODE2=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"db_migrate","confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/task)
+curl -sS -o $T/out --unix-socket $CS http://control/v1/sites/rn.test/tasks
+check "a Rails site with no account of its own: no task runs, dry run or not, never as the server's account; the listing says so" "409 yes 409 None yes 0" \
+  "$CODE $D $CODE2 $(j 'd["runs_as"], "yes" if "never runs as the server" in d.get("refused", "") else d') $(grep -c 'sites/rn.test/task.*running task' $T/logs/audit.log)"
+cp $T/create.out $T/out
+check "its site-create answer says so in place of the task chain" "yes no" \
+  "$(j '"yes" if any(x.startswith("# rn.test runs under no account of its own") and "site-update rn.test --user NAME" in x for x in d["next_steps"]) else d["next_steps"]') $(grep -q 'site-task rn.test' $T/out && echo yes || echo no)"
+ctl site-install rn.test --file wb.tar --yes --reason every > $T/out
+check "an install into it: the files are the server account's, so the answer's first step gives the site its account before an install" "True yes" \
+  "$(j 'd["ok"]') $(j '"yes" if any(x.startswith("first: the site runs under no account of its own") and "while its directory is empty, then install" in x for x in d["next_steps"]) else d["next_steps"]')"
 
 stop
 write_config 'task_downloads = false'
 start
 check "task_downloads = false: a task that downloads is refused, one that does not still runs" "1 yes 0" "$(ctl site-task r1.test bundle_install --yes --reason net > $T/out; echo -n "$? "; grep -q 'task_downloads = false' $T/out && echo -n yes; echo -n ' '; ctl site-task r1.test db_migrate --yes --reason net > /dev/null; echo $?)"
+stop
+# Without the helper a task runs as the account the server runs as (0.1.0-alpha.156): here server.user, which runs no
+# site's task, dry run or not; nothing ran.
+write_config 'provision = false'
+start
+RAN=$(grep -c 'sites/r1.test/task.*: ran as ' $T/logs/audit.log)
+check "without the helper, under server.user: r1.test's task is refused, dry run or not, naming the way; nothing ran" "1 yes 1 yes 0" \
+  "$(ctl site-task r1.test db_migrate --dry-run --yes --reason helperless > $T/out; echo -n "$? "; j '"yes" if "(agensio, server.user), which runs no site" in d.get("error", "") and "start the server as root" in d["error"] else d' | tr -d '\n'; echo -n ' '; ctl site-task r1.test db_migrate --yes --reason helperless > $T/out; echo -n "$? "; j '"yes" if "(agensio, server.user), which runs no site" in d.get("error", "") else d' | tr -d '\n'; echo -n ' '; echo $(( $(grep -c 'sites/r1.test/task.*: ran as ' $T/logs/audit.log) - RAN )))"
 stop
 
 echo "tasks: $pass passed, $fail failed"

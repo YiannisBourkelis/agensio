@@ -249,6 +249,17 @@ row for its framework exists.
 - Flags never come from the caller. A parameter is validated against its row's pattern or
   range and refused by name; the argv the row builds is the argv that runs, and the answer
   and the audit line carry it.
+- The account is the site's own `user`, never another (the owner's decision of 2026-12-04,
+  0.1.0-alpha.156): a site without one runs no task, refused by the server before anything waits
+  for a code and by the helper from the file on disk. Until then a task took the install's
+  account rule, the directory's owner, which made the server's account run a site's code when
+  it owned the directory (the alpha.154 trial found it for a compiled binary, 28.4). Without the
+  helper a task runs as the account the server runs as, so only for a site whose `user` that is,
+  never as `server.user`. The answers lead there before a refusal: `next_steps` of such a site
+  say it in place of the task chain, an install into a Rails, Django, Node or compiled site without
+  an account says first that its files stay the server account's (`site_layout` takes over the
+  site's directories, never the files in them, so the account comes before the install), and the
+  Laravel scheduler's units are not rendered for it, as no other unit was.
 - `argv[0]` is an interpreter from `[control] runtimes` (decision 5; section 4b). What
   that interpreter then loads from the site (`Gemfile`, `vendor/bundle`, `bin/rails`,
   `node_modules`) is the site's code and runs as the site. A missing interpreter answers
@@ -1969,7 +1980,8 @@ project directory with the unit's environment, a fixed argument list each, no pa
 program is root's `php` and the script the account's `artisan`. A site without an account of its own runs
 none of them, as its unit is refused (the server, then the helper, refuse the row before anything waits
 for a code; 0.1.0-alpha.155: before, the install's account rule let it run as the server's account when
-that account owned the directory, the alpha.154 trial).
+that account owned the directory, the alpha.154 trial; since 0.1.0-alpha.156 no task of any preset runs on
+such a site, the owner's decision of 2026-12-04, section 4).
 
 What is new in the runner: a program that is the account's own file. It is opened and checked after the
 drop to the account, never as root: below the site's directory through the install's no-link walk, a

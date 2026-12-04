@@ -19,6 +19,23 @@
   host). Every path that begins with `/.env` is 404 from agensio now, never forwarded; `.pem`, compressed
   dumps and rotated logs stay the application's to answer, which serves only `public/`.
 
+- **A site's tasks run only as its own account.** A site without an account of its own (`--no-user`)
+  ran its tasks (Rails, Redmine, Django, Wagtail, Node, Laravel) as the owner of its directory, which
+  was the server's account when that owned it, an account that reads every site's configuration;
+  alpha.155 stopped it for a compiled application's binary alone. Now no task runs on such a site:
+  `site-task` answers 409 before anything waits for a code, with the line that gives the site an
+  account (`site-update NAME --user`), the scheduler's runs too, and the helper refuses it again from
+  the configuration on disk; `site-tasks` answers `runs_as: null` and says why. Without the
+  provisioning helper a task runs as the account the server runs as, so only for a site whose `user`
+  that account is, and never as `server.user` (the owner's decision after the alpha.154 trial).
+  The answers say so before an agent meets the refusal: `site-create` and `site-update` of such a site
+  give that one line in place of the chain of tasks, and an install into a Rails, Django, Node or
+  compiled site without an account says first that the files it put there stay the server account's,
+  so the account comes before the install. The Laravel scheduler's units are no longer rendered for
+  such a site (`site-unit`, `site-service install`), as the other presets' units already were not.
+  Upgrading: a Laravel site without an account whose scheduler timer is installed has every run
+  refused from this version on; give the site an account, or remove the timer.
+
 ## 0.1.0-alpha.155 (2026-12-04)
 
 - **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go

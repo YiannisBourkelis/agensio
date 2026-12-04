@@ -313,9 +313,10 @@ std::string unit_setting(std::string_view text, std::string_view key);
 // which account, then root's commands. Not escaped: the caller escapes the whole preview for the terminal.
 std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked);
 
-// Why a Laravel Rust or Laravel Go site without an account of its own runs no task of its binary and gets no unit
-// (security page row 66): one text for the server, the helper and site-unit.
-std::string binary_needs_account_error();
+// Why a site without an account of its own runs no task and gets no unit (security page rows 26 and 66): `what`
+// ("a site's task", "Puma", "the application's binary") never runs as the server's account or root. One text for
+// the server, the helper and site-unit.
+std::string needs_account_error(std::string_view what);
 // Which program of a Laravel Rust or Go release an install makes the site's binary, as install::binary_release chooses
 // it: the site's entry, else (Go) app, else the one program at the release's top or in target/release/. For the person
 // approving the install, who cannot be shown its checksum before the archive is opened (the alpha.154 trial, F3).
