@@ -259,7 +259,8 @@ row for its framework exists.
   (`control::account_required`: Rails, Redmine, Django, Wagtail, Node, Laravel, Laravel Rust,
   Laravel Go; the owner's decision of 2026-12-04): its files would be the server account's, and
   `site_layout` takes over the site's directories, never the files in them, so the account comes
-  first. The answers lead there before a refusal: `next_steps` of such a site say it in place of
+  first. Nor a copy or a change through the file tools (section 3), for the same reason; reading
+  them stays. The answers lead there before a refusal: `next_steps` of such a site say it in place of
   the task chain, and the Laravel scheduler's units are not rendered for it, as no other unit was.
 - `argv[0]` is an interpreter from `[control] runtimes` (decision 5; section 4b). What
   that interpreter then loads from the site (`Gemfile`, `vendor/bundle`, `bin/rails`,

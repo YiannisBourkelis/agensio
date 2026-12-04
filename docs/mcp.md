@@ -47,9 +47,10 @@ agent host  --stdin/stdout-->  agensio mcp  --unix socket-->  agensio (control A
   characters. A refused value never produces a `useradd` or `chown` line. "No account"
   is `no_user: true` (or JSON `null`), never the string `"null"`: such a site runs no task
   and no unit, never as the server's account, so its `next_steps` say that in place of the
-  task chain, and an install into a Rails, Redmine, Django, Wagtail, Node, Laravel, Laravel Rust or
-  Laravel Go site without one is refused (409), since the files would stay the server account's (the
-  account comes before the install).
+  task chain, and an install, a copy or a change through the file tools into a Rails, Redmine,
+  Django, Wagtail, Node, Laravel, Laravel Rust or Laravel Go site without one is refused (409), since
+  the files would stay the server account's (the account comes first; listing and reading the files
+  stay).
 - On a server started as root with `[control] provision = true` (the default), a small
   root helper forked before the privilege drop does the root work of a site on the
   server's behalf: the account, the directory layout, the site's log, the php-fpm pool,

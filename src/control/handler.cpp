@@ -2261,6 +2261,13 @@ void ControlHandler::site_copy(Stream& s, std::string_view name, const json::Val
         done();
         return;
     }
+    // Nor a copy in such a site without an account of its own (0.1.0-alpha.156, the owner's decision, as for an install):
+    // first, so the approval's dry run meets it and nobody is asked.
+    if (const std::string app = site->app.empty() ? "static" : site->app; site->user.empty() && control::account_required(app)) {
+        reply(s, 409, json::Value::object().set("ok", false).set("error", control::needs_account_error("a copy in a " + app + " site")));
+        done();
+        return;
+    }
     const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
     std::string from, to, why;
     if (!archive::clean_path(body.get("from"), from, why)) {
@@ -2511,6 +2518,14 @@ void ControlHandler::site_files(Stream& s, std::string_view name, const json::Va
         done();
         return;
     }
+    const bool change = op != "list" && op != "read" && op != "history";
+    // Nor a change to the files of such a site without an account of its own (0.1.0-alpha.156, the owner's decision, as
+    // for an install); reading them stays. Before the change is judged, so the approval's dry run meets it.
+    if (const std::string app = site->app.empty() ? "static" : site->app; change && site->user.empty() && control::account_required(app)) {
+        reply(s, 409, json::Value::object().set("ok", false).set("error", control::needs_account_error("a change to a " + app + " site's files")));
+        done();
+        return;
+    }
     json::Value req = json::Value::object().set("op", "file_op").set("action", op).set("site", site->server_names.front()).set("site_root", site_root)
                           .set("secrets", site_secrets(*site, site_root))
                           .set("history", json::Value::object().set("versions", static_cast<double>(cfg.control.file_history_versions))
@@ -2537,7 +2552,6 @@ void ControlHandler::site_files(Stream& s, std::string_view name, const json::Va
         done();
         return;
     }
-    const bool change = op != "list" && op != "read" && op != "history";
     const bool dry_run = parsed.dry_run;
     std::string new_content;  // a write's bytes, for the dry run's diff
     bool new_is_text = true;

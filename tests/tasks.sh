@@ -669,6 +669,19 @@ CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Conten
 CODE2=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"wb.tar","confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/install)
 check "an install into it is refused, dry run or not, giving it an account first; nothing written, nothing waits, nothing audited as installing" "409 409 yes 0 0 0" \
   "$CODE $CODE2 $(j '"yes" if "an install into a rails site never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d') $(ls -A $RN | wc -l | tr -d ' ') $(waiting) $(grep -c 'sites/rn.test/install.*installing' $T/logs/audit.log)"
+# Nor a copy or any change to its files (0.1.0-alpha.156, the owner's decision), for the same reason; reading them stays.
+printf 'keep\n' > $RN/a.txt; chown agensio:agensio $RN/a.txt
+fpost() { curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "$2" "http://control/v1/sites/rn.test/$1"; }
+CODES="$(fpost copy '{"from":"a.txt","to":"b.txt","dry_run":true,"confirm":true,"reason":"every"}') $(fpost copy '{"from":"a.txt","to":"b.txt","confirm":true,"reason":"every"}')"
+CE=$(j '"yes" if "a copy in a rails site never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d')
+for op in '"op":"write","path":"c.txt","content":"x"' '"op":"edit","path":"a.txt","old":"keep","new":"gone"' '"op":"mkdir","path":"d"' \
+          '"op":"move","path":"a.txt","to":"m.txt"' '"op":"delete","path":"a.txt"' '"op":"restore","path":"a.txt","version":"1"'; do
+  for dry in true false; do CODES="$CODES $(fpost file "{$op,\"dry_run\":$dry,\"confirm\":true,\"reason\":\"every\"}")"; done
+done
+FE=$(j '"yes" if "a change to a rails site\x27s files never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d')
+check "nor a copy or any change to its files, dry run or not: nothing changed, nothing waits, nothing audited; listing and reading them stay" \
+  "409 409 409 409 409 409 409 409 409 409 409 409 409 409 yes yes a.txt keep 0 0 200 200" \
+  "$CODES $CE $FE $(ls -A $RN | tr '\n' ' ')$(cat $RN/a.txt) $(waiting) $(grep -c 'sites/rn.test/\(copy\|file\)' $T/logs/audit.log) $(curl -sS -o /dev/null -w '%{http_code}' --unix-socket $CS 'http://control/v1/sites/rn.test/files?path=') $(curl -sS -o /dev/null -w '%{http_code}' --unix-socket $CS 'http://control/v1/sites/rn.test/files?path=a.txt&read=1')"
 
 stop
 write_config 'task_downloads = false'

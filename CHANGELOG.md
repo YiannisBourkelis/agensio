@@ -33,7 +33,10 @@
   code, dry run included, since the files would be the server account's, which neither its tasks nor
   an account given later could work on (`site_layout` takes over a site's directories, never the files
   in them); a static or plain PHP site without one installs as before (the owner's decision of
-  2026-12-04). The answers say so before an agent meets a refusal: `site-create` and `site-update` of
+  2026-12-04). Nor, for the same reason, a `site-copy` or a change through the file tools
+  (`site-file-write`, `-edit`, `site-dir-create`, `site-path-move`, `-delete`, `site-file-restore`):
+  409 before anything waits for a code, dry run included; listing and reading the site's files stay
+  (the owner's decision of 2026-12-04). The answers say so before an agent meets a refusal: `site-create` and `site-update` of
   such a site give that one line in place of the chain of tasks. The Laravel scheduler's units are no
   longer rendered for such a site (`site-unit`, `site-service install`), as the other presets' units
   already were not.

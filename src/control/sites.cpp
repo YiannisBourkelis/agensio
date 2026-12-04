@@ -2650,14 +2650,14 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
         }
         if (!issued) cmds.push_back("# make sure " + spec.domain + " resolves to this server and port 80 is reachable; the certificate follows within a minute");
     }
-    // A preset's tasks and units run only as the site's own account, and its install waits for one (0.1.0-alpha.156): a
-    // site without one is told that, in place of chains each of whose steps would be refused; site_update's answer gives
-    // them once it has an account.
+    // A preset's tasks and units run only as the site's own account, and its install and file changes wait for one
+    // (0.1.0-alpha.156): a site without one is told that, in place of chains each of whose steps would be refused;
+    // site_update's answer gives them once it has an account.
     const bool chains = !spec.user.empty() || !account_required(spec.app);
     if (!chains)
-        cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them), its service and an "
-                       "install into it are refused, never run as the server's account: site-update " + spec.domain + " --user NAME gives it one, and that "
-                       "answer names the steps");
+        cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them), its service, an "
+                       "install and any change to its files are refused, never run as the server's account: site-update " + spec.domain + " --user NAME "
+                       "gives it one, and that answer names the steps");
     if (chains && spec.app == "redmine") {
         // Redmine from its release archive (2026-09-27 report: the database.yml and Puma walls),
         // the steps still open by what is on disk (alpha.33 report: an update of an installed
