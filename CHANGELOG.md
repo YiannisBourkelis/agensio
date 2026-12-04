@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.155 (unreleased)
+## 0.1.0-alpha.155 (2026-12-04)
 
 - **A `.sqlite` database's journals are refused with it.** The Node, Laravel Rust and Laravel Go
   presets answer 404 at the edge for any path ending in a database's name, and `.db` and `.sqlite3`
