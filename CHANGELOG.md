@@ -19,6 +19,17 @@
   left as they are: they are part of a unit's text, and a change would mark every installed unit as
   changed and restart its application at the next install.
 
+- **Restarts and starts are `site-service`'s wherever the helper runs.** After a change the application
+  reads only at its start (a task such as `bundle_install`, `migrate` or `npm_ci`, the site's
+  environment) the answers gave root's `systemctl restart`, and for a failed or stopped unit
+  (`site-service`'s answer, the journal's hint, health's `site_service_failed` and `site_service_down`)
+  root's `systemctl restart` or `enable --now`; `site_env_set`'s description called the restart a root
+  step "until agensio manages the service". They name `site-service NAME restart` or `start` (MCP
+  `site_service`), which act at once, where the provisioning helper runs, and root's line only without
+  it (`units_restart_step`); a stopped unit not enabled at boot is `site-service install`'s, which
+  enables it. The rendered unit's hint no longer asks a Node site to change its Ruby, and says that
+  `install` restarts only a unit whose text changed, so a change to the environment is a `restart`.
+
 ## 0.1.0-alpha.153 (2026-12-04)
 
 - **A test bed for Laravel Rust and Laravel Go, and what it measured.** Laravel released two

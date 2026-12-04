@@ -5901,7 +5901,11 @@ static void test_appenv() {
         CHECK(sf.size() == 4 && code_of("a").empty() && code_of("b") == "info site_service_missing" && code_of("c") == "warn site_service_failed" &&
               code_of("d") == "warn site_service_down" && code_of("e") == "warn site_service_failed");
         for (const auto& f : sf)
-            if (f.site == "c") CHECK(f.fix.find("site_service_logs c") != std::string::npos && f.fix.find("systemctl restart agensio-app-c.service") != std::string::npos);
+            if (f.site == "c") CHECK(f.fix.find("site_service_logs c") != std::string::npos && f.fix.find("site_service c restart") != std::string::npos &&
+                                     f.fix.find("systemctl") == std::string::npos);
+        // A stopped unit is started through site_service too (the alpha.153 trial, F3).
+        for (const auto& f : sf)
+            if (f.site == "d") CHECK(f.fix.find("site_service d start") != std::string::npos && f.fix.find("systemctl") == std::string::npos);
         // A missing unit is site_service install's (F14): these findings exist only where the helper answered.
         for (const auto& f : sf)
             if (f.site == "b") CHECK(f.fix.find("site_service b install puts the site's units in place") != std::string::npos && f.fix.find("root installs") == std::string::npos);
@@ -16255,13 +16259,14 @@ static void test_mcp_texts() {
     if (texts.instructions.size() > 2048) std::printf("MCP instructions: %zu characters, a host shows 2048\n", texts.instructions.size());
     CHECK(texts.instructions.size() <= 2048);
     std::set<std::string> names;
-    std::string update, php_versions, ask, approvals;
+    std::string update, php_versions, ask, approvals, env_set;
     for (const auto& [name, description] : texts.tools) {
         names.insert(name);
         if (name == "site_update") update = description;
         if (name == "php_versions") php_versions = description;
         if (name == "approvals_ask") ask = description;
         if (name == "approvals_list") approvals = description;
+        if (name == "site_env_set") env_set = description;
         if (description.size() > 16384) std::printf("MCP tool %s: %zu characters, a host shows 16384\n", name.c_str(), description.size());
         CHECK(description.size() <= 16384 && description.find("server instructions") == std::string::npos);
         CHECK(description.find("(a redirect,") == std::string::npos);
@@ -16296,6 +16301,8 @@ static void test_mcp_texts() {
           ins.find("(a redirect,") == std::string::npos);
     // The body limit a site has unless it sets one: Laravel Rust and Go's preset gives 16 MB (the alpha.153 trial).
     CHECK(update.find("1 MB unless set)") == std::string::npos && update.find("16 MB on laravel-rust and laravel-go") != std::string::npos);
+    // The application reads its environment at a restart, which is site_service's since F14 (the alpha.153 trial).
+    CHECK(env_set.find("until agensio manages the service") == std::string::npos && env_set.find("site_service with action restart") != std::string::npos);
 }
 
 static void test_packaged_logrotate() {

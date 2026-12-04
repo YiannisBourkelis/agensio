@@ -260,6 +260,10 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
 // from their authenticator app); without it root's, from site_service_unit's run_as_root lines. `ctl`
 // spells agensio ctl's commands, as next_steps' lines do, in place of the tools' names.
 std::string units_install_step(std::string_view site, bool helper, bool ctl = false);
+// The step that restarts a site's installed units so the application reads a change (its environment,
+// gems, a fix): where the provisioning helper runs, site_service restart (at once, the operator's);
+// without it root's systemctl restart of `units`, space-separated.
+std::string units_restart_step(std::string_view site, std::string_view units, bool helper);
 
 // The systemd unit that runs a Rails site's Puma or a Django site's Gunicorn until agensio
 // manages it (roadmap F14):

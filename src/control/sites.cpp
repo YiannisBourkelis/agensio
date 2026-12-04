@@ -2487,7 +2487,7 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
             .set("unit", u).set("units", std::move(units)).set("run_as_root", cmds)
             .set("hint", "site_service install puts them in place and starts them, or root with run_as_root on a host without the provisioning helper (each "
                          "runs the site's binary as " + site.user + ", never as root); after a change to the site's "
-                         "environment or a new binary, root runs systemctl restart " + enable +
+                         "environment or a new binary, site_service restart (root's systemctl restart " + enable + " without the helper)" +
                          ". The application must trust 127.0.0.1 as its proxy (trust_proxies in src/app.rs, Proxies in bootstrap/app.go)");
     }
     std::string u;
@@ -2542,9 +2542,10 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
                            .push("systemctl daemon-reload")
                            .push("systemctl enable --now " + unit_name);
     std::string hint = "site_service install puts it in place and starts it, or root with run_as_root on a host without the provisioning helper (the unit runs " +
-                       std::string(server) + " as " + site.user + ", never as root); after a change to the site's "
-                       "environment" + std::string(python ? ", its names (an alias)" : "") + " or its " + (python ? "Python" : "Ruby") +
-                       ", root renders it again and runs systemctl restart " + unit_name;
+                       std::string(server) + " as " + site.user + ", never as root); after a change " +
+                       (python ? "of the site's names (an alias) or its Python" : node ? "of its Node" : "of its Ruby") +
+                       ", site_service install writes it again and restarts it (install restarts only a unit whose text changed), and after a change "
+                       "to the site's environment site_service restart; without the helper root renders it again and runs systemctl restart " + unit_name;
     if (python) hint += "; the tasks it needs first: venv_create, pip_install_requirements, pip_install with packages \"gunicorn\", django_settings, migrate, collectstatic";
     if (node) hint += "; the tasks it needs first: npm_ci, and the application's own post-install scripts through npm_run (Uptime Kuma: download-dist)";
     return json::Value::object().set("ok", true).set("site", name).set("unit_name", unit_name).set("path", "/etc/systemd/system/" + unit_name)
@@ -2555,6 +2556,10 @@ std::string units_install_step(std::string_view site, bool helper, bool ctl) {
     const std::string s(site);
     if (helper) return (ctl ? "site-service " : "site_service ") + s + " install puts the site's units in place and starts them (it waits for the person's code)";
     return (ctl ? "site-unit " : "site_service_unit ") + s + " renders the site's units; root installs them with the run_as_root lines of that answer";
+}
+
+std::string units_restart_step(std::string_view site, std::string_view units, bool helper) {
+    return helper ? "site_service " + std::string(site) + " restart" : "as root: systemctl restart " + std::string(units);
 }
 
 std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, bool helper) {

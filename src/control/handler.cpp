@@ -2775,12 +2775,17 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
     }
     const std::vector<std::string> before = dry_run ? std::vector<std::string>{} : validation_errors(*backend_);
     // A running Rails application loads its gems, schema and assets at start: after a task
-    // that changes them the answer carries root's restart line (alpha.33 report, P3).
+    // that changes them the answer carries the restart (alpha.33 report, P3), site_service's
+    // where the helper runs (F14; the alpha.153 trial), else root's line.
     std::string restart;
     if (service_app(app) && !site->user.empty())
         for (const char* t : {"bundle_install", "db_migrate", "db_prepare", "plugins_migrate", "assets_precompile", "pip_install_requirements",
                               "pip_install", "django_settings", "migrate", "collectstatic", "npm_ci", "npm_run"})
-            if (task == t) restart = "agensio-app-" + site->user + ".service";
+            if (task == t) {
+                const std::string unit = "agensio-app-" + site->user + ".service";
+                restart = "if " + unit + " already runs (site_service_status " + key + "), " + control::units_restart_step(key, unit, backend_->provision_available()) +
+                          " (the application loads this change only when it starts)";
+            }
     const bool approved_run = approving_ != nullptr;
     backend_->task_async(req, [this, &s, what = std::string(what), key, task, dry_run, before, restart, request = body, approved_sha256, approver, approved_run,
                                done](json::Value r) {
@@ -2872,9 +2877,7 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         } else {
             if (!before.empty()) r.set("warnings", json::Value::array().push("the configuration already failed validation before this task (health lists the findings); the task itself is fine"));
             json::Value steps = json::Value::array();
-            if (!restart.empty())
-                steps.push("if " + restart + " already runs (site_service_status " + key + "), as root: systemctl restart " + restart +
-                           " (the application loads this change only when it starts)");
+            if (!restart.empty()) steps.push(restart);
             if (task == "createsuperuser")
                 steps.push("the admin's password is DJANGO_SUPERUSER_PASSWORD in the site's environment: site_env with reveal: [\"DJANGO_SUPERUSER_PASSWORD\"] "
                            "shows it, only when the user asks to see it; the unit site_service_unit renders keeps it from the application "
@@ -3183,7 +3186,7 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                                                  : binary ? "the application's own last lines before it exited (a panic, 'address already in use', a database it "
                                                             "cannot reach, a missing APP_KEY), each named by its unit, the server's or the queue worker's"
                                                         : "a Ruby backtrace or 'Address already in use'") +
-                                                " usually names the cause. After a fix, root restarts the unit");
+                                                " usually names the cause. After a fix, site_service " + key + " restart");
             reply(s, 200, r);
         } else {
             const json::Value& st = r["state"];
@@ -3200,10 +3203,11 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
             } else if (active == "failed" || (active == "activating" && sub == "auto-restart")) {
                 summary = unit + " failed (" + std::string(st.get("Result")) + ", exit status " + std::string(st.get("ExecMainStatus")) + ")";
                 steps.push("site_service_logs " + key + " shows why");
-                steps.push("after the fix, as root: systemctl restart " + unit);
+                steps.push("after the fix, " + control::units_restart_step(key, unit, true));
             } else if (active == "inactive") {
                 summary = unit + " is stopped";
-                steps.push("as root: systemctl enable --now " + unit);
+                steps.push(st.get("UnitFileState") == "enabled" ? "site_service " + key + " start"
+                                                                : "site_service " + key + " install enables " + unit + " at boot and starts it (it waits for the person's code)");
                 steps.push("site_service_logs " + key + " shows its last run");
             } else {
                 summary = unit + " is " + active + " (" + sub + ")";
@@ -3217,7 +3221,7 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
                     steps.push("the queue worker: " + control::units_install_step(key, true));
                 } else {
                     summary += "; the queue worker " + q + " is " + qactive;
-                    if (qactive != "active") steps.push("as root: systemctl enable --now " + q + " (site_service_logs " + key + " shows its lines)");
+                    if (qactive != "active") steps.push("site_service " + key + " start (site_service_logs " + key + " shows its lines)");
                 }
             }
             // And its scheduler, with scheduler = true: the timer as installed, and any cron line that runs schedule:run for the site.
@@ -3370,13 +3374,15 @@ void ControlHandler::site_env_set(Stream& s, std::string_view name, const json::
     list("unset", change.unset);
     list("generate", change.generate);
     if (!dry_run) audit_peer(s, what, "changing the environment: " + plan);
-    // The service's restart line (P4 b of the alpha.33 report: it named the example file):
-    // a Rails site with its own account has the unit site_service_unit renders; any other
-    // proxy site's application is started by whatever root set up for it.
+    // The service's restart (P4 b of the alpha.33 report: it named the example file): a site
+    // with a unit of agensio's has site_service restart where the helper runs (F14; the alpha.153
+    // trial), root's line without it; any other proxy site's application is started by whatever
+    // root set up for it.
     std::string units;
-    for (const auto& u : app_unit_names(*site)) units += " " + u;
+    for (const auto& u : app_unit_names(*site)) units += (units.empty() ? "" : " ") + u;
     const std::string restart = !units.empty()
-        ? "the application reads it when its service restarts: the unit site_service_unit renders loads the file (EnvironmentFile=); as root, systemctl restart" + units
+        ? "the application reads it when its service restarts: the unit site_service_unit renders loads the file (EnvironmentFile=); " +
+              control::units_restart_step(key, units, backend_->provision_available())
         : std::string("the application reads it when its service restarts: the unit that runs it must load the file (EnvironmentFile=, the file named above); root restarts that unit");
     const bool django = python_app(site->app);
     // What the change sets against the application's own guide (APP_DEBUG on): said, never refused.

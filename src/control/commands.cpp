@@ -2711,10 +2711,10 @@ std::vector<Finding> service_findings(const json::Value& check, const json::Valu
         } else if (active == "failed") {
             out.push_back(Finding{"warn", "site_service_failed", site, unit + " failed (" + result + ", status " + std::string(st.get("ExecMainStatus")) + ", since " +
                                                                             std::string(st.get("InactiveEnterTimestamp")) + "): " + effect,
-                                  "site_service_logs " + site + " shows why; after the fix, as root: systemctl restart " + unit});
+                                  "site_service_logs " + site + " shows why; after the fix, " + units_restart_step(site, unit, true)});
         } else if (active == "inactive") {
             out.push_back(Finding{"warn", "site_service_down", site, unit + " is stopped: " + effect,
-                                  "as root: systemctl enable --now " + unit + " (site_service_logs " + site + " shows its last run)"});
+                                  "site_service " + site + " start (site_service_logs " + site + " shows its last run)"});
         } else if (active == "activating" && sub == "auto-restart") {
             out.push_back(Finding{"warn", "site_service_failed", site, unit + " keeps failing and systemd restarts it (" + std::string(st.get("NRestarts")) + " restarts)",
                                   "site_service_logs " + site + " shows why"});

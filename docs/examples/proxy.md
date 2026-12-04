@@ -233,8 +233,8 @@ agensio ctl site-service projects.example.com install --yes --reason "projects a
 `site-install` generates `SECRET_KEY_BASE` into the site's environment when the archive has no
 Rails credentials. The `/assets/` location goes into the site's root additions file (see
 [one path of a PHP site](#one-path-of-a-php-site-sent-to-another-service)). After
-`bundle_install`, `db_migrate` or `assets_precompile` the task's answer carries the restart
-line for root.
+`bundle_install`, `db_migrate` or `assets_precompile` the task's answer names the restart,
+`site-service projects.example.com restart`.
 
 **MCP:** `site_create` with `app` "rails"; `site_install`; `site_task` with `task`
 "bundle_install", "db_prepare", "assets_precompile"; `site_service` with `action` "install"
