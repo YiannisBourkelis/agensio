@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.154 (unreleased)
+## 0.1.0-alpha.154 (2026-12-04)
 
 - **A Laravel Rust or Laravel Go site is told its own body limit.** The next steps of `site-create` and
   `site-update` said such a site accepts request bodies up to the server's default, 1 MB, and
