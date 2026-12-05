@@ -1,0 +1,21 @@
+Acquire-By-Hash: yes
+Architectures: amd64
+Codename: trixie
+Components: main
+Date: Sat, 05 Dec 2026 14:58:54 +0000
+Description: agensio web server (trixie)
+Label: agensio
+Origin: agensio
+Suite: trixie
+MD5Sum:
+ c120bbea9ca8e369bd0402f4b3fc84bd             1830 main/binary-amd64/Packages
+ 679deecc2c5031b198291797e1e90df5              818 main/binary-amd64/Packages.gz
+SHA1:
+ 109e8831b9f6fcf6d83cfd6f0f4b6ac9e022c6db             1830 main/binary-amd64/Packages
+ 3601245d88239124c250581a02da15898a86cc40              818 main/binary-amd64/Packages.gz
+SHA256:
+ 5470e3f96f76976a742ad64c0de14503205e9032a9f678fcf1b8e4cc2d4b758e             1830 main/binary-amd64/Packages
+ 1662a341ca7b39fab454b06a59a86ccbd65963f15f1bc3a65b79401e9edc2f2d              818 main/binary-amd64/Packages.gz
+SHA512:
+ 56c2ff860493d1ff0b9b3efaca89798b1dbf028201a73eb8792449ddb64490abc0d073bf17919ddb1150f4c5f6a5f5dd19dd432829351bd6c2ec30f3fab7ccee             1830 main/binary-amd64/Packages
+ 70d387a303b2915192cdccf2e97b632b2ec517bf0fcb0fce4656252baf7ec10d851156eec623d9df4675381b781f13d13788bbe4773994ffc9388f42dc0af29c              818 main/binary-amd64/Packages.gz
