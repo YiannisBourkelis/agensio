@@ -337,6 +337,11 @@ std::string needs_account_error(std::string_view what);
 // (0.1.0-alpha.156): the files would be the server account's, which neither its tasks nor an account given later could
 // work on.
 bool account_required(std::string_view app);
+// The warning for a Laravel Rust or Go site without an account of its own whose spec sets queue_worker or scheduler: no
+// unit of theirs is rendered until it has one, so nothing of them runs (0.1.0-alpha.157, the alpha.156 trial's N3: a dry
+// run that set the scheduler answered ok with nothing to say so); "" for any other. A warning, never a refusal: the user
+// may come after.
+std::string units_without_account(const SiteSpec& spec);
 // Which program of a Laravel Rust or Go release an install makes the site's binary, as install::binary_release chooses
 // it: the site's entry, else (Go) app, else the release's only program at its top or in target/release/, none when it
 // holds several. For the person

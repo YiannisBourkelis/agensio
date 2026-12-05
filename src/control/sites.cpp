@@ -2450,6 +2450,16 @@ std::string release_program(std::string_view app, std::string_view entry) {
 
 bool account_required(std::string_view app) { return app != "php" && tasks::has_tasks(app); }
 
+std::string units_without_account(const SiteSpec& spec) {
+    if (!spec.user.empty() || !binary_app(spec.app) || (!spec.scheduler && !spec.queue_worker)) return {};
+    const std::string under = " rendered while " + spec.domain + " runs under no account of its own, so ";
+    const std::string fix = ": site_update with user gives it one";
+    if (spec.scheduler && spec.queue_worker)
+        return "queue_worker and scheduler: no unit of theirs is" + under + "neither runs (each schedule_run would be refused)" + fix;
+    if (spec.scheduler) return "scheduler: no timer is" + under + "nothing runs schedule_run (each run would be refused)" + fix;
+    return "queue_worker: no unit is" + under + "no queue worker runs" + fix;
+}
+
 std::string needs_account_error(std::string_view what) {
     return "the site runs under no account of its own: give it one (site_update with user) first; " + std::string(what) +
            " runs only as the site's own account, which neither server.user nor root can be";

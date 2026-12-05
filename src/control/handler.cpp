@@ -1841,6 +1841,8 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
     // What -t would note about the site's access rules (a site restricted as a whole, an entry
     // that holds a trusted proxy, ...): the agent relays it before the user confirms.
     for (const auto& n : control::access_notices_for(spec, cfg)) warnings.push("access: " + n.text);
+    // A compiled site's queue worker and scheduler without its account (the alpha.156 trial's N3): no unit of theirs comes.
+    if (const std::string w = control::units_without_account(spec); !w.empty()) warnings.push(w);
 #ifdef AGENSIO_HAS_AUTH
     if (const std::string users = authusers::file_of(authusers::dir_of(cfg.config_path), spec.domain); [&] { std::error_code ec; return std::filesystem::exists(users, ec); }())
         warnings.push("auth: " + users + " already exists, a deleted site's password users under this name: site_auth_users lists them, and a password "
@@ -2059,6 +2061,9 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     // What -t would note about the site's access rules, for the agent to relay before the user
     // confirms (alpha.52 report: a whole-site rule's dry run answered warnings: null).
     for (const auto& n : control::access_notices_for(spec, cfg)) warnings.push("access: " + n.text);
+    // A compiled site's queue worker and scheduler without its account (the alpha.156 trial's N3: this dry run answered ok and
+    // nothing more): no unit of theirs comes, dry run or not.
+    if (const std::string w = control::units_without_account(spec); !w.empty()) warnings.push(w);
     if (body["dry_run"].boolean()) {
         json::Value r = json::Value::object().set("ok", !blocking).set("dry_run", true).set("file", file.string())
                             .set("would_write", control::render_site(spec, now_stamp())).set("problems", problems_json(problems))

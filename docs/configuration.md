@@ -488,7 +488,8 @@ helper), `agensio-schedule-NAME.timer` (every minute) and the oneshot
 schedule:run` like any of the site's tasks: as the site's account, in the live release, with the site's
 PHP version, so nothing in the units names a release and a switch needs nothing of root. A site
 without an account of its own gets no units (since 0.1.0-alpha.156: its tasks are refused, so a timer
-would be refused every minute; one installed before that is, until the site has an account). A scheduled
+would be refused every minute; one installed before that version has each of its runs refused until
+the site has an account). A scheduled
 run holds no task slot (a deploy's `migrate_force` is never refused for it), is skipped while a task
 runs on the site or the previous minute's still runs, keeps its record apart from the deploy's output,
 and is named in the audit log only when its outcome changes; `ctl --scheduled` prints the run's record,
@@ -1293,7 +1294,10 @@ writes it: `Restart=always` (a `queue:restart` ends it after its job, systemd st
 binary), `TimeoutStopSec=150` for a job to finish. `site-service` reads both units' state,
 `site-service-logs` both journals in one stream, each line naming its unit, and health reports
 either one stopped or failing (a stopped queue worker leaves jobs waiting; a stopped server answers
-502). One application per account, as for the other service presets.
+502). One application per account, as for the other service presets. A site without an account of
+its own gets none of these units, the scheduler's timer included; a `site-create` or `site-update`
+that sets `queue_worker` or `scheduler` on such a site says so in its warnings, dry run or not (since
+0.1.0-alpha.157), and is not refused, so the account may come after.
 
 **The tasks**, as the site's account in the project directory, each the binary's own command with
 `--no-interaction` (`site-task NAME TASK`, MCP `site_task`):

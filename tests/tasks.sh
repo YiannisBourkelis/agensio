@@ -652,6 +652,14 @@ check "a site with no account of its own: its binary's task is refused, giving i
   "$CODE $(j '"yes" if "no account of its own" in d.get("error", "") and "site_update with user" in d["error"] else d') $(waiting) $(grep -c 'sites/ln.test/task.*ran as' $T/logs/audit.log)"
 "$BIN" ctl site-task ln.test schedule_run --scheduled --yes --reason scheduler --socket $CS > $T/out; RC=$?
 check "its scheduler's run is refused the same way, nothing waits" "1 yes 0" "$RC $(j '"yes" if "no account of its own" in d.get("error", "") else d') $(waiting)"
+# Its scheduler and queue worker set (the alpha.156 trial's N3): no unit of theirs is rendered without an account, which the
+# answer says, dry run or not; never refused, so the user may come after.
+ctl site-update ln.test --scheduler --dry-run > $T/out
+check "site-update --scheduler of it, a dry run: ok, with a warning that no timer comes until it has an account; nothing written" "True yes no" \
+  "$(j 'd["ok"]') $(j '"yes" if any(w.startswith("scheduler: no timer is rendered while ln.test runs under no account of its own") and "site_update with user" in w for w in d["warnings"]) else d["warnings"]') $(grep -q '^scheduler' $T/sites.d/ln.test.toml && echo yes || echo no)"
+ctl site-update ln.test --scheduler --queue-worker --yes --reason units > $T/out
+check "and the change itself: made, with the warning for both units" "True yes yes" \
+  "$(j 'd["ok"]') $(j '"yes" if any(w.startswith("queue_worker and scheduler: no unit of theirs is rendered while ln.test runs") for w in d["warnings"]) else d["warnings"]') $(grep -q '^scheduler = true' $T/sites.d/ln.test.toml && echo yes)"
 # Every task, not the binary's alone (0.1.0-alpha.156, the owner's decision): a Rails site without an account whose
 # directory is the server's account's ran its tasks as that account, the install's rule; now none runs, dry run included.
 RN=$T/www/rn.test/app; mkdir -p $RN; chown -R agensio:agensio $T/www/rn.test

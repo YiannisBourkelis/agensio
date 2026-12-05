@@ -8259,6 +8259,25 @@ static void test_control_sites() {
             // The presets whose site takes no install, copy or file change without an account (0.1.0-alpha.156): those whose tasks are the site's own.
             for (const char* app : {"rails", "redmine", "django", "wagtail", "node", "laravel", "laravel-rust", "laravel-go"}) CHECK(account_required(app));
             for (const char* app : {"php", "static", "proxy", "wordpress", "drupal", "grav", ""}) CHECK(!account_required(app));
+            // A compiled site's queue worker and scheduler wait for its account too (0.1.0-alpha.157, the alpha.156 trial's N3:
+            // a dry run that set the scheduler of such a site answered with nothing to say no timer comes): a warning, never a
+            // refusal, so the order of the two changes is the agent's.
+            SiteSpec lr;
+            lr.domain = "lr.test";
+            lr.app = "laravel-rust";
+            CHECK(units_without_account(lr).empty());
+            lr.scheduler = true;
+            CHECK(units_without_account(lr) == "scheduler: no timer is rendered while lr.test runs under no account of its own, so nothing runs "
+                                               "schedule_run (each run would be refused): site_update with user gives it one");
+            lr.queue_worker = true;
+            CHECK(units_without_account(lr) == "queue_worker and scheduler: no unit of theirs is rendered while lr.test runs under no account of its "
+                                               "own, so neither runs (each schedule_run would be refused): site_update with user gives it one");
+            lr.scheduler = false;
+            lr.app = "laravel-go";
+            CHECK(units_without_account(lr) == "queue_worker: no unit is rendered while lr.test runs under no account of its own, so no queue "
+                                               "worker runs: site_update with user gives it one");
+            lr.user = "r7";
+            CHECK(units_without_account(lr).empty());
         }
         std::ofstream(nroot + "/package.json") << "{}";
         CHECK(first().find("the application is in place: site-task kuma.example.com npm_ci") != npos);

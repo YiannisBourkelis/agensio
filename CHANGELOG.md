@@ -17,6 +17,15 @@
   PHP site over such a project got no warning (the alpha.156 trial on the test host). A Laravel Go
   project was and is recognised by `go.laravel.com` in its `go.mod`: the framework is that one module.
 
+- **Setting a compiled site's scheduler or queue worker without its account warns.** A Laravel Rust or
+  Laravel Go site without an account of its own gets no unit, the scheduler's timer included, since
+  alpha.156, yet `site-update --scheduler` of one answered ok with nothing to say so, dry run or not
+  (the alpha.156 trial on the test host). `site-create` and `site-update` now warn when the site's
+  `scheduler` or `queue_worker` is set while it has no account: no unit of theirs is rendered until it
+  has one. Not refused, so the account may come after. The configuration guide's sentence on a timer
+  installed before alpha.156 said it the wrong way round; it says now that each of its runs is refused
+  until the site has an account.
+
 ## 0.1.0-alpha.156 (2026-12-05)
 
 - **The PHP presets refuse a SQLite database's journals with it.** Every PHP preset (`php`, `laravel`,

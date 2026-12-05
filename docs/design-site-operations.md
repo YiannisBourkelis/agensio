@@ -1961,7 +1961,8 @@ What the preset expands into, each overridable by a hand-written location or key
   the unit is refused without it.
 - **`queue_worker`** and **`scheduler`** (booleans, false by default): whether the site has the queue
   worker's unit and the scheduler's timer (28.5). Laravel PHP's scheduler stays as it is: a Laravel PHP
-  site's unit is its scheduler.
+  site's unit is its scheduler. Neither is rendered for a site without an account of its own; setting one
+  there is answered with a warning, never refused (0.1.0-alpha.157, the alpha.156 trial's N3).
 - **`upstream`** optional on a managed site of these presets and of every preset with a unit: when the
   call names none, agensio assigns a port (28.11).
 - **The environment file** (`<config dir>/env/<site>.env`, section 13, root's and read by the unit's
