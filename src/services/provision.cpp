@@ -355,8 +355,18 @@ const char* find_binary(std::initializer_list<const char*> candidates) {
     return nullptr;
 }
 
+// server.user, by its name or by another name of its uid: never a site's account (0.1.0-alpha.156, the alpha.155 trial's
+// F1). The server refuses it first and the hosting rules at load; the helper reads the configuration as it lies on disk.
+bool is_server_account(const Config& cfg, const std::string& name, uid_t uid) {
+    if (cfg.user.empty()) return false;
+    if (name == cfg.user) return true;
+    const struct passwd* sp = ::getpwnam(cfg.user.c_str());
+    return sp && sp->pw_uid == uid;
+}
+
 // An account the helper may hand directories to: a system account with a nologin shell
-// whose home is its state directory, i.e. one created for a site (by us or by hand).
+// whose home is its state directory, i.e. one created for a site (by us or by hand), and
+// never the server's own (server.user), whose home could be such a directory too.
 bool site_account(const Config& cfg, const std::string& name, uid_t& uid, gid_t& gid, std::string& why) {
     const struct passwd* pw = ::getpwnam(name.c_str());
     if (!pw) {
@@ -365,6 +375,12 @@ bool site_account(const Config& cfg, const std::string& name, uid_t& uid, gid_t&
     }
     const std::string shell = pw->pw_shell ? pw->pw_shell : "";
     const std::string home = pw->pw_dir ? pw->pw_dir : "";
+    const uid_t found_uid = pw->pw_uid;
+    const gid_t found_gid = pw->pw_gid;
+    if (is_server_account(cfg, name, found_uid)) {  // after the copies: getpwnam's buffer is shared
+        why = "account " + server_user_refusal(name, cfg.user);
+        return false;
+    }
     if (!(shell.ends_with("/nologin") || shell.ends_with("/false"))) {
         why = "account " + name + " has a login shell; only site accounts (nologin) can own a site";
         return false;
@@ -373,8 +389,8 @@ bool site_account(const Config& cfg, const std::string& name, uid_t& uid, gid_t&
         why = "account " + name + "'s home is not " + cfg.state_dir + "/" + name + "; only site accounts can own a site";
         return false;
     }
-    uid = pw->pw_uid;
-    gid = pw->pw_gid;
+    uid = found_uid;
+    gid = found_gid;
     return true;
 }
 
@@ -1382,6 +1398,9 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
     if (!site) return fail("no site " + name + " in the configuration on disk");
     const std::string key = site->server_names.front();
     reply.set("site", key).set("action", action);
+    // Nor a unit for server.user under another name of its uid (service_unit refuses the name itself; 0.1.0-alpha.156).
+    if (const struct passwd* pw = site->user.empty() ? nullptr : ::getpwnam(site->user.c_str()); pw && is_server_account(fresh, site->user, pw->pw_uid))
+        return fail("user " + server_user_refusal(site->user, fresh.user));
     const json::Value render = control::service_unit(*site, fresh);
     const std::vector<control::RenderedUnit> units = control::rendered_units(render);
     if (units.empty()) return fail(render.get("error").empty() ? "site " + key + " has no unit agensio renders" : std::string(render.get("error")));

@@ -1519,6 +1519,13 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         error = "user: " + why;
         return needs;
     }
+    // Nor the account the server runs as (0.1.0-alpha.156, the alpha.155 trial's F1): the hosting rules refuse it at load
+    // too, which also catches another name of its uid; here the request is told before anything is written. An update of
+    // a site that has it is refused the same way until it names another account.
+    if (!spec.user.empty() && spec.user == cfg.user) {
+        error = "user: " + server_user_refusal(spec.user, cfg.user);
+        return needs;
+    }
     if (!spec.group.empty() && !valid_account(spec.group, why)) {
         error = "group: " + why;
         return needs;
@@ -2257,6 +2264,7 @@ json::Value schedule_units(const SiteConfig& site, const Config& cfg) {
     if (binary && site.entry.empty()) return fail.set("error", "the site names no entry, its binary, which the scheduler runs: site_update with entry");
     // schedule_run is a site task: refused for a site without an account of its own (0.1.0-alpha.156), so no timer is rendered to be refused every minute.
     if (site.user.empty()) return fail.set("error", needs_account_error("the scheduler's schedule_run"));
+    if (site.user == cfg.user) return fail.set("error", "user " + server_user_refusal(site.user, cfg.user));  // nor server.user (0.1.0-alpha.156)
     if (!binary && std::filesystem::symlink_status(std::filesystem::path(ts.dir) / "artisan", ec).type() != std::filesystem::file_type::regular)
         return fail.set("error", "no artisan file in " + ts.dir + " (the directory Laravel's tasks run in, from served_dir up): " +
                                      (ts.link.empty() ? std::string("this is no Laravel application") : linked_release_note(ts)) + ", so no scheduler is rendered");
@@ -2415,7 +2423,7 @@ bool account_required(std::string_view app) { return app != "php" && tasks::has_
 
 std::string needs_account_error(std::string_view what) {
     return "the site runs under no account of its own: give it one (site_update with user) first; " + std::string(what) +
-           " never runs as the server's account or root";
+           " runs only as the site's own account, which neither server.user nor root can be";
 }
 
 std::string service_preview(std::string_view site, std::string_view action, const json::Value& checked) {
@@ -2456,6 +2464,9 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     if ((node || binary) && !check_entry(site.entry, site.app).empty()) return fail.set("error", "entry: " + check_entry(site.entry, site.app));
     if (site.user.empty())
         return fail.set("error", needs_account_error(server));
+    // Nor as server.user (0.1.0-alpha.156; the hosting rules set such a site aside, but site-unit and the helper render from a
+    // file as it lies on disk).
+    if (site.user == cfg.user) return fail.set("error", "user " + server_user_refusal(site.user, cfg.user));
     const UpstreamAddress& a = site.proxy.address;
     const bool loopback = a.host == "127.0.0.1" || a.host == "::1" || a.host.starts_with("127.");
     if (!site.proxy.configured || a.unix || a.tls || !loopback || a.port == 0)
@@ -2661,8 +2672,8 @@ std::vector<std::string> next_steps(const SiteSpec& spec, const Config& cfg, boo
     const bool chains = !spec.user.empty() || !account_required(spec.app);
     if (!chains)
         cmds.push_back("# " + spec.domain + " runs under no account of its own, so its tasks (site-tasks " + spec.domain + " lists them), its service, an "
-                       "install and any change to its files are refused, never run as the server's account: site-update " + spec.domain + " --user NAME "
-                       "gives it one, and that answer names the steps");
+                       "install and any change to its files are refused, each running only as a site's own account: site-update " + spec.domain +
+                       " --user NAME gives it one, and that answer names the steps");
     if (chains && spec.app == "redmine") {
         // Redmine from its release archive (2026-09-27 report: the database.yml and Puma walls),
         // the steps still open by what is on disk (alpha.33 report: an update of an installed

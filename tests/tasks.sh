@@ -656,11 +656,11 @@ check "its scheduler's run is refused the same way, nothing waits" "1 yes 0" "$R
 RN=$T/www/rn.test/app; mkdir -p $RN; chown -R agensio:agensio $T/www/rn.test
 ctl site-create --domain rn.test --app rails --root $RN --no-user --upstream http://127.0.0.1:18393 --https none --listen-plain 127.0.0.1:18395 --yes --reason every > $T/create.out
 CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"db_migrate","dry_run":true,"confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/task)
-D=$(j '"yes" if "a site\x27s task never runs as the server\x27s account" in d.get("error", "") and "site_update with user" in d["error"] else d')
+D=$(j '"yes" if "a site\x27s task runs only as the site\x27s own account, which neither server.user nor root can be" in d.get("error", "") and "site_update with user" in d["error"] else d')
 CODE2=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"task":"db_migrate","confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/task)
 curl -sS -o $T/out --unix-socket $CS http://control/v1/sites/rn.test/tasks
 check "a Rails site with no account of its own: no task runs, dry run or not, never as the server's account; the listing says so" "409 yes 409 None yes 0" \
-  "$CODE $D $CODE2 $(j 'd["runs_as"], "yes" if "never runs as the server" in d.get("refused", "") else d') $(grep -c 'sites/rn.test/task.*running task' $T/logs/audit.log)"
+  "$CODE $D $CODE2 $(j 'd["runs_as"], "yes" if "runs only as the site\x27s own account" in d.get("refused", "") else d') $(grep -c 'sites/rn.test/task.*running task' $T/logs/audit.log)"
 cp $T/create.out $T/out
 check "its site-create answer says so in place of the task chain" "yes no" \
   "$(j '"yes" if any(x.startswith("# rn.test runs under no account of its own") and "site-update rn.test --user NAME" in x for x in d["next_steps"]) else d["next_steps"]') $(grep -q 'site-task rn.test' $T/out && echo yes || echo no)"
@@ -669,17 +669,17 @@ check "its site-create answer says so in place of the task chain" "yes no" \
 CODE=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"wb.tar","dry_run":true,"confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/install)
 CODE2=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"wb.tar","confirm":true,"reason":"every"}' http://control/v1/sites/rn.test/install)
 check "an install into it is refused, dry run or not, giving it an account first; nothing written, nothing waits, nothing audited as installing" "409 409 yes 0 0 0" \
-  "$CODE $CODE2 $(j '"yes" if "an install into a rails site never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d') $(ls -A $RN | wc -l | tr -d ' ') $(waiting) $(grep -c 'sites/rn.test/install.*installing' $T/logs/audit.log)"
+  "$CODE $CODE2 $(j '"yes" if "an install into a rails site runs only as the site" in d.get("error", "") and "site_update with user" in d["error"] else d') $(ls -A $RN | wc -l | tr -d ' ') $(waiting) $(grep -c 'sites/rn.test/install.*installing' $T/logs/audit.log)"
 # Nor a copy or any change to its files (0.1.0-alpha.156, the owner's decision), for the same reason; reading them stays.
 printf 'keep\n' > $RN/a.txt; chown agensio:agensio $RN/a.txt
 fpost() { curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "$2" "http://control/v1/sites/rn.test/$1"; }
 CODES="$(fpost copy '{"from":"a.txt","to":"b.txt","dry_run":true,"confirm":true,"reason":"every"}') $(fpost copy '{"from":"a.txt","to":"b.txt","confirm":true,"reason":"every"}')"
-CE=$(j '"yes" if "a copy in a rails site never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d')
+CE=$(j '"yes" if "a copy in a rails site runs only as the site" in d.get("error", "") and "site_update with user" in d["error"] else d')
 for op in '"op":"write","path":"c.txt","content":"x"' '"op":"edit","path":"a.txt","old":"keep","new":"gone"' '"op":"mkdir","path":"d"' \
           '"op":"move","path":"a.txt","to":"m.txt"' '"op":"delete","path":"a.txt"' '"op":"restore","path":"a.txt","version":"1"'; do
   for dry in true false; do CODES="$CODES $(fpost file "{$op,\"dry_run\":$dry,\"confirm\":true,\"reason\":\"every\"}")"; done
 done
-FE=$(j '"yes" if "a change to a rails site\x27s files never runs as the server" in d.get("error", "") and "site_update with user" in d["error"] else d')
+FE=$(j '"yes" if "a change to a rails site\x27s files runs only as the site" in d.get("error", "") and "site_update with user" in d["error"] else d')
 check "nor a copy or any change to its files, dry run or not: nothing changed, nothing waits, nothing audited; listing and reading them stay" \
   "409 409 409 409 409 409 409 409 409 409 409 409 409 409 yes yes a.txt keep 0 0 200 200" \
   "$CODES $CE $FE $(ls -A $RN | tr '\n' ' ')$(cat $RN/a.txt) $(waiting) $(grep -c 'sites/rn.test/\(copy\|file\)' $T/logs/audit.log) $(curl -sS -o /dev/null -w '%{http_code}' --unix-socket $CS 'http://control/v1/sites/rn.test/files?path=') $(curl -sS -o /dev/null -w '%{http_code}' --unix-socket $CS 'http://control/v1/sites/rn.test/files?path=a.txt&read=1')"

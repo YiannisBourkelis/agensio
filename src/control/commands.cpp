@@ -1774,7 +1774,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                        : (h.carried ? "the version loaded before keeps serving its sites" : "its sites are not served");
         if (h.hosting)
             add("error", "hosting_rule", "", std::move(msg),
-                "fix the owner or mode the message names, then reload; the other sites are not affected");
+                "fix what the message names (an owner, a mode, or the site's account), then reload; the other sites are not affected");
         else if (SiteSpec spec; !h.certificate && read_managed(h.file, spec))  // the control plane's own file (alpha.78)
             add("error", "site_file_held_back", spec.domain, std::move(msg),
                 spec.hsts_unnamed  // a bare update is refused until the change names a lifetime (the alpha.101 and .102 reports)
@@ -1804,7 +1804,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             if (const auto* r = running.held(h.file); !r || (r->error.find(h.error) == std::string::npos && h.error.find(r->error) == std::string::npos))
                 disk_held.push_back(h);
         for (const auto& e : hosting)
-            add("error", "hosting_rule", "", e, "fix the ownership, then agensio -t");
+            add("error", "hosting_rule", "", e, "fix what it names (an owner, a mode, or a site's account), then agensio -t");
         // A credential file readable by others or by a group not the site's (2026-10-22): no site is set
         // aside for it (stopped, the site makes the file no more private); a start or a reload has the
         // helper make the site's account's own files private, so what is said here is what that has

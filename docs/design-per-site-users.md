@@ -129,7 +129,8 @@ administrator or a panel, not by the server process.
 
 For every site with `user`:
 
-1. The user and group exist.
+1. The user and group exist, and the user is not `server.user` (by name or by uid): the
+   site's PHP would run as the server's own account (0.1.0-alpha.156, the alpha.155 trial).
 2. The site root and everything `open_basedir` names are owned by the site user or
    root, and are not writable by other users (no group or world write bits unless the
    group is the site's own group). The root itself (and the project above a Laravel

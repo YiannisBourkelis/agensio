@@ -43,7 +43,8 @@ agent host  --stdin/stdout-->  agensio mcp  --unix socket-->  agensio (control A
   restart, or a port above 1023 (`docs/configuration.md` 1c).
 - Every value that could end up in a root command (`user`, `group`, `root`, certificate
   paths) is validated first: account names must match `^[a-z_][a-z0-9_-]{0,31}$` and may
-  not be a system account or a word for "none"; paths must be absolute and free of shell
+  not be a system account, the account the server runs as (`server.user`), or a word for
+  "none"; paths must be absolute and free of shell
   characters. A refused value never produces a `useradd` or `chown` line. "No account"
   is `no_user: true` (or JSON `null`), never the string `"null"`: such a site runs no task
   and no unit, never as the server's account, so its `next_steps` say that in place of the

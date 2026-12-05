@@ -18,7 +18,7 @@ T=$(mktemp -d /tmp/agensio-siteuser.XXXXXX); chmod 755 "$T"
 source "$(dirname "$0")/approve-lib.sh"; gated_setup "$BIN" $T/agensio.toml $T/run/control.sock; GATED_AS=agensio
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; [ -f "$T/fpm.pid" ] && kill "$(cat "$T/fpm.pid")" 2>/dev/null; rm -f $POOLD/agensio-t1-*.conf; userdel t1 2>/dev/null; rm -rf "$T"; }
+cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; [ -f "$T/fpm.pid" ] && kill "$(cat "$T/fpm.pid")" 2>/dev/null; rm -f $POOLD/agensio-t1-*.conf; userdel t1 2>/dev/null; userdel -f agalias 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www; chown agensio:agensio $T/sites.d $T/logs $T/state
@@ -108,6 +108,37 @@ check "public/index.php requires the project's src/, open_basedir keeps PHP insi
 check "the project's other files have no URL: the old s.txt and src/lib.php are 404" "404 404" "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: t1.test' http://127.0.0.1:18098/s.txt) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: t1.test' http://127.0.0.1:18098/src/lib.php)"
 health=$("$BIN" ctl health --socket $T/run/control.sock)
 check "health has no error finding and names the any-script note for the php site" "0 yes" "$(echo "$health" | grep -o '"severity":"error"' | wc -l | tr -d ' ') $(echo "$health" | grep -q '"code":"php_any_script_runs","site":"t1.test"' && echo yes)"
+
+# 5. A site's account is never server.user (0.1.0-alpha.156, the alpha.155 trial's F1): its PHP, tasks and units would run as
+# the server's own account, which reads every site's configuration and administers the control socket. site-create refuses
+# it, dry run or not, with no file and no command for root; a hand-written site file naming it, or another name of its uid,
+# is set aside (-t warns, --strict fails, health says why, the site is not served), and agensio pools writes no pool for it.
+mkdir -p $T/www/sa.test/app
+for dry in --dry-run ""; do
+  "$BIN" ctl site-create --domain sa.test --app laravel-rust --entry app --user agensio --root $T/www/sa.test/app --upstream http://127.0.0.1:18296 \
+    --https none --listen-plain 127.0.0.1:18099 $dry --yes --reason f1 --socket $T/run/control.sock > $T/sa$dry.out 2>&1; echo $? > $T/sa$dry.rc
+done
+check "site-create with server.user as the site's account is refused, dry run or not: no file, no command for root" "refused refused yes no no" \
+  "$([ "$(cat $T/sa--dry-run.rc)" != 0 ] && echo refused) $([ "$(cat $T/sa.rc)" != 0 ] && echo refused) $(cat $T/sa--dry-run.out $T/sa.out | grep -c "user: 'agensio' is the account the server runs as; a site needs one of its own" | sed 's/^2$/yes/') $([ -e $T/sites.d/sa.test.toml ] && echo yes || echo no) $(grep -q 'chown agensio' $T/sa--dry-run.out $T/sa.out && echo yes || echo no)"
+install -d -o agensio -g agensio -m 2750 $T/www/hw.test
+echo '<?php echo "as=", get_current_user();' > $T/www/hw.test/index.php; chown agensio:agensio $T/www/hw.test/index.php
+printf '[[site]]\nserver_name = ["hw.test"]\nlisten = ["127.0.0.1:18099"]\nroot = "%s"\nuser = "agensio"\napp = "php"\n' "$T/www/hw.test" > $T/sites.d/hw.toml
+kill -HUP "$(cat $T/agensio.pid)"; sleep 1
+"$BIN" -t -c $T/agensio.toml > $T/hw-t.out 2>&1; trc=$?
+"$BIN" -t --strict -c $T/agensio.toml > /dev/null 2>&1; src=$?
+check "a hand-written site file naming server.user is set aside: -t warns and passes, --strict fails" "0 yes 1" \
+  "$trc $(grep -q "hw.toml.*set aside.*site hw.test: user 'agensio' is the account the server runs as" $T/hw-t.out && echo yes) $src"
+health=$("$BIN" ctl health --socket $T/run/control.sock)
+check "health names it as a hosting_rule finding with the account to give, and the site is not served" "yes 000" \
+  "$(echo "$health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if any(f["code"] == "hosting_rule" and "is the account the server runs as" in f["message"] and "the site\x27s account" in f["fix"] for f in d["findings"]) else d["findings"])') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: hw.test' http://127.0.0.1:18099/index.php 2>/dev/null)"
+rc=0; "$BIN" pools -c $T/agensio.toml > $T/hw-pools.out 2>&1 || rc=$?
+check "agensio pools writes no pool while a site has server.user: refused, naming the site; no pool file for it" "1 yes 0" \
+  "$rc $(grep -q "configuration error: site hw.test: user 'agensio' is the account the server runs as" $T/hw-pools.out && echo yes) $(ls $POOLD/agensio-agensio-*.conf 2>/dev/null | wc -l | tr -d ' ')"
+useradd -o -u "$(id -u agensio)" -g agensio -M -s /usr/sbin/nologin agalias
+sed -i 's/^user = "agensio"$/user = "agalias"/' $T/sites.d/hw.toml
+"$BIN" -t -c $T/agensio.toml > $T/hw-t.out 2>&1
+check "nor another name of its uid" "yes" "$(grep -q "site hw.test: user 'agalias' has the uid of server.user (agensio), the account the server runs as" $T/hw-t.out && echo yes)"
+rm -f $T/sites.d/hw.toml; kill -HUP "$(cat $T/agensio.pid)"; sleep 0.5
 echo "site-user: $pass passed, $fail failed"
 [ $fail = 0 ] || { echo "--- error.log"; cat $T/logs/error.log; echo "--- server.out"; cat $T/server.out; echo "--- health"; echo "$health"; }
 [ $fail = 0 ]

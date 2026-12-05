@@ -5,7 +5,8 @@ Every recipe is a `## ` heading in a category file. For each one:
   - its ```toml blocks, joined in order (a main-file block and a site-file block are one
     configuration), load with `agensio -t`: the file system paths they name are moved under a
     scratch tree and created there (directories, a certificate, a users file), and accounts or
-    groups this machine does not have are replaced by the test's own. The only warnings allowed
+    groups this machine does not have are replaced by the test's own (a [server] user is dropped
+    instead, so that account runs the server and the sites take it). The only warnings allowed
     are an unreachable php-fpm or origin (no test machine runs the recipe's application) and the
     ones the recipe declares with a `# expect: TEXT` line; `# expect-error: TEXT` declares a
     configuration the recipe shows being refused;
@@ -122,6 +123,20 @@ def prepare(text, base):
         except KeyError:
             return f'{key} = "{my_group if key != "user" else me}"'
 
+    # A [server] user this machine does not have is dropped, not replaced: the test's own account then runs the server and
+    # stands for each site's account too, which a site may not share with server.user (0.1.0-alpha.156), but may with a
+    # server run by one account for its own sites (docs/configuration.md 11).
+    lines, table = [], ""
+    for line in text.split("\n"):
+        if h := re.match(r'\s*\[\[?\s*([A-Za-z0-9_."]+)\s*\]\]?\s*(#.*)?$', line):
+            table = h.group(1)
+        if table == "server" and (m := re.match(r'\s*user\s*=\s*"([^"]+)"', line)):
+            try:
+                pwd.getpwnam(m.group(1))
+            except KeyError:
+                line = "# " + line.strip() + "  (no such account here: the test's own runs the server)"
+        lines.append(line)
+    text = "\n".join(lines)
     text = re.sub(r'\b(user|group|admins|operators|viewers)\s*=\s*"([^"]+)"', account, text)
     conf_dir = os.path.join(base, "etc/agensio")
     os.makedirs(conf_dir, exist_ok=True)

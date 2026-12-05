@@ -2236,6 +2236,11 @@ was reported `php_tmp_missing` and `pools_stale` before this rule).
 mode, and what was expected (what a refusal does follows the list):
 
 - the user or group does not exist;
+- the user is `server.user`, the account the server runs as, or another name of its uid: the
+  site's PHP, tasks and units would run as the account that reads every site's configuration
+  and administers the control socket (0.1.0-alpha.156; `site-create` and `site-update` refuse
+  it too, and `agensio pools` writes no pool while a site has it). A server with no
+  `server.user`, run by one account for its own sites, gives them that account;
 - the root or an `open_basedir` entry is not owned by the user (or root), or is writable
   by other users;
 - the root (or the project above a Laravel `public/`) cannot be read by the server's

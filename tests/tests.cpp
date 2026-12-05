@@ -4364,6 +4364,10 @@ static void test_served_dir() {
         unowned.user.clear();
         const json::Value nu = control::service_unit(unowned, sc);
         CHECK(!nu["ok"].boolean() && nu.get("error").find("no account of its own") != std::string_view::npos && nu["units"].is_null());
+        // Nor as server.user (0.1.0-alpha.156).
+        Config as_server = sc;
+        as_server.user = sc.sites[0].user;
+        CHECK(control::service_unit(sc.sites[0], as_server).get("error").find("is the account the server runs as") != std::string_view::npos);
     }
     fs::remove_all(dir);
 }
@@ -5389,6 +5393,11 @@ static void test_tasks() {
         SiteConfig nouser = rs;
         nouser.user.clear();
         CHECK(control::service_unit(nouser, cfg).get("error").find("no account of its own") != std::string_view::npos);
+        // Nor a unit as server.user (0.1.0-alpha.156, the alpha.155 trial's F1): the helper renders from the file on disk.
+        Config srv = cfg;
+        srv.user = "r1";
+        CHECK(control::service_unit(rs, srv).get("error") == "user 'r1' is the account the server runs as; a site needs one of its own, or its PHP, tasks and "
+                                                              "units would run as the account that reads every site's configuration and administers the control socket");
         SiteConfig remote = rs;
         remote.proxy.address.host = "10.0.0.5";
         CHECK(control::service_unit(remote, cfg).get("error").find("loopback") != std::string_view::npos);
@@ -6257,6 +6266,36 @@ static void test_hosting_rules() {
     cfg.sites[1].access_log = "/var/log/agensio/blog.log";
     cfg.sites[1].root = app + "/public";
     CHECK(count_with("nested or equal roots") == 1);
+    cfg.sites[1].root = blog;
+    // A site's account is never server.user (0.1.0-alpha.156, the alpha.155 trial's F1), by its name or by another name of
+    // its uid, and the site alone is concerned (set aside, not the host); a server with no server.user, run by one account
+    // for its own sites, gives them that account.
+    facts.user = [](const std::string& n, unsigned& uid, unsigned& gid) {
+        if (n == "web1") { uid = 1001; gid = 1001; return true; }
+        if (n == "web2") { uid = 1002; gid = 1002; return true; }
+        if (n == "agensio" || n == "agalias") { uid = 33; gid = 33; return true; }
+        return false;
+    };
+    CHECK(count_with("the account the server runs as") == 0);
+    cfg.user = "agensio";
+    CHECK(count_with("the account the server runs as") == 0);
+    cfg.sites[0].user = "agensio";
+    CHECK(count_with("site shop: user 'agensio' is the account the server runs as; a site needs one of its own, or its PHP, tasks and units "
+                     "would run as the account that reads every site's configuration and administers the control socket") == 1);
+    {
+        const auto errs = hosting_errors(cfg, facts);
+        CHECK(std::count_if(errs.begin(), errs.end(), [](const HostingError& e) {
+                  return e.message.find("the account the server runs as") != std::string::npos && e.sites == std::vector<std::size_t>{0} && e.server_account;
+              }) == 1);
+        // The one rule `agensio pools` applies too (the others concern what it writes).
+        CHECK(std::count_if(errs.begin(), errs.end(), [](const HostingError& e) { return e.server_account; }) == 1);
+    }
+    cfg.sites[0].user = "agalias";
+    CHECK(count_with("site shop: user 'agalias' has the uid of server.user (agensio), the account the server runs as; a site needs one of its own") == 1);
+    cfg.user.clear();
+    cfg.sites[0].user = "agensio";
+    CHECK(count_with("the account the server runs as") == 0);
+    cfg.sites[0].user = "web1";
     cfg.group = "missing";
     CHECK(count_with("server.group") == 1);
     fs::remove_all(dir);
@@ -8180,7 +8219,8 @@ static void test_control_sites() {
             std::string all;
             for (const auto& st : next_steps(unowned, cfg, false)) all += st + "\n";
             CHECK(all.find("# kuma.example.com runs under no account of its own, so its tasks (site-tasks kuma.example.com lists them), its service, an "
-                           "install and any change to its files are refused, never run as the server's account: site-update kuma.example.com --user NAME gives it one") != npos &&
+                           "install and any change to its files are refused, each running only as a site's own account: site-update kuma.example.com --user NAME gives it "
+                           "one") != npos &&
                   all.find("site-task ") == npos && all.find("npm_ci") == npos);
             // The presets whose site takes no install, copy or file change without an account (0.1.0-alpha.156): those whose tasks are the site's own.
             for (const char* app : {"rails", "redmine", "django", "wagtail", "node", "laravel", "laravel-rust", "laravel-go"}) CHECK(account_required(app));
@@ -8241,6 +8281,26 @@ static void test_control_sites() {
         SiteSpec probe = spec;
         std::string e;
         CHECK(json::parse(R"({"user":"web1","no_user":true})", body, err) && (apply_request(body, cfg, probe, e), e.find("no_user is true but user") != std::string::npos));
+    }
+    {
+        // Never server.user (0.1.0-alpha.156, the alpha.155 trial's F1): the request is refused before anything is written, a
+        // site that has it too until it names another; with no server.user, the account the server runs as is a site's own.
+        Config su = cfg;
+        su.user = "agensio";
+        SiteSpec probe = spec;
+        std::string e;
+        CHECK(json::parse(R"({"user":"agensio"})", body, err) && (apply_request(body, su, probe, e), e == "user: 'agensio' is the account the server runs "
+                                                                                                         "as; a site needs one of its own, or its PHP, tasks and units would run as the account that reads every site's configuration "
+                                                                                                         "and administers the control socket"));
+        SiteSpec has = spec;
+        has.user = "agensio";
+        e.clear();
+        CHECK(json::parse(R"({"aliases":["www.shop.test"]})", body, err) && (apply_request(body, su, has, e), e.starts_with("user: 'agensio' is the account")));
+        e.clear();
+        CHECK(json::parse(R"({"user":"agensio2"})", body, err) && (apply_request(body, su, probe, e), e.find("account the server runs as") == std::string::npos));
+        SiteSpec own = spec;
+        e.clear();
+        CHECK(json::parse(R"({"user":"agensio"})", body, err) && (apply_request(body, cfg, own, e), e.find("account the server runs as") == std::string::npos));
     }
     // The two ways to say "no account" agree; the decision text names the boolean.
     SiteSpec none_a = spec, none_b = spec;

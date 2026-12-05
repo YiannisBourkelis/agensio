@@ -43,6 +43,20 @@
   Upgrading: a Laravel site without an account whose scheduler timer is installed has every run
   refused from this version on; give the site an account, or remove the timer.
 
+- **A site's account is never the one the server runs as.** Nothing refused a site whose `user` is
+  `server.user`, so such a site's PHP pool, tasks and units would run as the account that reads every
+  site's configuration, writes the managed site files and administers the control socket (the alpha.155
+  trial on the test host, for a Laravel Rust site; a PHP site's pool too). Now `site-create` and
+  `site-update` refuse it (`user: 'agensio' is the account the server runs as; ...`), the hosting rules
+  set such a site aside at load, by its name or another name of its uid (`agensio -t` warns, `--strict`
+  fails, health `hosting_rule`), `site-unit` renders no unit for it, and the helper refuses it in every
+  operation that acts as a site's account, by name and uid, where before only the account's home kept the
+  packaged `agensio` account out. A server with no `server.user`, run by one account for its own sites,
+  gives them that account as before. The answer to a site without an account says that its tasks, units
+  and files run only as the site's own account, which neither `server.user` nor root can be.
+  Upgrading: a site whose `user` is `server.user` is set aside at the next reload or start; give it an
+  account of its own (`site-update NAME --user NAME`).
+
 - **A Laravel Rust or Laravel Go install's approval says when it approves no binary.** Its reasons and
   preview said that the release's program becomes the site's approved binary, while a release holding
   several programs, without the site's `entry` (or `app`, for Go), installs with none approved, the first

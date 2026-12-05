@@ -76,7 +76,13 @@ struct ServerAccount {
 };
 ServerAccount server_account(const Config& cfg, const HostFacts& facts);
 
-// The rules of docs/design-per-site-users.md for every site with `user`: accounts exist;
+// Why a site's account is never the one the server runs as (server.user), `account` being that name or another name of
+// its uid: the site's PHP, tasks and units would run as the account that reads every site's configuration and
+// administers the control socket (0.1.0-alpha.156, the alpha.155 trial's F1). One text for the control plane, the
+// hosting rules and the helper.
+std::string server_user_refusal(std::string_view account, std::string_view server_user);
+
+// The rules of docs/design-per-site-users.md for every site with `user`: accounts exist, none of them server.user;
 // roots and open_basedir entries owned by the user (or root) and not writable by others;
 // secrets (.env, wp-config.php, .git, ...) not readable by others; the pool socket owned
 // by the user and agensio's group, mode 0660 at most; no two users sharing a root, socket,
@@ -92,6 +98,9 @@ struct HostingError {
     // gave; "" for every other rule. isolate_hosting sets no site aside for it (2026-10-22).
     std::string credential;
     FileFacts facts;
+    // A site whose user is server.user (rule 1, 0.1.0-alpha.156): the one rule `agensio pools` applies too, since no pool
+    // it writes could fix it and the pool would run the site's PHP as the server's own account.
+    bool server_account = false;
 };
 std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& facts);
 // The hosting rules applied the way site files load (docs/design-site-operations.md 26, step

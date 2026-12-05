@@ -610,6 +610,7 @@ int main(int argc, char** argv) {
                              "                    for [control] trash_keep days; the account is kept\n"
                              "        site-restore ENTRY | trash-delete ENTRY | trash-expire (the trash's entries: `trash` lists them)\n"
                              "        site-create --domain D [--alias A]... [--https auto|none] [--cert F --key F] [--user U|--no-user]\n"
+                             "                    (--user: the site's own account, never root, another system account or server.user)\n"
                              "                    [--group G] [--app NAME] [--root DIR] [--served-dir DIR] [--env-file F] [--upstream URL] [--project NAME] [--entry FILE] [--php-socket S]\n"
                              "                    [--php-children N] [--php-version V] [--no-redirect] [--canonical NAME] [--listen-plain A] [--listen-tls A]\n"
                              "                    [--no-served-dir] [--no-env-file] [--no-project] [--no-entry] (site-update: each emptied, as a change\n"
@@ -1717,13 +1718,18 @@ int main(int argc, char** argv) {
     // start, under -t and before a reload is signalled, so the message names the path and the
     // mode to fix. A site that breaks one is set aside with its file (design section 26, C2);
     // what remains is the server's own account and the main file's sites, which refuse it all.
-    // Not for `agensio pools`: writing the pools is how a socket rule is fixed.
+    // Not for `agensio pools`: writing the pools is how a socket rule is fixed (but for server.user as a site's user).
     // The certificates the same way (C3): the start loads each pair in the server, which sets aside a
     // site whose pair does not load; -t, --explain and reload load them here as the start would.
     std::vector<std::string> hosting_errors, certificate_notes;
     try {
         cfg = agensio::load_config(config_path, nullptr, true);  // the record of the files served ranks conflicts as at the last reload
         if (!pools) hosting_errors = agensio::isolate_hosting(cfg, agensio::system_facts(), nullptr);
+        // But the one rule no pool can fix: a site whose user is server.user would have its PHP run as the server's own
+        // account (0.1.0-alpha.156), so no pool is written while a site has it.
+        if (pools)
+            for (auto& e : agensio::hosting_errors(cfg, agensio::system_facts()))
+                if (e.server_account) hosting_errors.push_back(std::move(e.message));
         // The logs as the start opens them (docs/configuration.md 8c; the alpha.129 report, P2), before the
         // certificates as in the server; not for a reload, which keeps the files it has open.
         if (!pools && (test_only || explain) && !reload)

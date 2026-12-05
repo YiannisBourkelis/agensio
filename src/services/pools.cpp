@@ -188,6 +188,13 @@ HostFacts system_facts() {
     return f;
 }
 
+std::string server_user_refusal(std::string_view account, std::string_view server_user) {
+    return "'" + std::string(account) + "' " +
+           (account == server_user ? std::string("is") : "has the uid of server.user (" + std::string(server_user) + "),") +
+           " the account the server runs as; a site needs one of its own, or its PHP, tasks and units would run as the account that "
+           "reads every site's configuration and administers the control socket";
+}
+
 ServerAccount server_account(const Config& cfg, const HostFacts& facts) {
     ServerAccount a;
     a.user = cfg.user;
@@ -278,7 +285,10 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
         return (f.mode & 0005) == 0005;
     };
 
-    // Rule 1: accounts exist.
+    // Rule 1: accounts exist, and none is the server's own (server.user, by name or by uid; 0.1.0-alpha.156, the alpha.155
+    // trial's F1). A server with no server.user, run by one account for its own sites, gives them that account.
+    unsigned server_uid = 0, server_primary = 0;
+    const bool server_uid_known = !cfg.user.empty() && facts.user(cfg.user, server_uid, server_primary);
     for (std::size_t i = 0; i < cfg.sites.size(); ++i) {
         const SiteConfig& site = cfg.sites[i];
         if (site.user.empty()) continue;
@@ -288,8 +298,16 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
         sf.index = i;
         sf.name = "site " + site.server_names.front();
         unsigned primary = 0;
+        if (!cfg.user.empty() && site.user == cfg.user) {
+            errors.push_back({sf.name + ": user " + server_user_refusal(site.user, cfg.user), scope, {}, {}, true});
+            continue;
+        }
         if (!facts.user(site.user, sf.uid, primary)) {
             add(sf.name + ": user '" + site.user + "' does not exist");
+            continue;
+        }
+        if (server_uid_known && sf.uid == server_uid) {
+            errors.push_back({sf.name + ": user " + server_user_refusal(site.user, cfg.user), scope, {}, {}, true});
             continue;
         }
         sf.gid = primary;
