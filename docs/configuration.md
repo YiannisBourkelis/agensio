@@ -884,8 +884,9 @@ yet: every request goes to Puma, and Rails' own public file server answers what 
 `public/` (serving it from disk is step 7 of `docs/design-site-operations.md`). The paths
 scanners probe are answered 404 by agensio itself and never reach the application:
 `/config/master.key`, `/config/database.yml`, `/config/secrets.yml`,
-`/config/credentials.yml.enc`, `/config/credentials/`, `/.env`, `/.env.production`,
-`/.kamal/`, `/.git/`, `/Gemfile`, `/Gemfile.lock`, `/log/production.log` and everything
+`/config/credentials.yml.enc`, `/config/credentials/`, `/.env` and every path that begins
+with it (`/.env.local`, `/.env.production`: since 0.1.0-alpha.157, before which only those two
+names were refused), `/.kamal/`, `/.git/`, `/Gemfile`, `/Gemfile.lock`, `/log/production.log` and everything
 below `/storage/` (Rails keeps its
 databases and Active Storage's disk files there and routes none of it; Active Storage
 answers under `/rails/active_storage/`), and any path ending in `.sqlite3`,
@@ -1033,7 +1034,7 @@ What the preset adds:
 | `/static/` | the file below `<root>/static/`, else 404 (never the application); a name that carries its content's hash (`base.85e6f9d19e42.css`, what `ManifestStaticFilesStorage` writes, Wagtail's production default) gets `Cache-Control: public, max-age=31536000, immutable`, any other name `public, max-age=300`, then revalidation by `ETag`, so an upgrade reaches browsers |
 | `/media/` | the file below `<root>/media/`, else 404; `X-Content-Type-Options: nosniff` and `Content-Security-Policy: script-src 'none'; form-action 'none'; base-uri 'none'`, so an uploaded HTML or SVG page runs no script on the site's origin (no `sandbox`: a browser's PDF viewer refuses a sandboxed document) |
 | `/media/documents/` (wagtail) | 404: Wagtail serves documents through its own view (`/documents/ID/NAME`), which checks a collection's privacy |
-| `/.env`, `/.git/`, `/manage.py`, `/requirements.txt`, `/agensio_settings.py`, `/db.sqlite3`, `/Dockerfile`, `/.dockerignore` | 404 at the edge |
+| `/.env` and every path that begins with it (`/.env.local`, `/.env.production`: since 0.1.0-alpha.157, before which they were forwarded), `/.git/`, `/manage.py`, `/requirements.txt`, `/agensio_settings.py`, `/db.sqlite3`, `/Dockerfile`, `/.dockerignore` | 404 at the edge |
 | a path ending in `.py`, `.pyc`, `.pyo`, `.sqlite3` (and `-wal`, `-shm`, `-journal`), `.log`, `.key`, `.sql`, `.env` | 404, on the application's paths and in the two served directories |
 | everything else | the upstream (Gunicorn) |
 
@@ -1146,7 +1147,9 @@ agensio ctl site-service ag8.example.com install --yes --reason wagtail   # the 
 
 A Node application runs as the site's account under root's `node` (`[control] runtimes.node`)
 on a loopback port; agensio forwards every request to it, WebSocket upgrades included (it
-serves its own files), and answers these itself with a 404, never forwarded: `/.env`,
+serves its own files), and answers these itself with a 404, never forwarded: `/.env` and
+every path that begins with it (`/.env.local`, `/.env.production`, which dotenv-flow, Next.js
+and Vite keep at the project's top: since 0.1.0-alpha.157, before which they were forwarded),
 `/.git/`, `/.npmrc`, `/node_modules/`, `/package.json`, `/package-lock.json`,
 `/npm-shrinkwrap.json`, `/yarn.lock`, `/pnpm-lock.yaml`, and any path ending in `.db`,
 `.sqlite`, `.sqlite3` (each with its `-wal`, `-shm` and `-journal`; `.sqlite`'s since

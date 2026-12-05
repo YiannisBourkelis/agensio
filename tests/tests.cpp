@@ -5363,8 +5363,23 @@ static void test_tasks() {
         const auto it = std::find_if(rs.locations.begin(), rs.locations.end(), [&](const LocationConfig& l) { return l.path == path && l.exact == exact; });
         return it != rs.locations.end() && it->handler == "deny" && it->kind == HandlerKind::static_ && it->origin == "preset:rails";
     };
-    CHECK(refused_at("/config/master.key", true) && refused_at("/.env", true) && refused_at("/Gemfile.lock", true) && refused_at("/config/credentials/", false) &&
+    CHECK(refused_at("/config/master.key", true) && refused_at("/.env", false) && refused_at("/Gemfile.lock", true) && refused_at("/config/credentials/", false) &&
           refused_at("/.kamal/", false) && refused_at("/config/secrets.yml", true));
+    // Every name that begins with /.env, on each preset that forwards to an application run from its project directory
+    // (0.1.0-alpha.157, the alpha.156 trial's F1: a Node site forwarded /.env.local, Rails and Django sites the same):
+    // dotenv, dotenv-rails, python-dotenv and Next.js keep .env.local and .env.production there, as the compiled presets
+    // refuse them since alpha.156. /.well-known/ stays the application's.
+    auto env_refused = [](const SiteConfig& site, const std::string& origin) {
+        bool ok = Router::location(site, "/.well-known/security.txt").kind == HandlerKind::proxy;
+        for (const char* p : {"/.env", "/.env.local", "/.env.production", "/.env.development.local", "/.env.backup", "/.envrc", "/.env/x"}) {
+            const LocationConfig& l = Router::location(site, p);
+            if (l.handler == "deny" && l.origin == origin) continue;
+            std::printf("  %s forwards %s\n", site.app.c_str(), p);
+            ok = false;
+        }
+        return ok;
+    };
+    CHECK(env_refused(rs, "preset:rails"));
     CHECK(Router::location(rs, "/config/master.key").handler == "deny" && Router::location(rs, "/config/credentials/production.key").handler == "deny" &&
           Router::location(rs, "/config").kind == HandlerKind::proxy && Router::location(rs, "/storage/db/production.sqlite3").handler == "deny" &&
           Router::location(rs, "/storage/files/ab/cd/abcdef").handler == "deny");
@@ -5479,6 +5494,7 @@ static void test_tasks() {
         CHECK(Router::location(ws, "/media/documents/report.pdf").handler == "deny" && Router::location(ws, "/manage.py").handler == "deny" &&
               Router::location(ws, "/agensio_settings.py").handler == "deny" && Router::location(ws, "/admin/login/").kind == HandlerKind::proxy &&
               Router::location(ws, "/documents/1/report.pdf").kind == HandlerKind::proxy);
+        CHECK(env_refused(ws, "preset:wagtail"));
         CHECK(refused_suffix("/media/x.py", me.deny_suffixes) && refused_suffix("/static/db.sqlite3", st.deny_suffixes) &&
               refused_suffix("/whatever/settings.py", Router::location(ws, "/whatever/settings.py").deny_suffixes) &&
               !refused_suffix("/media/images/x.png", me.deny_suffixes));
@@ -5515,6 +5531,7 @@ static void test_tasks() {
         const LocationConfig& hr = Router::location(hc.sites[0], "/blog/settings.py");
         CHECK(hr.kind == HandlerKind::proxy && hr.origin == "preset:django" && refused_suffix("/blog/settings.py", hr.deny_suffixes) &&
               hr.add_headers.size() == 1 && hr.add_headers[0].first == "X-Robots-Tag");
+        CHECK(env_refused(hc.sites[0], "preset:django"));
         CHECK(!app_context(hc, hc.sites[0]).hsts && !app_context(hc, hc.sites[0]).https_redirect);
         write("hh.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
                          "upstream = \"http://127.0.0.1:3009\"\nhsts = \"1y\"\nhttp = \"redirect\"\n");  // behind a proxy that holds the certificate
@@ -5570,6 +5587,7 @@ static void test_tasks() {
               Router::location(ns, "/.npmrc").handler == "deny" &&
               refused_suffix("/data/kuma.db", Router::location(ns, "/data/kuma.db").deny_suffixes) &&
               !refused_suffix("/assets/index.js", Router::location(ns, "/assets/index.js").deny_suffixes));
+        CHECK(env_refused(ns, "preset:node"));
         // Every database ending with its journals: a .sqlite file's -wal holds the rows not yet checkpointed (the
         // alpha.154 trial: .db and .sqlite3 had theirs, .sqlite had none).
         for (const char* p : {"/data/kuma.db-wal", "/data/kuma.db-shm", "/data/kuma.db-journal", "/db.sqlite", "/db.sqlite-wal", "/db.sqlite-shm",

@@ -42,7 +42,8 @@ add_headers = { "Cache-Control" = "public, max-age=86400" }
 **What it does.** Every request goes to the application, WebSocket upgrades included, except
 two kinds. `/assets/` comes from disk, which costs the application nothing; keep it only when
 the application serves that directory as it is. And the project's own files are a `404` from
-agensio, never forwarded: `/.env`, `/.git/`, `/.npmrc`, `/node_modules/`, `/package.json` and
+agensio, never forwarded: `/.env` and every path beginning with it (`/.env.local`,
+`/.env.production`), `/.git/`, `/.npmrc`, `/node_modules/`, `/package.json` and
 the lockfiles, and any path ending in `.db`, `.sqlite`, `.sqlite3` (with their journals),
 `.log`, `.key`, `.sql` or `.env`. Node closes a kept connection after 5 s without a request, while agensio keeps one for
 30 s by default; a request sent at the moment Node closes gets `502`, unless it is a GET or
@@ -200,8 +201,8 @@ add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }   # th
 **What it does.** Puma answers everything except `/assets/`, which agensio reads from
 `public/assets/` with the year-long cache that fingerprinted asset names allow. The rails
 preset answers `404` itself for what scanners look for in a Rails tree, so Puma never sees
-those requests: `/config/master.key`, `/config/database.yml`, `/config/secrets.yml`, `/config/credentials/`, `/.env`,
-`/.git/`, `/Gemfile.lock`, everything below `/storage/` (the SQLite databases and Active
+those requests: `/config/master.key`, `/config/database.yml`, `/config/secrets.yml`, `/config/credentials/`, `/.env` and
+every path beginning with it (`/.env.local`, `/.env.production`), `/.git/`, `/Gemfile.lock`, everything below `/storage/` (the SQLite databases and Active
 Storage's files), and any path ending in `.sqlite3`, `.log`, `.key` or `.sql`. Rails builds
 its links and redirects from `Host` and `X-Forwarded-Proto`, which agensio sends; a redirect
 that still names Puma's own address (`http://127.0.0.1:3000/...`) is rewritten to the site.

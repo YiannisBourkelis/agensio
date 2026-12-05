@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.157 (unreleased)
+
+- **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
+  `rails`, `redmine`, `django` or `wagtail` site answered 404 for `/.env` (Rails for `/.env.production`
+  too) and forwarded `/.env.local`, `/.env.production` and the rest to the application (the alpha.156
+  trial on the test host, for a Node site), files that dotenv-flow, Next.js, Vite, dotenv-rails and
+  python-dotenv keep there. Every path that begins with `/.env` is a 404 from agensio now, never
+  forwarded, as on the Laravel Rust and Laravel Go presets since alpha.156; `/.well-known/` stays the
+  application's.
+
 ## 0.1.0-alpha.156 (2026-12-05)
 
 - **The PHP presets refuse a SQLite database's journals with it.** Every PHP preset (`php`, `laravel`,

@@ -939,10 +939,13 @@ struct PhpPreset {
 // Paths scanners probe on a Rails site, answered 404 by agensio itself. Nothing of the
 // project is served from disk under app = "rails" (Rails' own public file server answers
 // public/ behind the proxy), so before 2026-09-27 these reached Puma and cost an
-// application round trip and a log line each. Exact paths, and directories no
-// application routes to; the rest of the URL space stays the application's.
+// application round trip and a log line each. Exact paths, directories no application
+// routes to (a trailing '/'), and every name that begins with /.env (a trailing '*': the
+// project's .env files, dotenv-rails' .env.local and .env.production among them; until
+// alpha.157 /.env and /.env.production alone, the alpha.156 trial); the rest of the URL
+// space stays the application's.
 const std::vector<const char*> kRailsRefused = {"/config/master.key", "/config/database.yml", "/config/secrets.yml", "/config/credentials.yml.enc",
-                                                "/config/credentials/", "/.env", "/.env.production", "/.kamal/", "/.git/", "/Gemfile", "/Gemfile.lock",
+                                                "/config/credentials/", "/.env*", "/.kamal/", "/.git/", "/Gemfile", "/Gemfile.lock",
                                                 "/Gemfile.local", "/log/production.log", "/storage/"};
 // Endings a Rails site never answers through the application, wherever the files live:
 // databases, logs, keys and dumps (2026-09-27 Writebook report: its database is
@@ -956,8 +959,9 @@ const std::vector<std::string> kRailsRefusedEndings = {".sqlite3", ".sqlite3-wal
 // but /static/ (collectstatic's output) and /media/ (uploads); these paths scanners probe are
 // answered 404 by agensio itself, and the endings (Python source, its bytecode, databases,
 // logs, keys, dumps) wherever they appear, on the application's paths and on the two served
-// directories alike.
-const std::vector<const char*> kDjangoRefused = {"/.env", "/.git/", "/manage.py", "/requirements.txt", "/agensio_settings.py",
+// directories alike. /.env* is every name that begins with it (python-dotenv's and
+// django-environ's .env files; /.env alone until alpha.157, the alpha.156 trial).
+const std::vector<const char*> kDjangoRefused = {"/.env*", "/.git/", "/manage.py", "/requirements.txt", "/agensio_settings.py",
                                                  "/db.sqlite3", "/Dockerfile", "/.dockerignore"};
 const std::vector<std::string> kDjangoRefusedEndings = {".py", ".pyc", ".pyo", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
                                                         ".log", ".key", ".sql", ".env"};
@@ -965,8 +969,10 @@ const std::vector<std::string> kDjangoRefusedEndings = {".py", ".pyc", ".pyo", "
 // A Node site (2026-09-28, the Uptime Kuma report): every request goes to the application,
 // which serves its own files; these paths and endings scanners probe are answered 404 by
 // agensio itself, never proxied (the project's dependencies and manifests, its secrets, and
-// databases and logs wherever they are: Kuma keeps kuma.db in data/).
-const std::vector<const char*> kNodeRefused = {"/.env", "/.git/", "/.npmrc", "/node_modules/", "/package.json", "/package-lock.json",
+// databases and logs wherever they are: Kuma keeps kuma.db in data/). /.env* is every name
+// that begins with it: dotenv-flow, Next.js and Vite keep .env.local and .env.production at
+// the project's top (/.env alone until alpha.157, the alpha.156 trial's F1).
+const std::vector<const char*> kNodeRefused = {"/.env*", "/.git/", "/.npmrc", "/node_modules/", "/package.json", "/package-lock.json",
                                                "/npm-shrinkwrap.json", "/yarn.lock", "/pnpm-lock.yaml"};
 // A SQLite database by each ending applications give it, with the journals beside it: -wal holds the rows not
 // yet written back, -journal a transaction's former pages, -shm the WAL's index (sqlite.org/tempfiles.html).
@@ -984,9 +990,9 @@ const std::vector<std::string> kNodeRefusedEndings = [] {
 // A Laravel Rust or Laravel Go site (docs/design-site-operations.md 28.2): every request goes to the
 // application, which serves only public/ (and its public disk at /storage); the paths scanners probe
 // first are answered 404 by agensio, never forwarded, and the endings are Node's (databases, logs, keys,
-// dumps, env files wherever they are). A trailing '*' is a prefix: every name that begins with /.env
-// (.env.production, .env.backup, .env.local), which the Laravel PHP preset refuses as dotfiles
-// (alpha.156: the alpha.154 trial found them forwarded).
+// dumps, env files wherever they are). /.env* is every name that begins with it (.env.production,
+// .env.backup, .env.local), which the Laravel PHP preset refuses as dotfiles (alpha.156: the alpha.154
+// trial found them forwarded; the other application presets since alpha.157).
 const std::vector<const char*> kBinaryRefused = {"/.env*", "/.git/"};
 
 const std::vector<std::string> kSourceBackups = [] {
@@ -1273,25 +1279,7 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         if (binary_app(site.app))
             for (const char* p : kBinaryRefused) refuse(p, "preset:" + site.app);
         if (rails_app(site.app))
-            for (const char* p : kRailsRefused) {
-                const std::string path = p;
-                const bool dir = path.back() == '/';
-                if (has(path, !dir, false)) continue;  // a hand-written location wins
-                LocationConfig loc;
-                loc.path = path;
-                loc.exact = !dir;
-                loc.root = site.root;
-                loc.index = site.index;
-                loc.hidden_files = site.hidden_files;
-                loc.symlinks_deny = site.symlinks_deny;
-                loc.try_files = parse_try_files({"=404"});
-                loc.handler = "deny";  // the static handler answers 404 without looking at the disk
-                loc.kind = HandlerKind::static_;
-                loc.methods = kStaticMethods;
-                loc.allow = allow_header(kStaticMethods);
-                loc.origin = "preset:rails";
-                site.locations.push_back(std::move(loc));
-            }
+            for (const char* p : kRailsRefused) refuse(p, "preset:rails");
         return;
     }
     if (!site.php.configured)
