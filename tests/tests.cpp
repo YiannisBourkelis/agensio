@@ -5750,6 +5750,22 @@ static void test_tasks() {
             write("lgo/go.mod", "module app\n\nrequire (\n\tgo.laravel.com v0.1.1\n\tgithub.com/x/y v1.0.0\n)\n");
             write("lr/Cargo.toml", "[dependencies]\nlaravel-rust-http = \"0.1\"\n");
             CHECK(control::detect_app(dir / "lgo") == "laravel-go" && control::detect_app(dir / "lr") == "node");
+            // Every form Cargo takes for the dependency (0.1.0-alpha.157, the alpha.156 trial's F2): a table of its own, under a
+            // target or the workspace too; a dotted or a quoted key; a dependency renamed from it. Never a crate whose name
+            // begins the same, nor a comment.
+            for (const char* manifest : {"[dependencies.laravel-rust]\nversion = \"0.1\"\n", "[target.'cfg(unix)'.dependencies.laravel-rust]\nversion = \"0.1\"\n",
+                                         "[workspace.dependencies.laravel-rust] # the framework\nversion = \"0.1\"\n", "[dependencies]\nlaravel-rust.workspace = true\n",
+                                         "[dependencies]\n\"laravel-rust\" = \"0.1\"\n", "[dependencies]\nlaravel = { package = \"laravel-rust\", version = \"0.1\" }\n",
+                                         "[dependencies.laravel]\n\tpackage='laravel-rust'\nversion = \"0.1\"\n"}) {
+                write("lr/Cargo.toml", manifest);
+                if (control::detect_app(dir / "lr") != "laravel-rust") std::printf("  not recognised:\n%s", manifest);
+                CHECK(control::detect_app(dir / "lr") == "laravel-rust");
+            }
+            for (const char* manifest : {"[dependencies.laravel-rust-macros]\nversion = \"0.1\"\n", "[dependencies]\nhttp = { package = \"laravel-rust-http\" }\n",
+                                         "# laravel = { package = \"laravel-rust\" }\n[dependencies]\nserde = \"1\"\n"}) {
+                write("lr/Cargo.toml", manifest);
+                CHECK(control::detect_app(dir / "lr") == "node");
+            }
         }
         // The trash (F12b): what a files-delete moves, and [control] trash_keep.
         {

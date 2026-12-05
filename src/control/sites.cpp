@@ -312,22 +312,51 @@ std::string detect_app(const fs::path& root) {
     // (the frontend), so they are asked before node. The manifests are the account's: read as requirements.txt is.
     {
         constexpr std::size_t kManifestMax = 256 * 1024;
-        // Whether a line of the file, its indentation aside, starts with one of `needles`.
-        const auto names = [&](const char* file, std::initializer_list<std::string_view> needles) {
+        // Whether a line of the file, its indentation aside, is one `hit` takes.
+        const auto any_line = [&](const char* file, auto hit) {
             std::string text;
             if (!read_regular_file((root / file).string(), kManifestMax, text)) return false;
             for (std::size_t p = 0; p < text.size();) {
                 const std::size_t end = std::min(text.find('\n', p), text.size());
                 std::string_view line(text.data() + p, end - p);
                 while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
-                for (std::string_view n : needles)
-                    if (line.starts_with(n)) return true;
+                if (hit(line)) return true;
                 p = end + 1;
             }
             return false;
         };
-        if (names("Cargo.toml", {"laravel-rust ", "laravel-rust="})) return "laravel-rust";            // laravel-rust = { version = "0.1", ... }
-        if (names("go.mod", {"require go.laravel.com ", "go.laravel.com "})) return "laravel-go";  // require go.laravel.com v0.1.1, or in a require ( ... )
+        const auto starts = [](std::string_view line, std::initializer_list<std::string_view> needles) {
+            for (std::string_view n : needles)
+                if (line.starts_with(n)) return true;
+            return false;
+        };
+        // Every form Cargo's manifest gives the dependency (0.1.0-alpha.157, the alpha.156 trial's F2): its key
+        // (laravel-rust = { version = "0.1", ... }, what the framework's CLI writes), dotted or quoted
+        // (laravel-rust.workspace = true in a workspace's member); a table of its own ([dependencies.laravel-rust], under
+        // a target or the workspace too); a dependency renamed from it (laravel = { package = "laravel-rust" }). Never a
+        // crate whose name begins the same, nor a comment.
+        const auto rust = [&](std::string_view line) {
+            if (line.starts_with('#')) return false;
+            if (starts(line, {"laravel-rust ", "laravel-rust=", "laravel-rust.", "\"laravel-rust\""})) return true;
+            if (line.starts_with('[') && (line.find(".laravel-rust]") != std::string_view::npos || line.find(".\"laravel-rust\"]") != std::string_view::npos))
+                return true;
+            for (std::size_t at = line.find("package"); at != std::string_view::npos; at = line.find("package", at + 1)) {
+                std::string_view rest = line.substr(at + 7);
+                const auto blanks = [&] {
+                    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+                };
+                blanks();
+                if (!rest.starts_with('=')) continue;
+                rest.remove_prefix(1);
+                blanks();
+                if (rest.starts_with("\"laravel-rust\"") || rest.starts_with("'laravel-rust'")) return true;
+            }
+            return false;
+        };
+        if (any_line("Cargo.toml", rust)) return "laravel-rust";
+        // go.laravel.com is one module (its go.mod of v0.1.1 says so; go.laravel.com/web, /routing and the rest are its
+        // packages), and a go.mod requires modules: require go.laravel.com v0.1.1, or the line in a require ( ... ).
+        if (any_line("go.mod", [&](std::string_view line) { return starts(line, {"require go.laravel.com ", "go.laravel.com "}); })) return "laravel-go";
     }
     if (fs::exists(root / "package.json", ec)) return "node";
     return "static";

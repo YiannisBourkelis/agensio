@@ -10,6 +10,13 @@
   forwarded, as on the Laravel Rust and Laravel Go presets since alpha.156; `/.well-known/` stays the
   application's.
 
+- **`preset_mismatch` recognises a Laravel Rust project by every form of its dependency.** It read
+  `laravel-rust = ...` in `Cargo.toml`, what the framework's CLI writes, and missed the table form
+  (`[dependencies.laravel-rust]`), the dotted key of a workspace's member (`laravel-rust.workspace =
+  true`) and a dependency renamed from it (`laravel = { package = "laravel-rust", ... }`), so a static or
+  PHP site over such a project got no warning (the alpha.156 trial on the test host). A Laravel Go
+  project was and is recognised by `go.laravel.com` in its `go.mod`: the framework is that one module.
+
 ## 0.1.0-alpha.156 (2026-12-05)
 
 - **The PHP presets refuse a SQLite database's journals with it.** Every PHP preset (`php`, `laravel`,

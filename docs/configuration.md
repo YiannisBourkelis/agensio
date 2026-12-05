@@ -726,7 +726,8 @@ signing salt inside (2026-09-23, a live host). `health` reports such a site as
 for Grav, `artisan`, `core/lib/Drupal.php`, `wp-config.php`) and the `app` to set;
 `site-create` warns the same way when the directory already holds files. The applications agensio
 runs are named too (0.1.0-alpha.156): a Django or Wagtail project (`manage.py`) or a Laravel Rust or
-Laravel Go one (`Cargo.toml` naming `laravel-rust`, `go.mod` requiring `go.laravel.com`) under a static
+Laravel Go one (`Cargo.toml` naming `laravel-rust`, as a key, a table of its own or a renamed
+dependency's `package`, the last two since 0.1.0-alpha.157; `go.mod` requiring `go.laravel.com`) under a static
 or PHP site that serves the project's directory is a warning, since its source, its settings and a
 database beside them are served as files; under a PHP site serving its `public/` alone, or under another
 application's preset (`node` over a Laravel Rust project), information, since that preset does not run
