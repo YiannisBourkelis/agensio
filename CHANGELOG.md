@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.157 (unreleased)
+## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
   `rails`, `redmine`, `django` or `wagtail` site answered 404 for `/.env` (Rails for `/.env.production`
