@@ -2358,7 +2358,10 @@ std::string ControlHandler::checked_preview(std::string_view path, std::string_v
         if (checked["argv"].is_array()) {
             std::string argv;
             for (const auto& a : checked["argv"].items()) argv += (argv.empty() ? "" : " ") + shell_word(a.str());
-            t += "\nruns: " + argv + (checked.get("as").empty() ? std::string() : " as " + std::string(checked.get("as")));
+            // On a line of its own: the task's text ends its line unless pip's warning closes it (until alpha.156 an empty
+            // line stood between the task and a binary's run, the alpha.155 trial's N1).
+            t += std::string(t.empty() || t.back() == '\n' ? "" : "\n") + "runs: " + argv +
+                 (checked.get("as").empty() ? std::string() : " as " + std::string(checked.get("as")));
         }
         return t;
     }

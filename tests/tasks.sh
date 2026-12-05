@@ -624,8 +624,9 @@ SHA=$(sha256sum $LG/app | cut -d' ' -f1)
 raw_task() { curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "{\"task\":\"$1\",\"confirm\":true,\"reason\":\"binary\"}" http://control/v1/sites/lg.test/task; }
 check "site-tasks: the binary's eight commands, no interpreter of root's" "8 yes" "$(ctl site-tasks lg.test > $T/out; j 'len(d["tasks"])') $(j '"yes" if all("site'"'"'s binary" in t.get("program", "") for t in d["tasks"]) else d["tasks"][0]')"
 check "a binary no person approved: the task waits for approval, naming its SHA-256; nothing ran" "202 True yes no" "$(raw_task migrate_status) $(j 'd["pending"]') $(j '"yes" if any("no person has approved" in r and "'$SHA'" in r for r in d["needs_approval"]) else d["needs_approval"]') $(grep -q 'ran as r7' $T/logs/audit.log && echo yes || echo no)"
-check "its preview: the task, the binary's run as r7, nothing of pip_install's warning (until alpha.155 it carried that warning, naming no package)" "yes no" \
-  "$(j '"yes" if d["preview"].startswith("task migrate_status on lg.test, as the account r7\n") and "migrate:status --no-interaction as r7" in d["preview"] else d["preview"]') $(j '"yes" if "pip" in d["preview"] or "Python Package Index" in d["preview"] else "no"')"
+# No empty line between the task and its run (the alpha.155 trial, N1: the task's text ended its line, and "runs:" began another).
+check "its preview: the task, the binary's run as r7 on the next line, nothing of pip_install's warning (until alpha.155 it carried that warning, naming no package)" "yes no" \
+  "$(j '"yes" if d["preview"].startswith("task migrate_status on lg.test, as the account r7\nruns: ") and "migrate:status --no-interaction as r7" in d["preview"] else d["preview"]') $(j '"yes" if "pip" in d["preview"] or "Python Package Index" in d["preview"] else "no"')"
 ID=$(j 'd["id"]')
 approve "$ID" > $T/approved
 check "approved: the binary ran as r7 in the site's directory, its own commands, the checksum recorded in the server's ledger (0600)" "True migrate:status --no-interaction yes 600 agensio" \

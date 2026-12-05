@@ -2403,7 +2403,12 @@ std::string unit_setting(std::string_view text, std::string_view key) {
 
 std::string release_program(std::string_view app, std::string_view entry) {
     if (!entry.empty()) return std::string(entry);
-    return std::string(app == "laravel-go" ? "app, else " : "") + "the one program at the release's top or in target/release/";
+    // A release with several programs (and no app, for Go) has none approved by its install, which the person approving
+    // reads here (the alpha.155 trial, N3).
+    return app == "laravel-go" ? "app, else the release's only program at its top or in target/release/; with several and no app, none: entry names "
+                                 "one and its first task waits for a code"
+                               : "the release's only program at its top or in target/release/; with several, none: entry names one and its first "
+                                 "task waits for a code";
 }
 
 bool account_required(std::string_view app) { return app != "php" && tasks::has_tasks(app); }

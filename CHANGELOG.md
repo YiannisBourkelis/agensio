@@ -43,6 +43,15 @@
   Upgrading: a Laravel site without an account whose scheduler timer is installed has every run
   refused from this version on; give the site an account, or remove the timer.
 
+- **A Laravel Rust or Laravel Go install's approval says when it approves no binary.** Its reasons and
+  preview said that the release's program becomes the site's approved binary, while a release holding
+  several programs, without the site's `entry` (or `app`, for Go), installs with none approved, the first
+  task of the one `entry` then names waiting for a code; they say so now. A binary's task waited with an
+  empty line between the task and the command it runs. The texts that said the install takes `app` from
+  a Rust release too (the security page, `site_install`'s description, the configuration guide, the
+  alpha.153 entry below) say Go's alone, as the install does (all three the alpha.155 trial on the test
+  host).
+
 - **`preset_mismatch` names the applications agensio runs.** Health and `site-create` named a site whose
   files belong to another PHP application than its `app` says, and nothing of a Django, Wagtail, Laravel
   Rust or Laravel Go project under another preset (a question of the alpha.154 trial). Such a project
@@ -228,8 +237,8 @@
 
 - **A Laravel Rust or Laravel Go release is installed from one archive.** `site-install` (MCP
   `site_install`) of a release the developer built elsewhere (the binary, `public/`, `storage/`, and
-  `resources/views/` for Rust) finds its binary as the site's account (the site's `entry`, else `app`,
-  else the one program at the top or in `target/release/`), checks it as a task would run it, and refuses
+  `resources/views/` for Rust) finds its binary as the site's account (the site's `entry`, else `app` for
+  Go, else the one program at the top or in `target/release/`), checks it as a task would run it, and refuses
   a release with no program or one built for another machine, with the build line, leaving nothing
   behind. Since the install itself waited for a person's code, its binary becomes the site's approved
   one, and its first task runs at once. The answer says whether the frontend was built and the views

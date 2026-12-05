@@ -111,7 +111,7 @@ ctl upload lg.tgz $T/pub/lg.tgz > /dev/null
 # approved binary, which no line of the approval said.
 OUT=$(curl -sS -o $T/out -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d '{"file":"lg.tgz","confirm":true,"reason":"lg"}' http://control/v1/sites/t8.test/install)
 check "a release's install waits saying its program becomes the site's approved binary, run by tasks and units without another code; the preview says it too" "202 yes yes" \
-  "$OUT $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if any('approved binary' in r and 'app, else the one program' in r and 'without another code' in r for r in d['needs_approval']) else d['needs_approval'])") $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if 'becomes the site\'s approved binary' in d['preview'] and 'names its SHA-256' in d['preview'] else d['preview'])")"
+  "$OUT $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if any('approved binary' in r and \"app, else the release's only program\" in r and 'with several and no app, none' in r and 'without another code' in r for r in d['needs_approval']) else d['needs_approval'])") $(python3 -c "import json; d = json.load(open('$T/out')); print('yes' if 'becomes the site\'s approved binary' in d['preview'] and 'names its SHA-256' in d['preview'] else d['preview'])")"
 "$BIN" ctl approve --reject "$(python3 -c "import json; print(json.load(open('$T/out'))['id'])")" --socket $CS > /dev/null
 ctl site-install t8.test --file lg.tgz --yes --reason lg > $T/out; rc=$?
 LGSHA=$(sha256sum /bin/echo | cut -d' ' -f1)

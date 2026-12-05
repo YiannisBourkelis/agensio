@@ -11949,12 +11949,16 @@ static void test_pending_changes() {
         // A Laravel Rust or Go release (the alpha.154 trial, F3): the install's approval is its program's, and says which.
         control::ApprovalContext rb;
         rb.release_binary = control::release_program("laravel-go", "");
-        CHECK(rb.release_binary == "app, else the one program at the release's top or in target/release/" &&
-              control::release_program("laravel-rust", "") == "the one program at the release's top or in target/release/" &&
+        // A release with several programs and no entry (nor app, for Go) has none approved, and says so (the alpha.155 trial, N3).
+        CHECK(rb.release_binary == "app, else the release's only program at its top or in target/release/; with several and no app, none: entry names "
+                                   "one and its first task waits for a code" &&
+              control::release_program("laravel-rust", "") == "the release's only program at its top or in target/release/; with several, none: entry "
+                                                                "names one and its first task waits for a code" &&
               control::release_program("laravel-rust", "target/release/shop") == "target/release/shop");
         const std::string r = reasons("/v1/sites/l.test/install", "install", R"({"file":"lg.tgz"})", rb);
-        CHECK(r.find(" | makes the release's program the site's approved binary (app, else the one program at the release's top or in target/release/): the "
-                     "site's tasks and units then run it as the site's account without another code | ") != std::string::npos);
+        CHECK(r.find(" | makes the release's program the site's approved binary (app, else the release's only program at its top or in target/release/; "
+                     "with several and no app, none: entry names one and its first task waits for a code): the site's tasks and units then run it as "
+                     "the site's account without another code | ") != std::string::npos);
         CHECK(reasons("/v1/sites/l.test/install", "install", R"({"file":"lg.tgz"})").find("approved binary") == std::string::npos);
     }
     CHECK(reasons("/v1/sites/a.test/copy", "copy", R"({"from":"a","to":"b"})").find("copies a to b") != std::string::npos);

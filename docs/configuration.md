@@ -1320,8 +1320,8 @@ The scheduler's own runs of a binary not approved are refused, never left waitin
 guides put on the server: the binary, `public/` (with `public/build/` from `npm run build`), `storage/`
 and, for Laravel Rust, `resources/views/` (`agensio ctl upload NAME < release.tgz`, then `site-install
 NAME --file NAME`, MCP `site_install`). As the site's account the install finds the binary (the site's
-`entry`, else `app`, else the one ELF program at the top or in `target/release/`; several leave the
-choice to `entry`), checks it as a task would run it, and refuses a release with no program or one
+`entry`, else `app` for Laravel Go, else the one ELF program at the top or in `target/release/`; several
+leave the choice to `entry`, and its first task waits for a code), checks it as a task would run it, and refuses a release with no program or one
 built for another machine, with the build line (`GOOS=linux GOARCH=amd64 go build -o app .`, the Rust
 target), leaving the directory empty. The binary's SHA-256 becomes the site's approved one, since the
 install itself waited for a person's code. The answer's facts say whether the frontend was built

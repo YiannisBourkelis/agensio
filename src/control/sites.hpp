@@ -338,7 +338,8 @@ std::string needs_account_error(std::string_view what);
 // work on.
 bool account_required(std::string_view app);
 // Which program of a Laravel Rust or Go release an install makes the site's binary, as install::binary_release chooses
-// it: the site's entry, else (Go) app, else the one program at the release's top or in target/release/. For the person
+// it: the site's entry, else (Go) app, else the release's only program at its top or in target/release/, none when it
+// holds several. For the person
 // approving the install, who cannot be shown its checksum before the archive is opened (the alpha.154 trial, F3).
 std::string release_program(std::string_view app, std::string_view entry);
 // The lines of a crontab's text that run a Laravel site's scheduler (the helper reads the account's

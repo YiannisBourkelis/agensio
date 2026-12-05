@@ -2099,7 +2099,7 @@ A site's binary runs only once a person has approved that exact file.
   approved `site_install` that left it, or by a person's code for a task or a service action that runs
   it. The install's checksum is unknown until the archive is opened, so its approval says which program
   it takes (`control::release_program`: the entry, else Go's `app`, else the one program at the top or in
-  `target/release/`) and its answer names the SHA-256 (0.1.0-alpha.155, the alpha.154 trial: before,
+  `target/release/`, none of several) and its answer names the SHA-256 (0.1.0-alpha.155, the alpha.154 trial: before,
   nothing the person read said that the install approved a binary).
 - **The check is where the binary runs**: the helper, as the site's account, opens the binary
   (28.4), hashes that descriptor, and runs it, or starts its unit, only when the hash is the one the
