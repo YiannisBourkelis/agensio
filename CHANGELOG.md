@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.156 (unreleased)
+## 0.1.0-alpha.156 (2026-12-05)
 
 - **The PHP presets refuse a SQLite database's journals with it.** Every PHP preset (`php`, `laravel`,
   `drupal`, `wordpress`, `grav`) answers 404 for a path ending in `.db`, `.sqlite` or `.sqlite3`, on its
