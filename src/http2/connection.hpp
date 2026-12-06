@@ -54,6 +54,7 @@ public:
     static constexpr unsigned kGlitchSoft = 75;                      // GOAWAY first: a broken client may reconnect
     static constexpr unsigned kControlRate = 10;                     // PING / SETTINGS per second before they count
     static constexpr unsigned kRecentClosed = 8;                     // ids of streams we reset, tolerated for a while
+    static constexpr unsigned kResetSent = 32;                       // ids of streams we sent RST_STREAM on: their frames in flight are discarded
     static constexpr std::uint64_t kDrainAfterResponse = 65536;      // body bytes still taken after a response; more is cut short
     static constexpr unsigned kInlineBudget = 8;                     // reads completed inline before yielding to the loop
     static constexpr std::chrono::seconds kShedAfter{2};             // idle this long: buffers go, readiness brings them back
@@ -681,6 +682,18 @@ private:
         return false;
     }
 
+    // Streams this end reset, the last kResetSent of them: what the client sent on one before it read
+    // our RST_STREAM is minimally processed and discarded (RFC 9113 5.1, "closed"). A stream closed
+    // otherwise, by both END_STREAM flags or by the client's own RST_STREAM, is not here: DATA on it is
+    // STREAM_CLOSED (6.1). One that left the ring falls back to that answer.
+    void note_reset_sent(std::uint32_t id) noexcept { reset_sent_[reset_sent_pos_++ % kResetSent] = id; }
+
+    bool reset_sent(std::uint32_t id) const noexcept {
+        for (const std::uint32_t r : reset_sent_)
+            if (r == id) return true;
+        return false;
+    }
+
     // A new stream for a request block, or nullptr (refused: RST_STREAM sent) when the
     // client is over its concurrency, the connection is going away, or its cap is reached.
     H2Stream* open_stream(std::uint32_t id) {
@@ -1008,9 +1021,23 @@ private:
         H2Stream* s = find(h.stream_id);
         if (!s || (s->state != StreamState::open && s->state != StreamState::half_closed_local)) {
             return_conn_window(h.length);
-            if (!s) {
-                if (h.stream_id > last_stream_id_) return connection_error(ErrorCode::protocol_error, "DATA on an idle stream");
-                send_rst(h.stream_id, ErrorCode::stream_closed, "DATA on a closed stream");  // RFC 9113 5.1
+            if (!s && h.stream_id > last_stream_id_) return connection_error(ErrorCode::protocol_error, "DATA on an idle stream");
+            if ((!s || s->state == StreamState::closed) && reset_sent(h.stream_id)) {
+                // A stream we reset: RFC 9113 5.1, "closed", the client "might have sent or enqueued for
+                // sending these frames before processing the RST_STREAM frame. An endpoint MUST
+                // minimally process and then discard any frames it receives in this state": an upload's
+                // window of DATA is on its way when our answer and reset arrive. The bytes count toward
+                // the connection's window and their credit is returned, nothing else; a frame that
+                // carries nothing stays a glitch, as on an open stream (CVE-2019-9518). Until
+                // 0.1.0-alpha.158 each drew a RST_STREAM(STREAM_CLOSED) and a glitch, so an upload
+                // refused with 413 or 403 in 1 KB frames reached the glitch budget (a GOAWAY) within one
+                // or two retries; nginx and Apache discard them
+                // (bench/results/h2-data-after-reset-20261206-001834.md; tests/h2-after-reset.py).
+                if (len == 0 && !(h.flags & flag::end_stream)) glitch("empty DATA frame");
+                return;
+            }
+            if (!s) {  // closed by both END_STREAM flags or by the client's RST_STREAM: RFC 9113 6.1
+                send_rst(h.stream_id, ErrorCode::stream_closed, "DATA on a closed stream");
                 glitch({});
                 return;
             }
@@ -1175,6 +1202,7 @@ private:
         std::string f;
         append_rst_stream(f, id, code);
         writer_.control(f);
+        note_reset_sent(id);
         if (!reason.empty())
             if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
                 log->info("http2 " + remote_for(s) + " " + (s ? stream_text(*s) : "stream " + std::to_string(id)) + ": RST_STREAM " +
@@ -1545,6 +1573,8 @@ private:
     http::StreamPool<H2Stream> streams_;  // the active table and the pool (http/stream_pool.hpp)
     std::uint32_t recent_closed_[kRecentClosed] = {};
     unsigned recent_pos_ = 0;
+    std::uint32_t reset_sent_[kResetSent] = {};
+    unsigned reset_sent_pos_ = 0;
     unsigned glitches_ = 0;
     unsigned resets_ = 0;
     std::chrono::steady_clock::time_point reset_window_{};

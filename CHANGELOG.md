@@ -14,6 +14,20 @@
   memory-safety review of 2026-11-19 (M23); `tests/timeout-regressions.py` row
   `h2-trailers-after-cut`, in the integration suite.
 
+- **HTTP/2: request DATA that reaches the server after its answer and reset is discarded.** A client
+  uploading a body has up to the stream's window of DATA on its way when the server answers early (a
+  413 for a body over `max_body_size`, a 403 from an address rule) and resets the stream with
+  `RST_STREAM(NO_ERROR)` (RFC 9113 8.1.1). Each of those frames drew a `RST_STREAM(STREAM_CLOSED)` and
+  counted as a glitch, so an upload sent in 1 KB frames brought the glitch budget's `GOAWAY` (and the
+  connection's close) within one or two retries, a 512 KB one refused with 403 in 16 KB frames at the
+  third. RFC 9113 5.1
+  asks for them to be minimally processed and discarded, as nginx and Apache do
+  (`bench/results/h2-data-after-reset-20261206-001834.md`, `bench/h2/data-after-reset.sh`): DATA on
+  one of the last 32 streams the connection reset now counts toward the connection's window, whose
+  credit goes back, and nothing else; an empty DATA frame is still a glitch. DATA on a stream closed
+  otherwise, by both sides' END_STREAM or by the client's own reset, is still `STREAM_CLOSED` (RFC
+  9113 6.1, h2spec 5.1 and 6.1). `tests/h2-after-reset.py`, in the integration suite.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

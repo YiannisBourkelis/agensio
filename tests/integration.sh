@@ -3581,6 +3581,17 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
 else
   echo "skip HTTP/2 streamed bodies (Linux and python3-h2 required; run in the devbox)"
 fi
+# Request DATA that reaches the server after its answer and its RST_STREAM (RFC 9113 5.1: minimally
+# processed and discarded): before alpha.158 each frame drew a RST_STREAM(STREAM_CLOSED) and a glitch,
+# and uploads refused in 1 KB frames brought the connection's GOAWAY within one or two retries.
+if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
+  python3 tests/h2-after-reset.py "$BIN" > bench/tmp/h2-after-reset.log 2>&1
+  h2_after_reset_result=$?
+  cat bench/tmp/h2-after-reset.log
+  check "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413) and five refused by an address rule (403) on one connection, in 16 KB and 1 KB frames, each with one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after" "0" "$h2_after_reset_result"
+else
+  echo "skip HTTP/2 DATA after reset (Linux and python3-h2 required; run in the devbox)"
+fi
 # The bytes of :method, :path and :authority (RFC 9113 8.2.1 and 10.3, RFC 9114 4.2 and 10.3): an
 # HPACK or QPACK string holds any byte, the request line agensio writes to an origin holds no space
 # and no control character. Before alpha.146 the pseudo-headers were stored unchecked and a line
