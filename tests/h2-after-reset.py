@@ -14,13 +14,18 @@ discarded, the connection served.
 One single-worker server over TLS (ALPN h2), max_body_size 1 MB, /upload proxied to an origin of the
 test's own that reads the body, /denied refused by an address rule (403) without reading it. Each
 upload row runs five uploads on one connection (a user retrying), then a GET and a PING on it.
-Every row asserts: each answer's status, one RST_STREAM on the upload's stream and NO_ERROR,
+Every row asserts: each answer's status and one head, one RST_STREAM on the upload's stream and NO_ERROR,
 no GOAWAY, the connection open and served.
 - declared-16k, declared-1k: a POST to /upload announcing 4 MB (413 at its HEADERS), one DATA frame
   of 16 KB or 1 KB, then, once the answer is in, the rest of the stream's window.
 - early-16k, early-1k: a POST of 512 KB to /denied (403), one DATA frame, then the rest of the body.
 On 0.1.0-alpha.157 every frame in flight drew a RST_STREAM(STREAM_CLOSED) and a glitch: 1 KB frames
 reached the glitch budget (GOAWAY ENHANCE_YOUR_CALM) within one or two uploads.
+- streamed-16k, streamed-1k: a POST to /upload of 4 MB without content-length, sent as the windows
+  allow, so the server reads it until the limit is crossed (413), then the rest of the windows. On
+  0.1.0-alpha.157 the stream turned half-closed at the 413, so every frame after the limit was a
+  stream error (RST_STREAM(STREAM_CLOSED), a glitch) and none was a RST_STREAM(NO_ERROR): with 1 KB
+  frames the glitch budget closed the connection before the 413 was sent.
 
 usage: python3 tests/h2-after-reset.py BINARY [--rows a,b]
 Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
@@ -278,20 +283,26 @@ def upload(c, path, total, size, declared):
         fields.append(("content-length", str(total)))
     sid = c.headers(fields, False)
     sent = c.data(sid, size, size)
-    status, answered = None, False
+    status, answered, heads = None, False, 0
+
+    def note(frames):
+        nonlocal status, answered, heads
+        for f in frames:
+            if f.stream_id == sid and isinstance(f, HeadersFrame):
+                status = f.fields.get(":status")
+                heads += 1
+            if f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame)):
+                answered = True
+
     end = time.monotonic() + 10
     while not answered and not c.eof and time.monotonic() < end:
         if not declared and sent < total:  # a streamed upload goes on as the windows allow
             sent += c.data(sid, total - sent, size)
-        for f in c.read(0.05):
-            if f.stream_id == sid and isinstance(f, HeadersFrame):
-                status = f.fields.get(":status")
-            if f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame)):
-                answered = True
-    c.barrier()  # the RST_STREAM(NO_ERROR) behind the answer
+        note(c.read(0.05))
+    note(c.barrier())  # the RST_STREAM(NO_ERROR) behind the answer
     in_flight = 0 if c.eof else c.data(sid, total - sent, size)
-    c.barrier()  # what the server did with them
-    return sid, status, in_flight
+    note(c.barrier())  # what the server did with them
+    return sid, status, in_flight, heads
 
 
 def describe(codes):
@@ -306,10 +317,11 @@ def uploads(port, path, total, size, declared, want, in_flight_expected):
     try:
         for n in range(5):
             assert not c.eof, f"upload {n + 1}: connection closed ({describe(g.error_code for g in c.goaway)})"
-            sid, status, in_flight = upload(c, path, total, size, declared)
+            sid, status, in_flight, heads = upload(c, path, total, size, declared)
             print(f"  upload {n + 1}: {status}, {in_flight // 1024} KB in flight, resets on its stream: "
                   f"{describe(c.resets.get(sid, []))}", flush=True)
             assert status == want, f"upload {n + 1}: answer {status}, expected {want}"
+            assert heads == 1, f"upload {n + 1}: {heads} HEADERS frames on its stream, expected one"
             assert not in_flight_expected or in_flight > 0, f"upload {n + 1}: nothing in flight (the test sent no frames)"
             assert c.resets.get(sid, []) == [0], \
                 f"upload {n + 1}: RST_STREAM on its stream {describe(c.resets.get(sid, []))}, expected one NO_ERROR"
@@ -336,7 +348,16 @@ def early_1k(port):
     uploads(port, "/denied", LIMIT // 2, 1024, True, "403", True)
 
 
-ROWS = {"declared-16k": declared_16k, "declared-1k": declared_1k, "early-16k": early_16k, "early-1k": early_1k}
+def streamed_16k(port):
+    uploads(port, "/upload", 4 * LIMIT, 16384, False, "413", False)
+
+
+def streamed_1k(port):
+    uploads(port, "/upload", 4 * LIMIT, 1024, False, "413", False)
+
+
+ROWS = {"declared-16k": declared_16k, "declared-1k": declared_1k, "early-16k": early_16k, "early-1k": early_1k,
+        "streamed-16k": streamed_16k, "streamed-1k": streamed_1k}
 
 
 def main():

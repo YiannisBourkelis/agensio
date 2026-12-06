@@ -85,7 +85,8 @@ struct H2Stream {
     std::uint64_t body_received = 0;   // DATA bytes accepted so far
     std::uint64_t body_limit = 0;      // the site's or the server's max_body_size
     std::uint64_t discarded = 0;       // body bytes dropped after the response (half_closed_local)
-    bool body_done = false;            // END_STREAM seen
+    bool body_done = false;            // END_STREAM seen, or nothing more is taken (body_refused)
+    bool body_refused = false;         // over its limit (413): the client's DATA is dropped until its END_STREAM or our RST_STREAM
     std::vector<char> body_buf;        // DATA bytes not yet read by the handler (allocated on first use)
     std::size_t body_pos = 0, body_len = 0;
     char* pending_buf = nullptr;       // a handler read waiting for DATA
@@ -128,7 +129,7 @@ struct H2Stream {
         upstream.reset();
         send_window = recv_grant = recv_pending = 0;
         recv_unreturned = 0;
-        has_body = length_known = body_done = false;
+        has_body = length_known = body_done = body_refused = false;
         content_length = body_received = body_limit = discarded = 0;
         body_pos = body_len = 0;
         pending_buf = nullptr;

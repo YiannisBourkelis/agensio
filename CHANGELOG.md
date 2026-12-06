@@ -28,6 +28,16 @@
   otherwise, by both sides' END_STREAM or by the client's own reset, is still `STREAM_CLOSED` (RFC
   9113 6.1, h2spec 5.1 and 6.1). `tests/h2-after-reset.py`, in the integration suite.
 
+- **HTTP/2: an upload without a length refused at the body limit gets its 413 and one reset.** A
+  request body without `content-length` that went over `max_body_size` was answered 413, and the
+  stream was then taken as ended by the client (half-closed), so each DATA frame that followed was a
+  stream error: a `RST_STREAM(STREAM_CLOSED)` and a glitch. One that arrived before the 413 was written
+  closed the stream and the 413 was never sent, and in 1 KB frames the glitch budget closed the
+  connection first. The client's side of the stream now stays open: what it sends before it reads
+  the 413 is dropped, the connection's credit returned and the stream's withheld, and the answer's
+  end is followed by `RST_STREAM(NO_ERROR)` (RFC 9113 8.1.1), as for a declared length over the limit.
+  `tests/h2-after-reset.py` rows `streamed-16k` and `streamed-1k`.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

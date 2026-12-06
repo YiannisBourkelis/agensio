@@ -137,10 +137,11 @@ public:
     // body to stop (RFC 9113 8.1.1: RST_STREAM(NO_ERROR) after a complete response), free it.
     void on_stream_written(H2Stream& s) {
         log_request(s);
-        if (s.has_body && !s.body_done && s.state == StreamState::open) {
+        if (s.has_body && s.state == StreamState::open && (!s.body_done || s.body_refused)) {
             // The request body is still coming. A small remainder is taken and dropped so the
             // client's view of the stream stays clean; a large or unbounded one is cut short
-            // with RST_STREAM(NO_ERROR), which RFC 9113 8.1.1 provides for this case.
+            // with RST_STREAM(NO_ERROR), which RFC 9113 8.1.1 provides for this case. A body
+            // refused for its size (body_refused) is always the latter.
             const bool large = s.body_received > s.body_limit ||
                                (s.length_known && s.content_length - s.body_received > kDrainAfterResponse);
             if (!large) {
@@ -1071,6 +1072,11 @@ private:
             return stream_error(*s, ErrorCode::flow_control_error, "DATA beyond the stream window");
         s->recv_grant -= static_cast<std::int32_t>(h.length);
         if (len == 0 && !(h.flags & flag::end_stream)) glitch("empty DATA frame");
+        if (s->body_refused) {  // over its limit, its 413 on the way: dropped (see below)
+            return_window(*s, h.length, true);  // the connection's credit; not the stream's (body_done), so the client stops at its window
+            if (h.flags & flag::end_stream) s->state = StreamState::half_closed_remote;
+            return;
+        }
         if (h.length > len) {  // padding bytes never wait for the handler: returned at once
             return_window(*s, h.length - static_cast<std::uint32_t>(len), true);
         }
@@ -1083,9 +1089,18 @@ private:
                     log->warn(body_refused_text(s->site, remote_for(s), s->body_received, s->body_limit, true));
                 fail_stream(*s, 413);
             }
-            s->body_done = true;  // nothing more is taken from this request
+            // Nothing more is taken from this request, but the client's side of the stream stays open:
+            // what it sent before it read the 413 is dropped, the connection's credit returned, and
+            // the answer's end is followed by RST_STREAM(NO_ERROR) (on_stream_written; RFC 9113 8.1.1),
+            // as for a body refused at its HEADERS. Until 0.1.0-alpha.158 the stream turned half-closed
+            // (remote) here, as if the client had ended it, so each later frame was a stream error
+            // (RST_STREAM(STREAM_CLOSED), a glitch): one arriving before the 413 was written closed the
+            // stream and dropped the 413, and an upload in 1 KB frames reached the glitch budget
+            // (tests/h2-after-reset.py streamed-16k, streamed-1k).
+            s->body_done = true;
+            s->body_refused = true;
             return_window(*s, static_cast<std::uint32_t>(len), true);
-            s->state = StreamState::half_closed_remote;
+            if (h.flags & flag::end_stream) s->state = StreamState::half_closed_remote;
             deliver_error(*s, make_error_code(BodyError::too_large));
             return;
         }
