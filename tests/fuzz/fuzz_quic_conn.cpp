@@ -7,7 +7,9 @@
 // blocks (quic/send_blocks.hpp, 0.1.0-alpha.142), appended at each turn of the packetiser and
 // freed as the acknowledgements pass them: a resend that asks for a freed byte traps. Of the
 // rest, every other is a file read through the connection's windows (sixteen at most,
-// 0.1.0-alpha.143): more held, one on a closed stream, or a byte copied without one traps. Built
+// 0.1.0-alpha.143): more held, one on a closed stream, or a byte copied without one traps. One
+// request in eight is answered at its first bytes and read no more (QuicConnection::stream_stop_reading,
+// 0.1.0-alpha.158): such a stream holding a byte traps. Built
 // with -DAGENSIO_TLS=ON (OpenSSL 3.5), see CMakeLists.txt.
 #include <netinet/in.h>
 
@@ -67,6 +69,23 @@ struct FuzzApp {
         return nullptr;
     }
     void on_stream_readable(QuicStream& s) {
+        if (s.read_stopped) {  // its final size: the side is over
+            s.fin_delivered = true;
+            return maybe_close(s);
+        }
+        // One request in eight is answered at its first bytes and read no more, as HTTP/3 does with an
+        // upload it refuses: STOP_SENDING, and what comes is discarded to the final size.
+        if (stream_is_bidi(s.id) && ((s.id >> 2) & 7) == 7 && !s.fin && s.total == 0) {
+            ++answered;
+            s.mem = "no\n";
+            s.total = 3;
+            s.fin = true;
+            q->stream_ready(s);
+            if (!s.at_end() && !s.reset_received) q->stream_stop_sending(s, 0x100);
+            q->stream_stop_reading(s);
+            if (s.at_end()) s.fin_delivered = true;
+            return maybe_close(s);
+        }
         if (const std::size_t n = s.available()) q->stream_consumed(s, n);
         if (s.at_end() && !s.fin_delivered) {
             s.fin_delivered = true;
@@ -96,6 +115,7 @@ struct FuzzApp {
     }
     void on_stream_reset(QuicStream& s, std::uint64_t) {
         s.fin_delivered = true;
+        if (s.read_stopped) return maybe_close(s);  // the answer to our STOP_SENDING: our answer goes on
         if (stream_is_bidi(s.id) && !s.send_done && !s.reset_sent) q->stream_reset(s, 0x10c);
         maybe_close(s);
     }
@@ -149,6 +169,9 @@ struct FuzzApp {
         if (held > 16) __builtin_trap();
         for (const auto& s : streams)
             if ((s->reset_due || s->reset_sent) && s->reset_send_code == 0x102) __builtin_trap();
+        // A stream read no more holds nothing: what arrived is counted as read, its credit given back.
+        for (const auto& s : streams)
+            if (s->open && s->read_stopped && (s->consumed() != s->highest || !s->rbuf.empty())) __builtin_trap();
     }
     void maybe_close(QuicStream& s) {
         if (!s.open) return;

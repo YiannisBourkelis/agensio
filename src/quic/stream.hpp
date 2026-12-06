@@ -38,6 +38,7 @@ struct QuicStream {
     std::uint64_t final_size = kNoSize;
     bool fin_seen = false;        // the final size is known
     bool fin_delivered = false;   // the application saw the end
+    bool read_stopped = false;    // the application reads no more: what arrives is discarded, its credit given back, until the final size
     std::uint64_t max_recv = 0;   // the offset the peer may send up to (our MAX_STREAM_DATA)
     std::uint64_t window = 0;     // the window we keep open beyond what was consumed
     bool credit_due = false;      // a MAX_STREAM_DATA should go out
@@ -104,6 +105,7 @@ struct QuicStream {
     std::uint64_t reset_send_code = 0;
     bool reset_due = false;       // a RESET_STREAM should go out
     bool stop_due = false;        // a STOP_SENDING should go out
+    bool stop_requested = false;  // the application asked for it (once: a lost frame goes again through stop_due)
     std::uint64_t stop_send_code = 0;
     bool send_done = false;       // every byte and the FIN acknowledged, or reset acknowledged
 
@@ -139,7 +141,7 @@ struct QuicStream {
         rranges.clear();
         highest = 0;
         final_size = kNoSize;
-        fin_seen = fin_delivered = false;
+        fin_seen = fin_delivered = read_stopped = false;
         max_recv = window = 0;
         credit_due = reset_received = stop_sending_received = false;
         reset_code = stop_code = 0;
@@ -161,7 +163,7 @@ struct QuicStream {
         max_send = 0;
         blocked_reported = ready = false;
         next_ready = nullptr;
-        reset_sent = reset_due = stop_due = send_done = false;
+        reset_sent = reset_due = stop_due = stop_requested = send_done = false;
         reset_send_code = stop_send_code = 0;
     }
 };

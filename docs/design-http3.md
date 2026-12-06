@@ -479,7 +479,12 @@ receiver MUST use the final size of the stream to account for all bytes sent on 
 its connection-level flow controller", RFC 9000 4.5), so bytes left in the buffer or lost on
 the way under a RESET_STREAM's final size are returned then (0.1.0-alpha.158: before, only
 what was read came back, and a request the client cancelled took its unread bytes out of the
-connection's room for good).
+connection's room for good). A stream the application reads no more (`stream_stop_reading`,
+7.3) discards what arrives and returns its credit at once (3.5: "STREAM frames received after
+sending a STOP_SENDING frame are still counted toward connection and stream flow control"),
+and stays open until its final size is known, by a FIN or a RESET_STREAM (the receiving
+part's "Size Known" and "Reset Recvd", 3.2); STOP_SENDING goes once a stream, again only when
+the packet that carried it is lost (13.3).
 Out-of-order STREAM data lands in the stream's gap map (a few ranges
 over one buffer sized by the window: the peer cannot send more than we granted, so the
 memory is bounded by the same number); in-order data is consumed at once, which is the
@@ -708,7 +713,19 @@ packet, which a client out of credit never sends, and an upload streamed to an a
 slower than the client stopped there until the connection ended idle); a declared `content-length` that disagrees with the DATA total is
 H3_MESSAGE_ERROR; trailers (a second HEADERS after DATA) are decoded, to keep the QPACK
 state in step, and discarded, as HTTP/2 does. A body the handler did not read is
-discarded up to 64 KB, then STOP_SENDING(H3_NO_ERROR), the HTTP/2 rule.
+discarded up to 64 KB, then STOP_SENDING(H3_NO_ERROR), the HTTP/2 rule, and nothing more of
+it is read (`Http3Connection::stop_reading`; the 431 and 400 answers and a cancelled answer
+stop reading the same way): what the client sends until its FIN or the RESET_STREAM the
+STOP_SENDING asks for is discarded with its credit returned (6.6), the request's side ends
+there and the stream closes once the answer is acknowledged too. That RESET_STREAM ends the
+client's side only: the answer goes on to its end (RFC 9114 4.1.1: "Clients MUST NOT discard
+complete responses as a result of having their request terminated abruptly"). Until
+0.1.0-alpha.158 the request's side was marked ended at the STOP_SENDING and the stream closed
+once the answer was acknowledged, the STOP_SENDING dropped with it when it had not gone yet:
+the client sent the rest of its upload to a closed stream, counted by the client against the
+connection and never by the server, so two refused uploads of 512 KB left the connection no
+room for a third, and while the stream stayed open the STOP_SENDING went again with every read
+of the body (`tests/h3-body-credit.py`).
 
 The answer is HEADERS (7.2) then DATA frames from the body, FIN on the last; a HEAD or
 304 answer is HEADERS with FIN. 1xx are not sent. The client's RESET_STREAM or
@@ -975,7 +992,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Stream flood, Rapid Reset over QUIC | streams beyond the limit; streams reset at once | STREAM_LIMIT_ERROR beyond MAX_STREAMS; the reset counter (RESET_STREAM and STOP_SENDING before the answer, resets we send) closes at 128 per second; the glitch budget | 128 streams, 128 resets per second, 100 glitches | `h3-attacks.py stream-flood`, `rapid-reset` |
 | Flow-control games | a zero window held, 1-byte MAX_STREAM_DATA dribbles, DATA_BLOCKED floods; a client that never reads a streamed answer | a streamed answer's reads stop while its bytes wait (512 KB a stream, 1 MB a connection beyond each stream's first block, 7.3), test `h2-streamed-bodies.py h3-backpressure`; the write-stall rule (0.1.0-alpha.143, the alpha.142 report's F3): an answer the client takes nothing of (no byte put into packets or acknowledged) for `idle_timeout`, its application not being read, is reset with H3_REQUEST_CANCELLED and its exchange ended, by a check every 2 s while answers are open (`Http3Connection::on_check`, the progress sampled there, never per packet; an answer waiting for a file window, 6.6, is not counted until it has one), test `h2-streamed-bodies.py h3-stalled-reader`, `h3-attacks.py file-windows`; alone on its connection, to a client that sends nothing, such an answer ends with the connection's idle timeout first (RFC 9000 10.1, silently; RFC 9114 5.1 leaves keeping it open to the client), with an info line for each answer that had bytes unsent (`Http3Connection::on_closed`, `QuicConnection::ended_idle`, 0.1.0-alpha.144), test `h2-streamed-bodies.py h3-idle-unfinished`; the application's `read_timeout` no longer runs while such a client holds it back; updates under 1 KB while more is pending are glitches | | `h3-attacks.py slow-read`, `dribble` |
 | Reassembly memory | out-of-order STREAM and CRYPTO data held in gaps; a byte kept ahead of the rest, so that a receive buffer is never read empty | bounded by the windows we granted (beyond is FLOW_CONTROL_ERROR) and the CRYPTO cap per level; the bytes read leave a stream's buffer once they are half of it (`QuicStream::compact`; alpha.152, the memory-safety review's M9: before, the buffer kept everything since it was last read empty, all a client sent on the stream); the sum is 6.10 | 16 KB per level, twice the stream's window | `h3-attacks.py gaps`, `receive-buffer-gap`; `fuzz_quic_conn` |
-| Request bodies the server never reads | uploads cancelled with bytes the server never read, buffered or under a RESET_STREAM's final size past what arrived: each byte counts against the connection's window at the client (RFC 9000 4.5) | the bytes a stream received and nothing read come back when it closes (6.6); 0.1.0-alpha.158: before, three cancelled uploads with 400 KB in flight each left a connection no room even for a request's header section | the windows: 1 MB a stream, 1 MB the connection | `h3-body-credit.py cancelled-in-flight`, `small-forms` |
+| Request bodies the server never reads | uploads refused (403, 413) or cancelled, their bytes sent on after the answer, or under a RESET_STREAM's final size past what arrived: each byte counts against the connection's window at the client (RFC 9000 4.5) | the bytes a stream received and nothing read come back when it closes; a request the server reads no more discards what arrives with its credit returned at once and stays open until its final size (6.6, 7.3); STOP_SENDING once a stream; 0.1.0-alpha.158: before, three cancelled uploads with 400 KB in flight each left a connection no room even for a request's header section, two refused uploads of 512 KB left it no room for a request body, and every later upload on it stalled | the windows: 1 MB a stream, 1 MB the connection | `h3-body-credit.py refused-uploads`, `over-limit`, `cancelled-in-flight`, `small-forms`; `fuzz_quic_conn` |
 | A header section larger than the limit | a HEADERS frame that says more than `max_header_size`, its bytes sent on | 431 (RFC 9114 4.2.2), the frame skipped and nothing of it kept, STOP_SENDING(H3_NO_ERROR) (4.1); alpha.152, the memory-safety review's M6: before, the frame stayed in progress after the 431 and every later byte went into the field section with its credit given back | `max_header_size` | `h3-attacks.py oversized-headers` |
 | QPACK bomb, blocked-stream hold, encoder-stream games | a huge entry referenced thousands of times; sections referencing inserts that never come; capacity games | the decoder table at most 4 KB, blocked streams at most 16 with at most 16 KB each, the decoded list stopped at the first byte over `max_header_size`, capacity above ours or an insert above the capacity is QPACK_ENCODER_STREAM_ERROR | 4 KB, 16 streams, 16 KB | `fuzz_qpack` differential; `h3-attacks.py qpack-bomb`, `blocked-hold` |
 | Control stream abuse | no SETTINGS first, a second SETTINGS, the control stream closed, frames on the wrong stream type, CANCEL_PUSH or PUSH_PROMISE, MAX_PUSH_ID games | the RFC's errors (7.1); reserved frame and stream types ignored, their bytes discarded and counted against the windows | | `fuzz_h3_frame`; `h3-attacks.py control-stream` |

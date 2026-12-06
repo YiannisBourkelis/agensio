@@ -127,6 +127,10 @@ public:
 
     void on_stream_readable(quic::QuicStream& q) {
         H3Stream& s = of(q);
+        if (q.read_stopped) {  // a request we read no more (stop_reading): its final size has come, its side is over
+            q.fin_delivered = true;
+            return maybe_close(s);
+        }
         worker_.state.now = std::time(nullptr);
 #ifdef AGENSIO_INTEROP
         if (hq_) {
@@ -189,6 +193,13 @@ public:
             if (s.type_known && (s.uni_type == stream_type::control || s.uni_type == stream_type::qpack_encoder || s.uni_type == stream_type::qpack_decoder))
                 return connection_error(err::closed_critical_stream, "critical stream reset");
             return close_stream(s);
+        }
+        // A request we read no more (stop_reading): the client's answer to our STOP_SENDING (RFC 9000
+        // 3.5), which ends its side and not ours: the answer goes on to its end (RFC 9114 4.1.1: "Clients
+        // MUST NOT discard complete responses as a result of having their request terminated abruptly").
+        if (q.read_stopped) {
+            q.fin_delivered = true;
+            return maybe_close(s);
         }
         // A cancelled request (RFC 9114 4.1.1): whatever we were doing stops, our side is reset.
         stop_streaming(s);
@@ -328,6 +339,7 @@ private:
     // pull (or discarded after the answer), the rest skipped (RFC 9114 7.2).
     void pump(H3Stream& s) {
         quic::QuicStream& q = s.q;
+        if (q.read_stopped) return;  // nothing more is read (stop_reading); the transport discards what comes
         for (int guard = 0; guard < 1024 && !s.closed && !closed_ && !s.blocked; ++guard) {
             const std::size_t avail = q.available();
             if (!s.in_frame) {
@@ -406,8 +418,7 @@ private:
                     s.frame_remaining -= take;
                     s.discarded += take;
                     if (s.discarded > kDiscardMax && !q.stop_sending_received) {
-                        quic_.stream_stop_sending(q, err::no_error);
-                        q.fin_delivered = true;
+                        stop_reading(s, err::no_error);
                         s.body_done = true;
                         maybe_close(s);
                         return;
@@ -789,6 +800,23 @@ private:
         respond(s);
     }
 
+    // Nothing more of the request is read: the client is asked to stop with `code` while the rest may
+    // still come (RFC 9000 3.5: STOP_SENDING, never on a stream the client reset), the transport discards
+    // what arrives, its credit given back, and the request's side ends at its final size
+    // (QuicConnection::stream_stop_reading; RFC 9000 4.5): at once when that size is known already, else
+    // at the client's FIN or its RESET_STREAM (on_stream_readable, on_stream_reset). Until
+    // 0.1.0-alpha.158 the side was marked ended here and the stream closed once the answer was
+    // acknowledged, a STOP_SENDING not yet sent dropped with it: what the client sent after that went to
+    // a closed stream, counted against the connection by the client and never by the server. And the 431
+    // and 400 answers asked nothing of a client that had sent its own STOP_SENDING; the side's end now
+    // waits for the client, so it is always asked.
+    void stop_reading(H3Stream& s, std::uint64_t code) {
+        quic::QuicStream& q = s.q;
+        if (!q.at_end() && !q.reset_received) quic_.stream_stop_sending(q, code);
+        quic_.stream_stop_reading(q);
+        if (q.at_end() || q.reset_received) q.fin_delivered = true;
+    }
+
     // A HEADERS frame longer than max_header_size: 431 (RFC 9114 4.2.2), and nothing more of the
     // request is needed, so the frame is skipped, not kept, and the client is asked to stop sending
     // (4.1: H3_NO_ERROR). Until 0.1.0-alpha.152 the frame stayed in progress after the 431, and every
@@ -799,8 +827,7 @@ private:
         fail_stream(s, 431);
         quic::QuicStream& q = s.q;
         if (s.closed || closed_) return;
-        if (!q.stop_sending_received && !q.at_end()) quic_.stream_stop_sending(q, err::no_error);
-        q.fin_delivered = true;
+        stop_reading(s, err::no_error);
         s.body_done = true;
         maybe_close(s);
     }
@@ -812,9 +839,8 @@ private:
         s.headers_done = true;
         s.responded = true;
         s.unsent_status = 400;
-        if (!q.stop_sending_received && !q.at_end()) quic_.stream_stop_sending(q, err::message_error);
+        stop_reading(s, err::message_error);
         quic_.stream_reset(q, err::message_error);
-        q.fin_delivered = true;
         s.body_done = true;
         maybe_close(s);
     }
@@ -928,9 +954,8 @@ private:
         }
         stop_streaming(s);
         quic::QuicStream& q = s.q;
-        if (!q.at_end() && !q.reset_received) quic_.stream_stop_sending(q, err::request_cancelled);
+        stop_reading(s, err::request_cancelled);
         quic_.stream_reset(q, err::request_cancelled);
-        q.fin_delivered = true;
         s.body_done = true;
     }
 
@@ -957,9 +982,8 @@ private:
         }
         if (s.pending_handler) deliver_error(s, asio::error::operation_aborted);
         quic::QuicStream& q = s.q;
-        if (!q.at_end() && !q.reset_received) quic_.stream_stop_sending(q, err::request_cancelled);
+        stop_reading(s, err::request_cancelled);
         quic_.stream_reset(q, err::request_cancelled);
-        q.fin_delivered = true;
         s.body_done = true;
         maybe_close(s);
     }

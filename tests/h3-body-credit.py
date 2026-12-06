@@ -14,6 +14,11 @@ that reads the body, /denied refused by an address rule (403) without reading it
 requests on one connection, then asks for / and uploads 512 KB to /upload, which the origin answers
 200; the client's room under the server's MAX_DATA (aioquic's own count) must be back to at least
 512 KB once the refused requests are over.
+- refused-uploads: five POSTs of 512 KB to /denied, each body given to the client at once; the 403
+  comes first, the server drains the body for 64 KB and asks the client to stop (STOP_SENDING), and
+  the client resets its side with the bytes it sent as the final size.
+- over-limit: five POSTs to /upload announcing 4 MB (413 at the header section), 512 KB of body given
+  to the client, the rest as above.
 - cancelled-in-flight: three POSTs to /upload without a length whose client, once the server has
   opened the body's window, resets the stream with 400 KB more as the final size than reached the
   server, as a client does whose last packets were lost when it gave up (RFC 9000 4.5: the final size
@@ -40,6 +45,20 @@ from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic import events as qe
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
+from aioquic.quic.stream import QuicStreamSender
+
+# aioquic 1.2.0 asserts when a second STOP_SENDING arrives for a stream ("cannot call reset() more
+# than once"), which a lost and repeated frame makes legitimate (RFC 9000 13.3); the rows count the
+# frames themselves (StopSendingReceived), so the client takes the second as a no-op.
+_reset = QuicStreamSender.reset
+
+
+def _reset_once(self, error_code):
+    if self._reset_error_code is None:
+        _reset(self, error_code)
+
+
+QuicStreamSender.reset = _reset_once
 
 LIMIT = 1 << 20
 H3_REQUEST_CANCELLED = 0x10C
@@ -266,6 +285,28 @@ def finish(c, statuses, want, sids=()):
     return True, f"room under MAX_DATA {room // 1024} KB after the refused requests; GET and the upload answered 200"
 
 
+def row_refused_uploads(c):
+    statuses, sids = [], []
+    for _ in range(5):
+        sid = c.open("POST", "/denied", [(b"content-length", b"524288")])
+        c.h3.send_data(sid, bytes(512 * 1024), end_stream=True)
+        settle(c, [sid])
+        statuses.append(c.status(sid))
+        sids.append(sid)
+    return finish(c, statuses, 403, sids)
+
+
+def row_over_limit(c):
+    statuses, sids = [], []
+    for _ in range(5):
+        sid = c.open("POST", "/upload", [(b"content-length", str(4 * LIMIT).encode())])
+        c.h3.send_data(sid, bytes(512 * 1024), end_stream=False)
+        settle(c, [sid])
+        statuses.append(c.status(sid))
+        sids.append(sid)
+    return finish(c, statuses, 413, sids)
+
+
 def row_cancelled_in_flight(c):
     lost = 400 * 1024
     for _ in range(3):
@@ -300,6 +341,8 @@ def row_small_forms(c):
 
 
 ROWS = [
+    ("refused-uploads", row_refused_uploads),
+    ("over-limit", row_over_limit),
     ("cancelled-in-flight", row_cancelled_in_flight),
     ("small-forms", row_small_forms),
 ]

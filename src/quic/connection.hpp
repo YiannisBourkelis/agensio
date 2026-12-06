@@ -202,11 +202,30 @@ public:
         s.reset_send_code = code;
         control_.push_back(&s);
     }
+    // STOP_SENDING, once a stream: a lost frame goes again (RFC 9000 13.3), a second request does
+    // nothing. Until 0.1.0-alpha.158 a request after the frame had gone sent another, and HTTP/3
+    // asked again with every read of a body it no longer took.
     void stream_stop_sending(QuicStream& s, std::uint64_t code) noexcept {
-        if (s.stop_due) return;
+        if (s.stop_requested) return;
+        s.stop_requested = true;
         s.stop_due = true;
         s.stop_send_code = code;
         control_.push_back(&s);
+    }
+    // The application reads no more of the stream (RFC 9000 3.5; its STOP_SENDING, if any, is its own
+    // call). What arrived and was not read, and all that arrives until the final size, is discarded and
+    // its credit given back at once: "STREAM frames received after sending a STOP_SENDING frame are
+    // still counted toward connection and stream flow control" (3.5), and the peer counts every byte to
+    // the final size against the connection (4.5). The stream stays open until that size is known, by a
+    // FIN (on_stream_readable, at_end()) or a RESET_STREAM (on_stream_reset): the receiving part's
+    // "Size Known" and "Reset Recvd" (3.2). Until 0.1.0-alpha.158 the application marked its side done
+    // and closed the stream once its answer was acknowledged; what the client sent after that went to
+    // a closed stream, counted by the client and never by the server, and an unread upload took its
+    // share of the connection's room for later request bodies for good.
+    void stream_stop_reading(QuicStream& s) noexcept {
+        if (s.read_stopped) return;
+        s.read_stopped = true;
+        discard_received(s);
     }
     // The application waits on bytes to send (a streamed answer's source, design-http3 7.3): while it
     // does, a PING goes out once nothing arrived for half the idle timeout, at most 15 s apart (RFC 9000
@@ -666,6 +685,7 @@ private:
                 if (s->reset_received) return;
                 s->reset_received = true;
                 s->reset_code = f.value;
+                if (s->read_stopped) discard_received(*s);  // to the final size, at once
                 app_.on_stream_reset(*s, f.value);
                 return;
             }
@@ -864,6 +884,11 @@ private:
             s->highest = end;
         }
         if (s->reset_received) return;
+        if (s->read_stopped) {  // discarded, its credit given back (stream_stop_reading); the final size ends the wait
+            discard_received(*s);
+            if (s->fin_seen && !s->fin_delivered) app_.on_stream_readable(*s);
+            return;
+        }
         if (f.length) {
             std::uint64_t from = f.offset;
             const unsigned char* src = f.data;
@@ -1839,6 +1864,16 @@ private:
             s.credit_due = true;
             credit_.push_back(&s);
         }
+    }
+    // A stream the application reads no more: everything received so far leaves its buffer as read,
+    // gaps included (the connection counted them, RFC 9000 4.1), and its credit comes back.
+    void discard_received(QuicStream& s) noexcept {
+        const std::uint64_t n = s.highest - s.consumed();
+        s.rbuf.clear();
+        s.rpos = 0;
+        s.roff = s.highest;
+        s.rranges.clear();
+        if (n) connection_consumed(n);
     }
     // n more bytes of the connection's are done with: MAX_DATA moves once a quarter of the window
     // has come back (RFC 9000 4.2).

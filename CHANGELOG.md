@@ -64,6 +64,19 @@
   the connection's room for request bodies for good. Three cancelled uploads with 400 KB in flight
   each left a connection unable to send even a request's header section. `tests/h3-body-credit.py`
   rows `cancelled-in-flight` and `small-forms`.
+- **HTTP/3: a request body the server stops reading is counted to its end.** When the server answers
+  an upload without reading it (a 403 from an address rule, a 413), it reads 64 KB of the body, then
+  asks the client to stop (`STOP_SENDING`). The stream was closed as soon as the answer was
+  acknowledged, and a `STOP_SENDING` not yet sent was dropped with it: the client sent the rest of
+  its upload to a closed stream, counted against the connection by the client and never by the
+  server (RFC 9000 3.5 and 4.5 ask for both). Two refused uploads of 512 KB left the connection no
+  room for a third, and every later upload on it stalled. The stream now stays open until the
+  client's `RESET_STREAM` or end says how much it sent, and what arrives meanwhile is dropped with
+  its credit returned at once. `STOP_SENDING` goes once per stream (it went again with each read of
+  the body while the stream stayed open; aioquic 1.2.0 fails a connection on the second), and the
+  client's reset in answer no longer cuts the server's answer (RFC 9114 4.1.1). The 431 and 400
+  answers now ask a client that had sent its own `STOP_SENDING` to stop too. `tests/h3-body-credit.py`
+  rows `refused-uploads` and `over-limit`.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 
