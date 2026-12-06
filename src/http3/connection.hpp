@@ -825,7 +825,6 @@ private:
     void refuse_header_section(H3Stream& s) {
         s.frame_type = ~std::uint64_t{0};
         fail_stream(s, 431);
-        quic::QuicStream& q = s.q;
         if (s.closed || closed_) return;
         stop_reading(s, err::no_error);
         s.body_done = true;
