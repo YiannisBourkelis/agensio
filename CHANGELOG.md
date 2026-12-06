@@ -56,6 +56,14 @@
   requests on it. RFC 9113 5.1 asks for a header block on a stream the server reset to be decoded,
   keeping the header compression in step, and discarded; that is what happens now, for the last 32
   streams the connection reset. `tests/h2-after-reset.py` row `trailers-after-reset`.
+- **HTTP/3: a request the client cancels gives its unread bytes back to the connection.** A client
+  counts every byte it sent on a stream, up to the final size its `RESET_STREAM` gives, against the
+  connection's flow-control window, and RFC 9000 4.5 asks the server to count them the same way.
+  When a stream closed, only the bytes its handler had read came back to the client in `MAX_DATA`;
+  those still buffered, or lost on the way and covered by the reset's final size, were taken out of
+  the connection's room for request bodies for good. Three cancelled uploads with 400 KB in flight
+  each left a connection unable to send even a request's header section. `tests/h3-body-credit.py`
+  rows `cancelled-in-flight` and `small-forms`.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 

@@ -3715,6 +3715,12 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   if python3 -c 'import aioquic' 2>/dev/null; then
     check "$p attack suite, retry auto"   "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry auto 2>&1 | tail -1)"
     check "$p attack suite, retry always" "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood 2>&1 | tail -1)"
+    # Request bodies the server never reads still count against the connection's window at the
+    # client (RFC 9000 4.5): cancelled uploads must give that credit back.
+    python3 tests/h3-body-credit.py "$BIN" > bench/tmp/h3-body-credit.log 2>&1
+    check "$p unread request bodies give the connection's credit back: cancelled uploads, small forms, then a 512 KB upload on the same connection" \
+      "all rows passed" "$(tail -1 bench/tmp/h3-body-credit.log)"
+    grep FAIL bench/tmp/h3-body-credit.log || true
   fi
 fi
 

@@ -178,11 +178,7 @@ public:
     // The application consumed n received bytes: credit goes back.
     void stream_consumed(QuicStream& s, std::size_t n) noexcept {
         s.consume(n);
-        data_consumed_ += n;
-        if (data_consumed_ + limits_.max_data - our_max_data_ >= limits_.max_data / 4) {
-            our_max_data_ = data_consumed_ + limits_.max_data;
-            max_data_due_ = true;
-        }
+        connection_consumed(n);
         if (!s.fin_seen && s.consumed() + s.window - s.max_recv >= s.window / 4) grant(s, s.consumed() + s.window);
     }
     // A bigger window for a stream (a request body): granted at once.
@@ -228,8 +224,15 @@ public:
         if (app_check_ == TimePoint::max() && app_check_wait_ == Duration{}) app_check_wait_ = wait;
     }
     // The application is done with the stream (both directions finished or reset): the
-    // peer may open another in its place.
+    // peer may open another in its place. What arrived and was never read gives its credit back:
+    // the peer counts every byte up to the final size against the connection (RFC 9000 4.5: "The
+    // receiver MUST use the final size of the stream to account for all bytes sent on the stream in
+    // its connection-level flow controller"), and nothing will read them now. Until 0.1.0-alpha.158
+    // only what the application read came back, so a request the client reset with bytes the server
+    // never read (still buffered, or lost on the way, which its RESET_STREAM's final size covers)
+    // shrank the room for every later request body on the connection, for good.
     void stream_closed(QuicStream& s) noexcept {
+        if (s.highest > s.consumed()) connection_consumed(s.highest - s.consumed());
         dequeue(s);
         drop_window(s);
         for (std::size_t i = 0; i < control_.size();)
@@ -1835,6 +1838,15 @@ private:
         if (!s.credit_due) {
             s.credit_due = true;
             credit_.push_back(&s);
+        }
+    }
+    // n more bytes of the connection's are done with: MAX_DATA moves once a quarter of the window
+    // has come back (RFC 9000 4.2).
+    void connection_consumed(std::uint64_t n) noexcept {
+        data_consumed_ += n;
+        if (data_consumed_ + limits_.max_data - our_max_data_ >= limits_.max_data / 4) {
+            our_max_data_ = data_consumed_ + limits_.max_data;
+            max_data_due_ = true;
         }
     }
 
