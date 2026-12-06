@@ -26,6 +26,12 @@ reached the glitch budget (GOAWAY ENHANCE_YOUR_CALM) within one or two uploads.
   0.1.0-alpha.157 the stream turned half-closed at the 413, so every frame after the limit was a
   stream error (RST_STREAM(STREAM_CLOSED), a glitch) and none was a RST_STREAM(NO_ERROR): with 1 KB
   frames the glitch budget closed the connection before the 413 was sent.
+- credit-after-refusals: 128 POSTs of 8 KB to /denied, each HEADERS and its whole body (END_STREAM) in
+  one TLS record, as a browser sends a small form, so the server reads the body's end before it
+  writes the 403; then an upload of 512 KB to /upload on the same connection, which the origin
+  answers 200. On 0.1.0-alpha.157 a body that had ended and was never read kept its share of the
+  connection's window when its stream closed: after 1 MB of them the window was spent, and the upload
+  could send nothing and was never answered.
 
 usage: python3 tests/h2-after-reset.py BINARY [--rows a,b]
 Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
@@ -356,8 +362,73 @@ def streamed_1k(port):
     uploads(port, "/upload", 4 * LIMIT, 1024, False, "413", False)
 
 
+def send_body(c, sid, total, size=16384, seconds=10):
+    """The body of stream `sid` as the windows allow, END_STREAM on its last frame, and the frames up to
+    the stream's end (or `seconds`): the answer's status."""
+    sent, status, ended = 0, None, False
+    end = time.monotonic() + seconds
+    while not ended and not c.eof and time.monotonic() < end:
+        if sent < total:
+            n = min(total - sent, c.windows[sid], c.conn_window)
+            if n > 0:
+                sent += c.data(sid, n, size, last=sent + n == total)
+        for f in c.read(0.05):
+            if f.stream_id == sid and isinstance(f, HeadersFrame):
+                status = f.fields.get(":status")
+            if f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame)):
+                ended = True
+    return status if ended else f"{status} unfinished, {sent // 1024} KB of {total // 1024} sent"
+
+
+def post(c, path, total):
+    sid = c.headers([(":method", "POST"), (":scheme", "https"), (":authority", "localhost"), (":path", path),
+                     ("content-type", "application/octet-stream"), ("content-length", str(total))], False)
+    return sid
+
+
+def credit_after_refusals(port):
+    c = Client(port)
+    try:
+        for n in range(128):
+            size = 8 * 1024
+            assert c.windows.get(c.next_id, c.initial) >= size and c.conn_window >= size, \
+                f"refusal {n + 1}: the client's windows are used up ({c.conn_window // 1024} KB left on the connection)"
+            # HEADERS and the whole body in one write under 16 KB, one TLS record: one read for the server.
+            sid = c.next_id
+            c.next_id += 2
+            c.windows[sid] = c.initial
+            head = HeadersFrame(sid, data=c.enc.encode([(":method", "POST"), (":scheme", "https"), (":authority", "localhost"),
+                                                        (":path", "/denied"), ("content-length", str(size))]))
+            head.flags.add("END_HEADERS")
+            frames = head.serialize()
+            for at in range(0, size, 16384):
+                d = DataFrame(sid, data=b"x" * min(16384, size - at))
+                if at + 16384 >= size:
+                    d.flags.add("END_STREAM")
+                frames += d.serialize()
+            c.windows[sid] -= size
+            c.conn_window -= size
+            c.send(frames)
+            status = None
+            for f in c.read(3, lambda f: f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame))):
+                if f.stream_id == sid and isinstance(f, HeadersFrame):
+                    status = f.fields.get(":status")
+            assert status == "403", f"refusal {n + 1}: {status}, expected 403"
+        c.barrier()
+        window = c.conn_window
+        print(f"  the connection's window after 128 bodies of 8 KB refused: {window // 1024} KB", flush=True)
+        sid = post(c, "/upload", 512 * 1024)
+        status = send_body(c, sid, 512 * 1024)
+        print(f"  then an upload of 512 KB: {status}", flush=True)
+        assert window >= 512 * 1024, f"the connection's window after the refusals: {window // 1024} KB, expected 512 or more"
+        assert status == "200", f"the upload after the refusals: {status}, expected 200"
+        assert not c.goaway, f"GOAWAY {describe(g.error_code for g in c.goaway)}"
+    finally:
+        c.sock.close()
+
+
 ROWS = {"declared-16k": declared_16k, "declared-1k": declared_1k, "early-16k": early_16k, "early-1k": early_1k,
-        "streamed-16k": streamed_16k, "streamed-1k": streamed_1k}
+        "streamed-16k": streamed_16k, "streamed-1k": streamed_1k, "credit-after-refusals": credit_after_refusals}
 
 
 def main():

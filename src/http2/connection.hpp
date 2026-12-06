@@ -756,7 +756,16 @@ private:
             s.pending_handler = nullptr;
             h(asio::error::operation_aborted, 0);
         }
-        if (!s.body_done && s.recv_pending > 0) return_window(s, static_cast<std::uint32_t>(s.recv_pending), false);
+        // Body bytes the handler never read give their share of the connection's window back, whether
+        // or not the body had ended: the connection's credit is every stream's (RFC 9113 6.9.1). Until
+        // 0.1.0-alpha.158 only a body still coming did, so a body that had arrived whole and was answered
+        // unread (a 403 to a small form POST, whose END_STREAM came in the same read as its HEADERS)
+        // kept its bytes of the window, and once that came to 1 MB the connection took no request body
+        // again (tests/h2-after-reset.py credit-after-refusals).
+        if (s.recv_pending > 0) {
+            return_window(s, static_cast<std::uint32_t>(s.recv_pending), false);  // closed: the connection's share only
+            s.recv_pending = 0;
+        }
         writer_.dequeue(s);
         note_reset(s.id);
         if (writer_.in_flight(s) || s.pulling) {

@@ -484,7 +484,11 @@ and bounds the total buffered across streams. So an upload runs at the pace of t
 or the origin, not at 64 KB per round trip (complaint 2), and the memory held for
 bodies has a ceiling of 1 MB per connection whatever the client does. A body the
 handler did not read is drained after the response, as in HTTP/1, with the window
-returned as it drains. A body without a length that goes over the limit is answered 413
+returned as it drains, and the bytes a stream's handler never read go back to the
+connection's window when the stream closes, whether or not its body had ended (until
+0.1.0-alpha.158 only a body still coming gave them back: a small form POST refused unread,
+its END_STREAM in the same read as its HEADERS, kept its bytes, and after 1 MB of those the
+connection took no request body again). A body without a length that goes over the limit is answered 413
 there and then; the client's side of the stream stays open, what it sends before it reads
 the answer is dropped with the connection's credit returned and the stream's withheld, and
 the answer's end is followed by `RST_STREAM(NO_ERROR)` (RFC 9113 8.1.1), as for a length

@@ -38,6 +38,16 @@
   end is followed by `RST_STREAM(NO_ERROR)` (RFC 9113 8.1.1), as for a declared length over the limit.
   `tests/h2-after-reset.py` rows `streamed-16k` and `streamed-1k`.
 
+- **HTTP/2: request bodies answered without being read no longer use up the connection's window.**
+  The bytes of a body the handler never read went back to the connection's flow-control window when
+  the stream closed only if the body was still coming. A body that had arrived whole (a small form
+  POST, whose end comes in the same read as its head) and was answered without being read (a 403
+  from an address rule, or any answer that leaves the body unread) kept its bytes of the window for
+  good, and once those came to 1 MB the connection took no request body again: every later upload on
+  it waited, unsent, until the client gave up. They now go back whether or not the body had ended
+  (RFC 9113 6.9.1: the connection's window is every stream's). `tests/h2-after-reset.py` row
+  `credit-after-refusals`.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
