@@ -9564,6 +9564,33 @@ static void test_files_never_wait() {
     fs::remove_all(dir);
 }
 
+// What a request reaches is answered without an exception (the memory-safety review of 2026-11-19,
+// M19): one thrown on a worker reaches run_worker, which ends the server.
+static void test_odd_input_never_throws() {
+    // A FastCGI location with an alias whose own path holds ".php/": the split of the script from its
+    // path info cuts inside the location's prefix, and the file was the alias followed by the path
+    // from beyond the prefix, past the end of a shorter path (any client: /a.php/x/y). The alias
+    // itself now, not a script, which the handler answers 404.
+    {
+        LocationConfig loc;
+        loc.path = "/a.php/x/";
+        loc.alias = "/srv/x";
+        WorkerState ws;
+        for (const auto& [path, file] : {std::pair<const char*, const char*>{"/a.php", "/srv/x"}, {"/a.php/x/y.php", "/srv/x/y.php"}, {"/a.php/x/", "/srv/x/"}}) {
+            ws.path = path;
+            ws.fs_path = "stale";
+            bool threw = false;
+            try { fs_path_of(loc, ws); } catch (const std::exception& e) { threw = true; std::printf("fs_path_of %s: %s\n", path, e.what()); }
+            CHECK(!threw && ws.fs_path == file);
+        }
+        loc.alias.clear();
+        loc.root = "/srv/r";
+        ws.path = "/a.php";
+        fs_path_of(loc, ws);
+        CHECK(ws.fs_path == "/srv/r/a.php");
+    }
+}
+
 static void test_install() {
     namespace fs = std::filesystem;
     using namespace archive;
@@ -19914,6 +19941,7 @@ int main() {
     test_access_log_privacy();
     test_log_placement();
     test_files_never_wait();
+    test_odd_input_never_throws();
     test_install();
 #ifdef AGENSIO_HAS_TLS
     test_openssl_compat();

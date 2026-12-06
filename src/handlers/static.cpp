@@ -14,6 +14,7 @@
 #include "core/access.hpp"
 #include "core/private_cache.hpp"
 #include "core/redirect.hpp"
+#include "core/script_split.hpp"
 #include "core/strings.hpp"
 #include "handlers/compress_answer.hpp"
 #include "http_date.hpp"
@@ -443,10 +444,10 @@ void StaticHandler::redirect_slash(Stream& s, WorkerState& ws) {
     r.body = MemoryBody{page.body};
 }
 
-void fs_path_of(const LocationConfig& loc, WorkerState& ws) {
-    if (loc.alias.empty()) ws.fs_path.assign(loc.root).append(ws.path);
-    else ws.fs_path.assign(loc.alias).append(ws.path, loc.path.size() - 1, std::string::npos);  // keeps the '/'
-}
+// The one mapping the rules judge a script by too; a path shorter than an alias location's prefix
+// (FastCGI's script split may cut inside it: "/a.php" of "/a.php/x/y") maps to the alias itself,
+// where the append threw (the memory-safety review of 2026-11-19, M19).
+void fs_path_of(const LocationConfig& loc, WorkerState& ws) { script_split::file_of(loc, ws.path, ws.fs_path); }
 
 // The index file of the directory ws.path (which ends with '/'): `found` with it open and
 // ws.fs_path at it, `responded` when there is none (ws.fs_path at the directory), or

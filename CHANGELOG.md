@@ -118,7 +118,15 @@
   sender past the connection's `MAX_DATA` is a flow-control error (4.1). Only the stream's window was
   checked at the reset; the connection's waited for the next `STREAM` frame. `tests/h3-attacks.py`
   row `flow-control-reset`.
-
+- **FastCGI: a request to an alias location whose own path holds `.php/` no longer ends the
+  server.** On a FastCGI location with `alias` and a path such as `/app.php/x/`, with `path_info` on
+  (the default), every request was split at that `.php/` into the script `/app.php` and its path
+  info. The script's file was then the alias followed by the part of the path past the location's
+  prefix, past the end of the shorter path: the exception reached the worker's loop, and agensio
+  logged "worker stopped by an exception" and exited. One request from any client did it. Such a
+  script now maps to the alias itself, which is no script, and the answer is 404, as for any script
+  that is not there; with `path_info = false` the location runs its scripts as before. Found by the
+  memory-safety review of 2026-11-19 (M19); unit test `test_odd_input_never_throws`.
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
