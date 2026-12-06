@@ -48,6 +48,15 @@
   (RFC 9113 6.9.1: the connection's window is every stream's). `tests/h2-after-reset.py` row
   `credit-after-refusals`.
 
+- **HTTP/2: a request's trailers that arrive after the server reset its stream are discarded.** A
+  client that ends its upload with trailers sends them behind the DATA it has in flight, so when the
+  server answers early and resets the stream (a 413), the trailers come after the reset. Once the
+  stream had been released, the server took them for a new request on a stream id lower than one
+  already used and closed the connection (`GOAWAY` `PROTOCOL_ERROR`), ending the client's other
+  requests on it. RFC 9113 5.1 asks for a header block on a stream the server reset to be decoded,
+  keeping the header compression in step, and discarded; that is what happens now, for the last 32
+  streams the connection reset. `tests/h2-after-reset.py` row `trailers-after-reset`.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

@@ -3585,12 +3585,13 @@ fi
 # processed and discarded): before alpha.158 each frame drew a RST_STREAM(STREAM_CLOSED) and a glitch,
 # and uploads refused in 1 KB frames brought the connection's GOAWAY within one or two retries; a body
 # without a length refused at the limit lost its 413 to the next frame; bodies that ended unread kept
-# their share of the connection's window, and after 1 MB of them no upload went through.
+# their share of the connection's window, and after 1 MB of them no upload went through; trailers
+# after the reset of a released stream closed the connection.
 if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/h2-after-reset.py "$BIN" > bench/tmp/h2-after-reset.log 2>&1
   h2_after_reset_result=$?
   cat bench/tmp/h2-after-reset.log
-  check "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413), five refused by an address rule (403) and five without a length refused when they cross the limit (413) on one connection, in 16 KB and 1 KB frames, each with one answer, one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after; 128 small bodies refused unread leave the connection's window whole and an upload after them is answered" "0" "$h2_after_reset_result"
+  check "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413), five refused by an address rule (403) and five without a length refused when they cross the limit (413) on one connection, in 16 KB and 1 KB frames, each with one answer, one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after; 128 small bodies refused unread leave the connection's window whole and an upload after them is answered, an upload's trailers after its reset are decoded and discarded and the next request uses the field they indexed" "0" "$h2_after_reset_result"
 else
   echo "skip HTTP/2 DATA after reset (Linux and python3-h2 required; run in the devbox)"
 fi

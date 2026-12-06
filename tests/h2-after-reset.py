@@ -32,6 +32,12 @@ reached the glitch budget (GOAWAY ENHANCE_YOUR_CALM) within one or two uploads.
   answers 200. On 0.1.0-alpha.157 a body that had ended and was never read kept its share of the
   connection's window when its stream closed: after 1 MB of them the window was spent, and the upload
   could send nothing and was never answered.
+- trailers-after-reset: the declared upload of 16 KB frames, then, in flight with the rest of its
+  window, its trailers (a HEADERS frame with END_STREAM, a field the client's HPACK encoder adds to
+  its dynamic table), then a GET that names the field by its index there. RFC 9113 5.1: a HEADERS frame
+  on a stream the server reset is decoded, to keep the header compression in step, and discarded. On
+  0.1.0-alpha.157 the server had released the stream and took the trailers for a new request on a
+  lower id: GOAWAY PROTOCOL_ERROR, the connection closed.
 
 usage: python3 tests/h2-after-reset.py BINARY [--rows a,b]
 Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
@@ -262,11 +268,12 @@ class Client:
         self.conn_window -= sent
         return sent
 
-    def served(self, path="/index.html"):
+    def served(self, path="/index.html", extra=()):
         """The status of a GET of `path` on this connection and whether a PING is answered."""
         if self.eof:
             return "closed", False
-        sid = self.headers([(":method", "GET"), (":scheme", "https"), (":authority", "localhost"), (":path", path)], True)
+        sid = self.headers([(":method", "GET"), (":scheme", "https"), (":authority", "localhost"), (":path", path),
+                            *extra], True)
         status, ended = None, False
         frames = self.barrier()
         frames += self.read(3, lambda f: f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame)))
@@ -427,8 +434,31 @@ def credit_after_refusals(port):
         c.sock.close()
 
 
+def trailers_after_reset(port):
+    c = Client(port)
+    try:
+        for n in range(5):
+            sid, status, in_flight, heads = upload(c, "/upload", 4 * LIMIT, 16384, True)
+            assert status == "413" and heads == 1, f"upload {n + 1}: {status}, {heads} heads, expected one 413"
+            field = ("x-upload-digest", f"sha-256=round-{n}")
+            trailers = HeadersFrame(sid, data=c.enc.encode([field]))  # added to the encoder's dynamic table
+            trailers.flags.add("END_HEADERS")
+            trailers.flags.add("END_STREAM")
+            c.send(trailers.serialize())
+            c.barrier()
+            print(f"  upload {n + 1}: {status}, {in_flight // 1024} KB in flight and the trailers, resets on its stream: "
+                  f"{describe(c.resets.get(sid, []))}; GOAWAY: {describe(g.error_code for g in c.goaway)}", flush=True)
+            assert not c.goaway and not c.eof, f"upload {n + 1}: GOAWAY {describe(g.error_code for g in c.goaway)}"
+            assert c.resets.get(sid, []) == [0], f"upload {n + 1}: RST_STREAM on its stream {describe(c.resets.get(sid, []))}"
+            status, pong = c.served(extra=[field])  # the field by its index in the dynamic table
+            assert status == "200" and pong, f"upload {n + 1}: then GET {status}, PING {'answered' if pong else 'not answered'}"
+    finally:
+        c.sock.close()
+
+
 ROWS = {"declared-16k": declared_16k, "declared-1k": declared_1k, "early-16k": early_16k, "early-1k": early_1k,
-        "streamed-16k": streamed_16k, "streamed-1k": streamed_1k, "credit-after-refusals": credit_after_refusals}
+        "streamed-16k": streamed_16k, "streamed-1k": streamed_1k, "credit-after-refusals": credit_after_refusals,
+        "trailers-after-reset": trailers_after_reset}
 
 
 def main():

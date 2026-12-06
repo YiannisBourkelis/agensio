@@ -564,7 +564,20 @@ private:
             len -= 5;
         }
         H2Stream* existing = h.stream_id <= last_stream_id_ ? find(h.stream_id) : nullptr;  // a new id is never in the table
-        if (existing) {
+        if (h.stream_id <= last_stream_id_ && (!existing || existing->state == StreamState::closed) && reset_sent(h.stream_id)) {
+            // A header block on a stream we reset, sent before the client read our RST_STREAM: a
+            // request's trailers, behind the DATA in flight when its upload was refused. RFC 9113 5.1,
+            // "closed": "MUST minimally process and then discard any frames it receives in this state.
+            // This means updating header compression state for HEADERS". Decoded and discarded; the
+            // trailers end the client's side, so the id leaves the record and a block after them is the
+            // lower-id error below. One without END_STREAM is no trailers: a glitch. Until
+            // 0.1.0-alpha.158 a stream already released took the block for a new request on a lower id,
+            // a connection error (GOAWAY PROTOCOL_ERROR), and one still held was a STREAM_CLOSED stream
+            // error (tests/h2-after-reset.py trailers-after-reset).
+            block_kind_ = BlockKind::discard;
+            if (h.flags & flag::end_stream) forget_reset_sent(h.stream_id);
+            else glitch("HEADERS without END_STREAM on a stream we reset");
+        } else if (existing) {
             // A second HEADERS on an open stream is the trailers: only with END_STREAM, only
             // after a body was announced. On a stream the client already ended it is a
             // STREAM_CLOSED stream error (RFC 9113 5.1), not PROTOCOL_ERROR: with the answers
@@ -693,6 +706,12 @@ private:
         for (const std::uint32_t r : reset_sent_)
             if (r == id) return true;
         return false;
+    }
+
+    // The client ended its side of a stream we reset (its trailers): nothing more may come on it.
+    void forget_reset_sent(std::uint32_t id) noexcept {
+        for (std::uint32_t& r : reset_sent_)
+            if (r == id) r = 0;
     }
 
     // A new stream for a request block, or nullptr (refused: RST_STREAM sent) when the
