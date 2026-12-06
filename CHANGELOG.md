@@ -77,6 +77,11 @@
   client's reset in answer no longer cuts the server's answer (RFC 9114 4.1.1). The 431 and 400
   answers now ask a client that had sent its own `STOP_SENDING` to stop too. `tests/h3-body-credit.py`
   rows `refused-uploads` and `over-limit`.
+- **HTTP/3: a `RESET_STREAM` whose final size goes past the connection's window closes the connection
+  with `FLOW_CONTROL_ERROR`.** The final size is the credit the stream used (RFC 9000 4.5), and a
+  sender past the connection's `MAX_DATA` is a flow-control error (4.1). Only the stream's window was
+  checked at the reset; the connection's waited for the next `STREAM` frame. `tests/h3-attacks.py`
+  row `flow-control-reset`.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 

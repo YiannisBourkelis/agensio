@@ -678,6 +678,10 @@ private:
                 if (!s->fin_seen) {
                     if (f.value2 > s->max_recv) return fail(err::flow_control, f.type, "final size beyond the window", now);
                     data_received_ += f.value2 - s->highest;
+                    // The final size is the credit the stream consumed (RFC 9000 4.5), held to the
+                    // connection's window as STREAM data is (4.1). Until 0.1.0-alpha.158 only the stream's
+                    // was checked here, and the connection's at the next STREAM frame.
+                    if (data_received_ > our_max_data_) return fail(err::flow_control, f.type, "final size beyond the connection's window", now);
                     s->highest = f.value2;
                     s->fin_seen = true;
                     s->final_size = f.value2;
