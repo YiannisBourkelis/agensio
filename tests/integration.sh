@@ -3600,11 +3600,13 @@ fi
 # stream opened meanwhile, and after any GOAWAY, drew a RST_STREAM(REFUSED_STREAM): a browser retried
 # those on the same connection and failed them, a client reading nothing made the server queue a reset
 # for each stream without bound. bench/results/h2-goaway-refusals-20261206-170115.md has nginx and Apache.
+# And past 64 KB of control frames queued behind a write the client does not take the connection closes
+# at once (alpha.158; before, after four idle timeouts).
 if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/h2-goaway.py "$BIN" > bench/tmp/h2-goaway.log 2>&1
   h2_goaway_result=$?
   cat bench/tmp/h2-goaway.log
-  check "HTTP/2 streams after the connection's end: a burst at the request cap gets the GOAWAY (NO_ERROR, naming the cap's stream) before the slow answer and no reset, requests sent one after the other get it after the last answer, streams past the cap and after the glitch budget's GOAWAY or the client's own are ignored (2,000 streams, their bodies' credit given back, their header blocks decoded, their RST_STREAM and WINDOW_UPDATE frames dropped), one GOAWAY and no reset, the answers in flight whole" "0 h2 goaway: 5/5 passed" "$h2_goaway_result $(tail -1 bench/tmp/h2-goaway.log)"
+  check "HTTP/2 streams after the connection's end: a burst at the request cap gets the GOAWAY (NO_ERROR, naming the cap's stream) before the slow answer and no reset, requests sent one after the other get it after the last answer, streams past the cap and after the glitch budget's GOAWAY or the client's own are ignored (2,000 streams, their bodies' credit given back, their header blocks decoded, their RST_STREAM and WINDOW_UPDATE frames dropped), one GOAWAY and no reset, the answers in flight whole; 78 KB of window updates behind a write the client does not take close the connection at once with an info line" "0 h2 goaway: 6/6 passed" "$h2_goaway_result $(tail -1 bench/tmp/h2-goaway.log)"
 else
   echo "skip HTTP/2 streams after GOAWAY (Linux and python3-h2 required; run in the devbox)"
 fi

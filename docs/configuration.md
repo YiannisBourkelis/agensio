@@ -4006,6 +4006,7 @@ What derives from the other keys, so that HTTP/2 needs no tuning of its own:
 | a write the client does not take (it stopped reading), whatever it sends meanwhile | four `idle_timeout`s | 60 s, then the connection is closed (nginx's `send_timeout`); a cycle is at most 64 KB over TLS, so 1.1 KB/s keeps it |
 | a body announced but not arriving | `body_timeout` | 60 s |
 | the request-body limit and the size of the receive windows | `max_body_size`, or the site's own | 1 MB per stream and per connection at most, so an upload runs at the pace of the disk or the origin rather than 64 KB per round trip |
+| control frames (window updates, acknowledgements, resets) waiting behind a write the client does not take | fixed | 64 KB, then the connection is closed at once with an info line: a client that reads nothing while it sends frames that each draw one |
 | `SETTINGS_MAX_FRAME_SIZE`, `SETTINGS_HEADER_TABLE_SIZE` | fixed | 16 KB, 4 KB |
 
 Two counters per connection close it when a client misbehaves, whatever the shape of the

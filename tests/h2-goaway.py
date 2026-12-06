@@ -41,6 +41,12 @@ body and answers its length).
   slow answer whole.
 - client-goaway: a GET of /slow?ms=1500, the client's GOAWAY, then a GET on a new stream: our GOAWAY
   (NO_ERROR, naming the slow stream) and no RST_STREAM; the slow answer whole.
+- stalled-control (its own server: max_concurrent_streams 10,000, no request cap): a GET of a 64 MB file the
+  client does not read, so the server's write stops once the sockets' buffers are full, then 6,000 POSTs
+  without their body, each of which the server answers with a WINDOW_UPDATE (78 KB of control frames
+  behind the stopped write): the connection closes within 5 s, the error log says why, and a new
+  connection is served. Before 0.1.0-alpha.158 the control frames had no bound but the stopped write's,
+  closed after four idle timeouts (a minute by default).
 
 usage: python3 tests/h2-goaway.py BINARY [--rows a,b]
 Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
@@ -110,7 +116,7 @@ class Origin(http.server.BaseHTTPRequestHandler):
 
 
 @contextmanager
-def server(binary, extra=""):
+def server(binary, extra="", cap=CAP):
     with tempfile.TemporaryDirectory(prefix="agensio-h2-goaway-") as directory:
         root = Path(directory)
         (root / "www").mkdir()
@@ -124,7 +130,7 @@ def server(binary, extra=""):
         port = free_port()
         (root / "agensio.toml").write_text(
             f'[server]\nworkers = 1\nprotocols = ["h1", "h2"]\nmax_body_size = "1MB"\n'
-            f'max_requests_per_connection = {CAP}\npid_file = "{root}/agensio.pid"\n{extra}'
+            f'max_requests_per_connection = {cap}\npid_file = "{root}/agensio.pid"\n{extra}'
             f'[log]\naccess = "off"\nlevel = "info"\n'
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{root}/www"\n'
             f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
@@ -332,7 +338,7 @@ def closes(c, seconds=3):
     return c.eof
 
 
-def burst_at_cap(port):
+def burst_at_cap(port, _root):
     c = Client(port)
     served_before_cap(c, CAP - 1)
     out = bytearray()
@@ -359,7 +365,7 @@ def burst_at_cap(port):
     assert len(c.goaway) == 1, f"GOAWAY frames: {describe_goaway(c.goaway)}"
 
 
-def sequential_at_cap(port):
+def sequential_at_cap(port, _root):
     c = Client(port)
     served_before_cap(c, CAP - 1)
     first = len(c.frames)
@@ -376,7 +382,7 @@ def sequential_at_cap(port):
     assert not c.resets, f"streams were reset: {describe_resets(c.resets)}"
 
 
-def frames_after_goaway(port):
+def frames_after_goaway(port, _root):
     c = Client(port)
     served_before_cap(c, CAP - 1)
     total = 512 * 1024
@@ -431,7 +437,7 @@ def frames_after_goaway(port):
     assert len(c.goaway) == 1, f"GOAWAY frames: {describe_goaway(c.goaway)}"
 
 
-def after_glitch_goaway(port):
+def after_glitch_goaway(port, _root):
     c = Client(port)
     slow = c.headers(get("/slow?ms=2000"), True)
     out = bytearray()
@@ -453,7 +459,7 @@ def after_glitch_goaway(port):
     assert len(c.goaway) == 1, f"GOAWAY frames: {describe_goaway(c.goaway)}"
 
 
-def client_goaway(port):
+def client_goaway(port, _root):
     c = Client(port)
     slow = c.headers(get("/slow?ms=1500"), True)
     c.barrier()
@@ -468,8 +474,53 @@ def client_goaway(port):
         f"the GOAWAY was {describe_goaway(c.goaway)}, not NO_ERROR naming {slow}"
 
 
+STALLED_STREAMS = 6000
+
+
+def stalled_control(port, root):
+    # Larger than what the two sockets' buffers hold on loopback (the client's receive buffer grows to
+    # tcp_rmem's 6 MB, the server's send buffer to tcp_wmem's 4 MB): sparse, read as zeros.
+    with (root / "www" / "big.bin").open("wb") as f:
+        f.truncate(64 << 20)
+    c = Client(port)
+    c.headers(get("/big.bin"), True)
+    time.sleep(1.0)  # the server writes until the buffers are full; the client reads nothing from here
+    post = [(":method", "POST"), (":scheme", "https"), (":authority", "localhost"), (":path", "/index.html")]
+    out = bytearray()
+    for _ in range(STALLED_STREAMS):
+        out += c.headers_frame(post, False)[1]
+    start = time.monotonic()
+    c.send(bytes(out))
+    # Now read and drop what comes: the file's bytes in the buffers, then the end of the connection.
+    received = 0
+    while not c.eof and time.monotonic() < start + 5:
+        ready, _, _ = select.select([c.sock], [], [], 0.2)
+        if not ready and not c.sock.pending():
+            continue
+        try:
+            data = c.sock.recv(1 << 20)
+        except (ConnectionResetError, ssl.SSLError, OSError):
+            data = b""
+        if not data:
+            c.eof = True
+        received += len(data)
+    ended = time.monotonic() - start
+    time.sleep(0.3)
+    log = (root / "server.log").read_text(errors="replace")
+    line = next((l for l in log.splitlines() if "control frames" in l), None)
+    print(f"  {STALLED_STREAMS} POSTs behind a stopped write: connection {'closed after %.1f s' % ended if c.eof else 'open after 5 s'}, "
+          f"{received / 1e6:.1f} MB read; log: {line or 'no line'}", flush=True)
+    assert c.eof, "the connection was still open 5 s after the control frames passed their bound"
+    assert line, "no error-log line names the control frames queued"
+    again = Client(port)
+    status, body = again.answer(again.headers(get("/index.html"), True))
+    assert status == "200" and body == b"hello\n", f"a new connection was answered {status} {body!r}"
+
+
 ROWS = {"burst-at-cap": burst_at_cap, "sequential-at-cap": sequential_at_cap, "frames-after-goaway": frames_after_goaway,
-        "after-glitch-goaway": after_glitch_goaway, "client-goaway": client_goaway}
+        "after-glitch-goaway": after_glitch_goaway, "client-goaway": client_goaway, "stalled-control": stalled_control}
+# Rows that need a server of their own settings.
+SERVERS = {"stalled-control": {"extra": "http2 = { max_concurrent_streams = 10000 }\n", "cap": 0}}
 
 
 def main():
@@ -485,8 +536,8 @@ def main():
     for row in rows:
         print(f"RUN {row}", flush=True)
         try:
-            with server(binary) as (port, _):
-                ROWS[row](port)
+            with server(binary, **SERVERS.get(row, {})) as (port, root):
+                ROWS[row](port, root)
         except (AssertionError, OSError, subprocess.SubprocessError, StopIteration) as error:
             print(f"FAIL {row}: {error}", flush=True)
             failed.append(row)

@@ -161,6 +161,20 @@ public:
         if (closing_after_write_ && writer_.idle()) begin_linger();
     }
 
+    // The writer's control frames passed their bound behind a write the client does not take
+    // (Http2Writer::kControlMax, RFC 9113 10.5): no last frame, which would wait behind that write
+    // too. The frame loop ends at once and the close follows on the next turn: whoever queued the
+    // frame goes on with its own work (begin_request dispatches its stream after the WINDOW_UPDATE).
+    [[gnu::cold, gnu::noinline]] void control_overflow(std::size_t queued) {
+        if (closed_) return;
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
+            log->info("http2 " + remote_text() + ": closing, " + std::to_string(queued) +
+                      " bytes of control frames queued behind a write the client does not take");
+        closing_after_write_ = true;
+        auto self = this->shared_from_this();
+        asio::post(worker_.ctx, [self] { self->close(); });
+    }
+
     // A body source failed or ended short: the client sees the stream cut, not a false end. An
     // exchange's failure is named with its key at error, as a buffered answer's 502 or 504 is
     // (0.1.0-alpha.142, the alpha.141 report's F3: before, an answer cut by read_timeout was this

@@ -84,8 +84,21 @@ public:
     // ---- what the connection feeds ----
 
     // A control frame (SETTINGS, PING ACK, WINDOW_UPDATE, RST_STREAM, GOAWAY) goes out with
-    // the next cycle, ahead of stream data.
+    // the next cycle, ahead of stream data. Behind a write in flight they wait, and a client that
+    // reads nothing while it sends frames that each draw one would make them wait without bound
+    // (RFC 9113 10.5: an endpoint "that constructs and remembers frames for sending without
+    // considering TCP limits might be subject to resource exhaustion"): past kControlMax queued
+    // there the owner closes the connection, as nginx does at 10,000 queued frames and nghttp2
+    // stops reading at 1,000 queued acknowledgements (0.1.0-alpha.158, the memory-safety review's
+    // M22). Nothing more is queued then; the owner closes on its next turn, since its caller goes on.
+    static constexpr std::size_t kControlMax = 64 * 1024;
     void control(std::string_view frame) {
+        if (overflow_) [[unlikely]] return;
+        if (writing_ && ctl_.size() + frame.size() > kControlMax) [[unlikely]] {
+            overflow_ = true;
+            owner_.control_overflow(ctl_.size());
+            return;
+        }
         ctl_.append(frame);
         schedule();
     }
@@ -693,6 +706,7 @@ private:
     bool in_completion_ = false;  // on_written is running the owner's callbacks
     bool again_ = false;
     bool closed_ = false;
+    bool overflow_ = false;       // control frames passed kControlMax behind a write: the owner is closing
 };
 
 }  // namespace agensio::h2

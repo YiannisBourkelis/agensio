@@ -27,6 +27,16 @@
   stream before it. nginx and Apache send nothing for them either
   (`bench/results/h2-goaway-refusals-20261206-170115.md`, `bench/h2/goaway-refusals.sh`). Found by the
   memory-safety review of 2026-11-19 (M22); `tests/h2-goaway.py`, in the integration suite.
+- **HTTP/2: control frames waiting behind a write the client does not take are bounded.** A client
+  that reads nothing stops the server's write; frames it goes on sending that each draw a control
+  frame (a request with a body draws a `WINDOW_UPDATE` where `max_concurrent_streams` is raised, a
+  one-byte DATA frame on a stream whose window is low draws one, PINGs and SETTINGS under the glitch
+  rate draw theirs) queued their replies behind that write until the write-stall check closed the
+  connection after four idle timeouts, a minute by default. Past 64 KB of them the connection is now
+  closed at once, with an info line naming the bytes (RFC 9113 10.5); nginx closes such a connection
+  at 10,000 queued frames, nghttp2 stops reading at 1,000 queued acknowledgements. No client that
+  reads comes near it. `tests/h2-goaway.py` row `stalled-control`: 6,000 POSTs behind a stopped
+  64 MB download, 78 KB of window updates, the connection still open after 5 s before.
 
 - **HTTP/2: trailers that arrive for a stream the server closed meanwhile are discarded.** A request
   may end with trailers, a second header block, which can span a HEADERS frame and CONTINUATION

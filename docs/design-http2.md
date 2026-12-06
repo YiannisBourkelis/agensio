@@ -644,6 +644,10 @@ not a stream is open (a write of control frames alone can stall too) and closes 
 timeouts, not one, as HTTP/1's piece per idle timeout would for a 64 KB cycle at a quarter of
 the rate; `tests/timeout-regressions.py` row `h2-stalled-chatty` (a client that stops reading
 and sends a PING every 5 s) was still held at 21 s before the fix (`6803a7cc`).
+What such a write holds back is bounded as well since 0.1.0-alpha.158: control frames queued
+behind it past 64 KB (`Http2Writer::kControlMax`) close the connection at once, with an info
+line, since a client that reads nothing and sends frames that each draw a reply (8.1) need not
+wait out the four timeouts; `tests/h2-goaway.py` row `stalled-control`.
 
 ### 6.8 Lifecycle
 
@@ -830,6 +834,7 @@ item 2.10).
 | Slow read, zero window (Imperva 2016; CVE-2019-9511 data dribble) | the client stops reading or sets a zero window and never updates it | the write-stall timer; no DATA frame smaller than 1 KB unless it ends the body; the connection closed when a write is not taken for four idle timeouts, whatever the client sends meanwhile (alpha.116, audit section 5 item 12) | `idle_timeout` per stalled stream, four per stalled write | `h2-attacks.py slow-read`, `dribble`; `timeout-regressions.py h2-stalled`, `h2-stalled-chatty`, `h2-goaway-stalled` |
 | Internal data buffering (CVE-2019-9517) | huge window advertised, TCP never read; the server buffers whole responses | responses are pulled from cache, file or origin only when a window and a socket accept them; at most 8 chunks in flight per connection | 512 KB per connection | `h2-attacks.py buffering`; origin bytes read counted |
 | PING flood, SETTINGS flood (CVE-2019-9512, 9515) | frames that each demand a reply | answered, but each beyond 10 per second is a glitch | 100 glitches | `h2-attacks.py ping-flood`, `settings-flood` |
+| Replies queued behind a write the client does not take (the class of CVE-2019-9512, 9514, 9515; the memory-safety review of 2026-11-19, M22) | the client reads nothing, so a write stops, and goes on sending frames that each draw a control frame: a request with a body draws a `WINDOW_UPDATE` (13 bytes for a 12-byte HEADERS frame where `max_concurrent_streams` is raised), a DATA frame of one byte on a stream whose grant is low draws one, PINGs and SETTINGS under the glitch rate draw theirs. Until 0.1.0-alpha.158 they waited behind the stopped write with no bound but the write-stall check's four idle timeouts (a minute by default) | past 64 KB of control frames behind a write in flight the connection is closed, with an info line naming the bytes (`Http2Writer::kControlMax`, RFC 9113 10.5); nginx closes at 10,000 queued frames ("flood detected"), nghttp2 stops reading at 1,000 queued acknowledgements | 64 KB queued | `h2-goaway.py stalled-control` |
 | Empty frames flood, 0-length headers leak (CVE-2019-9518, 9516) | DATA or HEADERS frames with no payload, no END_STREAM | each is a glitch | 100 | `h2-attacks.py empty-frames` |
 | Resource loop, dependency cycle (CVE-2019-9513, Imperva 2016) | PRIORITY frames building a pathological tree | no tree: priorities are not implemented (`NO_RFC7540_PRIORITIES`), PRIORITY frames are glitches | 100 | `h2-attacks.py priority-flood` |
 | Stream multiplexing abuse | thousands of streams | `MAX_CONCURRENT_STREAMS` enforced (`REFUSED_STREAM` beyond), ids monotonic, GOAWAY at `max_requests_per_connection` | 128 concurrent, 1,000 per connection | h2spec 5.1.2; `h2-attacks.py stream-flood` |
