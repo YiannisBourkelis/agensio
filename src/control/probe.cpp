@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <system_error>
 #include <thread>
 
 #include "core/headers.hpp"
@@ -114,13 +115,22 @@ std::string fetch_head(const CanonicalProbe& p, int timeout_ms) {
 
 #ifndef _WIN32
 // Every probe's head, the requests at the same time (at most 32 at once), so health waits for the
-// slowest site, not the sum of them.
+// slowest site, not the sum of them. A probe no thread can be made for is asked from this one: the
+// exception left the batch's running threads joinable as it unwound, and their destruction ended the
+// process (the memory-safety review of 2026-11-19, M19).
 std::vector<std::string> fetch_heads(const std::vector<CanonicalProbe>& probes, int timeout_ms) {
     std::vector<std::string> heads(probes.size());
     for (std::size_t from = 0; from < probes.size(); from += 32) {
+        const std::size_t to = std::min(probes.size(), from + 32);
         std::vector<std::thread> batch;
-        for (std::size_t i = from; i < std::min(probes.size(), from + 32); ++i)
-            batch.emplace_back([&probes, &heads, i, timeout_ms] { heads[i] = fetch_head(probes[i], timeout_ms); });
+        batch.reserve(to - from);
+        for (std::size_t i = from; i < to; ++i) {
+            try {
+                batch.emplace_back([&probes, &heads, i, timeout_ms] { heads[i] = fetch_head(probes[i], timeout_ms); });
+            } catch (const std::system_error&) {
+                heads[i] = fetch_head(probes[i], timeout_ms);
+            }
+        }
         for (auto& t : batch) t.join();
     }
     return heads;

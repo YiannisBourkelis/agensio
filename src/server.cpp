@@ -71,6 +71,21 @@ std::string notice_line(const AccessNotice& n) {
     return n.code.starts_with("log_path_") && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
 }
 
+// Runs f off the workers; an exception it throws is logged, `what` stopped and `after` what happens
+// now, instead of ending the server (the memory-safety review of 2026-11-19, M19). False when it threw.
+template <class F>
+bool logging_exceptions(ErrorLog& log, std::string_view what, std::string_view after, F&& f) {
+    try {
+        f();
+        return true;
+    } catch (const std::exception& e) {
+        log.error(std::string(what) + ": stopped by an exception: " + e.what() + "; " + std::string(after));
+    } catch (...) {
+        log.error(std::string(what) + ": stopped by an exception of no known type; " + std::string(after));
+    }
+    return false;
+}
+
 }  // namespace
 
 namespace {
@@ -1132,10 +1147,62 @@ static control::LogQuery log_query(std::string_view target) {
 
 json::Value Server::logs(std::string_view target) { return control::logs(gen_->cfg, log_query(target)); }
 
+bool Server::spawn(const char* what, std::function<void()> body) {
+    try {
+        std::thread([this, what, body = std::move(body)] { logging_exceptions(error_log_, what, "agensio serves on", body); }).detach();
+        return true;
+    } catch (const std::exception& e) {
+        error_log_.error(std::string(what) + ": no thread could be started: " + e.what());
+        return false;
+    }
+}
+
+template <class Work, class Deliver>
+void Server::off_workers(const char* what, bool read, Work work, Deliver deliver, std::function<void(json::Value)> done) {
+    auto refuse = [this, done](std::string why) {
+        asio::post(workers_[0]->ctx, [this, done, why = std::move(why)] {
+            ControlHandler::AnswerAs as(control_handler_, 503);
+            done(json::Value::object().set("ok", false).set("error", why).set("retry_after", 1.0));
+        });
+    };
+    if (read && control_reads_.fetch_add(1, std::memory_order_relaxed) >= kControlReads) {
+        control_reads_.fetch_sub(1, std::memory_order_relaxed);
+        refuse(std::string(what) + ": the server is answering " + std::to_string(kControlReads) +
+               " reads already (logs, health, php, the helper's reads), the most it runs at once; ask again in a moment");
+        return;
+    }
+    const bool started = spawn(what, [this, what, read, work = std::move(work), deliver = std::move(deliver), done]() mutable {
+        std::optional<decltype(work())> r;
+        std::string failed;
+        try {
+            r.emplace(work());
+        } catch (const std::exception& e) {
+            failed = e.what();
+        } catch (...) {
+            failed = "an exception of no known type";
+        }
+        if (read) control_reads_.fetch_sub(1, std::memory_order_relaxed);
+        if (r) {
+            asio::post(workers_[0]->ctx, [deliver = std::move(deliver), r = std::move(*r)]() mutable { deliver(std::move(r)); });
+            return;
+        }
+        error_log_.error(std::string(what) + ": stopped by an exception: " + failed + "; answered 500, agensio serves on");
+        asio::post(workers_[0]->ctx, [this, done, what, failed] {
+            ControlHandler::AnswerAs as(control_handler_, 500);
+            done(json::Value::object().set("ok", false).set("internal", true)
+                     .set("error", std::string("internal error in ") + what + ": " + failed + "; agensio logged it and serves on"));
+        });
+    });
+    if (!started) {
+        if (read) control_reads_.fetch_sub(1, std::memory_order_relaxed);
+        refuse(std::string(what) + ": no thread could be started for it; ask again in a moment");
+    }
+}
+
 // The PHP versions (docs/configuration.md 7b): the helper's answer as root (its configuration test
 // needs root; the reader's, which no task holds), else this process's own, without that test.
 void Server::php_versions_async(std::function<void(json::Value)> done) {
-    std::thread([this, gen = gen_, done = std::move(done)] {
+    off_workers("the php command", true, [this, gen = gen_] {
         json::Value v;
         if (provisioner_.available()) v = provisioner_.read(json::Value::object().set("op", "php_runtimes"));
         if (!v["ok"].boolean()) {
@@ -1144,17 +1211,14 @@ void Server::php_versions_async(std::function<void(json::Value)> done) {
             if (!why.empty()) v.set("helper", "the provisioning helper did not answer (" + why + "): gathered without root");
         }
         v.set("ok", true);
-        asio::post(workers_[0]->ctx, [v = std::move(v), done] { done(v); });
-    }).detach();
+        return v;
+    }, done, done);
 }
 
 // Off the workers (the alpha.101 report): the generation is held for the thread, so a reload
 // meanwhile changes nothing it reads; the answer is posted back to worker 0.
 void Server::logs_async(std::string target, std::function<void(json::Value)> done) {
-    std::thread([this, gen = gen_, q = log_query(target), done = std::move(done)] {
-        json::Value v = control::logs(gen->cfg, q);
-        asio::post(workers_[0]->ctx, [v = std::move(v), done] { done(v); });
-    }).detach();
+    off_workers("the logs command", true, [gen = gen_, q = log_query(target)] { return control::logs(gen->cfg, q); }, done, done);
 }
 
 json::Value Server::health() { return health_with({}); }
@@ -1178,22 +1242,26 @@ void Server::health_async(std::function<void(json::Value)> done) {
         done(health_with({}));
         return;
     }
-    std::thread([this, probes = std::move(probes), hsts = std::move(hsts), headers = std::move(headers), done = std::move(done)] {
+    off_workers("the health command's probes", true, [probes = std::move(probes), hsts = std::move(hsts), headers = std::move(headers)] {
         control::run_hsts_probes(hsts);
         std::vector<control::Finding> found = control::run_canonical_probes(probes);
         const std::vector<control::Finding> suggested = control::run_header_probes(headers);
         found.insert(found.end(), suggested.begin(), suggested.end());
-        asio::post(workers_[0]->ctx, [this, found = std::move(found), done] { done(health_with(found)); });
-    }).detach();
+        return found;
+    }, [this, done](std::vector<control::Finding> found) { done(health_with(found)); }, done);
 }
 
 // A managed site's false asks its application first (docs/redirects.md 4.5): the same requests,
-// off the workers, the continuation posted back to worker 0, where the control socket lives.
+// off the workers, the continuation posted back to worker 0, where the control socket lives. The
+// question is advice: a probe that throws, or that no thread takes, counts as one the application did
+// not answer, and the change goes on (logged).
 void Server::probe_async(std::vector<control::CanonicalProbe> probes, std::function<void()> done) {
-    std::thread([this, probes = std::move(probes), done = std::move(done)] {
-        control::run_hsts_probes(probes);
+    const bool started = spawn("an application's HSTS probe", [this, probes = std::move(probes), done] {
+        logging_exceptions(error_log_, "an application's HSTS probe", "the change goes on as if it got no answer",
+                           [&] { control::run_hsts_probes(probes); });
         asio::post(workers_[0]->ctx, done);
-    }).detach();
+    });
+    if (!started) asio::post(workers_[0]->ctx, done);
 }
 
 json::Value Server::health_with(const std::vector<control::Finding>& more) {
@@ -1967,7 +2035,8 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
     // the in-process install. The result is posted back to worker 0, where the control
     // connection lives. The runtimes key comes from the configuration running now.
     const std::string ruby_dir = runtime_dir(running().control, "ruby"), node_dir = runtime_dir(running().control, "node");
-    std::thread([this, req, ruby_dir, node_dir, done = std::move(done)] {
+    const char* what = req.get("op") == "file_op" ? "a site file operation" : req.get("op") == "file_copy" ? "a site file copy" : "an install";
+    off_workers(what, false, [this, req, ruby_dir, node_dir] {
         json::Value r;
         const bool copy = req.get("op") == "file_copy";
         if (req.get("op") == "file_op") {  // F12: the helper's, else the server's own account, its history its own
@@ -1993,8 +2062,7 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
                 r = json::Value::object().set("ok", false).set("error", "not available on this platform");
 #endif
             }
-            asio::post(workers_[0]->ctx, [done, r] { done(r); });
-            return;
+            return r;
         }
         if (provisioner_.available()) {
             json::Value h = req;
@@ -2066,8 +2134,8 @@ void Server::install_async(const json::Value& req, std::function<void(json::Valu
             r = json::Value::object().set("ok", false).set("error", "not available on this platform");
 #endif
         }
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+        return r;
+    }, done, done);
 }
 
 void Server::task_async(const json::Value& req, std::function<void(json::Value)> done) {
@@ -2077,7 +2145,7 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
     // tasks::execute requires it to own the site's directory. The task keys come from the
     // configuration running now (reloadable), read here on worker 0.
     const ControlConfig ctl = running().control;
-    std::thread([this, req, ctl, done = std::move(done)] {
+    off_workers("a site task", false, [this, req, ctl] {
         json::Value r;
         if (provisioner_.available()) {
             json::Value named = json::Value::object().set("op", "task_run").set("site", req["site"]).set("task", req["task"])
@@ -2144,12 +2212,12 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
             r = json::Value::object().set("ok", false).set("error", "not available on this platform");
 #endif
         }
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+        return r;
+    }, done, done);
 }
 
 void Server::env_async(const json::Value& req, std::function<void(json::Value)> done) {
-    std::thread([this, req, done = std::move(done)] {
+    off_workers("the site's environment", false, [this, req] {
         json::Value r;
         if (provisioner_.available()) {
             // The helper is told names only: a Laravel site's project and file, and any site's preset, are its to find on disk.
@@ -2178,8 +2246,7 @@ void Server::env_async(const json::Value& req, std::function<void(json::Value)> 
                     r = bad.empty() ? dotenv::write_file(project, file, ::geteuid(), ::getegid(), change, ::geteuid(), req["dry_run"].boolean()).set("site", site).set("dotenv", true)
                                     : json::Value::object().set("ok", false).set("error", bad);
                 }
-                asio::post(workers_[0]->ctx, [done, r] { done(r); });
-                return;
+                return r;
             }
             if (req.get("op") == "env_read") {
                 std::vector<std::string> reveal;
@@ -2195,8 +2262,8 @@ void Server::env_async(const json::Value& req, std::function<void(json::Value)> 
             r = json::Value::object().set("ok", false).set("error", "not available on this platform");
 #endif
         }
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+        return r;
+    }, done, done);
 }
 
 void Server::auth_users_async(const json::Value& req, std::function<void(json::Value)> done) {
@@ -2204,7 +2271,7 @@ void Server::auth_users_async(const json::Value& req, std::function<void(json::V
     // Whether a rule reads the file is the running configuration's to say, here on worker 0; the
     // helper works it out again from the configuration on disk.
     const bool keep_one = authusers::used_by(running(), authusers::file_of(authusers::dir_of(cfg_.config_path), req.get("site")));
-    std::thread([this, req, keep_one, done = std::move(done)] {
+    off_workers("the site's password users", false, [this, req, keep_one] {
         json::Value r;
         if (provisioner_.available()) {
             r = provisioner_.request(req);
@@ -2224,8 +2291,8 @@ void Server::auth_users_async(const json::Value& req, std::function<void(json::V
             r = json::Value::object().set("ok", false).set("error", "not available on this platform");
 #endif
         }
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+        return r;
+    }, done, done);
 #else
     (void)req;
     done(json::Value::object().set("ok", false).set("error", "this build has no password support (it needs libxcrypt and OpenSSL)"));
@@ -2233,12 +2300,11 @@ void Server::auth_users_async(const json::Value& req, std::function<void(json::V
 }
 
 void Server::provision_async(const json::Value& req, std::function<void(json::Value)> done) {
-    std::thread([this, req, done = std::move(done)] {
-        json::Value r = provisioner_.available()
-                            ? provisioner_.request(req)
-                            : json::Value::object().set("ok", false).set("error", "this needs the provisioning helper (agensio started as root with [control] provision)");
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+    off_workers("a provisioning helper request", false, [this, req] {
+        return provisioner_.available()
+                   ? provisioner_.request(req)
+                   : json::Value::object().set("ok", false).set("error", "this needs the provisioning helper (agensio started as root with [control] provision)");
+    }, done, done);
 }
 
 // Expired trash entries (F12b): once an hour on worker 0, through the helper, never waited
@@ -2253,7 +2319,16 @@ void Server::arm_trash_expiry() {
         const json::Value hs = json::Value::object().set("versions", static_cast<double>(running().control.file_history_versions))
                                    .set("days", static_cast<double>(running().control.file_history_days));
         const std::string hist = history::dir_of(provision::sites_root(running()));
-        std::thread([this, hs, hist] {
+        const bool started = spawn("the hourly trash expiry", [this, hs, hist] {
+            logging_exceptions(error_log_, "the hourly trash expiry", "it runs again in an hour", [&] { expire_trash(hs, hist); });
+            asio::post(workers_[0]->ctx, [this] { arm_trash_expiry(); });
+        });
+        if (!started) arm_trash_expiry();
+    });
+}
+
+// The file history's expired versions, then the trash's expired entries (arm_trash_expiry's thread).
+void Server::expire_trash(const json::Value& hs, const std::string& hist) {
             json::Value h;
             if (provisioner_.available()) {
                 h = provisioner_.try_request(json::Value::object().set("op", "history_expire").set("history", hs));
@@ -2264,10 +2339,7 @@ void Server::arm_trash_expiry() {
             }
             if (h["ok"].boolean() && !h["removed"].items().empty())
                 error_log_.info("file history: " + std::to_string(h["removed"].items().size()) + " expired versions removed");
-            if (!provisioner_.available()) {
-                asio::post(workers_[0]->ctx, [this] { arm_trash_expiry(); });
-                return;
-            }
+            if (!provisioner_.available()) return;
             const json::Value r = provisioner_.try_request(json::Value::object().set("op", "trash_expire"));
             if (r["ok"].boolean() && !r["removed"].items().empty()) {
                 std::string names;
@@ -2276,9 +2348,6 @@ void Server::arm_trash_expiry() {
             } else if (!r["ok"].boolean() && !r["busy"].boolean()) {
                 error_log_.warn("trash: expiry failed: " + std::string(r.get("error")));
             }
-            asio::post(workers_[0]->ctx, [this] { arm_trash_expiry(); });
-        }).detach();
-    });
 }
 
 // access_log_keep_days (docs/configuration.md 8b): every hour (AGENSIO_LOG_EXPIRE_SECONDS for the
@@ -2299,7 +2368,16 @@ void Server::arm_log_expiry() {
             arm_log_expiry();
             return;
         }
-        std::thread([this, keeps = std::move(keeps)] {
+        const bool started = spawn("the access_log_keep_days check", [this, keeps = std::move(keeps)] {
+            logging_exceptions(error_log_, "the access_log_keep_days check", "it runs again at the next check", [&] { expire_logs(keeps); });
+            asio::post(workers_[0]->ctx, [this] { arm_log_expiry(); });
+        });
+        if (!started) arm_log_expiry();
+    });
+}
+
+// The rotated access logs past their site's days (arm_log_expiry's thread).
+void Server::expire_logs(const std::vector<log_retention::Keep>& keeps) {
             const json::Value r = provisioner_.available() ? provisioner_.try_request(json::Value::object().set("op", "log_expire"))
                                                            : log_retention::expire(keeps, std::time(nullptr));
             if (r["ok"].boolean()) {
@@ -2315,18 +2393,14 @@ void Server::arm_log_expiry() {
                 std::lock_guard<std::mutex> lock(log_expiry_mutex_);
                 log_expiry_failed_ = json::Value::array().push(json::Value::object().set("site", "").set("log", "").set("error", std::string(r.get("error"))));
             }
-            asio::post(workers_[0]->ctx, [this] { arm_log_expiry(); });
-        }).detach();
-    });
 }
 
 void Server::helper_async(const json::Value& req, std::function<void(json::Value)> done) {
-    std::thread([this, req, done = std::move(done)] {
-        json::Value r = provisioner_.available()
-                            ? provisioner_.read(req)  // the reader's, waiting for other reads only
-                            : json::Value::object().set("ok", false).set("error", "the application service's state and journal are root's: this needs the provisioning helper (agensio started as root)");
-        asio::post(workers_[0]->ctx, [done, r] { done(r); });
-    }).detach();
+    off_workers("a provisioning helper read", true, [this, req] {
+        return provisioner_.available()
+                   ? provisioner_.read(req)  // the reader's, waiting for other reads only
+                   : json::Value::object().set("ok", false).set("error", "the application service's state and journal are root's: this needs the provisioning helper (agensio started as root)");
+    }, done, done);
 }
 
 int Server::env_file_state(std::string_view site, std::vector<std::string>& exposed) {
@@ -2712,10 +2786,10 @@ bool Server::reload(std::string& error, std::string_view must_load) {
     if (!gen || !commit_reload(gen, error)) return false;
     pools_after(had_pools, nullptr);  // the pools follow, off the workers
     if (provisioner_.available() && !gen->cfg.exposed_credentials.empty())  // and the credentials, off the workers too
-        std::thread([this, gen] {
+        spawn("the credentials' tightening after a reload", [this, gen] {
             json::Value r = tighten_credentials(gen->cfg);
             asio::post(workers_[0]->ctx, [this, gen, r] { log_tightened(gen->cfg, r, "reload"); });
-        }).detach();
+        });
     return true;
 }
 
@@ -2759,15 +2833,22 @@ void Server::pools_after(bool had_pools, std::function<void(json::Value)> done) 
         if (done) done(json::Value());
         return;
     }
-    std::thread([this, done = std::move(done)] {
-        const json::Value r = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "full"));
-        asio::post(workers_[0]->ctx, [this, done, r] {
-            const std::string out(r.get("output"));
-            if (!r["ok"].boolean()) error_log_.error("php-fpm pools: " + std::string(r.get("error")));
-            else if (out.find("pools up to date") == std::string::npos) error_log_.info("php-fpm pools: " + out);
-            if (done) done(r);
-        });
-    }).detach();
+    // A phase that throws or that no thread takes is a phase that failed, as the helper's own failures
+    // are: logged and handed on, the reload done before it standing.
+    auto finish = [this, done](const json::Value& r) {
+        const std::string out(r.get("output"));
+        if (!r["ok"].boolean()) error_log_.error("php-fpm pools: " + std::string(r.get("error")));
+        else if (out.find("pools up to date") == std::string::npos) error_log_.info("php-fpm pools: " + out);
+        if (done) done(r);
+    };
+    const bool started = spawn("the php-fpm pools' full phase", [this, finish] {
+        json::Value r;
+        if (!logging_exceptions(error_log_, "the php-fpm pools' full phase", "the reload stands, the pools as they were left",
+                                [&] { r = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "full")); }))
+            r = json::Value::object().set("ok", false).set("error", "internal error in the full phase, logged; health names the pools left behind");
+        asio::post(workers_[0]->ctx, [finish, r] { finish(r); });
+    });
+    if (!started) finish(json::Value::object().set("ok", false).set("error", "no thread could be started for the full phase; the next reload applies it"));
 }
 
 void Server::reload_async(std::string must_load, ReloadOptions opts, std::function<void(ReloadOutcome)> done) {
@@ -2792,98 +2873,118 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
     reloading_ = true;
     const std::vector<PoolSwitch> switches = pool_switches(gen_->cfg, gen->cfg);
     const std::shared_ptr<const Generation> base = gen_;
-    std::thread([this, gen, base, switches, opts, tighten, must_load = std::move(must_load), done = std::move(done)]() mutable {
-        // A credential an update left readable (2026-10-22): made private before the switch, whatever
-        // the reload's outcome, since the file is on disk either way.
-        const json::Value tightened = tighten ? tighten_credentials(gen->cfg) : json::Value::array();
-        // The preflight (docs/design-php-versions.md 6.1), off the workers: it reads each version's
-        // php-fpm.conf and asks systemd for its service's state. Then the new pools up.
-        json::Value refusal, up;
-        std::vector<std::string> warnings;
-        if (!switches.empty()) {
-            const auto runtimes = php::discover(gen->cfg, php::system_fs());
-            const php::Exec exec = php::system_exec();
-            const std::string systemctl = php::systemctl();
-            PreflightFacts facts;
-            facts.unit_state = [&](const php::Runtime& r) { return php::unit_state(r, exec, systemctl); };
-            facts.hard_reload = [](const php::Runtime& r) { return control::php_fpm_hard_reload(r); };
-            facts.running = [](const php::Runtime& r) { return php::master_running(r); };
-            // What the application needs (design 7): each version's php-fpm asked once, the site's files read.
-            std::map<std::string, php::Loaded> loaded;
-            facts.loaded = [&](const php::Runtime& r) {
-                auto it = loaded.find(r.version);
-                if (it == loaded.end()) it = loaded.emplace(r.version, php::loaded(r, exec)).first;
-                return it->second;
-            };
-            facts.declared = [](const PoolSwitch& w) { return php::declared_on_disk(w.dirs); };
-            json::Value problems = json::Value::array(), lines = json::Value::array();
-            bool blocking = false, cuts = false, needs = false;
-            for (const auto& p : switch_preflight(switches, runtimes, facts)) {
-                // Said, not refused: a warning, and what the caller agreed to go past.
-                if (p.warning || (p.cut_requests && opts.cut_requests) || (p.requirements && opts.ignore_requirements)) {
-                    warnings.push_back(p.message);
-                    continue;
+    // A switch that throws (logged) answers 500 and one no thread takes 503, the running configuration
+    // standing either way; the pools then go as the configuration on disk says, which the caller has put
+    // back (the memory-safety review of 2026-11-19, M19).
+    const bool started = spawn("the reload's PHP switch", [this, gen, base, switches, opts, tighten, must_load = std::move(must_load), done]() mutable {
+        const bool ran = logging_exceptions(error_log_, "the reload's PHP switch", "answered 500, the running configuration stands", [&] {
+            // A credential an update left readable (2026-10-22): made private before the switch, whatever
+            // the reload's outcome, since the file is on disk either way.
+            const json::Value tightened = tighten ? tighten_credentials(gen->cfg) : json::Value::array();
+            // The preflight (docs/design-php-versions.md 6.1), off the workers: it reads each version's
+            // php-fpm.conf and asks systemd for its service's state. Then the new pools up.
+            json::Value refusal, up;
+            std::vector<std::string> warnings;
+            if (!switches.empty()) {
+                const auto runtimes = php::discover(gen->cfg, php::system_fs());
+                const php::Exec exec = php::system_exec();
+                const std::string systemctl = php::systemctl();
+                PreflightFacts facts;
+                facts.unit_state = [&](const php::Runtime& r) { return php::unit_state(r, exec, systemctl); };
+                facts.hard_reload = [](const php::Runtime& r) { return control::php_fpm_hard_reload(r); };
+                facts.running = [](const php::Runtime& r) { return php::master_running(r); };
+                // What the application needs (design 7): each version's php-fpm asked once, the site's files read.
+                std::map<std::string, php::Loaded> loaded;
+                facts.loaded = [&](const php::Runtime& r) {
+                    auto it = loaded.find(r.version);
+                    if (it == loaded.end()) it = loaded.emplace(r.version, php::loaded(r, exec)).first;
+                    return it->second;
+                };
+                facts.declared = [](const PoolSwitch& w) { return php::declared_on_disk(w.dirs); };
+                json::Value problems = json::Value::array(), lines = json::Value::array();
+                bool blocking = false, cuts = false, needs = false;
+                for (const auto& p : switch_preflight(switches, runtimes, facts)) {
+                    // Said, not refused: a warning, and what the caller agreed to go past.
+                    if (p.warning || (p.cut_requests && opts.cut_requests) || (p.requirements && opts.ignore_requirements)) {
+                        warnings.push_back(p.message);
+                        continue;
+                    }
+                    blocking = true;
+                    cuts = cuts || p.cut_requests;
+                    needs = needs || p.requirements;
+                    problems.push(json::Value::object().set("site", p.site).set("message", p.message).set("cut_requests", p.cut_requests)
+                                      .set("requirements", p.requirements).set("run_as_root", p.run_as_root.empty() ? json::Value() : json::Value(p.run_as_root)));
+                    if (!p.run_as_root.empty()) lines.push(p.run_as_root);
                 }
-                blocking = true;
-                cuts = cuts || p.cut_requests;
-                needs = needs || p.requirements;
-                problems.push(json::Value::object().set("site", p.site).set("message", p.message).set("cut_requests", p.cut_requests)
-                                  .set("requirements", p.requirements).set("run_as_root", p.run_as_root.empty() ? json::Value() : json::Value(p.run_as_root)));
-                if (!p.run_as_root.empty()) lines.push(p.run_as_root);
+                if (blocking)
+                    refusal = json::Value::object().set("problems", std::move(problems)).set("run_as_root", std::move(lines)).set("cut_requests", cuts)
+                                  .set("ignore_requirements", needs);
+                else up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up"));
             }
-            if (blocking)
-                refusal = json::Value::object().set("problems", std::move(problems)).set("run_as_root", std::move(lines)).set("cut_requests", cuts)
-                              .set("ignore_requirements", needs);
-            else up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up"));
-        }
-        asio::post(workers_[0]->ctx, [this, gen, base, refusal, up, warnings, tightened, must_load, done]() mutable {
-            log_tightened(gen->cfg, tightened, "reload");
-            ReloadOutcome out;
-            out.warnings = warnings;
-            for (const auto& w : warnings) error_log_.warn("php switch: " + w);
-            auto finish = [this](std::function<void(ReloadOutcome)>& d, ReloadOutcome o) {
-                reloading_ = false;
-                d(std::move(o));
-                if (reload_again_) {  // a SIGHUP came while this one switched
-                    reload_again_ = false;
-                    reload_async({}, {true, true}, [](ReloadOutcome) {});
+            asio::post(workers_[0]->ctx, [this, gen, base, refusal, up, warnings, tightened, must_load, done]() mutable {
+                log_tightened(gen->cfg, tightened, "reload");
+                ReloadOutcome out;
+                out.warnings = warnings;
+                for (const auto& w : warnings) error_log_.warn("php switch: " + w);
+                if (!refusal.is_null()) {
+                    std::string why;
+                    for (const auto& p : refusal["problems"].items()) why += (why.empty() ? "" : "; ") + std::string(p.get("message"));
+                    out.error = why;
+                    out.refusal = refusal;
+                    error_log_.error("reload refused: " + why);
+                    end_reload(done, std::move(out));
+                    return;
                 }
-            };
-            if (!refusal.is_null()) {
-                std::string why;
-                for (const auto& p : refusal["problems"].items()) why += (why.empty() ? "" : "; ") + std::string(p.get("message"));
-                out.error = why;
-                out.refusal = refusal;
-                error_log_.error("reload refused: " + why);
-                finish(done, std::move(out));
-                return;
-            }
-            json::Value pools = json::Value::object();
-            if (!up.is_null()) pools.set("up", up);
-            if (!up.is_null() && !up["ok"].boolean()) {  // the helper put that version's files back
-                out.error = "the new PHP pools did not come up: " + std::string(up.get("error"));
-                out.pools = pools;
-                error_log_.error("reload refused: " + out.error);
-                finish(done, std::move(out));
-                pools_after(true, nullptr);  // whatever the up phase left, as the configuration on disk says
-                return;
-            }
-            std::shared_ptr<Generation> g = gen;
-            if (gen_ != base) g = prepare_reload(out.error, must_load);  // a certificate refresh switched meanwhile
-            if (!g || !commit_reload(g, out.error)) {
-                out.pools = pools;
-                finish(done, std::move(out));  // the caller puts its file back first
-                pools_after(true, nullptr);    // then the new pools go again
-                return;
-            }
-            pools_after(true, [this, out, pools, done, finish](json::Value full) mutable {
-                if (!full.is_null()) pools.set("full", full);
-                out.ok = true;
-                out.pools = pools;
-                finish(done, std::move(out));
+                json::Value pools = json::Value::object();
+                if (!up.is_null()) pools.set("up", up);
+                if (!up.is_null() && !up["ok"].boolean()) {  // the helper put that version's files back
+                    out.error = "the new PHP pools did not come up: " + std::string(up.get("error"));
+                    out.pools = pools;
+                    error_log_.error("reload refused: " + out.error);
+                    end_reload(done, std::move(out));
+                    pools_after(true, nullptr);  // whatever the up phase left, as the configuration on disk says
+                    return;
+                }
+                std::shared_ptr<Generation> g = gen;
+                if (gen_ != base) g = prepare_reload(out.error, must_load);  // a certificate refresh switched meanwhile
+                if (!g || !commit_reload(g, out.error)) {
+                    out.pools = pools;
+                    end_reload(done, std::move(out));  // the caller puts its file back first
+                    pools_after(true, nullptr);    // then the new pools go again
+                    return;
+                }
+                pools_after(true, [this, out, pools, done](json::Value full) mutable {
+                    if (!full.is_null()) pools.set("full", full);
+                    out.ok = true;
+                    out.pools = pools;
+                    end_reload(done, std::move(out));
+                });
             });
         });
-    }).detach();
+        if (!ran)
+            asio::post(workers_[0]->ctx, [this, done]() mutable {
+                ControlHandler::AnswerAs as(control_handler_, 500);
+                ReloadOutcome out;
+                out.error = "internal error in the reload's PHP switch, logged; the running configuration stands, and the PHP pools go as the configuration on disk says";
+                end_reload(done, std::move(out));
+                pools_after(true, nullptr);
+            });
+    });
+    if (!started) {
+        ControlHandler::AnswerAs as(control_handler_, 503);
+        ReloadOutcome out;
+        out.error = "no thread could be started for the reload's PHP switch; the running configuration stands: ask again in a moment";
+        end_reload(done, std::move(out));
+    }
+}
+
+void Server::end_reload(std::function<void(ReloadOutcome)>& done, ReloadOutcome o) {
+    reloading_ = false;
+    done(std::move(o));
+    if (reload_again_) {  // a SIGHUP came while this one switched
+        reload_again_ = false;
+        reload_async({}, {true, true}, [](ReloadOutcome) {});
+    }
 }
 
 bool Server::renew_certificate(std::string_view site, std::string& error, std::string& message) {

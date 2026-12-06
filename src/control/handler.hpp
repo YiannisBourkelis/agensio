@@ -164,8 +164,27 @@ public:
     };
     ApprovalFacts approval_facts(std::time_t now);
 
+    // While one lives (on worker 0, around a backend's answer to a command), the first reply is made
+    // with `status`, whatever the command would answer: 500 for an answer made from an internal error
+    // of the command's thread, 503 with Retry-After when no thread took it (the memory-safety review of
+    // 2026-11-19, M19). Only the first: the reply's completion may read and answer the connection's
+    // next request inline, which answers as itself.
+    class AnswerAs {
+    public:
+        AnswerAs(ControlHandler& h, int status) noexcept : h_(h), saved_(h.answer_as_) { h.answer_as_ = status; }
+        ~AnswerAs() { h_.answer_as_ = saved_; }
+        AnswerAs(const AnswerAs&) = delete;
+        AnswerAs& operator=(const AnswerAs&) = delete;
+
+    private:
+        ControlHandler& h_;
+        int saved_;
+    };
+
 private:
+    int answer_as_ = 0;  // AnswerAs's status, 0 for none
     void reply(Stream& s, int status, const json::Value& body);
+    void emit(Stream& s, int status, const json::Value& body, bool retry_after);  // the reply's bytes
     bool require(Stream& s, Role needed, std::string_view command);
     bool mutate(Stream& s, WorkerState& ws, std::string_view path, std::function<void()>& done);
     // True when the reply comes later (the reload switches PHP pools off the workers), after which `done` runs.

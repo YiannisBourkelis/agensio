@@ -139,6 +139,25 @@
   lists what it read before an error of the uploads directory instead of throwing. A viewer could ask
   the first three. Found by the memory-safety review of 2026-11-19 (M19); unit test
   `test_odd_input_never_throws` and `test_protection`.
+- **Control plane: a command's thread that fails, or that the host will not make, no longer ends
+  the server.** What a command does off the workers runs on a thread of its own: the reads (`logs`,
+  health's probes, `php`, the root helper's reads), the changes (an install, a site file operation
+  or copy, a task, the site's environment and password users, the helper's other requests, a
+  reload's PHP switch and the pools' full phase after it) and the hourly trash and log expiries. An
+  exception on such a thread ended the server through `std::terminate`, with no line in the error
+  log, and a thread the host would not make (`RLIMIT_NPROC`, a container's process limit) threw on
+  worker 0, which ends the server by design. Now an exception on a command's thread is logged and
+  the command answers `500` with `internal: true` and the error, the server serving on (a reload's
+  switch keeps the running configuration, the site file put back as for any refused change; an
+  expiry tries again in an hour); a thread that cannot be made is logged and answered `503` with
+  `Retry-After: 1`. And the reads run eight at once at most, a ninth answered `503` with
+  `Retry-After: 1` until one ends: each made a thread of its own however many came, 24 reads of a
+  10 MB log 24 threads. Health's probes, a thread for each site, ended the server whenever one of
+  them could not be made (a vector of threads destroyed while joinable calls `std::terminate`); a
+  probe without a thread is now asked from the health thread. Found by the memory-safety review of
+  2026-11-19 (M19); `tests/control.sh`, the server under `prlimit --nproc`: 24 reads of the logs at
+  once, the same with room for two threads, a read with none and a status read pipelined behind it,
+  and health with room for two.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 

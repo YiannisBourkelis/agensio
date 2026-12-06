@@ -36,6 +36,7 @@
 #include "core/host.hpp"
 #include "services/provision.hpp"
 #include "services/log.hpp"
+#include "services/log_retention.hpp"
 #include "upstream/fcgi_client.hpp"
 
 namespace agensio {
@@ -257,6 +258,23 @@ private:
     // The helper's full phase on a thread (every version's pool directory as the configuration on disk
     // assigns it), `done` on worker 0; nothing without the helper or generated pools.
     void pools_after(bool had_pools, std::function<void(json::Value)> done);
+    // The control plane's slow work and the hourly expiries, off the workers (the memory-safety review
+    // of 2026-11-19, M19: an exception on such a thread ended the server through std::terminate, with no
+    // line in the error log, and a thread that could not be made threw on worker 0, where run_worker
+    // ends the server). spawn: `body` on a thread of its own, detached; an exception that leaves it is
+    // logged, and false, logged too, when no thread could be made. off_workers: `work`'s result handed to
+    // `deliver` on worker 0; for the control request it serves, `done` gets an answer made 500 when `work`
+    // throws (logged) and 503 with Retry-After when no thread takes it. `read`: one of the reads any
+    // viewer may ask (logs, health's probes, php, the helper's reads), of which kControlReads run at once;
+    // past them the same 503.
+    bool spawn(const char* what, std::function<void()> body);
+    template <class Work, class Deliver>
+    void off_workers(const char* what, bool read, Work work, Deliver deliver, std::function<void(json::Value)> done);
+    static constexpr int kControlReads = 8;
+    std::atomic<int> control_reads_{0};
+    // The end of reload_async's switch, on worker 0: reloading_ cleared, the answer, then the reload a
+    // SIGHUP asked for meanwhile.
+    void end_reload(std::function<void(ReloadOutcome)>& done, ReloadOutcome o);
     // The credential files the hosting rules found readable (Config::exposed_credentials, 2026-10-22):
     // the helper makes each site's private as its account, one request per site; blocking, so at a
     // start before the listeners accept and on a reload's thread, never on a worker. Nothing without
@@ -429,6 +447,8 @@ private:
     std::string uploads_dir_;
     void arm_trash_expiry();
     void arm_log_expiry();
+    void expire_trash(const json::Value& hs, const std::string& hist);  // their threads' work
+    void expire_logs(const std::vector<log_retention::Keep>& keeps);
     // Idle connections to origins that belong to no worker (proxy.pool = "shared",
     // docs/design-upstream-pool.md). Declared before the workers, whose pools point at it.
     SharedPool shared_pool_;

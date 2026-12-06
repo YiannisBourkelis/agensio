@@ -10,6 +10,7 @@
 #include <vector>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -45,6 +46,10 @@
 namespace agensio {
 
 void ControlHandler::reply(Stream& s, int status, const json::Value& body) {
+    // AnswerAs's status is the first reply's under it, the command's own: a request the connection
+    // reads next, pipelined and answered inline from the same completion, answers as itself.
+    const int as = std::exchange(answer_as_, 0);
+    if (as != 0) status = as;
     // A dry run of a change the gate holds back says so in its answer (docs/design-site-operations.md 27.2),
     // a dry run that would go ahead only: one refused, or with root's steps first (ok: false), is refused
     // for real too and waits for no one (the alpha.127 report: a refusal told the agent to have it approved).
@@ -55,15 +60,20 @@ void ControlHandler::reply(Stream& s, int status, const json::Value& body) {
             merged.set("needs_approval", it->second)
                 .set("approval_note", "done for real, this change waits for a person's approval with a code from their authenticator app (agensio ctl approve)");
         notes_.erase(it);
-        reply(s, status, merged);
+        emit(s, status, merged, as == 503);
         return;
     }
+    emit(s, status, body, as == 503);
+}
+
+void ControlHandler::emit(Stream& s, int status, const json::Value& body, bool retry_after) {
     Response& r = s.response;
     r.status = status;
     r.buffer = body.dump();
     r.buffer.push_back('\n');
-    r.scratch = "Content-Type: application/json\r\nCache-Control: no-store\r\nX-Agensio-Version: " AGENSIO_VERSION "\r\nContent-Length: " +
-                std::to_string(r.buffer.size()) + "\r\n\r\n";
+    r.scratch = "Content-Type: application/json\r\nCache-Control: no-store\r\nX-Agensio-Version: " AGENSIO_VERSION "\r\n";
+    if (retry_after) r.scratch += "Retry-After: 1\r\n";
+    r.scratch += "Content-Length: " + std::to_string(r.buffer.size()) + "\r\n\r\n";
     r.prebuilt_headers = r.scratch;
     r.prebuilt_terminated = true;
     r.head = s.request.method == Method::head;

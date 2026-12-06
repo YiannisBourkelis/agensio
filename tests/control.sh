@@ -110,5 +110,82 @@ if [ ! -e /etc/agensio ]; then
 else
   echo "skip the unreadable default path check: /etc/agensio exists on this host"
 fi
+
+# The control plane's threads (the memory-safety review of 2026-11-19, M19). A read a viewer asks (logs,
+# health's probes, php, the helper's reads) runs on a thread of its own: at most eight at once, a 503 with
+# Retry-After past them, and a 503 too when no thread can be made, which threw on worker 0 and ended the
+# server. The server runs as ctlthr, uid 4242, which no other process has, so RLIMIT_NPROC counts its own
+# threads alone: the limit is its threads at rest, counted in the first row, and two or none; the requests
+# come from one process of root's.
+getent passwd ctlthr >/dev/null || useradd -M -u 4242 -s /usr/sbin/nologin ctlthr
+TH=$T/thr; rm -rf "$TH"; mkdir -p "$TH/www" "$TH/logs"; echo hi > "$TH/www/index.html"; chmod 755 "$TH" "$TH/www"
+# The access log and four rotated files of 2 MB, every line of the last minutes and answered 200, so a
+# query for 5xx reads all 10 MB: a read that lasts while the others come.
+python3 - "$TH/logs" <<'PY'
+import sys, time
+stamp = time.strftime("%d/%b/%Y:%H:%M:%S +0000", time.gmtime(time.time() - 120))
+line = f'a.test:8184 127.0.0.1 - - [{stamp}] "GET /page HTTP/1.1" 200 5120 "-" "curl/8.14"\n'
+text = line * (2 * 1024 * 1024 // len(line))
+for name in ["access.log"] + [f"access.log.{i}" for i in range(1, 5)]:
+    open(f"{sys.argv[1]}/{name}", "w").write(text)
+PY
+chown -R ctlthr "$TH/logs"
+cat > "$TH/agensio.toml" <<CFG
+[server]
+workers = 1
+user = "ctlthr"
+pid_file = "$TH/agensio.pid"
+[log]
+access = "$TH/logs/access.log"
+error = "$TH/logs/error.log"
+[control]
+socket = "$TH/run/control.sock"
+audit = "$TH/logs/audit.log"
+[[site]]
+server_name = ["a.test", "www.a.test"]
+canonical = "a.test"
+listen = ["127.0.0.1:8184"]
+root = "$TH/www"
+[[site]]
+server_name = ["b.test", "www.b.test"]
+canonical = "b.test"
+listen = ["127.0.0.1:8184"]
+root = "$TH/www"
+CFG
+# $1: the most threads the server's account may have (prlimit execs the server, which starts as root,
+# whose uid the limit spares, and counts from the privilege drop on); none without it.
+start_thr() { ${1:+prlimit --nproc=$1:$1} "$BIN" -c "$TH/agensio.toml" > "$TH/server.out" 2>&1 & SRV=$!; for _ in $(seq 1 50); do [ -S "$TH/run/control.sock" ] && break; sleep 0.1; done; sleep 0.3; }
+threads() { ls /proc/$SRV/task 2>/dev/null | wc -l; }
+alive() { kill -0 $SRV 2>/dev/null && [ "$(curl -sS -m 5 -H 'Host: a.test' http://127.0.0.1:8184/ 2>/dev/null)" = hi ] && echo alive || echo gone; }
+burst() { python3 tests/control-burst.py "$TH/run/control.sock" "$1" "$2" > "$TH/burst.out" 2>&1; }
+LOGS='/v1/logs?since=1h&status=5xx'
+start_thr
+T0=$(threads)
+burst "$LOGS" 24
+check "24 reads of the logs at once: the server answers 200 or a 503 with Retry-After: 1 naming the most it runs at once, and serves on" \
+  "yes yes yes alive" \
+  "$(awk '$1!="200" && $1!="503"{bad=1} END{print bad?"no":"yes"}' "$TH/burst.out") $(grep -q '^503 1 .*the most it runs at once' "$TH/burst.out" && echo yes || echo no) $(awk '$1=="503" && $2!="1"{bad=1} END{print bad?"no":"yes"}' "$TH/burst.out") $(alive)"
+stop
+start_thr $((T0 + 2))
+burst "$LOGS" 24
+check "24 reads of the logs with room for two more threads: those without one get a 503 naming it, the server serves on and logs it" \
+  "yes alive yes" \
+  "$(grep -q '^503 1 .*no thread could be started' "$TH/burst.out" && echo yes || echo no) $(alive) $(grep -q 'no thread could be started' "$TH/logs/error.log" && echo yes || echo no)"
+stop
+# The 503 is the refused read's alone: with no room for a thread, a read of the logs and a status read
+# pipelined behind it on one connection. The status is answered inline from the 503's write, and took
+# its status too while the 503 was every reply's under it.
+start_thr "$T0"
+python3 tests/control-burst.py --pipeline "$TH/run/control.sock" "$LOGS" /v1/status > "$TH/burst.out" 2>&1
+check "a logs read with no thread for it, a status read pipelined behind: 503 for the first, 200 for the second" "503 200" \
+  "$(awk '{printf "%s%s", (NR>1?" ":""), $1}' "$TH/burst.out")"
+stop
+# health asks each site with a canonical name on threads of its own: with room for the health thread and
+# one more, the second site's probe has no thread. A thread vector that threw part-way ended the process
+# (a joinable std::thread destroyed); the probe without a thread is asked from the health thread instead.
+start_thr $((T0 + 2))
+check "health with two canonical sites and room for two threads: answered, and the server serves on" "200 alive" \
+  "$(curl -sS -o /dev/null -w '%{http_code}' -m 30 --unix-socket "$TH/run/control.sock" http://control/v1/health 2>/dev/null) $(alive)"
+stop
 echo "control: $pass passed, $fail failed"
 [ $fail = 0 ]
