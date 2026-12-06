@@ -9564,9 +9564,60 @@ static void test_files_never_wait() {
     fs::remove_all(dir);
 }
 
-// What a request reaches is answered without an exception (the memory-safety review of 2026-11-19,
-// M19): one thrown on a worker reaches run_worker, which ends the server.
+// What a viewer's request or a client's reaches is answered without an exception (the memory-safety
+// review of 2026-11-19, M19). One thrown on a worker reaches run_worker, which ends the server; one
+// thrown on a control request's own thread ends it with no line at all.
 static void test_odd_input_never_throws() {
+    namespace fs = std::filesystem;
+    // site_show's settings of a site whose pool sets memory_limit = "-1", PHP's "no limit", which
+    // the pool file carries as written: the reading of it as a size threw.
+    {
+        const Config cfg;
+        SiteConfig site;
+        site.pool.generated = true;
+        for (const auto& [limit, shown, source] : {std::tuple<const char*, const char*, const char*>{"-1", "-1", "site"},
+                                                   {"512M", "512MB", "site"}, {"256M", "256MB", "default"}}) {
+            site.pool.memory_limit = limit;
+            bool threw = false;
+            json::Value eff;
+            try { eff = control::effective_settings(site, cfg); } catch (const std::exception& e) { threw = true; std::printf("effective_settings, memory_limit %s: %s\n", limit, e.what()); }
+            CHECK(!threw && eff["memory_limit"].get("value") == shown && eff["memory_limit"].get("source") == source);
+        }
+    }
+    // The logs command, and health, on a log whose file is no longer a regular file: a FIFO put in
+    // its place after the start, which refuses one (the open waited for a writer), or a pipe (the size
+    // read as -1 asked for a buffer of SIZE_MAX bytes). Read as a file that is not there: no lines.
+    {
+        const fs::path dir = fs::temp_directory_path() / ("agensio-oddinput-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const std::string fifo = (dir / "access.log").string();
+        CHECK(::mkfifo(fifo.c_str(), 0600) == 0);
+        const control::LogQuery q;
+        std::vector<control::LogLine> out;
+        bool truncated = false, threw = false;
+        const auto took = beside_fifo(fifo, [&] {
+            try { control::scan_log(fifo, "access", q, out, truncated); } catch (const std::exception& e) { threw = true; std::printf("scan_log of a FIFO: %s\n", e.what()); }
+        });
+        if (took >= std::chrono::milliseconds(1000)) std::printf("scan_log of a FIFO took %lld ms\n", static_cast<long long>(took.count()));
+        CHECK(took < std::chrono::milliseconds(1000) && !threw && out.empty() && !truncated);
+#ifdef __linux__
+        int fds[2];
+        CHECK(::pipe(fds) == 0);
+        const std::string line = "203.0.113.9 - - [18/Sep/2026:10:00:00 +0000] \"GET / HTTP/1.1\" 500 5 \"-\" \"x\"\n";
+        CHECK(::write(fds[1], line.data(), line.size()) == static_cast<ssize_t>(line.size()));
+        threw = false;
+        try { control::scan_log("/proc/self/fd/" + std::to_string(fds[0]), "access", q, out, truncated); } catch (const std::exception& e) { threw = true; std::printf("scan_log of a pipe: %s\n", e.what()); }
+        CHECK(!threw && out.empty() && !truncated);
+        ::close(fds[0]);
+        ::close(fds[1]);
+#endif
+        // A regular file is read as before.
+        std::ofstream(dir / "plain.log") << "2026/09/18 10:00:00 [error] one\n";
+        control::scan_log(dir / "plain.log", "error", q, out, truncated);
+        CHECK(out.size() == 1 && out[0].text.ends_with("one"));
+        fs::remove_all(dir);
+    }
     // A FastCGI location with an alias whose own path holds ".php/": the split of the script from its
     // path info cuts inside the location's prefix, and the file was the alias followed by the path
     // from beyond the prefix, past the end of a shorter path (any client: /a.php/x/y). The alias
@@ -10639,6 +10690,19 @@ static void test_protection() {
     std::string perr;
     CHECK(json::parse(reply_text, reply, perr));
     const ProtectionProbe probe = read_probe(reply, in);
+    {   // a count past 2^64 in fail2ban's answer reads as no count (the memory-safety review of
+        // 2026-11-19, M19: stoull threw, on worker 0 for health and the protection tool)
+        std::string big = reply_text;
+        const std::size_t at = big.find("Total banned:\\t3");
+        CHECK(at != std::string::npos);
+        big.replace(at, std::strlen("Total banned:\\t3"), "Total banned:\\t99999999999999999999999");
+        json::Value br;
+        CHECK(json::parse(big, br, perr));
+        bool threw = false;
+        ProtectionProbe bp;
+        try { bp = read_probe(br, in); } catch (const std::exception& e) { threw = true; std::printf("read_probe, a count past 2^64: %s\n", e.what()); }
+        CHECK(!threw && bp.jails.size() == 2 && bp.jails[1].total_banned == 0 && bp.jails[1].banned == 1);
+    }
     {   // the journal answer (alpha.48 report): one entry per jail answered, none for a jail with a reason
         json::Value jr = reply;
         json::Value jails = json::Value::array();

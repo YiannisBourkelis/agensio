@@ -3,6 +3,7 @@
 #include "control/sites.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #ifndef _WIN32
 #include <pwd.h>
@@ -441,8 +442,10 @@ std::string after_label(const std::string& text, std::string_view label) {
 
 std::uint64_t number_after(const std::string& text, std::string_view label) {
     const std::string v = after_label(text, label);
-    if (v.empty() || v.find_first_not_of("0123456789") != std::string::npos) return 0;
-    return std::stoull(v);
+    std::uint64_t n = 0;
+    const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), n);
+    // Not a count it reads, past 2^64 included (stoull threw: the memory-safety review of 2026-11-19, M19).
+    return v.empty() || ec != std::errc() || end != v.data() + v.size() ? 0 : n;
 }
 
 std::string join(const std::vector<std::string>& v, const char* sep) {

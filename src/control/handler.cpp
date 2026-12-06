@@ -1366,7 +1366,9 @@ json::Value ControlHandler::uploads_list() {
     if (!dir.empty()) {
         std::error_code ec;
         std::vector<std::filesystem::directory_entry> entries;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) entries.push_back(e);
+        // The iterator's increment throws on a read error; this one reports it (the memory-safety
+        // review of 2026-11-19, M19), and the list ends there.
+        for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(*it);
         std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.path().filename() < b.path().filename(); });
         for (const auto& e : entries) {
             const std::string name = e.path().filename().string();

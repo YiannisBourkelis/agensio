@@ -180,7 +180,14 @@ json::Value effective_settings(const SiteConfig& site, const Config& cfg) {
     }
     if (!site.pool.generated) return out;  // the pool keys exist only with a generated pool
     const PhpPool& p = site.pool;
-    put("memory_limit", size_text(parse_size(p.memory_limit)), p.memory_limit != defaults.memory_limit ? "site" : "default");
+    // A hand-written pool may hold what PHP reads and a size does not ("-1", no limit), shown as
+    // written: the exception reached the worker's loop (the memory-safety review of 2026-11-19, M19).
+    std::string memory = p.memory_limit;
+    try {
+        memory = size_text(parse_size(p.memory_limit));
+    } catch (const std::exception&) {
+    }
+    put("memory_limit", memory, p.memory_limit != defaults.memory_limit ? "site" : "default");
     put("max_execution_time", static_cast<double>(p.max_execution_time), p.max_execution_time != defaults.max_execution_time ? "site" : "default");
     put("max_input_time", static_cast<double>(p.max_input_time), p.max_input_time != defaults.max_input_time ? "site" : "default");
     put("children", static_cast<double>(p.children), p.children != defaults.children ? "site" : "default");

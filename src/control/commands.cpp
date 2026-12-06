@@ -59,22 +59,28 @@ std::string lower(std::string_view s) {
 namespace {
 
 // One file's newest `max` bytes, the partial first line dropped when it was cut; false when it
-// cannot be opened.
+// cannot be opened or is not a regular file. Opened without waiting and judged by its descriptor (a
+// FIFO's open waited for a writer, and a pipe's size, read as -1, asked for a buffer of SIZE_MAX
+// bytes, whose exception ended the server: the memory-safety review of 2026-11-19, M19).
 bool read_tail(const fs::path& file, std::size_t max, std::string& buf, bool& cut) {
     cut = false;
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return false;
-    in.seekg(0, std::ios::end);
-    const std::streamoff size = in.tellg();
-    std::streamoff start = 0;
-    if (size > static_cast<std::streamoff>(max)) {
-        start = size - static_cast<std::streamoff>(max);
+    buf.clear();
+    const File f = File::open(file.c_str());
+    FileInfo fi;
+    if (!f.is_open() || !f.info(fi) || !fi.is_regular) return false;
+    std::uint64_t start = 0;
+    if (fi.size > max) {
+        start = fi.size - max;
         cut = true;
     }
-    in.seekg(start);
-    buf.assign(static_cast<std::size_t>(size - start), '\0');
-    in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-    buf.resize(static_cast<std::size_t>(in.gcount()));
+    buf.resize(static_cast<std::size_t>(fi.size - start));
+    std::size_t have = 0;
+    while (have < buf.size()) {
+        const std::int64_t n = f.read_at(buf.data() + have, buf.size() - have, start + have);
+        if (n <= 0) break;  // shorter than its size said: cut while it was read
+        have += static_cast<std::size_t>(n);
+    }
+    buf.resize(have);
     if (cut) {
         const std::size_t nl = buf.find('\n');
         buf.erase(0, nl == std::string::npos ? buf.size() : nl + 1);

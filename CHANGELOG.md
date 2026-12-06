@@ -127,6 +127,19 @@
   script now maps to the alias itself, which is no script, and the answer is 404, as for any script
   that is not there; with `path_info = false` the location runs its scripts as before. Found by the
   memory-safety review of 2026-11-19 (M19); unit test `test_odd_input_never_throws`.
+- **Control plane: four reads that ended the server on odd input.** `site_show` (`ctl site`) of a
+  site whose hand-written pool sets `memory_limit = "-1"`, PHP's "no limit", which the pool file
+  carries as written, read the value as a size on worker 0 and threw; it is shown as written now.
+  `logs`, and the error-log part of health, on a log whose file was replaced by a FIFO after the
+  start (which refuses one): the open waited for a writer, on worker 0 for health, and then the size,
+  read as -1, asked for a buffer of 2^64 bytes, whose exception ended the server (from `logs`, which
+  runs on a thread of its own, with no line in the error log). Anything but a regular file is now
+  read as a log that is not there, without waiting. Health and `protection_show` read a ban count
+  past 2^64 in fail2ban's answer with `stoull`, which threw; it reads as no count. And `uploads_list`
+  lists what it read before an error of the uploads directory instead of throwing. A viewer could ask
+  the first three. Found by the memory-safety review of 2026-11-19 (M19); unit test
+  `test_odd_input_never_throws` and `test_protection`.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
