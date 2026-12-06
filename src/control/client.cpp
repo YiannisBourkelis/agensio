@@ -18,6 +18,16 @@ std::string default_control_socket() {
 
 bool control_request(const std::string& socket_path, const std::string& method, const std::string& path,
                      const std::string& body, ControlReply& reply, std::string& error, const std::string& headers) {
+    // The request line holds the path as one word: a space or a control character in it would end the line
+    // early and make the rest fields or a request of whoever built the path (the memory-safety review of
+    // 2026-11-19, N8). The callers percent-encode what they take from outside; this refuses what one missed.
+    for (const char ch : path) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c <= 0x20 || c == 0x7f) {
+            error = "the command's path holds a space or a control character; nothing was sent";
+            return false;
+        }
+    }
 #ifdef ASIO_HAS_LOCAL_SOCKETS
     try {
         asio::io_context io;

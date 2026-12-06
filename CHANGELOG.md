@@ -244,6 +244,20 @@
   written so too). Found by the memory-safety review of 2026-11-19 (N8); `tests/control.sh` (a
   `logs-reopen` whose reason holds a line break and a forged line: before, the forged line stood in
   the log).
+- **The MCP bridge: a site's or an upload's name reaches the tool's own command and nothing else.**
+  The bridge put the name into the request's path as given and refused `/` alone. A line break put
+  fields of the caller's ahead of the bridge's own, and the server reads the first
+  `X-Agensio-Client`: the client the approvals list names for a change that waits, and what health
+  reads to warn that the bridge connects as root (`approvals_forgeable`). A `?` cut the path, so the
+  call reached the site's own command with the tool's body (`site_env` of `a.test?` read the site);
+  the server decoded a `%` escape in the name into other text; `.` and `..` were folded away by its
+  normaliser. The server's role checks and approvals applied throughout. A name is now
+  percent-encoded as the query's values are, and refused when it is empty, `.` or `..`, or holds `/`
+  or a control character; the control client sends no request line whose path holds a space or a
+  control character, whoever built it. Found by the memory-safety review of 2026-11-19 (N8); unit
+  test `test_mcp_path_arguments` (a test socket records each request: before, the line break went out
+  as a field, `?`, `#` and `%` raw, `..` and `.` sent).
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

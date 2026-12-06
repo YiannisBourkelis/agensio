@@ -49,6 +49,7 @@
 #include "core/worker_context.hpp"
 #include "core/log_exclude.hpp"
 #include "control/reference.hpp"
+#include "control/client.hpp"
 #include "control/mcp.hpp"
 #include "control/settings.hpp"
 #include "control/approvals.hpp"
@@ -80,6 +81,7 @@
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <arpa/inet.h>
 #include <sys/wait.h>
 #include "handlers/proxy.hpp"
@@ -17012,6 +17014,129 @@ static void test_mcp_arguments() {
     CHECK(err.find("unknown field") == std::string::npos);
 }
 
+// A tool's path argument names one thing and reaches the tool's own command (the memory-safety review of
+// 2026-11-19, N8). The bridge put a site's name into the request line as given, refusing '/' alone: a line
+// break put fields of the caller's ahead of the bridge's own (the server reads the first X-Agensio-Client:
+// the client the approvals list names, and whether health sees the bridge connect as root); a '?' made the
+// rest of the path a query, so the call reached the site's own command (site_env's name "a.test?" read the
+// site); the server decoded a '%' escape the name held into other text; "." and ".." were folded away by
+// its normaliser. Each call goes to a socket of the test's own, which records what arrives and answers.
+static void test_mcp_path_arguments() {
+#ifndef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path sock = fs::temp_directory_path() / ("agensio-mcp-path-" + std::to_string(::getpid()) + ".sock");
+    fs::remove(sock);
+    const int lfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, sock.c_str(), sizeof addr.sun_path - 1);
+    CHECK(lfd >= 0 && ::bind(lfd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 && ::listen(lfd, 16) == 0);
+    std::vector<std::string> seen;  // each connection's bytes
+    std::mutex m;
+    std::atomic<bool> stop{false};
+    std::thread server([&] {
+        while (!stop) {
+            pollfd p{lfd, POLLIN, 0};
+            if (::poll(&p, 1, 50) != 1) continue;
+            const int c = ::accept(lfd, nullptr, nullptr);
+            if (c < 0) continue;
+            std::string got;
+            char buf[4096];
+            for (;;) {  // everything the client writes, until 200 ms without a byte
+                pollfd q{c, POLLIN, 0};
+                if (::poll(&q, 1, 200) != 1) break;
+                const ssize_t n = ::read(c, buf, sizeof buf);
+                if (n <= 0) break;
+                got.append(buf, static_cast<std::size_t>(n));
+            }
+            // The bridge's status read at its start gives it its role: an admin's, so every tool is there.
+            const std::string json = got.starts_with("GET /v1/status ") ? R"({"version":")" AGENSIO_VERSION R"(","peer":{"role":"admin"}})" : "{}";
+            const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(json.size()) +
+                                       "\r\nConnection: close\r\n\r\n" + json;
+            (void)!::write(c, answer.data(), answer.size());
+            ::close(c);
+            std::lock_guard lock(m);
+            seen.push_back(got);
+        }
+    });
+    const auto call = [&](const std::string& tool, const std::string& arguments) {
+        std::istringstream in(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n"
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}\n");
+        std::ostringstream out;
+        {
+            std::lock_guard lock(m);
+            seen.clear();
+        }
+        run_mcp(sock.string(), in, out);
+        std::istringstream lines(out.str());
+        bool refused = false;
+        for (std::string line; std::getline(lines, line);) {
+            json::Value v;
+            std::string err;
+            if (json::parse(line, v, err) && v["id"].type() == json::Value::Type::number && v["id"].num() == 2) refused = v["result"]["isError"].boolean();
+        }
+        std::lock_guard lock(m);
+        std::vector<std::string> sent;  // without the bridge's own GET /v1/status at initialize
+        for (const auto& g : seen)
+            if (!g.starts_with("GET /v1/status HTTP/1.1\r\n")) sent.push_back(g);
+        return std::make_pair(refused, sent);
+    };
+    const auto request_line = [](const std::vector<std::string>& got) {
+        return got.size() == 1 ? got[0].substr(0, got[0].find("\r\n")) : std::string("(") + std::to_string(got.size()) + " connections)";
+    };
+    // A percent sign stays part of the name: the server decodes "%25" back to it, never "%2F" into a '/'.
+    {
+        const auto [refused, got] = call("site_update", R"J({"name":"a.test%2Fdelete","confirm":true,"reason":"r"})J");
+        const std::string line = request_line(got);
+        CHECK(!refused && line == "POST /v1/sites/a.test%252Fdelete HTTP/1.1");
+        if (line != "POST /v1/sites/a.test%252Fdelete HTTP/1.1") std::printf("mcp path: site_update's name a.test%%2Fdelete: %s\n", line.c_str());
+    }
+    // A line break: refused by the bridge, nothing sent (it went in as a field of the caller's).
+    {
+        const auto [refused, got] = call("site_show", R"J({"name":"a.test\r\nX-Injected: yes"})J");
+        bool injected = false;
+        for (const auto& g : got) injected = injected || g.find("X-Injected") != std::string::npos;
+        CHECK(refused && !injected);
+        if (!refused || injected) std::printf("mcp path: a name with a line break: refused %d, sent %zu connection(s)\n", refused ? 1 : 0, got.size());
+    }
+    for (const char* name : {"..", "."}) {
+        const auto [refused, got] = call("site_show", std::string(R"J({"name":")J") + name + "\"}");
+        CHECK(refused && got.empty());
+        if (!refused || !got.empty()) std::printf("mcp path: the name \"%s\": %s\n", name, refused ? "refused, yet sent" : request_line(got).c_str());
+    }
+    // A '?' and a '%' stay inside the name: percent-encoded, the server decodes the name the caller gave.
+    {
+        const auto [refused, got] = call("site_env", R"J({"name":"a.test?x=1#y%"})J");
+        const std::string line = request_line(got);
+        CHECK(!refused && line == "GET /v1/sites/a.test%3Fx%3D1%23y%25/env HTTP/1.1");
+        if (line != "GET /v1/sites/a.test%3Fx%3D1%23y%25/env HTTP/1.1") std::printf("mcp path: site_env's name with ? # %%: %s\n", line.c_str());
+    }
+    // An ordinary name goes as it is.
+    {
+        const auto [refused, got] = call("site_show", R"J({"name":"www.example.com"})J");
+        CHECK(!refused && request_line(got) == "GET /v1/sites/www.example.com HTTP/1.1");
+    }
+    // And the client itself sends no request line holding a space or a control character, whoever builds it.
+    {
+        {
+            std::lock_guard lock(m);
+            seen.clear();
+        }
+        ControlReply reply;
+        std::string err;
+        const bool sent = control_request(sock.string(), "GET", "/v1/sites/a b\r\nX-Injected: yes", "", reply, err);
+        ::usleep(400000);
+        std::lock_guard lock(m);
+        CHECK(!sent && seen.empty() && !err.empty());
+    }
+    stop = true;
+    server.join();
+    ::close(lfd);
+    fs::remove(sock);
+#endif
+}
+
 static void test_mcp_texts() {
     std::istringstream in("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\","
                           "\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n");
@@ -20337,6 +20462,7 @@ int main() {
     test_site_notices();
     test_mcp_texts();
     test_mcp_arguments();
+    test_mcp_path_arguments();
     test_drupal_php_rule();
     test_refusal_finding();
     test_protection();

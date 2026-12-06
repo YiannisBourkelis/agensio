@@ -635,6 +635,32 @@ McpTexts mcp_texts() {
 
 namespace {
 
+// A value that fills one segment of a command's path (a site's name, an upload's): percent-encoded as the
+// query's values are, so the server, which decodes the path it reads, finds the name the caller gave and
+// reaches the tool's own command; false for what can be no name (empty, "." or "..", a '/' or a control
+// character). Until 0.1.0-alpha.158 the value went in as given, with '/' alone refused: a line break put
+// fields of the caller's ahead of the bridge's own, among them the X-Agensio-Client the server reads first
+// (the client the approvals list names; whether health sees the bridge connect as root); a '?' cut the
+// path, so the call reached the site's own command with the tool's body; the server decoded a '%' escape
+// into other text; "." and ".." were folded away by its normaliser (the memory-safety review of
+// 2026-11-19, N8).
+bool path_segment(std::string_view value, std::string& out) {
+    out.clear();
+    if (value.empty() || value == "." || value == "..") return false;
+    for (const char ch : value) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f || c == '/') return false;
+        if (std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':') {
+            out.push_back(ch);
+            continue;
+        }
+        char h[4];
+        std::snprintf(h, sizeof h, "%%%02X", c);
+        out += h;
+    }
+    return true;
+}
+
 class Mcp {
 public:
     Mcp(std::string socket, std::istream& in, std::ostream& out) : socket_(std::move(socket)), in_(in), out_(out), tools_(tools()) {
@@ -774,24 +800,29 @@ private:
             path += "/" + one;
         }
         std::string path_arg;  // the argument that fills the path: a site name or an upload name
+        std::string segment;
         if (name == "site_settings_list" && !args.get("name").empty()) {
-            const std::string site(args.get("name"));
-            if (site.find('/') != std::string::npos) {
+            if (!path_segment(args.get("name"), segment)) {
                 tool_error(id, "the 'name' argument must be a site's host name");
                 return;
             }
-            path = "/v1/sites/" + site + "/settings";
+            path = "/v1/sites/" + segment + "/settings";
         }
         for (const char* key : {"name", "file", "entry"}) {
             const std::string token = std::string("{") + key + "}";
             const std::size_t brace = path.find(token);
             if (brace == std::string::npos) continue;
-            const std::string v(args.get(key));
-            if (v.empty() || v.find('/') != std::string::npos) {
-                tool_error(id, std::string("the '") + key + "' argument is required: " + (token == "{name}" ? "the site's host name" : "the upload's name"));
+            const std::string_view v = args.get(key);
+            const char* what = token == "{name}" ? "the site's host name" : "the upload's name";
+            if (v.empty()) {
+                tool_error(id, std::string("the '") + key + "' argument is required: " + what);
                 return;
             }
-            path.replace(brace, token.size(), v);
+            if (!path_segment(v, segment)) {
+                tool_error(id, std::string("the '") + key + "' argument must be " + what + ": one name, without '/' or a control character, not '.' or '..'. Nothing was done.");
+                return;
+            }
+            path.replace(brace, token.size(), segment);
             path_arg = key;
         }
         std::string body;
