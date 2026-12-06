@@ -15,6 +15,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include <system_error>
 #include <tuple>
 
 #include <asio/ssl.hpp>
@@ -966,33 +967,48 @@ void AcmeManager::check() {
     forced_.clear();
     busy_ = true;
     if (worker_.joinable()) worker_.join();
-    worker_ = std::thread([this, due = std::move(due), cfg = cfg_] {
-        std::vector<std::tuple<std::string, bool, std::string>> results;  // cert path, success, error
-        for (const auto& site : due) {
-            std::string error;
-            const bool ok = acme::issue(cfg, site, challenges_, log_, error);
-            if (ok) log_.warn("acme: certificate issued for " + site.names.front() + " -> " + site.cert.string());
-            else log_.error("acme: " + site.names.front() + ": " + error + " (retry in an hour)");
-            results.emplace_back(site.cert.string(), ok, error);
-        }
-        asio::post(*ctx_, [this, results = std::move(results)] {
-            busy_ = false;
-            bool renewed = false;
-            for (const auto& [path, ok, error] : results) {
-                if (ok) {
-                    failed_at_.erase(path);
-                    failures_.erase(path);
-                    renewed = true;
-                } else {
-                    failed_at_[path] = std::chrono::steady_clock::now();
-                    failures_[path] = Failure{std::chrono::system_clock::now(), error};
+    // An order that throws is that site's failure, and a thread that cannot be made waits its hour:
+    // either ended the server (the memory-safety review of 2026-11-19, M19).
+    try {
+        worker_ = std::thread([this, due = std::move(due), cfg = cfg_] {
+            std::vector<std::tuple<std::string, bool, std::string>> results;  // cert path, success, error
+            for (const auto& site : due) {
+                std::string error;
+                bool ok = false;
+                try {
+                    ok = acme::issue(cfg, site, challenges_, log_, error);
+                } catch (const std::exception& e) {
+                    error = std::string("internal error: ") + e.what();
+                } catch (...) {
+                    error = "internal error: an exception of no known type";
                 }
+                if (ok) log_.warn("acme: certificate issued for " + site.names.front() + " -> " + site.cert.string());
+                else log_.error("acme: " + site.names.front() + ": " + error + " (retry in an hour)");
+                results.emplace_back(site.cert.string(), ok, error);
             }
-            if (stopped_) return;
-            if (renewed && on_renewed_) on_renewed_();
-            check();  // sites added meanwhile; failures wait their hour, so this cannot spin
+            asio::post(*ctx_, [this, results = std::move(results)] {
+                busy_ = false;
+                bool renewed = false;
+                for (const auto& [path, ok, error] : results) {
+                    if (ok) {
+                        failed_at_.erase(path);
+                        failures_.erase(path);
+                        renewed = true;
+                    } else {
+                        failed_at_[path] = std::chrono::steady_clock::now();
+                        failures_[path] = Failure{std::chrono::system_clock::now(), error};
+                    }
+                }
+                if (stopped_) return;
+                if (renewed && on_renewed_) on_renewed_();
+                check();  // sites added meanwhile; failures wait their hour, so this cannot spin
+            });
         });
-    });
+    } catch (const std::system_error& e) {
+        busy_ = false;
+        log_.error(std::string("acme: no thread could be started for the orders: ") + e.what() + " (retry in an hour)");
+        arm(std::chrono::hours(1));
+    }
 }
 
 }  // namespace agensio

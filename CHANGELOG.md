@@ -158,6 +158,12 @@
   2026-11-19 (M19); `tests/control.sh`, the server under `prlimit --nproc`: 24 reads of the logs at
   once, the same with room for two threads, a read with none and a status read pipelined behind it,
   and health with room for two.
+- **ACME: an order that throws, or a thread the host will not make, no longer ends the server.**
+  The certificate orders run on the manager's thread: an exception there ended the server with no
+  line in the error log, and a thread the host would not make threw on worker 0. An order that
+  throws is now that site's failure, logged and tried again in an hour as any other, and orders
+  without a thread wait their hour with an error line. None is known to throw on the current code:
+  found by reading, in the memory-safety review of 2026-11-19 (M19).
 
 ## 0.1.0-alpha.157 (2026-12-05)
 
