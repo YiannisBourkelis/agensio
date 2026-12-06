@@ -365,6 +365,13 @@ private:
                     }
                 } else if (type == frame::data) {
                     if (!s.headers_done) return connection_error(err::frame_unexpected, "DATA before HEADERS");
+                    // RFC 9114 4.1.2: a request is malformed when its content-length differs from the sum of
+                    // its DATA frames' lengths, and an intermediary MUST NOT forward it. Judged at the frame's
+                    // header, before a byte of it reaches the handler; the stream's end is judged below.
+                    if (s.length_known) {
+                        if (len > s.content_length - s.data_total) return malformed(s, "more DATA than content-length");
+                        s.data_total += len;
+                    }
                 } else if (type == frame::settings || type == frame::goaway || type == frame::max_push_id ||
                            type == frame::cancel_push || type == frame::push_promise) {
                     return connection_error(err::frame_unexpected, "control frame on a request stream");
@@ -443,6 +450,8 @@ private:
                 quic_.stream_reset(q, err::request_incomplete);
                 return maybe_close(s);
             }
+            // Every byte read: the handler is told the body ended only when it was as long as declared.
+            if (s.length_known && s.data_total != s.content_length) return malformed(s, "stream ended before content-length bytes");
             if (s.pending_handler) deliver(s, 0);
             maybe_close(s);
         }
@@ -831,16 +840,30 @@ private:
         maybe_close(s);
     }
 
-    // A malformed request (RFC 9114 4.1.2): the stream is reset with H3_MESSAGE_ERROR.
+    // A malformed request (RFC 9114 4.1.2): the stream is reset with H3_MESSAGE_ERROR. Found in the
+    // header section nothing runs yet; found in the body (its DATA against its content-length, pump) the
+    // handler may be at work, and it stops as for a request the client cancelled (on_stream_reset): an
+    // exchange in flight is ended, so nothing more of the request reaches an application, and a read
+    // out is answered with an error, never the body's end. Nothing is answered on the stream after this
+    // (respond finds it answered). Until 0.1.0-alpha.158 the body was never held to its length: an
+    // HTTP/1.1 origin behind `request_buffering = false` read the bytes past it as a request of its own,
+    // and a buffered body went on with the length it had (the memory-safety review of 2026-11-19, N6).
     void malformed(H3Stream& s, const char* reason) {
         (void)reason;
         quic::QuicStream& q = s.q;
         s.headers_done = true;
         s.responded = true;
         s.unsent_status = 400;
-        stop_reading(s, err::message_error);
-        quic_.stream_reset(q, err::message_error);
         s.body_done = true;
+        stop_streaming(s);
+        if (s.upstream) {
+            s.upstream->reader_gone();
+            s.upstream.reset();
+        }
+        if (s.pending_handler) deliver_error(s, make_error_code(BodyError::malformed));
+        if (s.closed || closed_) return;
+        stop_reading(s, err::message_error);
+        if (!q.send_done && !q.reset_sent) quic_.stream_reset(q, err::message_error);
         maybe_close(s);
     }
 

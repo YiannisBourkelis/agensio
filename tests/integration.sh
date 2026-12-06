@@ -3736,6 +3736,13 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
     check "$p unread request bodies give the connection's credit back: refused (403, 413) and cancelled uploads, small forms, then a 512 KB upload on the same connection" \
       "all rows passed" "$(tail -1 bench/tmp/h3-body-credit.log)"
     grep FAIL bench/tmp/h3-body-credit.log || true
+    # A request whose content-length differs from the sum of its DATA frames is malformed, and is not
+    # forwarded (RFC 9114 4.1.2): before 0.1.0-alpha.158 an origin behind a streamed request body read
+    # the bytes past the declared length as a request of its own.
+    python3 tests/h3-content-length.py "$BIN" > bench/tmp/h3-content-length.log 2>&1
+    check "$p content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed; the declared length in two frames, and a body without one, answered" \
+      "all rows passed" "$(tail -1 bench/tmp/h3-content-length.log)"
+    grep FAIL bench/tmp/h3-content-length.log || true
   fi
 fi
 

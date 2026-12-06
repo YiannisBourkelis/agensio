@@ -197,6 +197,21 @@
   test `test_tree_remove`. The deep row of `tests/trash.sh` needs `--security-opt
   apparmor=unconfined`: Docker's default AppArmor profile refuses paths longer than 4,096 bytes, and
   the row says skip under it; `scripts/asan-root-check.sh` passes the option.
+- **HTTP/3: a request body that disagrees with its `content-length` is refused, not forwarded.** RFC
+  9114 4.1.2 makes such a request malformed, "Intermediaries ... MUST NOT forward a malformed
+  request", to be reset with `H3_MESSAGE_ERROR`; the design said so, and the code compared nothing.
+  Behind a location that streams the request body to its origin (`request_buffering = false`), the
+  head went with the declared `Content-Length` and every byte the client sent after it, so an
+  HTTP/1.1 origin read the bytes past the declared length as a request of its own, which no access
+  rule, password or refused path of the site had seen. Behind the default, buffered, the origin got a
+  body of the length that came, and PHP's `CONTENT_LENGTH` the declared one. Each DATA frame is now
+  judged at its header, so no byte past the declared length reaches the handler, and the stream's end
+  once every byte was read; a mismatch resets the stream with `H3_MESSAGE_ERROR`, ends an exchange in
+  flight as a cancelled request does, and answers a read with an error, never the body's end. HTTP/2
+  did this already (RFC 9113 8.1.1) and HTTP/1.1 frames bodies itself. Found by the memory-safety
+  review of 2026-11-19 (N6); `tests/h3-content-length.py`, in the integration suite (four rows that
+  fail before: the origin parsed `GET /smuggled`, the buffered bodies were answered 200, the short
+  streamed one waited for `proxy.read_timeout`).
 
 ## 0.1.0-alpha.157 (2026-12-05)
 

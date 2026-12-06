@@ -86,6 +86,7 @@ struct H3Stream {
     bool has_body = false;
     bool length_known = false;
     std::uint64_t content_length = 0;
+    std::uint64_t data_total = 0;  // with a content-length: the DATA frames' lengths so far, held to it (RFC 9114 4.1.2)
     std::uint64_t body_received = 0;
     std::uint64_t body_limit = 0;
     std::uint64_t discarded = 0;
@@ -138,7 +139,7 @@ struct H3Stream {
         blocked = trailers = false;
         required = 0;
         has_body = length_known = body_done = false;
-        content_length = body_received = body_limit = discarded = 0;
+        content_length = data_total = body_received = body_limit = discarded = 0;
         pending_buf = nullptr;
         pending_len = 0;
         pending_handler = nullptr;
