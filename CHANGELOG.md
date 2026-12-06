@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.0-alpha.158 (unreleased)
+
+- **HTTP/2: trailers that arrive for a stream the server closed meanwhile are discarded.** A request
+  may end with trailers, a second header block, which can span a HEADERS frame and CONTINUATION
+  frames. When the server closed the stream between the two (the idle check cuts an answer the
+  client stops reading), and the stream's bytes were still being written, the end of the block set
+  the closed stream back to half-closed. A `WINDOW_UPDATE` for it then queued it in the writer again,
+  and its object went back to the connection's pool while still in the writer's list: the next write
+  sent a blank head (`:status 200`) from it on the stream after its `RST_STREAM`, which RFC 9113 5.1
+  forbids and a client takes as a protocol error. A closed stream now takes nothing more: the block
+  is decoded, to keep the header compression in step, and discarded (RFC 9113 5.1). Found by the
+  memory-safety review of 2026-11-19 (M23); `tests/timeout-regressions.py` row
+  `h2-trailers-after-cut`, in the integration suite.
+
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

@@ -642,7 +642,15 @@ private:
                 if (r == hpack::Decoder::Result::malformed) return connection_error(ErrorCode::compression_error, "HPACK error in trailers");
                 if (r == hpack::Decoder::Result::too_large) return connection_error(ErrorCode::enhance_your_calm, "trailers over max_header_size");
                 if (block_kind_ == BlockKind::trailers) {
-                    if (H2Stream* s = find(id)) {
+                    // The stream may have closed while the block's CONTINUATION frames were on their way:
+                    // the idle check cut it, its release deferred while its bytes were in flight. A
+                    // closed stream takes nothing more; the block was decoded above, to keep HPACK in
+                    // step, and is discarded (RFC 9113 5.1, "closed": "MUST minimally process and then
+                    // discard"). Before 0.1.0-alpha.158 the trailers set it back to half-closed, which
+                    // let a WINDOW_UPDATE queue it again, and its object went back to the pool still in
+                    // the writer's list, which sent a blank head from it after the RST_STREAM (the
+                    // memory-safety review of 2026-11-19, M23; tests/timeout-regressions.py).
+                    if (H2Stream* s = find(id); s && s->state != StreamState::closed) {
                         if (s->state == StreamState::half_closed_local) {
                             close_stream(*s);
                             maybe_finish();

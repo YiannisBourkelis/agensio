@@ -3537,9 +3537,10 @@ PY
 check "idle over TLS: a 100 KB answer after the spell is whole; half a record before the spell and its rest after are one request; idle again, served again" \
   "200 200=same 200 200" "$(idle_tls)"
 
-# Audit 2.1/2.2/2.3: private single-worker instances, including the old timeout-loop hang.
+# Audit 2.1/2.2/2.3: private single-worker instances, including the old timeout-loop hang; and the
+# memory-safety review's M23 (trailers on a stream the idle check cut while its bytes were in flight).
 if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  timeout_rows=h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled
+  timeout_rows=h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled,h2-trailers-after-cut
   if [ -n "$PHPFPM" ]; then
     timeout_rows+=,fastcgi
   else
@@ -3548,7 +3549,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/timeout-regressions.py "$BIN" --rows "$timeout_rows" > bench/tmp/timeout-regressions.log 2>&1
   timeout_result=$?
   cat bench/tmp/timeout-regressions.log
-  check "audit 2.1/2.2/2.3: stalled writers, paused FastCGI, slow cached TLS, and HTTP/2 connections fed bytes of frames past the idle timeout" "0" "$timeout_result"
+  check "audit 2.1/2.2/2.3: stalled writers, paused FastCGI, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
 else
   echo "skip timeout regressions (Linux and python3-h2 required; run in the devbox)"
 fi

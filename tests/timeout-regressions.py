@@ -7,6 +7,9 @@ h2-idle (audit 2.3) fails on alpha.115 and passes from the fix in alpha.116.
 Also h2-header-block; opt-in h2-window-flood measures audit section 5 item 8.
 Audit 5 items 12/10: h2-stalled-chatty (held past 21 s before alpha.116's fix), h2-stalled-silent,
 h2-goaway-stalled. Item 9: opt-in health-{head,body,h2}-dribble and health-idle.
+The memory-safety review of 2026-11-19, M23: h2-trailers-after-cut, a trailers block whose stream the
+idle check cuts between its HEADERS and its CONTINUATION while the stream's bytes are still in flight.
+On 0.1.0-alpha.157 the server sends frames on the stream after its RST_STREAM.
 Requires python3-h2, openssl and (for fastcgi and the body-health rows) php-fpm.
 Exit 1 on any failed row.
 """
@@ -27,7 +30,9 @@ import h2.config
 import h2.connection
 import h2.events
 import h2.settings
-from hyperframe.frame import HeadersFrame, ContinuationFrame, WindowUpdateFrame
+import hpack
+from hyperframe.frame import (ContinuationFrame, DataFrame, Frame, GoAwayFrame, HeadersFrame, PingFrame,
+                              PriorityFrame, RstStreamFrame, SettingsFrame, WindowUpdateFrame)
 
 
 MIB = 1024 * 1024
@@ -113,12 +118,14 @@ def server(binary, row):
                         'handler = "fastcgi"\n'
                         f'fastcgi = {{ socket = "unix:{root}/fpm.sock", buffering = false, '
                         'read_timeout = 20 }\n')
-                idle = 30 if row == "h2-window-flood" else 15 if health_row or row in ("cached-tls", "h2-idle", "h2-header-block") else 3
-                protocols = '"h1", "h2", "h2c"' if row in ("h2-idle", "h2-header-block", "h2-window-flood", "health-h2-dribble") else '"h1", "h2"'
+                idle = (30 if row == "h2-window-flood" else 15 if health_row or row in ("cached-tls", "h2-idle", "h2-header-block")
+                        else 6 if row == "h2-trailers-after-cut" else 3)
+                protocols = ('"h1", "h2", "h2c"' if row in ("h2-idle", "h2-header-block", "h2-window-flood", "health-h2-dribble",
+                                                           "h2-trailers-after-cut") else '"h1", "h2"')
                 ceiling = 'max_connections = 3\n' if health_row else ""
                 control = (f'[control]\nsocket = "{root}/control.sock"\naudit = "{root}/audit.log"\n'
                            'host_protection = "off"\n') if health_row else ""
-                level = "info" if row == "h2-goaway-stalled" else "error"
+                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut") else "error"
                 (root / "agensio.toml").write_text(
                     f'[server]\nworkers = 1\nidle_timeout = {idle}\nprotocols = [{protocols}]\n'
                     f'pid_file = "{root}/agensio.pid"\n' + ceiling + control +
@@ -722,6 +729,145 @@ def h2_header_block(process, plain, tls):
     worker_available(process, plain)
 
 
+class RawH2:
+    """The server's frames read raw (hyperframe), its header blocks decoded in order (hpack), so a
+    frame the h2 library would refuse, or never let a client send, is seen as it is."""
+
+    def __init__(self, sock):
+        self.sock, self.buf, self.eof = sock, bytearray(), False
+        self.encoder, self.decoder = hpack.Encoder(), hpack.Decoder()
+
+    def send(self, *frames):
+        self.sock.sendall(b"".join(f.serialize() for f in frames))
+
+    def read(self, seconds, until=None):
+        """The frames that arrive within `seconds`, or up to the first one for which until(frame) holds
+        (what follows it stays for the next call)."""
+        out = []
+        end = time.monotonic() + seconds
+        while True:
+            while len(self.buf) >= 9:
+                frame, length = Frame.parse_frame_header(memoryview(self.buf[:9]))
+                if len(self.buf) < 9 + length:
+                    break
+                frame.parse_body(memoryview(self.buf[9:9 + length]))
+                del self.buf[:9 + length]
+                if isinstance(frame, HeadersFrame):
+                    assert "END_HEADERS" in frame.flags, "a server header block in more than one frame"
+                    try:
+                        frame.fields = dict(self.decoder.decode(frame.data, raw=False))
+                    except hpack.HPACKError as error:
+                        frame.fields = {"hpack error": str(error)}
+                out.append(frame)
+                if until and until(frame):
+                    return out
+            if self.eof or time.monotonic() >= end:
+                return out
+            ready, _, _ = select.select([self.sock], [], [], max(0.0, end - time.monotonic()))
+            if not ready:
+                continue
+            try:
+                data = self.sock.recv(65536)
+            except ConnectionResetError:
+                data = b""
+            if not data:
+                self.eof = True
+            self.buf += data
+
+
+def h2_trailers_after_cut(process, plain, tls):
+    """M23 (the memory-safety review of 2026-11-19). A request that announces a body (no END_STREAM)
+    for the 10 MB file, read until its answer begins, then not read: the server's write stalls with
+    the stream's bytes in flight. Half the idle timeout later the client starts the trailers, a
+    HEADERS frame with END_STREAM and without END_HEADERS. The idle check then cuts the stream
+    (RST_STREAM CANCEL, its release deferred until the write in flight ends); once the info line says
+    so the client ends the block with its CONTINUATION, gives the stream credit and reads. RFC 9113
+    5.1: a closed stream takes nothing more, and the server sends no frame on it after its
+    RST_STREAM; the next request on the connection is answered whole. On 0.1.0-alpha.157 the
+    trailers set the closed stream back to half-closed, the WINDOW_UPDATE queued it, and its object
+    went back to the pool still in the writer's list: a head was sent from it on stream 1."""
+    log = Path(process.args[-1]).parent / "server.log"
+    with connect(plain) as sock:
+        c = RawH2(sock)
+        sock.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+        request = HeadersFrame(1, data=c.encoder.encode([(":method", "GET"), (":scheme", "http"),
+                                                         (":authority", "localhost"), (":path", "/large.bin")]))
+        request.flags.add("END_HEADERS")  # and no END_STREAM: a body (and trailers) may follow
+        c.send(SettingsFrame(0, settings={SettingsFrame.INITIAL_WINDOW_SIZE: 2**31 - 1}),
+               WindowUpdateFrame(0, window_increment=2**31 - 1 - 65535), request)
+        # Read up to the answer's head and no further: loopback delivers the whole file within a second.
+        frames = c.read(3, until=lambda f: isinstance(f, HeadersFrame) and f.stream_id == 1)
+        settings = [f for f in frames if isinstance(f, SettingsFrame) and "ACK" not in f.flags]
+        head = frames[-1] if frames and isinstance(frames[-1], HeadersFrame) else None
+        assert settings and head, f"no SETTINGS and answer head within 3 s: {frames}"
+        ack = SettingsFrame(0)
+        ack.flags.add("ACK")
+        c.send(ack)
+        assert head.fields.get(":status") == "200", f"the answer's head: {head.fields}"
+        time.sleep(0.5)  # nothing read from here on: the write in flight stalls
+        _, queued = server_socket(process, sock)
+        assert queued > sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF), f"the write did not stall: tx_queue={queued}"
+        stalled = time.monotonic()
+        print(f"  answer begun, reads stopped; the server's unread send queue: {queued} bytes; idle_timeout=6", flush=True)
+
+        time.sleep(3)
+        trailers = c.encoder.encode([("x-trailer", "after-the-cut")], huffman=False)
+        start = HeadersFrame(1, data=trailers[:1])
+        start.flags.add("END_STREAM")  # trailers end the stream; no END_HEADERS: a CONTINUATION follows
+        c.send(start)
+        cut = None
+        while cut is None and time.monotonic() < stalled + 10:
+            text = log.read_text()
+            if "stream 1 (" in text and "the client took nothing of the answer (idle_timeout); cancelled" in text:
+                cut = time.monotonic() - stalled
+                break
+            time.sleep(0.05)
+        assert cut is not None, "the idle check did not cut stream 1 within 10 s of the stall"
+        print(f"  stream 1 cut by the idle check {cut:.1f} s after the stall, its trailers' block still open", flush=True)
+        end = ContinuationFrame(1, data=trailers[1:])
+        end.flags.add("END_HEADERS")
+        c.send(end, WindowUpdateFrame(1, window_increment=65536))
+
+        # Read what the stalled write held, the RST_STREAM behind it, and whatever follows.
+        frames = c.read(10, until=lambda f: isinstance(f, RstStreamFrame) and f.stream_id == 1)
+        reset = frames[-1] if frames and isinstance(frames[-1], RstStreamFrame) else None
+        assert reset is not None, f"no RST_STREAM for stream 1 ({len(frames)} frames, eof={c.eof})"
+        assert reset.error_code == 8, f"stream 1 reset with {reset.error_code}, not CANCEL"
+        request = HeadersFrame(3, data=c.encoder.encode([(":method", "GET"), (":scheme", "http"),
+                                                         (":authority", "localhost"), (":path", "/index.html")]))
+        request.flags.add("END_HEADERS")
+        request.flags.add("END_STREAM")
+        c.send(request, PingFrame(0, opaque_data=b"after-it"))
+        after = []
+        status, body, ended, pong = None, b"", False, False
+        while not (ended and pong) and not c.eof:
+            got = c.read(5, until=lambda f: (isinstance(f, PingFrame) and "ACK" in f.flags) or
+                                            ("END_STREAM" in f.flags and f.stream_id == 3))
+            if not got:
+                break
+            for f in got:
+                after.append(f)
+                if isinstance(f, PingFrame) and "ACK" in f.flags:
+                    pong = True
+                elif f.stream_id == 3 and isinstance(f, HeadersFrame):
+                    status = f.fields.get(":status")
+                elif f.stream_id == 3 and isinstance(f, DataFrame):
+                    body += f.data
+                if f.stream_id == 3 and "END_STREAM" in f.flags:
+                    ended = True
+        after += c.read(0.5)  # and anything late
+        on_closed = [f"{type(f).__name__}{sorted(f.flags)}" + (f" {f.fields}" if isinstance(f, HeadersFrame) else "")
+                     for f in after if f.stream_id == 1 and not isinstance(f, PriorityFrame)]
+        goaway = [f for f in after if isinstance(f, GoAwayFrame)]
+        print(f"  after the RST_STREAM: stream 3 {status}, {len(body)} bytes, ended={ended}; PING ACK={pong}; "
+              f"frames on stream 1: {on_closed or 'none'}", flush=True)
+        assert not on_closed, f"frames on stream 1 after its RST_STREAM (RFC 9113 5.1): {on_closed}"
+        assert not goaway, f"GOAWAY: {[(g.error_code, bytes(g.additional_data)) for g in goaway]}"
+        assert status == "200" and ended and body == BLOCK[:256], f"stream 3: {status}, {len(body)} bytes, ended={ended}"
+        assert pong, "no PING ACK"
+    worker_available(process, plain)
+
+
 def h2_window_flood(process, plain, tls):
     def barrier(sock, conn, expect_cut=False):
         conn.ping(b"progress")
@@ -776,6 +922,7 @@ ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "h1-sendfile": h1_sendfile
         "cached-tls": cached_tls, "h2-idle": h2_idle, "h2-header-block": h2_header_block,
         "h2-window-flood": h2_window_flood, "h2-stalled-silent": h2_stalled_silent,
         "h2-stalled-chatty": h2_stalled_chatty, "h2-goaway-stalled": h2_goaway_stalled,
+        "h2-trailers-after-cut": h2_trailers_after_cut,
         "health-head-dribble": health_head_dribble, "health-body-dribble": health_body_dribble,
         "health-h2-dribble": health_h2_dribble, "health-idle": health_idle}
 OPT_IN = {"h2-window-flood", "health-head-dribble", "health-body-dribble",
