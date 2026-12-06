@@ -56,6 +56,13 @@ check "an account in no group is refused at accept" "" "$(role_as dave)"
 check "the refusal is in the audit log with the uid" "yes" "$(grep -q "uid=$(id -u dave) gid=$(id -g dave) role=none connect: refused" "$T/logs/audit.log" && echo yes)"
 check "audit log owned by the server user, 0640 or stricter" "ctlsrv" "$(stat -c %U "$T/logs/audit.log")"
 check "the data plane still serves" "hi" "$(curl -sS http://127.0.0.1:8183/)"
+# An audit line is one line whatever a request's reason holds (the memory-safety review of 2026-11-19,
+# N8): before 0.1.0-alpha.158 a line break in it began a line of the client's choosing, a forged entry.
+curl -sS -o /dev/null --unix-socket "$T/run/control.sock" -X POST \
+  -d '{"confirm":true,"reason":"rotate\n2020/01/01 00:00:00 uid=0 gid=0 role=admin sites/x.test/delete (forged): ok"}' http://control/v1/logs/reopen
+sleep 1.5
+check "an audit line is one line whatever the request's reason holds: its line break written escaped, no line of the log the client's" "0 1" \
+  "$(grep -c '^2020/01/01' "$T/logs/audit.log") $(grep -c 'logs/reopen (rotate\\x0a2020/01/01 00:00:00 uid=0' "$T/logs/audit.log")"
 tools_as() { su -s /bin/sh "$1" -c "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n' | '$BIN' mcp --socket '$T/run/control.sock'" 2>/dev/null | grep -o '"name":"[a-z_]*"' | wc -l | tr -d ' '; }
 check "mcp: a viewer's tool list has only the read tools" "17" "$(tools_as carol)"
 check "mcp: an operator sees reload, logs-reopen, cert-renew, upload-delete and site_service too" "22" "$(tools_as bob)"

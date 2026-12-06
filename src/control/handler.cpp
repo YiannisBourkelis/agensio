@@ -97,8 +97,11 @@ void ControlHandler::audit(long uid, long gid, Role role, std::string_view what,
     char stamp[32];
     const std::size_t n = std::strftime(stamp, sizeof stamp, "%Y/%m/%d %H:%M:%S", &tm);
     std::string line(stamp, n);
+    // What the caller gave (a reason, a site's name, a task's argument) written as escape_line writes it: one
+    // line whatever it holds, so no caller's text can end its line and add lines of its own making, which a
+    // reader of the audit could not tell from the server's (the memory-safety review of 2026-11-19, N8).
     line += " uid=" + std::to_string(uid) + " gid=" + std::to_string(gid) + " role=" + std::string(role_name(role)) +
-            " " + std::string(what) + ": " + std::string(result) + "\n";
+            " " + control::escape_line(what) + ": " + control::escape_line(result) + "\n";
     logs_->sink(audit_).write(line);
 }
 

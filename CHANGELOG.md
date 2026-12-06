@@ -236,6 +236,14 @@
   one when it gets a generated pool. Found by the memory-safety review of 2026-11-19 (N8); unit test
   `test_pools` (`memory_limit` and `open_basedir` with a line break or a carriage return: before,
   loaded).
+- **The audit log: a reason or a name stays on its line.** The audit line wrote the text a caller
+  gives (every mutation's `reason`, a site's or an account's name, a task's parameters) as given, so
+  a line break in a reason added lines to the audit log that read as the server's record of other
+  changes, by other accounts. That text is now written as the approvals' previews write a line (`\xHH`
+  for a control character, the backslash and every byte past ASCII; text in another script is
+  written so too). Found by the memory-safety review of 2026-11-19 (N8); `tests/control.sh` (a
+  `logs-reopen` whose reason holds a line break and a forged line: before, the forged line stood in
+  the log).
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
