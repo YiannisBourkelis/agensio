@@ -1455,6 +1455,15 @@ std::string pool_name(const std::string& user, std::string_view domain) {
     return "agensio-" + user + "-" + hex;
 }
 
+// A value written into a pool file holds no control character: php-fpm's INI reader ends a directive
+// at a line break or a carriage return and reads what follows as directives of its own, a section too,
+// in a file its master loads as root (the memory-safety review of 2026-11-19, N8).
+static bool pool_text_ok(std::string_view text) {
+    for (unsigned char c : text)
+        if (c < 0x20 || c == 0x7f) return false;
+    return true;
+}
+
 // The pool keys of `php = { ... }` for a site with `user` (docs/design-per-site-users.md).
 // Without `php.socket` the pool is agensio's to generate: the socket, the state directory
 // and the FastCGI sizing follow from the user, which is what makes a site's isolation one
@@ -1492,11 +1501,14 @@ void parse_pool(const toml::table* php, const fs::path& base_dir, const Config& 
             fail(w + ".version must be a PHP version as major.minor (\"8.4\"), not \"" + pool.version + "\"");
         if (!pool.version.empty()) pool.version_from = "site";
         pool.memory_limit = (*php)["memory_limit"].value_or(pool.memory_limit);
+        if (!pool_text_ok(pool.memory_limit)) fail(w + ".memory_limit holds a control character, which the pool file cannot carry");
         pool.pm = to_lower((*php)["pm"].value_or(pool.pm));
         if (pool.pm != "static" && pool.pm != "dynamic" && pool.pm != "ondemand")
             fail(w + ".pm must be \"static\", \"dynamic\" or \"ondemand\"");
-        for (const auto& text : string_list((*php)["open_basedir"], (w + ".open_basedir").c_str()))
+        for (const auto& text : string_list((*php)["open_basedir"], (w + ".open_basedir").c_str())) {
+            if (!pool_text_ok(text)) fail(w + ".open_basedir: an entry holds a control character, which the pool file cannot carry");
             pool.open_basedir.push_back(resolve(base_dir, text).string());
+        }
         for (const auto& [k, v] : headers_of((*php)["extra"].as_table(), w + ".extra"))  // same shape: name = "value"
             pool.extra.emplace_back(k, v);
         for (const auto& [k, v] : pool.extra)
@@ -1509,6 +1521,8 @@ void parse_pool(const toml::table* php, const fs::path& base_dir, const Config& 
     pool.name = pool_name(site.user, domain);
     // A catch-all's or a wildcard's directory without the '*' a shell would expand: '_', which no host name holds.
     pool.state_dir = cfg.state_dir + "/" + site.user + "/php/" + (domain.starts_with('*') ? "_" + domain.substr(1) : domain);
+    if (!pool_text_ok(project_root) || !pool_text_ok(pool.state_dir))
+        fail(where + ": its root or its state directory holds a control character, which its php-fpm pool file cannot carry");
     if (pool.open_basedir.empty())
         pool.open_basedir = {project_root, pool.state_dir + "/tmp", pool.state_dir + "/sessions"};
     if (site.php.configured) return;  // an existing pool: nothing generated, the socket is theirs

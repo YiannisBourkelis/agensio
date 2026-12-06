@@ -3721,6 +3721,29 @@ static void test_pools() {
     const Config nophp = load_config(dir / "nophp.toml");
     CHECK(Router::location(nophp.sites[0], "/index.php").kind == HandlerKind::fastcgi &&
           Router::location(nophp.sites[0], "/index.php").fastcgi.retry_after == "5");
+    // A value the pool file carries holds no control character: php-fpm ends a directive at a line
+    // break or a carriage return and reads what follows as directives of its own, a section too, in a
+    // file its master reads as root (the memory-safety review of 2026-11-19, N8). Until
+    // 0.1.0-alpha.158 memory_limit and open_basedir took any string, and extra refused "\n" alone.
+    {
+        auto refused = [&](const std::string& php, const std::string& why) {
+            write("cc.toml", server + shop + "php = { " + php + " }\n");
+            try {
+                (void)load_config(dir / "cc.toml");
+            } catch (const std::exception& e) {
+                if (std::string(e.what()).find(why) != std::string::npos) return true;
+                std::printf("pool value: %s refused with \"%s\", not naming \"%s\"\n", php.c_str(), e.what(), why.c_str());
+                return false;
+            }
+            std::printf("pool value: %s loaded\n", php.c_str());
+            return false;
+        };
+        CHECK(refused(R"(memory_limit = "128M\n[other]\nuser = web2")", "memory_limit"));
+        CHECK(refused(R"(memory_limit = "128M\r[other]")", "memory_limit"));
+        CHECK(refused(R"(open_basedir = ["/srv/app\n[global]"])", "open_basedir"));
+        CHECK(refused(R"(extra = { "date.timezone" = "UTC\rerror_log = /tmp/x" })", "extra"));
+        CHECK(refused(R"(extra = { "date\ttimezone" = "UTC" })", "extra"));
+    }
     // Derived socket, connections sized to children / workers, project root in open_basedir; no
     // keep-alive to an ondemand pool (the default pm): php-fpm forks a child per event on its socket
     // and a child on a kept connection never takes another (the alpha.66 report). The pool's name is

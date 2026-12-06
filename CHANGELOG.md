@@ -227,6 +227,15 @@
   the memory-safety review of 2026-11-19 (N8); unit test `test_network_steps_bounded` (both clients
   against a server silent before and after the handshake, one second a step: before, still waiting
   after eight seconds).
+- **A site's PHP pool values hold no line break.** `php = { memory_limit, open_basedir }` went into
+  the site's php-fpm pool file as written: a line break or a carriage return in either ended the
+  directive, and php-fpm's master, which loads the file as root, read what followed as directives
+  of the pool file, a section too. Both are keys of a site file written by hand or by a panel; the
+  control plane's `memory_limit` setting takes sizes only, and `extra` refused a line break already.
+  The loader now refuses a control character in either, and a site's root or state directory holding
+  one when it gets a generated pool. Found by the memory-safety review of 2026-11-19 (N8); unit test
+  `test_pools` (`memory_limit` and `open_basedir` with a line break or a carriage return: before,
+  loaded).
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,
