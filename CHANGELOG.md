@@ -2,6 +2,32 @@
 
 ## 0.1.0-alpha.158 (unreleased)
 
+- **HTTP/2: requests a browser sends when the connection reaches its request cap are moved to a new
+  connection, not failed.** When an HTTP/2 connection reached `max_requests_per_connection` (1000 by
+  default), its `GOAWAY` waited until the streams in flight had ended, and every stream the client
+  opened meanwhile was refused with `RST_STREAM(REFUSED_STREAM)`. A browser retries a refused stream
+  on the same connection, since nothing told it the connection was ending: Chromium does so twice and
+  then fails the request. So a page whose requests came while a slow answer (a PHP page, a large
+  download) was in flight at the cap lost them: 19 of 19 in the probe. The `GOAWAY` now goes when the
+  first stream past the cap arrives, naming the stream that reached it, and the client retries the
+  rest on a new connection, as against nginx, which sends its `GOAWAY` when the cap's stream opens. A
+  client that sends each request after the answer before it still gets the `GOAWAY` after its last
+  answer: python-h2, under httpx, fails on any frame after a `GOAWAY` (`docs/third-party-bugs.md`).
+  The same for a listener a reload removed.
+- **HTTP/2: streams opened after the server's GOAWAY are ignored, not reset.** Every stream a client
+  opened once the connection was leaving (after the glitch budget's `GOAWAY`, the client's own
+  `GOAWAY`, or the cap) drew a `RST_STREAM(REFUSED_STREAM)`, counted nowhere: a client that went on
+  opening streams while it read nothing made the server queue 13 bytes for each 12-byte frame it
+  sent, 21 MB for two million, until the stalled write was closed after four idle timeouts. RFC 9113
+  6.8: "Once the GOAWAY is sent, the sender will ignore frames sent on streams initiated by the
+  receiver if the stream has an identifier higher than the included last stream identifier". Such a
+  stream now gets nothing: its header block is decoded (the compression state stays in step) and
+  dropped, its DATA counts toward the connection's window and the credit goes back, its other frames
+  are dropped. A stream opened after the client's own `GOAWAY` draws the server's, naming the last
+  stream before it. nginx and Apache send nothing for them either
+  (`bench/results/h2-goaway-refusals-20261206-170115.md`, `bench/h2/goaway-refusals.sh`). Found by the
+  memory-safety review of 2026-11-19 (M22); `tests/h2-goaway.py`, in the integration suite.
+
 - **HTTP/2: trailers that arrive for a stream the server closed meanwhile are discarded.** A request
   may end with trailers, a second header block, which can span a HEADERS frame and CONTINUATION
   frames. When the server closed the stream between the two (the idle check cuts an answer the

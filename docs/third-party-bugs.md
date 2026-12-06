@@ -202,6 +202,41 @@ When asked to check the third-party bugs:
 - **Search terms:** `reset_edge_on_partial_read`, `EPOLLRDHUP`, `done_and_exhausted`,
   `try_speculative_`.
 
+### python-h2: any frame after a GOAWAY is a protocol error, an answer the GOAWAY allows included
+
+- **Upstream:** [issue #1181](https://github.com/python-hyper/h2/issues/1181) "Support graceful
+  connection close" (2019-01-23, open); [issue #1199](https://github.com/python-hyper/h2/issues/1199)
+  "ProtocolError on receive_data after connection is closed" (2019-09-03, open, reports from gRPC and
+  Prefect users); [pull request #1346](https://github.com/python-hyper/h2/pull/1346) "Support graceful
+  shutdown after receiving GOAWAY(NO_ERROR)" (opened 2026-11-08, open, under review on 2026-11-24).
+  The latest release, 4.4.1 (2026-08-03), predates it; Debian 13 ships 4.2.0.
+- **Last checked:** 2026-12-06. **Status:** open.
+- **The bug:** `H2Connection` moves to `ConnectionState.CLOSED` when it receives a GOAWAY, and every
+  frame after it raises `ProtocolError: Invalid input ConnectionInputs.RECV_HEADERS in state
+  ConnectionState.CLOSED` (h2/connection.py, the transition table of `H2ConnectionStateMachine`).
+  RFC 9113 6.8 lets the streams up to the GOAWAY's last id complete ("Activity on streams numbered
+  lower than or equal to the last stream identifier might still complete successfully"), so the
+  answer to a request the server named in its GOAWAY is lost. httpx's HTTP/2 rests on it (httpcore).
+- **How it showed in agensio:** 0.1.0-alpha.20 (df996889) drove the request cap and a retired listener
+  over HTTP/2 in `tests/reload.sh` with a python-h2 client (`tests/h2/reload_client.py`), and sent the
+  GOAWAY after the stream in flight so the client could read its answer; the reason was not written
+  down until 2026-12-06, when the memory-safety review's M22 asked why the GOAWAY waited. Reproduced
+  then with 4.2.0: a GOAWAY naming stream 1, then stream 1's HEADERS, raises the error above.
+- **How agensio handles it:** the GOAWAY of `max_requests_per_connection` and of a listener that left
+  the configuration waits for the streams in flight (`leave_after_streams` in
+  `src/http2/connection.hpp`), so a client that sends each request after the answer before it never
+  receives a frame after a GOAWAY; a stream the client opens meanwhile sends the GOAWAY at once
+  (`open_stream`, 0.1.0-alpha.158), so a browser moves to a new connection. A python-h2 client with
+  requests in flight when the cap falls still loses their answers, as it does against nginx, which sends
+  its GOAWAY when the cap's stream opens (`bench/results/h2-goaway-refusals-20261206-170115.md`).
+  `tests/h2-goaway.py` row `sequential-at-cap` holds the deferral.
+- **When fixed:** once a python-h2 release that reads the streams up to a GOAWAY's last id is in the
+  distributions (Debian stable at least), the GOAWAY could go when the cap's stream opens, as nginx's
+  does, and `leave_after_streams` and the row would change with it; check `tests/reload.sh` and the row
+  against that release first. Nothing on the request path either way.
+- **Search terms:** `GOAWAY`, `ConnectionTerminated`, `RECV_HEADERS in state ConnectionState.CLOSED`,
+  `graceful shutdown`, `is_in_graceful_shutdown`.
+
 ## Checked: fixed upstream
 
 - **php-fpm [bug #69860](https://bugs.php.net/bug.php?id=69860)** "php-fpm process accounting is

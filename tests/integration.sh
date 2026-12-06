@@ -3595,6 +3595,19 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
 else
   echo "skip HTTP/2 DATA after reset (Linux and python3-h2 required; run in the devbox)"
 fi
+# The streams a client opens once an HTTP/2 connection is ending (RFC 9113 6.8, the memory-safety
+# review's M22): before alpha.158 the request cap's GOAWAY waited for the streams in flight and every
+# stream opened meanwhile, and after any GOAWAY, drew a RST_STREAM(REFUSED_STREAM): a browser retried
+# those on the same connection and failed them, a client reading nothing made the server queue a reset
+# for each stream without bound. bench/results/h2-goaway-refusals-20261206-170115.md has nginx and Apache.
+if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
+  python3 tests/h2-goaway.py "$BIN" > bench/tmp/h2-goaway.log 2>&1
+  h2_goaway_result=$?
+  cat bench/tmp/h2-goaway.log
+  check "HTTP/2 streams after the connection's end: a burst at the request cap gets the GOAWAY (NO_ERROR, naming the cap's stream) before the slow answer and no reset, requests sent one after the other get it after the last answer, streams past the cap and after the glitch budget's GOAWAY or the client's own are ignored (2,000 streams, their bodies' credit given back, their header blocks decoded, their RST_STREAM and WINDOW_UPDATE frames dropped), one GOAWAY and no reset, the answers in flight whole" "0 h2 goaway: 5/5 passed" "$h2_goaway_result $(tail -1 bench/tmp/h2-goaway.log)"
+else
+  echo "skip HTTP/2 streams after GOAWAY (Linux and python3-h2 required; run in the devbox)"
+fi
 # The bytes of :method, :path and :authority (RFC 9113 8.2.1 and 10.3, RFC 9114 4.2 and 10.3): an
 # HPACK or QPACK string holds any byte, the request line agensio writes to an origin holds no space
 # and no control character. Before alpha.146 the pseudo-headers were stored unchecked and a line

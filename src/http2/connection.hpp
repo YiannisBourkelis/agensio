@@ -484,8 +484,12 @@ private:
     void on_goaway(const FrameHeader& h, const unsigned char*) {
         if (h.stream_id != 0) return connection_error(ErrorCode::protocol_error, "GOAWAY on a stream");
         if (h.length < 8) return connection_error(ErrorCode::frame_size_error, "GOAWAY too short");
-        // The client is leaving: no new streams; what is open finishes, then we close.
-        going_away_ = true;
+        // The client is leaving: no new streams; what is open finishes, then we close. A stream it
+        // opens after this is told with our GOAWAY, naming the last stream before it (open_stream).
+        if (!going_away_) {
+            going_away_ = true;
+            goaway_last();
+        }
         maybe_finish();
     }
 
@@ -505,6 +509,7 @@ private:
         H2Stream* s = find(h.stream_id);
         if (!s) {
             if (h.stream_id > last_stream_id_) return connection_error(ErrorCode::protocol_error, "WINDOW_UPDATE on an idle stream");
+            if (ignored(h.stream_id)) [[unlikely]] return;  // a stream above our GOAWAY's last id (RFC 9113 6.8)
             if (inc == 0) {
                 send_rst(h.stream_id, ErrorCode::protocol_error, "WINDOW_UPDATE of zero");
                 glitch({});
@@ -535,6 +540,7 @@ private:
         H2Stream* s = find(h.stream_id);
         if (!s) {
             if (h.stream_id > last_stream_id_) return connection_error(ErrorCode::protocol_error, "RST_STREAM on an idle stream");
+            if (ignored(h.stream_id)) [[unlikely]] return;  // a stream above our GOAWAY's last id (RFC 9113 6.8)
             if (!recently_closed(h.stream_id)) glitch("RST_STREAM on a closed stream");
             return;
         }
@@ -577,6 +583,10 @@ private:
             block_kind_ = BlockKind::discard;
             if (h.flags & flag::end_stream) forget_reset_sent(h.stream_id);
             else glitch("HEADERS without END_STREAM on a stream we reset");
+        } else if (!existing && h.stream_id <= last_stream_id_ && ignored(h.stream_id)) [[unlikely]] {
+            // A stream above our GOAWAY's last id (its trailers): ignored (RFC 9113 6.8), the block
+            // still decoded, since its fields may enter the HPACK table later blocks refer to.
+            block_kind_ = BlockKind::discard;
         } else if (existing) {
             // A second HEADERS on an open stream is the trailers: only with END_STREAM, only
             // after a body was announced. On a stream the client already ended it is a
@@ -598,7 +608,9 @@ private:
                 return connection_error(ErrorCode::protocol_error, "stream id lower than one already used");
             last_stream_id_ = h.stream_id;
             block_kind_ = BlockKind::request;
-            if (recently_closed(h.stream_id)) {  // reset while idle (PRIORITY above): closed, the block only decoded
+            if (ignored(h.stream_id)) [[unlikely]] {  // our GOAWAY is out: ignored (RFC 9113 6.8), the block only decoded
+                block_kind_ = BlockKind::discard;
+            } else if (recently_closed(h.stream_id)) {  // reset while idle (PRIORITY above): closed, the block only decoded
                 block_kind_ = BlockKind::discard;
             } else if (self_dependent) {  // RFC 7540 5.3.1, as for PRIORITY: a stream error; the block is still decoded
                 send_rst(h.stream_id, ErrorCode::protocol_error, "stream depends on itself");
@@ -714,11 +726,25 @@ private:
             if (r == id) r = 0;
     }
 
-    // A new stream for a request block, or nullptr (refused: RST_STREAM sent) when the
-    // client is over its concurrency, the connection is going away, or its cap is reached.
+    // A new stream for a request block, or nullptr when the connection is going away (the stream
+    // ignored) or the client is over its concurrency (refused: RST_STREAM sent).
     H2Stream* open_stream(std::uint32_t id) {
-        if (going_away_) {  // the client has not seen our GOAWAY yet: refused, so it retries elsewhere
-            send_rst(id, ErrorCode::refused_stream, "");
+        if (going_away_) [[unlikely]] {
+            // The connection takes no more streams: its request cap was reached, its listener left the
+            // configuration, the client sent GOAWAY, or ours is out. The stream is ignored, nothing
+            // sent on it; when our GOAWAY was waiting for the streams in flight, it goes now, naming
+            // the last stream before this one, and the client retries this one and what follows on a
+            // new connection (RFC 9113 6.8). Until 0.1.0-alpha.158 each such stream was refused with
+            // RST_STREAM(REFUSED_STREAM) and the GOAWAY kept waiting: a browser retries a refused
+            // stream on the same connection, twice in Chromium, then fails the request, so a page's
+            // requests behind a slow answer at the cap failed; and a client reading nothing made the
+            // server queue a reset for every stream it opened, counted nowhere (the memory-safety
+            // review of 2026-11-19, M22; tests/h2-goaway.py, bench/results/h2-goaway-refusals-20261206-170115.md).
+            if (!goaway_sent_) {
+                goaway_pending_ = false;
+                send_goaway(ErrorCode::no_error, goaway_reason_.empty() ? std::string_view("the client sent GOAWAY") : goaway_reason_,
+                            " (a stream after it arrived)");
+            }
             return nullptr;
         }
         if (streams_.active() >= live_->http2.max_concurrent_streams) {
@@ -1051,6 +1077,13 @@ private:
         if (!s || (s->state != StreamState::open && s->state != StreamState::half_closed_local)) {
             return_conn_window(h.length);
             if (!s && h.stream_id > last_stream_id_) return connection_error(ErrorCode::protocol_error, "DATA on an idle stream");
+            if (!s && ignored(h.stream_id)) [[unlikely]] {
+                // A stream above our GOAWAY's last id: ignored (RFC 9113 6.8). Its bytes count toward
+                // the connection's window and their credit is given back above (6.9), so the streams
+                // still served keep their uploads going; an empty frame stays a glitch.
+                if (len == 0 && !(h.flags & flag::end_stream)) glitch("empty DATA frame");
+                return;
+            }
             if ((!s || s->state == StreamState::closed) && reset_sent(h.stream_id)) {
                 // A stream we reset: RFC 9113 5.1, "closed", the client "might have sent or enqueued for
                 // sending these frames before processing the RST_STREAM frame. An endpoint MUST
@@ -1268,6 +1301,7 @@ private:
             log->info("http2 " + remote_text() + ": closing, " + std::string(error_name(code)) + ": " + std::string(reason));
         std::string f;
         append_goaway(f, goaway_last(), code, reason.substr(0, 64));
+        goaway_sent_ = true;
         closing_after_write_ = true;
         for (auto& s : streams_.all()) {  // nothing more is served; the GOAWAY is the last write
             if (s->upstream) {
@@ -1298,14 +1332,38 @@ private:
         do_read();
     }
 
-    // Graceful, the frame deferred: no new streams (refused), the open ones finish, then
-    // the GOAWAY and the close.
+    // Graceful, the frame deferred: the open streams finish, then the GOAWAY and the close; a
+    // stream the client opens meanwhile sends the GOAWAY at once (open_stream). The GOAWAY names
+    // the stream just opened, the last this connection takes. Deferred because python-h2, the
+    // HTTP/2 layer of httpx, fails on any frame after a GOAWAY, an answer included
+    // (docs/third-party-bugs.md): a client that waits for each answer before the next request
+    // never sees one before its last answer.
     void leave_after_streams(std::string_view reason) {
         if (going_away_ || closed_) return;
         going_away_ = true;
         goaway_pending_ = true;
         goaway_reason_ = reason;
+        goaway_last();
     }
+
+    // Our GOAWAY, naming goaway_last(). From here on a stream the client opens above that id is
+    // ignored, and so is every frame on one (RFC 9113 6.8: "Once the GOAWAY is sent, the sender will
+    // ignore frames sent on streams initiated by the receiver if the stream has an identifier
+    // higher than the included last stream identifier"; the client retries them on a new
+    // connection). `why` is for the log line alone.
+    [[gnu::cold, gnu::noinline]] void send_goaway(ErrorCode code, std::string_view reason, std::string_view why = {}) {
+        const std::uint32_t last = goaway_last();
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
+            log->info("http2 " + remote_text() + ": GOAWAY after stream " + std::to_string(last) + ", " +
+                      std::string(error_name(code)) + ": " + std::string(reason) + std::string(why));
+        std::string f;
+        append_goaway(f, last, code, reason.substr(0, 64));
+        goaway_sent_ = true;
+        writer_.control(f);
+    }
+
+    // A stream above the id our GOAWAY named: never opened, nothing sent on it, its frames ignored.
+    bool ignored(std::uint32_t id) const noexcept { return goaway_sent_ && id > goaway_last_; }
 
     // The last stream id a GOAWAY names: the highest the client opened, never above what an
     // earlier GOAWAY named (RFC 9113 6.8: the client may already have retried the rest on
@@ -1320,13 +1378,7 @@ private:
     void goaway(ErrorCode code, std::string_view reason) {
         if (going_away_ || closed_) return;
         going_away_ = true;
-        const std::uint32_t last = goaway_last();
-        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
-            log->info("http2 " + remote_text() + ": GOAWAY after stream " + std::to_string(last) + ", " +
-                      std::string(error_name(code)) + ": " + std::string(reason));
-        std::string f;
-        append_goaway(f, last, code, reason.substr(0, 64));
-        writer_.control(f);
+        send_goaway(code, reason);
         maybe_finish();
     }
 
@@ -1334,12 +1386,7 @@ private:
         if (going_away_ && streams_.active() == 0 && !closed_) {
             if (goaway_pending_) {
                 goaway_pending_ = false;
-                const std::uint32_t last = goaway_last();
-                if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
-                    log->info("http2 " + remote_text() + ": GOAWAY after stream " + std::to_string(last) + ", NO_ERROR: " + goaway_reason_);
-                std::string f;
-                append_goaway(f, last, ErrorCode::no_error, goaway_reason_);
-                writer_.control(f);
+                send_goaway(ErrorCode::no_error, goaway_reason_);
             }
             closing_after_write_ = true;
             if (writer_.idle()) begin_linger();
@@ -1590,6 +1637,7 @@ private:
     bool settings_acked_ = false;
     bool going_away_ = false;
     bool goaway_pending_ = false;   // the GOAWAY is sent once the streams in flight are done
+    bool goaway_sent_ = false;      // our GOAWAY is out: streams above goaway_last_ are ignored
     std::string goaway_reason_;
     bool closing_after_write_ = false;
     bool linger_ = false;
