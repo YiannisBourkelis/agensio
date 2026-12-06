@@ -212,7 +212,21 @@
   review of 2026-11-19 (N6); `tests/h3-content-length.py`, in the integration suite (four rows that
   fail before: the origin parsed `GET /smuggled`, the buffered bodies were answered 200, the short
   streamed one waited for `proxy.read_timeout`).
-
+- **The installer's download and the ACME orders give up on a server that stops answering.** Both
+  clients used Asio's synchronous calls with `SO_RCVTIMEO` and `SO_SNDTIMEO` set (60 s for a
+  download, 30 s for ACME). Asio's synchronous read and write wait in `poll()` with no limit once the
+  socket would block, so the socket's timeout ended one system call and nothing more. A download
+  server or CA that accepted the connection and then sent nothing, before the TLS handshake or after
+  the request, held the download until the helper's twenty minutes for an install ran out (the
+  helper, one request at a time, answering no other root operation meanwhile; the server's own
+  install thread, without the helper, for good), and the ACME thread for good: no certificate was
+  ordered or renewed again until a restart. Each step (the connection, the handshake, the request,
+  every read) is now the asynchronous operation, run on the client's own `io_context` for at most its
+  time (a download's 60 s within its 900 s deadline, an ACME step's 30 s); then the socket is closed
+  and the step fails with "timed out after N s without an answer" (`services/timed_io.hpp`). Found by
+  the memory-safety review of 2026-11-19 (N8); unit test `test_network_steps_bounded` (both clients
+  against a server silent before and after the handshake, one second a step: before, still waiting
+  after eight seconds).
 ## 0.1.0-alpha.157 (2026-12-05)
 
 - **The Node, Rails and Django presets refuse every `.env` file at the project's top.** A `node`,

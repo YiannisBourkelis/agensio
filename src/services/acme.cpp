@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,7 @@
 #include "core/host.hpp"
 #include "core/openssl_compat.hpp"
 #include "services/json.hpp"
+#include "services/timed_io.hpp"
 
 namespace agensio {
 
@@ -352,28 +354,60 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
         asio::ip::tcp::resolver resolver(io);
         auto endpoints = resolver.resolve(host, port);
         asio::ssl::stream<asio::ip::tcp::socket> stream(io, tls);
-        asio::connect(stream.lowest_layer(), endpoints);
+        // Every step within cfg.timeout_s, whatever the CA does (services/timed_io.hpp: a socket timeout
+        // bounds nothing under Asio's synchronous calls, and this thread renews every certificate).
+        const auto limit = std::chrono::seconds(cfg.timeout_s);
+        const auto close = [&stream] {
+            asio::error_code ignored;
+            stream.lowest_layer().close(ignored);
+        };
+        const auto failed = [&](const char* step, const asio::error_code& ec) {
+            error = method + " " + url + ": " + step + ": " +
+                    (ec == asio::error::timed_out ? "timed out after " + std::to_string(cfg.timeout_s) + " s without an answer" : ec.message());
+            return false;
+        };
+        asio::error_code ec = timed_io::run(
+            io, limit,
+            [&](auto done) {
+                asio::async_connect(stream.lowest_layer(), endpoints,
+                                    [done](const asio::error_code& e, const asio::ip::tcp::endpoint&) { done(e); });
+            },
+            close);
+        if (ec) return failed("connecting", ec);
         stream.lowest_layer().set_option(asio::ip::tcp::no_delay(true));
-        const timeval timeout{30, 0};
-        ::setsockopt(stream.lowest_layer().native_handle(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
-        ::setsockopt(stream.lowest_layer().native_handle(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
         (void)tls::send_server_name(stream.native_handle(), host.c_str());
         (void)tls::expect_peer_name(stream.native_handle(), host.c_str());
-        stream.handshake(asio::ssl::stream_base::client);
+        ec = timed_io::run(
+            io, limit,
+            [&](auto done) { stream.async_handshake(asio::ssl::stream_base::client, [done](const asio::error_code& e) { done(e); }); }, close);
+        if (ec) return failed("TLS handshake", ec);
 
         std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + host + (port == "443" ? "" : ":" + port) +
                           "\r\nUser-Agent: agensio/" AGENSIO_VERSION "\r\nConnection: close\r\nAccept: */*\r\n";
         if (!body.empty())
             req += "Content-Type: application/jose+json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
         req += "\r\n" + body;
-        asio::write(stream, asio::buffer(req));
+        ec = timed_io::run(
+            io, limit,
+            [&](auto done) { asio::async_write(stream, asio::buffer(req), [done](const asio::error_code& e, std::size_t) { done(e); }); },
+            close);
+        if (ec) return failed("sending the request", ec);
 
         std::string raw;
-        asio::error_code ec;
         char buf[8192];
         for (;;) {
-            const std::size_t n = stream.read_some(asio::buffer(buf), ec);
+            std::size_t n = 0;
+            ec = timed_io::run(
+                io, limit,
+                [&](auto done) {
+                    stream.async_read_some(asio::buffer(buf), [done, &n](const asio::error_code& r, std::size_t k) {
+                        n = k;
+                        done(r);
+                    });
+                },
+                close);
             if (n) raw.append(buf, n);
+            if (ec == asio::error::timed_out) return failed("reading the answer", ec);
             if (ec) break;
             if (raw.size() > (1u << 20)) break;
         }

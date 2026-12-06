@@ -10282,6 +10282,184 @@ static void test_install() {
     }
 }
 
+#if defined(AGENSIO_HAS_TLS) && !defined(_WIN32)
+#include <openssl/x509v3.h>
+
+// The installer's download and the ACME orders hold every network step to its time limit, whatever the
+// other side does (the memory-safety review of 2026-11-19, N8). Asio's synchronous socket calls wait in
+// poll() with no limit once a read would block (socket_ops::sync_recv, Asio 1.38.2), so the SO_RCVTIMEO
+// both set ended one recv and nothing more: a server that accepted and then sent nothing held a
+// download until the helper's twenty minutes ran out, and the ACME thread for good. Each call runs in
+// a child the test ends after eight seconds, so the code before fails here instead of hanging.
+static void test_network_steps_bounded() {
+    namespace fs = std::filesystem;
+    struct KeyFree { void operator()(EVP_PKEY* k) const noexcept { EVP_PKEY_free(k); } };
+    struct CertFree { void operator()(X509* x) const noexcept { X509_free(x); } };
+    struct CtxFree { void operator()(SSL_CTX* c) const noexcept { SSL_CTX_free(c); } };
+    const fs::path dir = fs::temp_directory_path() / ("agensio-steps-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "acme");
+    // A certificate for 127.0.0.1, trusted as its own authority (ca_file).
+    const std::unique_ptr<EVP_PKEY, KeyFree> key(EVP_EC_gen("P-256"));
+    const std::unique_ptr<X509, CertFree> cert(X509_new());
+    CHECK(key && cert);
+    if (!key || !cert) return;
+    X509_set_version(cert.get(), 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 7);
+    X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60);
+    X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400);
+    X509_NAME* name = X509_NAME_new();
+    X509_NAME_add_entry_by_NID(name, NID_commonName, V_ASN1_UTF8STRING, reinterpret_cast<const unsigned char*>("steps.test"), -1, -1, 0);
+    X509_set_subject_name(cert.get(), name);
+    X509_set_issuer_name(cert.get(), name);
+    X509_NAME_free(name);
+    X509_set_pubkey(cert.get(), key.get());
+    for (const auto& [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
+        X509_EXTENSION* ext = X509V3_EXT_conf_nid(nullptr, nullptr, nid, value);
+        CHECK(ext && X509_add_ext(cert.get(), ext, -1) == 1);
+        X509_EXTENSION_free(ext);
+    }
+    CHECK(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
+    const std::string ca = (dir / "ca.pem").string();
+    {
+        FILE* f = std::fopen(ca.c_str(), "w");
+        CHECK(f && PEM_write_X509(f, cert.get()) == 1);
+        if (f) std::fclose(f);
+    }
+    const std::unique_ptr<SSL_CTX, CtxFree> server_ctx(SSL_CTX_new(TLS_server_method()));
+    CHECK(SSL_CTX_use_certificate(server_ctx.get(), cert.get()) == 1 && SSL_CTX_use_PrivateKey(server_ctx.get(), key.get()) == 1);
+
+    const auto listener = [] {
+        const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof a;
+        if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(fd, 8) != 0 ||
+            ::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &len) != 0)
+            return std::make_pair(-1, std::string());
+        return std::make_pair(fd, std::to_string(ntohs(a.sin_port)));
+    };
+    // `call` in a child: the error it answers and the seconds it took, or nothing when it still ran
+    // after eight seconds (then ended). `serve` runs meanwhile in this process, on a thread started
+    // after the fork.
+    const auto in_child = [](const std::function<std::string()>& call, const std::function<void()>& serve) {
+        std::optional<std::pair<std::string, double>> out;
+        int fds[2];
+        if (::pipe(fds) != 0) return out;
+        const auto start = std::chrono::steady_clock::now();
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            ::close(fds[0]);
+            const std::string text = call();
+            (void)!::write(fds[1], text.data(), text.size());
+            ::_exit(0);
+        }
+        ::close(fds[1]);
+        std::thread server(serve);
+        std::string got;
+        bool ended = false;
+        while (!ended && std::chrono::steady_clock::now() - start < std::chrono::seconds(8)) {
+            pollfd p{fds[0], POLLIN, 0};
+            if (::poll(&p, 1, 100) != 1) continue;
+            char buf[512];
+            const ssize_t n = ::read(fds[0], buf, sizeof buf);
+            if (n > 0) got.append(buf, static_cast<std::size_t>(n));
+            else ended = true;
+        }
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        ::close(fds[0]);
+        int status = 0;
+        if (!ended) ::kill(pid, SIGKILL);
+        ::waitpid(pid, &status, 0);
+        server.join();
+        if (ended) out = std::make_pair(got, seconds);
+        return out;
+    };
+    // The server's side: a listener that accepts nothing (the kernel completes the connection, no TLS
+    // answer comes), or one that completes the TLS handshake, reads the request and sends nothing.
+    const auto silent = [] {};
+    const auto handshake_then_silent = [&](int lfd) {
+        return [&server_ctx, lfd] {
+            pollfd p{lfd, POLLIN, 0};
+            if (::poll(&p, 1, 8000) != 1) return;
+            const int c = ::accept(lfd, nullptr, nullptr);
+            if (c < 0) return;
+            SSL* ssl = SSL_new(server_ctx.get());
+            SSL_set_fd(ssl, c);
+            if (SSL_accept(ssl) == 1) {
+                char buf[4096];
+                while (SSL_read(ssl, buf, sizeof buf) > 0) {}  // until the client gives up and closes
+            }
+            SSL_free(ssl);
+            ::close(c);
+        };
+    };
+    const auto download = [&ca](const std::string& port) {
+        return [&ca, port] {
+            fetch::Options o;
+            o.allow_private = true;
+            o.timeout_s = 1;
+            o.deadline_s = 60;
+            o.max_redirects = 0;
+            o.ca_file = ca;
+            fetch::Result r;
+            std::string err;
+            const bool ok = fetch::https_get("https://127.0.0.1:" + port + "/app.tar.gz", o,
+                                             [](const char*, std::size_t, std::string&) { return true; }, r, err);
+            return ok ? std::string("downloaded") : err;
+        };
+    };
+    const auto order = [&ca, &dir](const std::string& port) {
+        return [&ca, &dir, port] {
+            AcmeConfig cfg;
+            cfg.enabled = true;
+            cfg.directory = "https://127.0.0.1:" + port + "/directory";
+            cfg.ca_file = ca;
+            cfg.storage = (dir / "acme").string();
+            cfg.timeout_s = 1;
+            AcmeSite site;
+            site.names = {"steps.test"};
+            site.dir = dir / "acme" / "steps.test";
+            site.key = site.dir / "key.pem";
+            site.cert = site.dir / "fullchain.pem";
+            AcmeChallenges challenges;
+            ErrorLog log;
+            std::string err;
+            return acme::issue(cfg, site, challenges, log, err) ? std::string("issued") : err;
+        };
+    };
+    const auto bounded = [](const char* what, const std::optional<std::pair<std::string, double>>& got) {
+        if (!got) {
+            std::printf("%s: still waiting after 8 s\n", what);
+            return false;
+        }
+        if (got->second > 5 || got->first.find("timed out") == std::string::npos) {
+            std::printf("%s: answered after %.1f s: %s\n", what, got->second, got->first.c_str());
+            return false;
+        }
+        return true;
+    };
+    for (const bool tls_answers : {false, true}) {
+        const auto [lfd, port] = listener();
+        CHECK(lfd >= 0);
+        if (lfd < 0) break;
+        const std::function<void()> serve = tls_answers ? std::function<void()>(handshake_then_silent(lfd)) : std::function<void()>(silent);
+        CHECK(bounded(tls_answers ? "a download from a server silent after the handshake" : "a download from a server that never answers the handshake",
+                      in_child(download(port), serve)));
+        ::close(lfd);
+        const auto [lfd2, port2] = listener();
+        CHECK(lfd2 >= 0);
+        if (lfd2 < 0) break;
+        const std::function<void()> serve2 = tls_answers ? std::function<void()>(handshake_then_silent(lfd2)) : std::function<void()>(silent);
+        CHECK(bounded(tls_answers ? "an ACME request to a CA silent after the handshake" : "an ACME request to a CA that never answers the handshake",
+                      in_child(order(port2), serve2)));
+        ::close(lfd2);
+    }
+    fs::remove_all(dir);
+}
+#endif
+
 static void test_server_account_and_rules() {
     // One helper decides the server's account for every validator: server.group, else the
     // primary group of server.user, never the group of the process running the check.
@@ -20146,6 +20324,9 @@ int main() {
     test_accounts();
     test_tree_remove();
     test_install();
+#if defined(AGENSIO_HAS_TLS) && !defined(_WIN32)
+    test_network_steps_bounded();
+#endif
 #ifdef AGENSIO_HAS_TLS
     test_openssl_compat();
     test_certificate_names();

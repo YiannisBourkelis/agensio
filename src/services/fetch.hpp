@@ -19,7 +19,7 @@ struct Options {
     std::uint64_t max_bytes = 1ull << 30;  // body cap
     bool allow_private = false;            // [control] install_private
     int max_redirects = 5;
-    int timeout_s = 60;                    // per read/write
+    int timeout_s = 60;                    // per step: the connection, the handshake, the request, each read
     int deadline_s = 900;                  // the whole download
     std::string ca_file;                   // "" = the system store
 };

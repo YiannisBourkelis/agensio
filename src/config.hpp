@@ -48,6 +48,7 @@ struct AcmeConfig {
     std::string directory = "https://acme-v02.api.letsencrypt.org/directory";
     std::string ca_file;  // trust anchor for the directory's own TLS ("" = system store; tests: Pebble's)
     std::string storage;  // account key and per-site key.pem/fullchain.pem; default <state_dir>/acme
+    int timeout_s = 30;   // each network step of an order (not a configuration key: the unit test shortens it)
 };
 
 // One element of a try_files list.

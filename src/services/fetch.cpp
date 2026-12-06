@@ -14,6 +14,7 @@
 
 #include "core/openssl_compat.hpp"
 #include "http1/chunked.hpp"
+#include "services/timed_io.hpp"
 
 namespace agensio::fetch {
 
@@ -93,9 +94,17 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Resolves `host`, applies the fence to every address, connects to the first that answers.
+// Why a step failed: its time limit (the step's own or the download's deadline), or what the socket said.
+std::string why(const asio::error_code& ec, const Options& options, std::chrono::steady_clock::time_point deadline) {
+    if (ec != asio::error::timed_out) return ec.message();
+    if (std::chrono::steady_clock::now() >= deadline) return "timed out: the download's deadline of " + std::to_string(options.deadline_s) + " s passed";
+    return "timed out after " + std::to_string(options.timeout_s) + " s without an answer";
+}
+
+// Resolves `host`, applies the fence to every address, connects to the first that answers, within one
+// step's time for all of them.
 bool connect_checked(asio::io_context& io, asio::basic_socket<asio::ip::tcp>& socket, const std::string& host, const std::string& port,
-                     const Options& options, std::string& error) {
+                     const Options& options, std::chrono::steady_clock::time_point deadline, std::string& error) {
     asio::error_code ec;
     asio::ip::tcp::resolver resolver(io);
     const auto results = resolver.resolve(host, port, ec);
@@ -117,9 +126,19 @@ bool connect_checked(asio::io_context& io, asio::basic_socket<asio::ip::tcp>& so
                 "; refused (an internal mirror needs [control] install_private = true)";
         return false;
     }
-    asio::connect(socket, allowed, ec);
+    const auto limit = std::min<std::chrono::steady_clock::duration>(std::chrono::seconds(options.timeout_s),
+                                                                     deadline - std::chrono::steady_clock::now());
+    ec = timed_io::run(
+        io, limit,
+        [&](auto done) {
+            asio::async_connect(socket, allowed, [done](const asio::error_code& e, const asio::ip::tcp::endpoint&) { done(e); });
+        },
+        [&socket] {
+            asio::error_code ignored;
+            socket.close(ignored);
+        });
     if (ec) {
-        error = "cannot connect to " + host + ": " + ec.message();
+        error = "cannot connect to " + host + ": " + why(ec, options, deadline);
         return false;
     }
     return true;
@@ -179,38 +198,62 @@ bool hop(const std::string& url, const Options& options, const Chunk& chunk, Res
         else tls.set_default_verify_paths();
         tls.set_verify_mode(asio::ssl::verify_peer);
         asio::ssl::stream<asio::ip::tcp::socket> stream(io, tls);
-        if (!connect_checked(io, stream.lowest_layer(), host, port, options, error)) return false;
-        const timeval timeout{options.timeout_s, 0};
-        ::setsockopt(stream.lowest_layer().native_handle(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
-        ::setsockopt(stream.lowest_layer().native_handle(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+        // Every step within options.timeout_s and the download's deadline, whatever the other side does
+        // (services/timed_io.hpp: a socket timeout bounds nothing under Asio's synchronous calls).
+        const auto limit = [&] {
+            return std::min<std::chrono::steady_clock::duration>(std::chrono::seconds(options.timeout_s),
+                                                                 deadline - std::chrono::steady_clock::now());
+        };
+        const auto close = [&stream] {
+            asio::error_code ignored;
+            stream.lowest_layer().close(ignored);
+        };
+        if (!connect_checked(io, stream.lowest_layer(), host, port, options, deadline, error)) return false;
         (void)tls::send_server_name(stream.native_handle(), host.c_str());
         (void)tls::expect_peer_name(stream.native_handle(), host.c_str());
-        asio::error_code ec;
-        stream.handshake(asio::ssl::stream_base::client, ec);
+        asio::error_code ec = timed_io::run(
+            io, limit(),
+            [&](auto done) { stream.async_handshake(asio::ssl::stream_base::client, [done](const asio::error_code& e) { done(e); }); }, close);
         if (ec) {
-            error = "TLS to " + host + ": " + ec.message();
+            error = "TLS to " + host + ": " + why(ec, options, deadline);
             return false;
         }
         const std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + (port == "443" ? "" : ":" + port) +
                                 "\r\nUser-Agent: agensio/" AGENSIO_VERSION "\r\nAccept: */*\r\nConnection: close\r\n\r\n";
-        asio::write(stream, asio::buffer(req), ec);
+        ec = timed_io::run(
+            io, limit(),
+            [&](auto done) { asio::async_write(stream, asio::buffer(req), [done](const asio::error_code& e, std::size_t) { done(e); }); },
+            close);
         if (ec) {
-            error = "sending the request to " + host + ": " + ec.message();
+            error = "sending the request to " + host + ": " + why(ec, options, deadline);
             return false;
         }
-        std::string raw;
         char buf[64 * 1024];
+        const auto read_some = [&](asio::error_code& e) {
+            std::size_t n = 0;
+            e = timed_io::run(
+                io, limit(),
+                [&](auto done) {
+                    stream.async_read_some(asio::buffer(buf), [done, &n](const asio::error_code& r, std::size_t k) {
+                        n = k;
+                        done(r);
+                    });
+                },
+                close);
+            return n;
+        };
+        std::string raw;
         std::size_t head_end = std::string::npos;
         while (head_end == std::string::npos) {
             if (std::chrono::steady_clock::now() > deadline) {
                 error = "download deadline passed";
                 return false;
             }
-            const std::size_t n = stream.read_some(asio::buffer(buf), ec);
+            const std::size_t n = read_some(ec);
             if (n) raw.append(buf, n);
             head_end = raw.find("\r\n\r\n");
             if (ec && head_end == std::string::npos) {
-                error = "no HTTP response head from " + host + " (" + ec.message() + ")";
+                error = "no HTTP response head from " + host + " (" + why(ec, options, deadline) + ")";
                 return false;
             }
             if (raw.size() > 64 * 1024 && head_end == std::string::npos) {
@@ -294,12 +337,16 @@ bool hop(const std::string& url, const Options& options, const Chunk& chunk, Res
                 error = "download deadline passed";
                 return false;
             }
-            const std::size_t n = stream.read_some(asio::buffer(buf), ec);
+            const std::size_t n = read_some(ec);
             if (n && !feed(std::string_view(buf, n))) return false;
             if (ec) {
+                if (ec == asio::error::timed_out) {
+                    error = "reading the body from " + host + ": " + why(ec, options, deadline);
+                    return false;
+                }
                 if (h.chunked || h.has_length) {
                     if (!complete) {
-                        error = "the connection to " + host + " ended before the body did (" + ec.message() + ")";
+                        error = "the connection to " + host + " ended before the body did (" + why(ec, options, deadline) + ")";
                         return false;
                     }
                 } else {
