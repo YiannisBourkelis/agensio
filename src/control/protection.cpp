@@ -1,12 +1,12 @@
 #include "control/protection.hpp"
 
 #include "control/sites.hpp"
+#include "services/accounts.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
 #ifndef _WIN32
-#include <pwd.h>
 #include <sys/types.h>
 #endif
 #include <initializer_list>
@@ -227,7 +227,7 @@ std::vector<std::string> disabled_reasons(const FailureJail& f) {
 
 #ifndef _WIN32
 std::optional<unsigned> system_uid(const std::string& account) {
-    if (const struct passwd* pw = ::getpwnam(account.c_str())) return static_cast<unsigned>(pw->pw_uid);
+    if (const auto u = accounts::user_named(account)) return u->uid;  // a copy: this runs beside other threads' lookups (M17)
     return std::nullopt;
 }
 #else

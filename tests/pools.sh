@@ -71,7 +71,12 @@ EOF
 printf '[global]\npid = %s/fpm.pid\nerror_log = %s/fpm.log\ninclude = %s/agensio-*.conf\n' $T $T $POOLD > $T/fpm.conf
 rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools.out || rc=$?
 check "agensio pools writes two files, one per site (exit 3), and tests them" "$rc $(ls $POOLD | grep -c '^agensio-web') $(grep -c 'error' $T/pools.out)" "3 2 0"
-check "state directories owned by the user, the site's own below the account's" "$(stat -c '%U %a' $T/state/web1/php/one/sessions) $(stat -c '%U %a' $T/state/web1)" "web1 700 web1 700"
+# The site's group too: the group looked up for them and the server's, looked up after it for tmp/, were
+# one static record of getgrnam's, so every one but tmp/ took the server's group (the memory-safety review
+# of 2026-11-19, M17).
+check "state directories owned by the user and the site's group, the site's own below the account's" \
+  "$(stat -c '%U %G %a' $T/state/web1/php/one/sessions $T/state/web1/php/one $T/state/web1/php $T/state/web1 | tr '\n' ' ')" \
+  "web1 web1 700 web1 web1 700 web1 web1 700 web1 web1 700 "
 rc=0; "$BIN" pools -c $T/agensio.toml > /dev/null || rc=$?; check "second run changes nothing (exit 0)" "$rc" "0"
 # The state directories are the account's own, so what stands in them is the account's choice, and
 # root must not be led anywhere by it (the memory-safety review of 2026-11-19, N3). web1 puts a link to

@@ -13,13 +13,13 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <pwd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
+#include "services/accounts.hpp"
 #include "services/pools.hpp"
 #include "services/sitebinary.hpp"
 
@@ -1141,7 +1141,7 @@ std::string octal(unsigned mode) {
 }
 
 std::string account_name(uid_t uid) {
-    if (const struct passwd* pw = ::getpwuid(uid)) return pw->pw_name;
+    if (const auto u = accounts::user_with_uid(static_cast<unsigned>(uid))) return u->name;
     return "uid " + std::to_string(uid);
 }
 

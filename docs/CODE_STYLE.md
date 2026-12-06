@@ -67,6 +67,10 @@ in checklist form for the coding agent.
   request path. Shared structures use the documented patterns (cache store mutex on
   miss/insert only, atomics with explicit memory orders and a comment on each).
 - `std::jthread`; never detached threads (CP.25, CP.26).
+- The account database through `services/accounts.hpp` in the server process
+  (`getpwnam_r` and the rest): `getpwnam`'s record is every thread's and the next call's,
+  and POSIX XSH 2.9.1 lists it among the calls that need not be thread-safe. Only the root
+  helper, one thread, uses the plain calls.
 
 ### Performance (Per.*, and what we measured)
 - Measure before and after; the numbers go in the commit message (Per.1-6). Server CPU

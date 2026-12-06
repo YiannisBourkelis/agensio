@@ -15,6 +15,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <string_view>
@@ -33,6 +34,8 @@
 #include "services/php_requirements.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
+#include "services/accounts.hpp"
+#include "control/peer.hpp"
 #include "upstream/http_head.hpp"
 #include "http1/range.hpp"
 #include "services/acme.hpp"
@@ -9562,6 +9565,51 @@ static void test_files_never_wait() {
         if (!ec) CHECK(control::detect_app(dir / "dj") == "wagtail");
     }
     fs::remove_all(dir);
+}
+
+// The account database through accounts.hpp, each answer the caller's own copy (the memory-safety review
+// of 2026-11-19, M17). The plain calls' records were shared by every thread and by the next call of the
+// same kind: tests/pools.sh holds the pool writer's state directories to the site's group, which were the
+// server's. Below, the control socket's role lookup for two accounts on two threads at once: with
+// getpwuid's record one answer in about 40,000 was the other account's groups (root and nobody, who belong
+// to no other group; more with accounts that do), so that part rarely fails on the old code.
+static void test_accounts() {
+#ifndef _WIN32
+    const auto root = accounts::user_with_uid(0);
+    CHECK(root && root->name == "root" && root->uid == 0);
+    const auto named = accounts::user_named("root");
+    CHECK(named && named->uid == 0 && root && named->gid == root->gid);
+    if (root) {
+        const auto g = accounts::group_with_gid(root->gid);
+        CHECK(g && !g->name.empty() && g->gid == root->gid);
+        if (g) {
+            const auto again = accounts::group_named(g->name);
+            CHECK(again && again->gid == g->gid && again->name == g->name);
+        }
+        const auto groups = accounts::groups_of(root->name, root->gid);
+        CHECK(std::find(groups.begin(), groups.end(), root->gid) != groups.end());
+    }
+    CHECK(!accounts::user_named("agensio-no-such-account"));
+    CHECK(!accounts::group_named("agensio-no-such-group"));
+    const auto nobody = accounts::user_named("nobody");
+    if (root && nobody) {
+        const long other = static_cast<long>(nobody->uid);
+        const std::vector<long> want_root = groups_of(0), want_other = groups_of(other);
+        CHECK(!want_root.empty() && !want_other.empty() && want_root != want_other);
+        std::atomic<int> wrong{0};
+        std::thread a([&] {
+            for (int i = 0; i < 4000; ++i)
+                if (groups_of(0) != want_root) ++wrong;
+        });
+        std::thread b([&] {
+            for (int i = 0; i < 4000; ++i)
+                if (groups_of(other) != want_other) ++wrong;
+        });
+        a.join();
+        b.join();
+        CHECK_EQ(wrong.load(), 0);
+    }
+#endif
 }
 
 // What a viewer's request or a client's reaches is answered without an exception (the memory-safety
@@ -20006,6 +20054,7 @@ int main() {
     test_log_placement();
     test_files_never_wait();
     test_odd_input_never_throws();
+    test_accounts();
     test_install();
 #ifdef AGENSIO_HAS_TLS
     test_openssl_compat();

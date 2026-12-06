@@ -1,18 +1,18 @@
 #include "services/pools.hpp"
 
 #include "file.hpp"
+#include "services/accounts.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
 #ifndef _WIN32
 #include <fcntl.h>
-#include <grp.h>
-#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -121,7 +121,7 @@ std::string reload_command(const php::Runtime& r) {
 
 std::string current_group_name() {
 #ifndef _WIN32
-    if (const struct group* g = ::getgrgid(::getegid())) return g->gr_name;
+    if (const auto g = accounts::group_with_gid(static_cast<unsigned>(::getegid()))) return g->name;
 #endif
     return {};
 }
@@ -138,22 +138,24 @@ HostFacts system_facts() {
         out.mode = st.st_mode & 07777;
         return true;
     };
+    // The account database through accounts.hpp, each answer a copy of its own: these run on worker 0
+    // and on the control plane's threads at once (the memory-safety review of 2026-11-19, M17).
     f.user = [](const std::string& name, unsigned& uid, unsigned& gid) {
-        const struct passwd* pw = ::getpwnam(name.c_str());
-        if (!pw) return false;
-        uid = pw->pw_uid;
-        gid = pw->pw_gid;
+        const auto u = accounts::user_named(name);
+        if (!u) return false;
+        uid = u->uid;
+        gid = u->gid;
         return true;
     };
     f.group = [](const std::string& name, unsigned& gid) {
-        const struct group* gr = ::getgrnam(name.c_str());
-        if (!gr) return false;
-        gid = gr->gr_gid;
+        const auto g = accounts::group_named(name);
+        if (!g) return false;
+        gid = g->gid;
         return true;
     };
     f.group_name = [](unsigned gid) -> std::string {
-        const struct group* gr = ::getgrgid(gid);
-        return gr ? gr->gr_name : std::string();
+        const auto g = accounts::group_with_gid(gid);
+        return g ? g->name : std::string();
     };
 #else
     f.stat = [](const std::string&, FileFacts&) { return false; };
@@ -163,25 +165,10 @@ HostFacts system_facts() {
 #endif
 #ifndef _WIN32
     f.user_name = [](unsigned uid) {
-        const struct passwd* pw = ::getpwuid(static_cast<uid_t>(uid));
-        return pw ? std::string(pw->pw_name) : std::string();
+        const auto u = accounts::user_with_uid(uid);
+        return u ? u->name : std::string();
     };
-    f.groups = [](const std::string& name, unsigned gid) {
-        std::vector<unsigned> out;
-#ifdef __APPLE__
-        using gid_type = int;
-#else
-        using gid_type = gid_t;
-#endif
-        int n = 64;
-        std::vector<gid_type> g(static_cast<std::size_t>(n));
-        if (::getgrouplist(name.c_str(), static_cast<gid_type>(gid), g.data(), &n) < 0) {
-            g.resize(static_cast<std::size_t>(n));
-            if (::getgrouplist(name.c_str(), static_cast<gid_type>(gid), g.data(), &n) < 0) n = 0;
-        }
-        for (int i = 0; i < n; ++i) out.push_back(static_cast<unsigned>(g[static_cast<std::size_t>(i)]));
-        return out;
-    };
+    f.groups = [](const std::string& name, unsigned gid) { return accounts::groups_of(name, gid); };
 #else
     f.user_name = [](unsigned) { return std::string(); };
 #endif
@@ -589,8 +576,11 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         // State directories: the account's, its php/, the site's, then tmp/ and sessions/, each 0700 and
         // the user's; chown needs root, so without it the directories stay ours and one warning per site
         // says what to fix.
-        const struct passwd* pw = ::getpwnam(p.user.c_str());
-        const struct group* gr = ::getgrnam(p.group.c_str());
+        // Copies of our own (accounts.hpp): getgrnam's record was one for this lookup and the server's
+        // group's below, so the site's group, read after that one, was the server's, and every state
+        // directory but tmp/ was made <user>:<server's group> (the memory-safety review of 2026-11-19, M17).
+        const std::optional<accounts::User> pw = accounts::user_named(p.user);
+        const std::optional<accounts::Group> gr = accounts::group_named(p.group);
         bool own_warned = false;
         // The parent (state_dir) is ours and 0751: a site user reaches its own directory by
         // name without listing the others (2026-09-19: at 0750 PHP's open_basedir realpath
@@ -607,7 +597,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         // like the document root: an upload is born with the group the server reads by
         // (2026-09-20: every upload on every site with a user was 0640 user:user, unservable).
         // sessions/ stays the user's alone: nothing leaves it.
-        const struct group* srv = ::getgrnam(agensio_group.c_str());
+        const std::optional<accounts::Group> srv = accounts::group_named(agensio_group);
         const std::string account = cfg.state_dir + "/" + p.user;
         bool dirs_failed = false;
         // Each directory is opened below the one before and changed through that descriptor, never
@@ -634,7 +624,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         // when this call made it; an existing tmp/ of the wrong mode or group (made by hand) repaired.
         const auto enter = [&](int parent, const std::string& leaf, const std::string& d, bool tmp, bool follow, Fd& into) {
             const mode_t mode = tmp ? 02750 : 0700;
-            const gid_t gid = tmp && srv ? srv->gr_gid : (gr ? gr->gr_gid : 0);
+            const gid_t gid = tmp && srv ? srv->gid : (gr ? gr->gid : 0);
             struct stat st {};
             bool created = false;
             if (::fstatat(parent, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
@@ -653,7 +643,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
                 return refuse(d, std::string(": ") + std::strerror(errno));
             }
             if (created) {
-                const bool owned = pw && gr && (!tmp || srv) && ::fchown(into.fd, pw->pw_uid, gid) == 0;
+                const bool owned = pw && gr && (!tmp || srv) && ::fchown(into.fd, pw->uid, gid) == 0;
                 ::fchmod(into.fd, mode);
                 if (!owned && !own_warned) {
                     own_warned = true;
@@ -664,7 +654,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
                 out << "created " << d << "\n";
             } else if (tmp && pw && srv && ::fstat(into.fd, &st) == 0 && ((st.st_mode & 07777) != mode || st.st_gid != gid) && ::geteuid() == 0) {
                 if (dry_run) out << "would repair " << d << " to 2750 " << p.user << ":" << agensio_group << "\n";
-                else if (::fchown(into.fd, pw->pw_uid, gid) == 0 && ::fchmod(into.fd, mode) == 0)
+                else if (::fchown(into.fd, pw->uid, gid) == 0 && ::fchmod(into.fd, mode) == 0)
                     out << "repaired " << d << " to 2750 " << p.user << ":" << agensio_group << " (uploads created there carry the server's group)\n";
             }
             return Step::entered;

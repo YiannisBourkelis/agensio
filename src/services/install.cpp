@@ -14,12 +14,11 @@
 #ifndef _WIN32
 #include <dirent.h>
 #include <fcntl.h>
-#include <grp.h>
-#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
 
+#include "services/accounts.hpp"
 #include "services/archive.hpp"
 #include "services/fetch.hpp"
 #include "services/pools.hpp"
@@ -309,7 +308,7 @@ bool unwrap(int dir_fd, const std::string& top, std::string& error) {
 
 // The name of the executing account, for the answer.
 std::string account_name() {
-    if (const struct passwd* pw = ::getpwuid(::geteuid())) return pw->pw_name;
+    if (const auto u = accounts::user_with_uid(static_cast<unsigned>(::geteuid()))) return u->name;
     return "uid " + std::to_string(::geteuid());
 }
 
@@ -320,7 +319,7 @@ std::string mode_text(mode_t mode) {
 }
 
 std::string group_name(gid_t gid) {
-    if (const struct group* gr = ::getgrgid(gid)) return gr->gr_name;
+    if (const auto g = accounts::group_with_gid(static_cast<unsigned>(gid))) return g->name;
     return std::to_string(gid);
 }
 

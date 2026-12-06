@@ -14,6 +14,7 @@
 #include "control/peer.hpp"
 #include "control/probe.hpp"
 #include "control/protection.hpp"
+#include "services/accounts.hpp"
 #include "services/install.hpp"
 #include "services/pools.hpp"
 #include "services/provision.hpp"
@@ -22,6 +23,7 @@
 #include "services/approvers.hpp"
 #include "services/files.hpp"
 #include "services/history.hpp"
+#include "services/accounts.hpp"
 #include "services/log_retention.hpp"
 #ifdef AGENSIO_HAS_AUTH
 #include "services/authusers.hpp"
@@ -31,7 +33,6 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <grp.h>
-#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -2155,22 +2156,22 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
         } else {
 #ifndef _WIN32
             const tasks::Row* row = tasks::find(req.get("app"), req.get("task"));
-            const struct passwd* pw = ::getpwuid(::geteuid());
+            const std::optional<accounts::User> pw = accounts::user_with_uid(::geteuid());
             std::vector<appenv::Var> vars;
             appenv::Status est;
             if (!row) {
                 r = json::Value::object().set("ok", false).set("error", "no such task");
             } else if (!pw) {
                 r = json::Value::object().set("ok", false).set("error", "this process's account has no name");
-            } else if (!cfg_.user.empty() && cfg_.user == pw->pw_name) {
+            } else if (!cfg_.user.empty() && cfg_.user == pw->name) {
                 // Without the helper a task runs as this process's account: only when that is the site's own, a server run
                 // by one account for its own sites, never server.user's (0.1.0-alpha.156; security page row 26).
                 r = json::Value::object().set("ok", false).set("error", "without the provisioning helper a task runs as the account the server runs as (" +
-                                                                            std::string(pw->pw_name) + ", server.user), which runs no site's task: start the "
+                                                                            pw->name + ", server.user), which runs no site's task: start the "
                                                                             "server as root, whose helper runs each task as its site's account");
-            } else if (req.get("user") != pw->pw_name) {
+            } else if (req.get("user") != pw->name) {
                 r = json::Value::object().set("ok", false).set("error", "without the provisioning helper a task runs as the account the server runs as (" +
-                                                                            std::string(pw->pw_name) + "), and this site's account is " +
+                                                                            pw->name + "), and this site's account is " +
                                                                             std::string(req.get("user")) + ": start the server as root, whose helper runs each "
                                                                             "task as its site's account");
             } else if (appenv::valid_site(req.get("site")) && !appenv::read(appenv::dir_of(cfg_.config_path), req.get("site"), ::geteuid(), vars, est)) {
@@ -2183,7 +2184,7 @@ void Server::task_async(const json::Value& req, std::function<void(json::Value)>
                 tr.ctx.runtime_dir = runtime_dir(ctl, row->runtime);
                 tr.ctx.program = std::string(req.get("program"));  // the site's PHP binary for Laravel's rows (control::task_setup)
                 tr.ctx.root = std::string(req.get("root"));
-                tr.ctx.home = cfg_.state_dir + "/" + pw->pw_name;
+                tr.ctx.home = cfg_.state_dir + "/" + pw->name;
                 tr.ctx.app = std::string(req.get("app"));
                 tr.ctx.site = std::string(req.get("site"));
                 tr.ctx.project = std::string(req.get("project"));

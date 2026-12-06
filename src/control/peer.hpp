@@ -3,11 +3,12 @@
 // groups come from the account database. POSIX only.
 #pragma once
 
+#include <optional>
 #include <vector>
 
+#include "services/accounts.hpp"
+
 #ifndef _WIN32
-#include <grp.h>
-#include <pwd.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -38,30 +39,14 @@ inline bool peer_credentials(int fd, long& uid, long& gid) noexcept {
 #endif
 }
 
-// The supplementary groups of `uid` (empty when the account is unknown).
+// The groups of `uid` (empty when the account is unknown). The account's record is a copy of our own
+// (accounts.hpp): getpwuid's, shared by every thread, could be another lookup's by the time
+// getgrouplist read its name (the memory-safety review of 2026-11-19, M17).
 inline std::vector<long> groups_of(long uid) {
     std::vector<long> out;
-#ifndef _WIN32
-    const struct passwd* pw = ::getpwuid(static_cast<uid_t>(uid));
-    if (!pw) return out;
-    int n = 64;
-#ifdef __APPLE__
-    std::vector<int> groups(static_cast<std::size_t>(n));
-    if (::getgrouplist(pw->pw_name, static_cast<int>(pw->pw_gid), groups.data(), &n) < 0) {
-        groups.resize(static_cast<std::size_t>(n));
-        ::getgrouplist(pw->pw_name, static_cast<int>(pw->pw_gid), groups.data(), &n);
-    }
-#else
-    std::vector<gid_t> groups(static_cast<std::size_t>(n));
-    if (::getgrouplist(pw->pw_name, pw->pw_gid, groups.data(), &n) < 0) {
-        groups.resize(static_cast<std::size_t>(n));
-        ::getgrouplist(pw->pw_name, pw->pw_gid, groups.data(), &n);
-    }
-#endif
-    for (int i = 0; i < n && i < static_cast<int>(groups.size()); ++i) out.push_back(static_cast<long>(groups[static_cast<std::size_t>(i)]));
-#else
-    (void)uid;
-#endif
+    const std::optional<accounts::User> u = accounts::user_with_uid(static_cast<unsigned>(uid));
+    if (!u) return out;
+    for (const unsigned g : accounts::groups_of(u->name, u->gid)) out.push_back(static_cast<long>(g));
     return out;
 }
 

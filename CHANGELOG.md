@@ -164,6 +164,21 @@
   throws is now that site's failure, logged and tried again in an hour as any other, and orders
   without a thread wait their hour with an error line. None is known to throw on the current code:
   found by reading, in the memory-safety review of 2026-11-19 (M19).
+- **The account database is read into copies of agensio's own: the PHP state directories get the
+  site's group again, and the control socket's role lookup reads no other thread's account.**
+  `getpwnam`, `getpwuid`, `getgrnam` and `getgrgid` answer in one static record per database,
+  shared by every thread and overwritten by the next call of the same kind. The pool writer looked
+  up the site's group and then the server's into that one record, so every state directory it
+  made but `tmp/` (the account's, `php/`, the site's and `sessions/`) was `<user>:<server's
+  group>` where `<user>:<site's group>` was meant; at mode 0700 the group could read nothing, and
+  directories made so keep it. And worker 0 decides a control connection's role from its peer's
+  account and groups while the control plane's threads look up accounts of their own (a task or
+  an install without the helper, the server's own): two threads doing so read the other's account
+  about once in 40,000 lookups. Every lookup of the server process now goes through
+  `services/accounts.*` (`getpwnam_r` and the rest); the root helper, one request at a time on one
+  thread, keeps the plain calls. Found by the memory-safety review of 2026-11-19 (M17);
+  `tests/pools.sh` holds the state directories to the site's group (before: the server's), unit
+  test `test_accounts`.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 
