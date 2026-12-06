@@ -988,7 +988,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded fr
   site shares the account), its access log with rotations and its environment file into
   `<sites_root>/.trash/<domain>-<stamp>/` (root's, 0700) by rename, the site file's text into
   the manifest; the helper's `site_trash`, `site_restore`, `trash_list`, `trash_delete`,
-  `trash_expire` (`provision.cpp`: `remove_tree` with `openat`/`O_NOFOLLOW`, `open_private_dir`,
+  `trash_expire` (`provision.cpp`: `tree::remove` in `services/tree.*`, `openat`/`O_NOFOLLOW` at any depth with at most 64 directories open, `open_private_dir`,
   `valid_trash_entry`, `site_tree`); refused while the unit is active; restore only into an
   empty place with the account at the files' uid; the account is never removed;
   `[control] trash_keep` (60 days) with worker 0's hourly `arm_trash_expiry`;

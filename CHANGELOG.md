@@ -179,6 +179,24 @@
   thread, keeps the plain calls. Found by the memory-safety review of 2026-11-19 (M17);
   `tests/pools.sh` holds the state directories to the site's group (before: the server's), unit
   test `test_accounts`.
+- **The root helper empties a deleted site's tree whatever its depth: a tree the site's account made
+  50,000 levels deep no longer ends it.** The helper removes what the trash holds (`trash-delete`,
+  and the hourly expiry after `trash_keep`) with a walk that took a stack frame and an open
+  directory a level. A tree deep enough, which a site's account makes in its own root in a second
+  (`mkdir` and `cd` in a loop), overflowed the helper's stack: the helper ended, every root
+  operation after it was refused ("helper gone") until a restart, and the next hourly expiry ended
+  it again. The walk is now one loop holding at most 64 directories open; a directory below the
+  64th is moved up into the top of the tree being removed (`renameat` between the two
+  descriptors, under a name nothing there has) and emptied from there, never following a link and
+  never leaving the tree. The two walks that run as the site's account share it, and so remove a
+  tree deeper than 256 levels, which they refused: `site-path-delete --recursive` without a history
+  answered `failed`, and the history's pruning left the oldest version's files on disk, listed
+  nowhere. Found by the memory-safety review of 2026-11-19 (M18); `tests/trash.sh` (a tree 50,000
+  levels deep: `trash-delete` removes it and the helper serves on; before, "helper gone"),
+  `tests/files.sh` (300 levels: the delete, and the history's oldest version removed whole), unit
+  test `test_tree_remove`. The deep row of `tests/trash.sh` needs `--security-opt
+  apparmor=unconfined`: Docker's default AppArmor profile refuses paths longer than 4,096 bytes, and
+  the row says skip under it; `scripts/asan-root-check.sh` passes the option.
 
 ## 0.1.0-alpha.157 (2026-12-05)
 

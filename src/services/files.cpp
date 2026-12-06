@@ -21,6 +21,7 @@
 #include "services/archive.hpp"
 #include "services/install.hpp"
 #include "services/pools.hpp"
+#include "services/tree.hpp"
 
 namespace agensio::files {
 
@@ -632,30 +633,6 @@ std::size_t count_tree(int dir_fd, const std::string& name, std::size_t limit, i
     return n;
 }
 
-bool remove_tree(int dir_fd, const std::string& name, std::string& why, int depth = 0) {
-    struct stat st {};
-    if (::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT || (why = name + ": " + std::strerror(errno), false);
-    if (!S_ISDIR(st.st_mode)) return ::unlinkat(dir_fd, name.c_str(), 0) == 0 || errno == ENOENT || (why = name + ": " + std::strerror(errno), false);
-    if (depth > 256) return why = name + ": too deep", false;
-    const int fd = ::openat(dir_fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return why = name + ": " + std::strerror(errno), false;
-    DIR* d = ::fdopendir(fd);
-    if (!d) {
-        ::close(fd);
-        return why = name + ": " + std::strerror(errno), false;
-    }
-    std::vector<std::string> children;
-    while (const struct dirent* e = ::readdir(d))
-        if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") children.emplace_back(e->d_name);
-    for (const auto& c : children)
-        if (!remove_tree(::dirfd(d), c, why, depth + 1)) {
-            ::closedir(d);
-            return false;
-        }
-    ::closedir(d);
-    return ::unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR) == 0 || errno == ENOENT || (why = name + ": " + std::strerror(errno), false);
-}
-
 // A delete as the account: what is there is checked (and, without a history, removed).
 json::Value do_delete(const Op& op, bool remove) {
     std::string leaf, why;
@@ -688,7 +665,7 @@ json::Value do_delete(const Op& op, bool remove) {
     if (op.dry_run || !remove) return done(answer.set("dry_run", op.dry_run));
     if (entries > kTreeMax)
         return done(fail(abs + " holds more than " + std::to_string(kTreeMax) + " entries; without the history ([control] file_history versions = 0) a delete removes at most that many"));
-    if (!remove_tree(dfd, leaf, why)) return done(fail("removing " + abs + ": " + why));
+    if (!tree::remove(dfd, leaf, why)) return done(fail("removing " + abs + ": " + why));
     return done(answer.set("history", "off: removed for good"));
 }
 

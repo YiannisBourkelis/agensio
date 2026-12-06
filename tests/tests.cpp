@@ -35,6 +35,7 @@
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
 #include "services/accounts.hpp"
+#include "services/tree.hpp"
 #include "control/peer.hpp"
 #include "upstream/http_head.hpp"
 #include "http1/range.hpp"
@@ -9565,6 +9566,94 @@ static void test_files_never_wait() {
         if (!ec) CHECK(control::detect_app(dir / "dj") == "wagtail");
     }
     fs::remove_all(dir);
+}
+
+// tree::remove, the one walk that removes a tree for the root helper's trash and for the site's files and
+// history (the memory-safety review of 2026-11-19, M18): any depth with at most kHeld directories open, no
+// link followed, nothing left open. 1,000 levels here, past kHeld fifteen times over: the devbox's AppArmor
+// profile refuses a path past 4,096 bytes; tests/trash.sh has the helper remove one 50,000 deep, which the
+// recursive walk before ended the helper on.
+static void test_tree_remove() {
+#ifndef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / ("agensio-tree-" + std::to_string(::getpid()));
+    fs::remove_all(base);
+    fs::create_directories(base / "outside");
+    { std::ofstream(base / "outside" / "keep") << "x"; }
+    const int bfd = ::open(base.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK(bfd >= 0);
+    const auto touch = [](int dir, const char* name) {
+        const int f = ::openat(dir, name, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        if (f >= 0) ::close(f);
+    };
+    // At the top, the names a move up tries first: a file and a directory that is not empty.
+    CHECK_EQ(::mkdirat(bfd, "t", 0700), 0);
+    int fd = ::openat(bfd, "t", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    touch(fd, ".agensio-lift-0");
+    ::mkdirat(fd, ".agensio-lift-1", 0700);
+    if (const int l = ::openat(fd, ".agensio-lift-1", O_RDONLY | O_DIRECTORY | O_CLOEXEC); l >= 0) {
+        touch(l, "x");
+        ::close(l);
+    }
+    std::size_t made = 0;
+    for (int i = 0; i < 1000 && fd >= 0; ++i) {
+        touch(fd, "f");
+        if (i == 500) CHECK_EQ(::symlinkat((base / "outside").c_str(), fd, "out"), 0);
+        if (::mkdirat(fd, "d", 0700) != 0) break;
+        const int next = ::openat(fd, "d", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        ::close(fd);
+        fd = next;
+        ++made;
+    }
+    if (fd >= 0) ::close(fd);
+    CHECK_EQ(made, std::size_t{1000});
+#ifdef __linux__
+    const char* fds = "/proc/self/fd";
+#else
+    const char* fds = "/dev/fd";
+#endif
+    const auto open_now = [fds] {
+        std::size_t n = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(fds, ec), end; !ec && it != end; it.increment(ec)) ++n;
+        return n;
+    };
+    const std::size_t before = open_now();
+    std::string why;
+    CHECK(tree::remove(bfd, "t", why));
+    CHECK_EQ(why, std::string());
+    CHECK(!fs::exists(fs::symlink_status(base / "t")));
+    CHECK(fs::exists(base / "outside" / "keep"));  // the link went, not what it names
+    CHECK_EQ(open_now(), before);
+    CHECK(tree::remove(bfd, "t", why));  // gone already
+    // A file, and a link to a directory: each removed itself.
+    touch(bfd, "file");
+    CHECK_EQ(::symlinkat((base / "outside").c_str(), bfd, "link"), 0);
+    CHECK(tree::remove(bfd, "file", why) && tree::remove(bfd, "link", why));
+    CHECK(!fs::exists(fs::symlink_status(base / "file")) && !fs::exists(fs::symlink_status(base / "link")) && fs::exists(base / "outside" / "keep"));
+    // A directory the walk may not empty (permissions, so not as root): refused naming the entry, with
+    // nothing left open, as deep as the walk holds and below.
+    if (::geteuid() != 0) {
+        for (const int depth : {3, 70}) {
+            fs::path p = base / "ro";
+            for (int i = 0; i < depth; ++i) p /= "d";
+            fs::create_directories(p);
+            { std::ofstream(p / "stuck") << "x"; }
+            fs::permissions(p, fs::perms::owner_read | fs::perms::owner_exec);
+            why.clear();
+            CHECK(!tree::remove(bfd, "ro", why));
+            CHECK(why.starts_with("stuck: "));
+            CHECK_EQ(open_now(), before);
+            // Wherever the walk moved it: 70 levels down, below a directory moved up.
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(base / "ro", ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_directory(ec) && !it->is_symlink(ec)) fs::permissions(it->path(), fs::perms::owner_all, ec);
+            CHECK(tree::remove(bfd, "ro", why));
+        }
+    }
+    ::close(bfd);
+    fs::remove_all(base);
+#endif
 }
 
 // The account database through accounts.hpp, each answer the caller's own copy (the memory-safety review
@@ -20055,6 +20144,7 @@ int main() {
     test_files_never_wait();
     test_odd_input_never_throws();
     test_accounts();
+    test_tree_remove();
     test_install();
 #ifdef AGENSIO_HAS_TLS
     test_openssl_compat();

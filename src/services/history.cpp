@@ -15,6 +15,7 @@
 
 #include "control/sites.hpp"
 #include "services/install.hpp"
+#include "services/tree.hpp"
 
 namespace agensio::history {
 
@@ -83,35 +84,6 @@ int open_domain(const Place& p, bool create, std::string& why) {
     const int dfd = open_owned(hfd, p.domain, p.hist_owner, create, why);
     ::close(hfd);
     return dfd;
-}
-
-// Removes dir_fd/name whatever it is, never following a symlink.
-bool remove_tree(int dir_fd, const std::string& name, std::string& why, int depth = 0) {
-    struct stat st {};
-    if (::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT || (why = name + ": " + std::strerror(errno), false);
-    if (!S_ISDIR(st.st_mode)) {
-        if (::unlinkat(dir_fd, name.c_str(), 0) != 0 && errno != ENOENT) return why = name + ": " + std::strerror(errno), false;
-        return true;
-    }
-    if (depth > 256) return why = name + ": deeper than 256 levels", false;
-    const int fd = ::openat(dir_fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return why = name + ": " + std::strerror(errno), false;
-    DIR* d = ::fdopendir(fd);
-    if (!d) {
-        ::close(fd);
-        return why = name + ": " + std::strerror(errno), false;
-    }
-    std::vector<std::string> children;
-    while (const struct dirent* e = ::readdir(d))
-        if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") children.emplace_back(e->d_name);
-    for (const auto& c : children)
-        if (!remove_tree(::dirfd(d), c, why, depth + 1)) {
-            ::closedir(d);
-            return false;
-        }
-    ::closedir(d);
-    if (::unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR) != 0 && errno != ENOENT) return why = name + ": " + std::strerror(errno), false;
-    return true;
 }
 
 // Bytes of the regular files below dir_fd/name, bounded.
@@ -183,7 +155,7 @@ void prune_versions(int dfd, const std::string& rel, int keep_n, const std::stri
     }
     std::string why;
     for (std::size_t i = 0; mine.size() - i > static_cast<std::size_t>(std::max(keep_n, 0)); ++i)
-        if (mine[i] != spare) remove_tree(dfd, mine[i], why);
+        if (mine[i] != spare) tree::remove(dfd, mine[i], why);
 }
 
 // The site's directory and the open parent of `rel`, every component the site account's.
@@ -254,7 +226,7 @@ json::Value keep_impl(const Place& p, const std::string& rel, bool move, const s
     ::close(sdir);
     if (!placed) {
         ::close(vfd);
-        remove_tree(dfd, version, why);
+        tree::remove(dfd, version, why);
         ::close(dfd);
         return fail("history: cannot keep " + p.site_root + "/" + rel + ": " + std::strerror(e) + (e == EXDEV ? " (the history is on another filesystem than the site)" : ""));
     }
@@ -305,7 +277,7 @@ void undo(const Place& p, const std::string& rel, const std::string& entry, bool
         if (sdir >= 0) ::close(sdir);
         if (vfd >= 0) ::close(vfd);
     }
-    remove_tree(dfd, entry, why);
+    tree::remove(dfd, entry, why);
     ::close(dfd);
 }
 
@@ -383,7 +355,7 @@ json::Value restore(const Place& p, const std::string& rel, const std::string& v
         ::close(dfd);
         return fail("cannot put " + version + " back: " + (sdir2 < 0 ? why : std::string(std::strerror(e))));
     }
-    remove_tree(dfd, version, why);
+    tree::remove(dfd, version, why);
     prune_versions(dfd, rel, p.settings.versions);
     ::close(dfd);
     if (!kept.empty()) answer.set("replaced", kept);
@@ -416,7 +388,7 @@ json::Value expire(const std::string& hist_dir, uid_t owner, const Settings& s, 
         for (const auto& v : versions_in(dfd)) {
             json::Value meta;
             const bool old = !read_meta(dfd, v, meta) || now - static_cast<std::time_t>(meta["kept_at_s"].num()) > static_cast<std::time_t>(s.days) * 86400;
-            if (old && remove_tree(dfd, v, why)) removed.push(domain + "/" + v);
+            if (old && tree::remove(dfd, v, why)) removed.push(domain + "/" + v);
         }
         ::close(dfd);
     }

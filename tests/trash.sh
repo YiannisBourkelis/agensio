@@ -8,7 +8,8 @@
 # entries with their size, account and expiry; site-restore puts everything back, into an empty
 # place only; trash-delete removes an entry now; trash-expire removes what trash_keep has aged
 # out. The account is never removed.
-#   docker run --rm --init --user root -v "$PWD:$PWD" -w "$PWD" agensio-devbox tests/trash.sh build/agensio
+#   docker run --rm --init --user root --security-opt apparmor=unconfined -v "$PWD:$PWD" -w "$PWD" agensio-devbox tests/trash.sh build/agensio
+# (without AppArmor's path limit, for the row with a tree 50,000 levels deep; under it that row says skip)
 set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
 [ "$(id -u)" = 0 ] || { echo "trash: needs root; skipped"; exit 0; }
@@ -131,6 +132,30 @@ PY
 check "an entry older than trash_keep shows as expired; trash-expire removes it and nothing else" "True 1 $E2 0" "$(ctl trash > $T/out; j 'd["entries"][0]["expired"]') $(ctl trash-expire --yes --reason trash > $T/out; j 'len(d["removed"]), d["removed"][0]') $(ctl trash > $T/out; j 'len(d["entries"])')"
 check "the state directory the entry held is gone with it, in its own trash beside the state directory or the main one" "no no" "$([ -e $TR/$E2 ] && echo yes || echo no) $(ls -d $T/state/.trash/$E2 2>/dev/null | grep -q . && echo yes || echo no)"
 check "a site without files (--files absent) still leaves its files and a .bak, as before" "yes yes" "$(ctl site-create --domain c.test --app static --root $T/www/c.test/web --user t1 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > /dev/null; echo hi > $T/www/c.test/web/index.html; ctl site-delete c.test --yes --reason trash > /dev/null; [ -f $T/www/c.test/web/index.html ] && echo yes) $([ -f $T/sites.d/c.test.toml.bak ] && echo yes)"
+
+# A tree its account made 50,000 directories deep, deleted with its site and removed from the trash by
+# the root helper (the memory-safety review of 2026-11-19, M18): the helper's walk took a stack frame and
+# an open directory a level, and the helper ended ("helper gone", every root operation refused after).
+# Docker's default AppArmor profile refuses a path past 4,096 bytes, so in a container under it the tree
+# cannot be made, nor walked from the trash: the row needs --security-opt apparmor=unconfined.
+if grep -q '(enforce)' /proc/self/attr/current 2>/dev/null; then
+  echo "skip a tree 50,000 directories deep: this container's AppArmor profile ($(cat /proc/self/attr/current)) refuses paths past 4,096 bytes; run with --security-opt apparmor=unconfined"
+else
+  ctl site-create --domain d.test --app static --root $T/www/d.test/web --user t1 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > /dev/null
+  su -s /bin/sh t1 -c "python3 - $T/www/d.test/web" <<'PY'
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+for _ in range(50000):
+    os.mkdir("d", dir_fd=fd)
+    nfd = os.open("d", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+    os.close(fd)
+    fd = nfd
+open(os.open("deepest", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=fd), "w").write("x")
+PY
+  ctl site-delete d.test --files --yes --reason trash > $T/out; E4=$(j 'd["entry"]')
+  check "a tree 50,000 directories deep: trash-delete removes it, and the helper serves on" "True no True" \
+    "$(ctl trash-delete $E4 --yes --reason trash > $T/out; j 'd["ok"] if d.get("ok") else repr(d.get("error"))') $([ -e $TR/$E4 ] && echo yes || echo no) $(ctl trash > $T/out; j 'd["ok"] if d.get("ok") else repr(d.get("error"))')"
+fi
 
 echo "trash: $pass passed, $fail failed"
 [ "$fail" = 0 ]

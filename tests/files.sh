@@ -186,5 +186,33 @@ check "b.test's file is t2's; the history keeps the sites apart" "t2 yes no" "$(
 # only once each write succeeded.
 for v in 3 4; do printf "<html><title>A$v</title></html>\n" > $T/page$v.html; ctl site-file-write a.test index.html $T/page$v.html --overwrite --yes --reason "v$v" > /dev/null; approve > /dev/null; done
 check "the versions kept are capped at file_history.versions, the newest first" "2 replaced by a write" "$(ctl site-file-history a.test index.html > $T/out; j 'len(d["versions"])') $(j 'd["versions"][0]["reason"]')"
+
+# A directory 300 levels deep, t1's (the memory-safety review of 2026-11-19, M18): the walks as the
+# account refused one past 256 levels, so the history kept a version it was told to prune, and a delete
+# without a history failed ("too deep"). Now one walk removes any depth for both, and for the trash.
+deep() {
+  su -s /bin/sh t1 -c "python3 - $A/deep" <<'PY'
+import os, sys
+os.mkdir(sys.argv[1])
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+for i in range(300):
+    open(os.open("f", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=fd), "w").write(str(i))
+    os.mkdir("d", dir_fd=fd)
+    nfd = os.open("d", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+    os.close(fd)
+    fd = nfd
+PY
+}
+N0=$(ls $H/a.test | wc -l)
+for i in 1 2 3; do deep; ctl site-path-delete a.test deep --recursive --yes --reason "deep $i" > /dev/null; approve > /dev/null; done
+# Counted as directories: the old walk removed a version's meta before it failed on the item, and the
+# history no longer listed what it left behind.
+check "a directory 300 levels deep deleted three times: the history keeps two versions of it, the oldest removed whole" "2 2" \
+  "$(ctl site-file-history a.test deep > $T/out; j 'len(d["versions"])') $(($(ls $H/a.test | wc -l) - N0))"
+sed -i 's/^file_history = { versions = 2, days = 30 }$/file_history = { versions = 0, days = 30 }/' $T/agensio.toml
+ctl reload --yes --reason "no history" > /dev/null
+deep; ctl site-path-delete a.test deep --recursive --yes --reason "deep, no history" > /dev/null; approve > $T/out
+check "without a history the same directory is removed for good" "yes no" \
+  "$(grep -q 'off: removed for good' $T/out && echo yes || head -c 300 $T/out) $([ -e $A/deep ] && echo yes || echo no)"
 echo "files: $pass passed, $fail failed"
 [ $fail = 0 ]

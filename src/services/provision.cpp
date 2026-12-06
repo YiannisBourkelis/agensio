@@ -46,6 +46,7 @@
 #include "file.hpp"
 #include "services/install.hpp"
 #include "services/log_retention.hpp"
+#include "services/tree.hpp"
 #include "services/pools.hpp"
 #include "services/dotenv.hpp"
 #include "services/sitebinary.hpp"
@@ -1759,45 +1760,6 @@ int open_private_dir(const std::string& dir, bool create, std::string& why) {
     return fd;
 }
 
-// Removes dir_fd/name whatever it is, never following a symlink, never leaving the tree:
-// every directory is entered through its own descriptor and emptied before it is removed.
-bool remove_tree(int dir_fd, const std::string& name, std::string& why) {
-    struct stat st {};
-    if (::fstatat(dir_fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT || (why = name + ": " + std::strerror(errno), false);
-    if (!S_ISDIR(st.st_mode)) {
-        if (::unlinkat(dir_fd, name.c_str(), 0) != 0 && errno != ENOENT) {
-            why = name + ": " + std::strerror(errno);
-            return false;
-        }
-        return true;
-    }
-    const int fd = ::openat(dir_fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) {
-        why = name + ": " + std::strerror(errno);
-        return false;
-    }
-    DIR* d = ::fdopendir(fd);
-    if (!d) {
-        ::close(fd);
-        why = name + ": " + std::strerror(errno);
-        return false;
-    }
-    std::vector<std::string> children;
-    while (const struct dirent* e = ::readdir(d))
-        if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") children.emplace_back(e->d_name);
-    for (const auto& c : children)
-        if (!remove_tree(::dirfd(d), c, why)) {
-            ::closedir(d);
-            return false;
-        }
-    ::closedir(d);
-    if (::unlinkat(dir_fd, name.c_str(), AT_REMOVEDIR) != 0 && errno != ENOENT) {
-        why = name + ": " + std::strerror(errno);
-        return false;
-    }
-    return true;
-}
-
 // Bytes of the regular files below `path` (a file's own size when it is one), and their count.
 void tree_size(const std::string& path, std::uint64_t& bytes, std::uint64_t& files, int depth = 0) {
     struct stat st {};
@@ -1921,13 +1883,13 @@ bool remove_entry(const Config& cfg, const std::string& entry, std::string& why)
                 std::string w;
                 const int pfd = open_private_dir(parent, false, w);
                 if (pfd >= 0) {
-                    remove_tree(pfd, leaf, w);
+                    tree::remove(pfd, leaf, w);
                     ::close(pfd);
                     ::rmdir(parent.c_str());  // the per-entry directory beside the state or the logs, once empty
                 }
             }
         }
-    const bool ok = remove_tree(tfd, entry, why);
+    const bool ok = tree::remove(tfd, entry, why);
     ::close(tfd);
     return ok;
 }

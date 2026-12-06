@@ -104,6 +104,7 @@ suite_options() {
   case $1 in
     provision) echo "--sysctl net.ipv4.ip_unprivileged_port_start=1024" ;;  # so that port 443 is privileged after the drop
     protection) echo "--cap-add NET_ADMIN" ;;                               # nft loads rules into the container's own namespace
+    trash) echo "--security-opt apparmor=unconfined" ;;                      # a tree 50,000 levels deep: no 4,096-byte path limit
   esac
 }
 pids=(); ran=()

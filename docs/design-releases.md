@@ -247,7 +247,7 @@ the reload doing what a per-request realpath does elsewhere. Notes:
 ## 11. Cleanup
 
 After a successful switch, agensio removes its own releases beyond `keep`, oldest first, as the account
-(the helper's `remove_tree` walk). It never removes:
+(the walk the trash uses, `tree::remove`). It never removes:
 - the release `current` names;
 - the one the running generation serves;
 - the previous one, the rollback target;
@@ -269,7 +269,7 @@ served and the previous release are both kept.
   system), seeds `shared/` from it and makes `current`, as the account.
 - The helper gains `release_activate` and `release_prune`. Both run as the account, with the site, the
   deploy root and the names taken from the configuration on disk and re-validated, and fixed operations
-  only (`symlinkat`, `renameat`, the `remove_tree` walk). The security page gets a row.
+  only (`symlinkat`, `renameat`, the `tree::remove` walk). The security page gets a row.
 - The MCP texts: an agent deploying a new version calls `site_install` on the release site and checks
   with `path_check`; a rollback is `site_release_activate` with the release `site_releases` marks as
   previous; never a terminal.
