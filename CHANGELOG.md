@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.158 (unreleased)
+## 0.1.0-alpha.158 (2026-12-07)
 
 - **HTTP/2: requests a browser sends when the connection reaches its request cap are moved to a new
   connection, not failed.** When an HTTP/2 connection reached `max_requests_per_connection` (1000 by
