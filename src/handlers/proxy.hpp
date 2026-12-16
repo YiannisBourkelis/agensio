@@ -40,6 +40,11 @@ public:
     // Returns true for an Upgrade request that was forwarded as one (WebSocket).
     static bool build_head(std::string& out, const Stream& s, std::string_view target, const UpstreamConfig& policy);
 
+    // The target sent to the origin of a location whose `upstream` carries a path, into `out`: that
+    // path in place of the location's prefix. `target` is the request's as sent, `path` its
+    // normalised path (public for tests).
+    static void upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path);
+
 private:
     struct Exchange;
     void finish(Exchange& x, UpstreamResult& r);

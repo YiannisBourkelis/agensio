@@ -2406,7 +2406,12 @@ origin to its own address was never rewritten, and `host = "upstream"` sent the 
 **Target.** The client's request line is forwarded as sent. With a URI part on `upstream`
 (`http://host:port/` or `.../v1/`) the location's prefix is replaced by it, the way
 nginx's `proxy_pass` with a URI works; without one the path is untouched. Exact and
-suffix locations cannot rewrite.
+suffix locations cannot rewrite. The rest of the path goes on as the client spelled it when
+the request carries the prefix as the location writes it. A request that spells the prefix
+another way (`/%61pi/` for `/api/`, a `./` segment, a doubled slash) has the rest taken from
+the normalised path, which is decoded, and percent-encoded again: an escaped `?`, `#`, `%`
+or space stays part of the path, and the query goes on as sent. (Until 0.1.0-alpha.159 the
+decoded bytes were sent as they were, so `%3F` became the `?` of the origin's request line.)
 
 **What the origin sees**, with no configuration:
 

@@ -6526,6 +6526,36 @@ static void test_proxy() {
               head.find("cookie: ") == std::string::npos);
         head.clear();
     }
+    // A location whose upstream carries a path (ProxyHandler::upstream_target): the prefix becomes
+    // that path. A client that spells the prefix as the configuration does keeps its own spelling of
+    // the rest. One that spells it another way (an escape, a dot segment, a doubled slash) has the
+    // rest taken from the normalised path, which is decoded: it is escaped again, so a "?", a "#",
+    // a "%" or a space that was data of the path stays data (RFC 3986 2.2, 2.4) and the request line
+    // stays one (RFC 9112 3). Until 0.1.0-alpha.159 it went out as decoded: "/%61pp/secret%3Fx" asked
+    // the origin for "/secret?x", past an address or password rule on "/app/secret", which judges
+    // the path "/app/secret?x".
+    {
+        LocationConfig l;
+        l.path = "/app/";
+        l.proxy.rewrite = "/";
+        std::string t;
+        const auto sent = [&](std::string_view target, std::string_view path) -> const std::string& {
+            ProxyHandler::upstream_target(t, l, target, path);
+            return t;
+        };
+        CHECK(sent("/app/a%20b?x=1", "/app/a b") == "/a%20b?x=1");  // the prefix as configured: the rest as sent
+        CHECK(sent("/app/secret%3Fx", "/app/secret?x") == "/secret%3Fx");
+        CHECK(sent("/%61pp/a%20b?x=1", "/app/a b") == "/a%20b?x=1");
+        CHECK(sent("/%61pp/secret%3Fx", "/app/secret?x") == "/secret%3Fx");
+        CHECK(sent("/./app/secret%23", "/app/secret#") == "/secret%23");
+        CHECK(sent("//app/a%25b", "/app/a%b") == "/a%25b");
+        CHECK(sent("/%61pp/caf%C3%A9", "/app/caf\xC3\xA9") == "/caf%C3%A9");
+        CHECK(sent("/%61pp/a;b=c@d,e", "/app/a;b=c@d,e") == "/a;b=c@d,e");  // what a path may hold stays as it is
+        CHECK(sent("/%61pp/x?q=a%20b&r=%3F", "/app/x") == "/x?q=a%20b&r=%3F");  // the query as sent
+        l.proxy.rewrite = "/base/";
+        CHECK(sent("/%61pp/x%20y?q", "/app/x y") == "/base/x%20y?q");
+        CHECK(sent("/app/x%20y?q", "/app/x y") == "/base/x%20y?q");
+    }
     ProxyHandler::build_head(head, st, st.request.target, policy);
     CHECK(head.starts_with("POST /api/x?y=1 HTTP/1.1\r\n"));
     CHECK(head.find("Host: app.example.com\r\n") != std::string::npos && head.find("Accept: */*\r\n") != std::string::npos);

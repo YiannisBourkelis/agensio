@@ -339,6 +339,14 @@ path = "/stream/"
 upstream = "http://127.0.0.1:9107/"
 proxy = {{ buffering = false, request_buffering = false }}
 
+[[site.location]]                       # an address rule below a location whose upstream carries a path
+path = "/guarded/"
+upstream = "http://127.0.0.1:9107/"
+
+[[site.access]]
+path = "/guarded/headers"
+allow = ["192.0.2.1"]
+
 [[site.location]]
 path = "/down/"
 upstream = "http://127.0.0.1:9199"
@@ -4008,6 +4016,16 @@ if [ -n "$UP_PID" ]; then
   check "proxy: streamed 100 KB body" "102399" "$(curl -sS $P/stream/big | wc -c | tr -d ' ')"
   check "proxy: upstream Connection: close answered, client kept" "200 1 200 0" "$(curl -sS -o /dev/null -o /dev/null -w '%{http_code} %{num_connects} ' $P/close $P/json | sed 's/ $//')"
   check "proxy: location prefix replaced by the upstream URI" "200" "$(code "$P/api/json")"
+  # The same location asked with its prefix spelled another way (an escape, a dot segment): the rest
+  # of the path comes from the normalised path, which is decoded, and is escaped again (RFC 3986
+  # 2.2, 2.4; RFC 9112 3). Until 0.1.0-alpha.159 it went out as decoded: "%3F" became the "?" of the
+  # origin's request line and "%20" a space in it, so the origin was asked for /headers and /json
+  # (200) where the client had named another path (404), and a rule on that path was stepped around.
+  check "proxy: a path's escaped '?' or space stays data when the location's prefix is spelled another way" "404 404 404 404" \
+    "$(code "$P/api/headers%3Fzz") $(code "$P/%61pi/headers%3Fzz") $(code "$P/%61pi/json%20x") $(code --path-as-is "$P/./api/json%23")"
+  check "proxy: an address rule on a path below such a location holds for every spelling of the prefix" "403 403 403 404 404" \
+    "$(code $P/guarded/headers) $(code $P/%67uarded/headers) $(code --path-as-is $P/./guarded/headers) $(code "$P/%67uarded/headers%3Fz") $(code --path-as-is "$P/./guarded/headers%23")"
+  check "proxy: the query of such a request reaches the origin as sent" "GET /headers?q=a%20b&r=%3F HTTP/1.1" "$(curl -sS "$P/%61pi/headers?q=a%20b&r=%3F" | tr -d '\r' | head -1)"
   check "proxy: HEAD has no body" "200 0" "$(curl -sS -I $P/json -o /dev/null -w '%{http_code} %{size_download}')"
   # The origin's HEAD answer names the GET's length; it is passed through (RFC 9110 8.6), not
   # replaced by the empty body's 0 as until 2026-10-30.

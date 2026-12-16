@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-alpha.159 (unreleased)
+
+- **Reverse proxy: a path sent on to an origin under another prefix is escaped again.** A proxy
+  location whose `upstream` carries a path (`upstream = "http://127.0.0.1:3000/"` on `/app/`)
+  replaces its prefix with that path. For a request that spelled the prefix as the location writes
+  it, the rest went on as the client sent it. For one that spelled it another way (`/%61pp/`, a `./`
+  segment, a doubled slash) the rest was taken from the normalised path, which is decoded, and
+  written into the origin's request line as it was. So `/%61pp/secret%3Fx` asked the origin for
+  `/secret?x`: the `?` the client had sent as data of the path (RFC 3986 2.2) became the start of a
+  query, a `%23` became a `#`, a `%20` a space inside the request line (RFC 9112 3), a `%25` a bare
+  `%`. An address rule on `/app/secret` judges the path `/app/secret?x`, which it does not cover, so
+  such a request was let through and the origin answered for `/secret`: 403 for `/app/secret`, 200
+  for `/%61pp/secret%3Fx`. A password rule and a `refuse` pattern read the same path. The rest is
+  now percent-encoded again, as a `Location` is written: what a path may hold stays as it is,
+  anything else is escaped, and the query goes on as sent. Only locations with a path in `upstream`
+  were affected; a location without one, and a request that spells the prefix as configured, always
+  sent the client's own bytes. Found while judging the second review of `docs/design-rewrite.md`.
+  `test_proxy`, three rows of the integration suite; A/B `ab-20261216-200722.md` (the baseline, HEAD
+  against itself) and `ab-20261216-205347.md`.
+
 ## 0.1.0-alpha.158 (2026-12-07)
 
 - **HTTP/2: requests a browser sends when the connection reaches its request cap are moved to a new
