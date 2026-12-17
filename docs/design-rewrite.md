@@ -722,13 +722,14 @@ millisecond of a worker. Step 1's recommendation is that both stay out: the refu
 the 414 are what the code does, and the figure is here for the owner to decide otherwise.
 
 **Limits, per site** (decisions 6, 11 and 15): 1,000 exact and prefix rules as for redirects; 64
-patterns; 256 KB of compiled patterns, refused past it with the figure reached; 32 references in
-one `to`; `linre`'s default limits for one pattern (1,024 bytes, 32 groups, nesting 32, repeats to
-1,000), fixed and not keys; 16,384 bytes for a path whose rule places a group. Which of the two
-bounds on patterns a site meets first depends on their size (step 1): 256 KB holds forty patterns
-of the PrestaShop list's kind, four such lists, and sixty-four small ones (`^/section-7/(.*)$`)
-hold 90 KB. The refusal for the second says the figure reached, and names the rule that passes
-it where one rule does (where the joint tables do, it says so).
+patterns; 256 KB of compiled patterns, counted as what they hold (the owner, 2026-12-17: a pattern
+that comes to hold less is not charged its old figure), refused past it with the figure reached; 32
+references in one `to`; `linre`'s default limits for one pattern (1,024 bytes, 32 groups, nesting
+32, repeats to 1,000), fixed and not keys; 16,384 bytes for a path whose rule places a group. Which
+of the two bounds on patterns a site meets first depends on their size (step 1): 256 KB holds forty
+patterns of the PrestaShop list's kind, four such lists (235 KB), and sixty-four small ones
+(`^/section-7/(.*)$`) hold 88 KB. The refusal for the second says the figure reached, and names
+the rule that passes it where one rule does (where the joint tables do, it says so).
 
 **Reloads.** As first built at step 2, a reload compiled every site's patterns again, as it parses
 every site's file again, and the figures said what this section had held back for them
@@ -793,6 +794,14 @@ which asks all ten as one table; an image the first rule takes is level with ngi
 within such rows' noise (about 0.1 us), since their first rule ends the search. In memory agensio
 is the dearest of the four servers written in C once sites stop writing the same rules: 69 KB a
 site against 19 to 38, the price of tables that make the match linear, bounded by 256 KB a site.
+
+**What a pattern holds, reviewed** (2026-12-17, `linre-memory-bc-20261217.md`): of the ten patterns'
+bytes, two parts held what nothing used, and both were taken out. A pattern kept an empty name for
+each group without one (55, 1,760 bytes a list), and a match table, grown a row at a time, kept room
+for up to twice its rows (2,640 bytes). The ten hold 46.5 KB by the engine's count (49.0 before) and
+52.4 KB allocated (56.8); a site whose list is its own 64.7 KB (69.1); no code a match runs changed.
+The review's two other proposals are not built: one compiled pattern shared by the lists that hold
+its text, within a load, and back tables of the exact width.
 
 
 **Gate.**

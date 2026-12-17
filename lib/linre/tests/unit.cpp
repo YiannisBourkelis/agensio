@@ -258,11 +258,16 @@ void test_group_api() {
 
 // What a compiled pattern holds is what it uses, and memory() counts all of it.
 void test_memory() {
-    const auto held = [](const char* pattern) {
+    const auto held = [](std::string_view pattern) {
         linre::Regex re;
         linre::Error err;
         return linre::Regex::compile(pattern, {}, re, err) ? re.memory() : 0;
     };
+    // Each further `a` of ^a{K}$ adds one instruction and one row of the match table, and so the
+    // same bytes every time: nothing keeps room it does not use.
+    std::vector<std::size_t> sizes;
+    for (int k = 1; k <= 12; ++k) sizes.push_back(held("^a{" + std::to_string(k) + "}$"));
+    for (std::size_t k = 2; k < sizes.size(); ++k) CHECK(sizes[k] - sizes[k - 1] == sizes[1] - sizes[0]);
     // The same program and table: a group's name is what differs, and only a pattern that names a
     // group keeps the names.
     linre::Regex unnamed;

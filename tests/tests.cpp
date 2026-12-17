@@ -13956,7 +13956,7 @@ static void test_rewrite_rules() {
         literal.push_back(spec("/one-more", "/q"));
         p = {};
         CHECK(!build(literal, p) && p.rule == kMaxRules && has(p.message, "1000"));
-        std::vector<Spec> heavy;  // each holds about 19 KB: the bound on what a site's patterns hold comes first
+        std::vector<Spec> heavy;  // each holds about 21 KB: the bound on what a site's patterns hold comes first
         for (int i = 0; i < 20; ++i) heavy.push_back(re("^/h" + std::to_string(i) + "/[a-z]{1,500}$", "/x"));
         p = {};
         CHECK(!build(heavy, p) && has(p.message, "256 KB") && p.rule != Problem::site && p.rule < 20);

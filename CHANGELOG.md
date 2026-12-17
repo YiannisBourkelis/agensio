@@ -72,8 +72,10 @@
   the ten patterns took 1.84 to 1.87 s to reload (0.50 s without rules) and 170 to 420 MB; with
   it 0.56 to 0.63 s and 57 to 68 MB, or 178 to 202 MB where every site's list is its own
   (`rewrite-reload-20261217-045420.md` before, `-060720.md` after). A site's own list of ten such
-  patterns holds 69 KB, more than nginx (19), Apache (21) and lighttpd (38) hold for the same
-  rules: the price of tables that make a match linear in the path, bounded at 256 KB a site.
+  patterns holds 65 KB, more than nginx (19), Apache (21) and lighttpd (38) hold for the same
+  rules: the price of tables that make a match linear in the path, bounded at 256 KB a site of
+  what the patterns hold (69 KB before a pattern kept only what it uses,
+  `linre-memory-bc-20261217.md`).
 
   Tests: `test_rewrite_config` (the parser, every refusal and note, the shared lists across a
   reload), `tests/rewrite.sh`, 58 rows run by the integration suite, all but three failing on the

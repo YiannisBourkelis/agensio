@@ -1941,9 +1941,9 @@ bool Regex::compile(std::string_view pattern, const Options& options, Regex& out
         builder.build_reach();
     } else {
         impl->table.clear();
-        impl->table.shrink_to_fit();
         impl->states = 0;
     }
+    impl->table.shrink_to_fit();  // grown a row at a time: room for twice its rows at the end
     builder.build_walk();
     out.impl_ = std::move(impl);
     return true;
