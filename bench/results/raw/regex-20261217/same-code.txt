@@ -1,0 +1,230 @@
+The machine code of lib/linre before and after step 0's three answers (2026-12-17), in the two benchmark
+programs: objdump -d --no-show-raw-insn -C, each function's instructions with addresses, jump targets and
+rip-relative operands set aside, compared by function name. Built in one tree with the server's flags.
+
+== agensio_bench_regex : functions with linre:: in their name, before 92 , after 97 ; the same instruction for instruction 70 , different 22 , only before 0 , only after 5
+different (instructions before, after):
+   42 43 linre::(anonymous namespace)::Compiler::patch(std::vector<unsigned int, std::allocator<unsigned int> > const&, unsigned int)
+   1417 1413 linre::(anonymous namespace)::Compiler::repeat(linre::(anonymous namespace)::Node const&, linre::(anonymous namespace)::Frag, unsigned int, 
+   127 127 linre::(anonymous namespace)::Compiler::repeat(linre::(anonymous namespace)::Node const&, linre::(anonymous namespace)::Frag, unsigned int, 
+   2191 2117 linre::(anonymous namespace)::Compiler::run() [clone .constprop.0]
+   138 135 linre::(anonymous namespace)::Compiler::run() [clone .constprop.0] [clone .cold]
+   560 563 linre::(anonymous namespace)::Reader::char_class(unsigned long&)
+   1004 968 linre::(anonymous namespace)::Reader::open_group(unsigned long&)
+   85 85 linre::(anonymous namespace)::Reader::open_group(unsigned long&) [clone .cold]
+   1171 1097 linre::(anonymous namespace)::TableBuilder::build()
+   81 76 linre::(anonymous namespace)::TableBuilder::build() [clone .cold]
+   856 854 linre::(anonymous namespace)::TableBuilder::build_back()::{lambda(std::vector<unsigned short, std::allocator<unsigned short> >)#1}::operator
+   196 196 linre::(anonymous namespace)::TableBuilder::build_walk()
+   2418 2517 linre::Regex::compile(std::basic_string_view<char, std::char_traits<char> >, linre::Options const&, linre::Regex&, linre::Error&)
+   265 265 linre::Regex::compile(std::basic_string_view<char, std::char_traits<char> >, linre::Options const&, linre::Regex&, linre::Error&) [clone .co
+   36 40 linre::Regex::memory() const
+   7 7 linre::Regex::repeats_empty() const
+   1885 1894 linre::Set::Impl::join(std::span<linre::Regex const, 18446744073709551615ul>, unsigned int, linre::Set::Impl::Part&)
+   209 214 linre::Set::Impl::join(std::span<linre::Regex const, 18446744073709551615ul>, unsigned int, linre::Set::Impl::Part&) [clone .cold]
+   907 907 linre::Set::join(std::span<linre::Regex const, 18446744073709551615ul>, linre::Limits const&)
+   3 3 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+   89 94 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+   3 3 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+only after:
+   650 linre::(anonymous namespace)::TableBuilder::build_reach()
+   16 linre::(anonymous namespace)::TableBuilder::build_reach() [clone .cold]
+   7 linre::Regex::anchored_end() const
+   7 linre::Regex::anchored_start() const
+   58 linre::Regex::may_begin_with(std::basic_string_view<char, std::char_traits<char> >) const
+the same:
+   97 linre::(anonymous namespace)::Compiler::emit(linre::(anonymous namespace)::Wide const&)
+   2 linre::(anonymous namespace)::Compiler::emit(linre::(anonymous namespace)::Wide const&) [clone .cold]
+   539 linre::(anonymous namespace)::Compiler::too_large() [clone .isra.0]
+   47 linre::(anonymous namespace)::Compiler::too_large() [clone .isra.0] [clone .cold]
+   484 linre::(anonymous namespace)::Pike::run(unsigned int*)
+   278 linre::(anonymous namespace)::Reader::alternate_top()
+   12 linre::(anonymous namespace)::Reader::alternate_top() [clone .cold]
+   277 linre::(anonymous namespace)::Reader::concat_top()
+   12 linre::(anonymous namespace)::Reader::concat_top() [clone .cold]
+   343 linre::(anonymous namespace)::Reader::escaped(unsigned long&, bool, linre::(anonymous namespace)::Reader::Escaped&) [clone .constprop.0]
+   11 linre::(anonymous namespace)::Reader::escaped(unsigned long&, bool, linre::(anonymous namespace)::Reader::Escaped&) [clone .constprop.0] [cl
+   185 linre::(anonymous namespace)::Reader::push(linre::(anonymous namespace)::Node const&)
+   2 linre::(anonymous namespace)::Reader::push(linre::(anonymous namespace)::Node const&) [clone .cold]
+   284 linre::(anonymous namespace)::Reader::push_set(linre::(anonymous namespace)::ByteSet const&)
+   2 linre::(anonymous namespace)::Reader::push_set(linre::(anonymous namespace)::ByteSet const&) [clone .cold]
+   896 linre::(anonymous namespace)::Reader::repeat(unsigned long&)
+   86 linre::(anonymous namespace)::Reader::repeat(unsigned long&) [clone .cold]
+   565 linre::(anonymous namespace)::TableBuilder::build_back()
+   41 linre::(anonymous namespace)::TableBuilder::build_back() [clone .cold]
+   12 linre::(anonymous namespace)::TableBuilder::build_back()::{lambda(std::vector<unsigned short, std::allocator<unsigned short> >)#1}::operator
+   885 linre::(anonymous namespace)::TableBuilder::build_set(std::vector<unsigned short, std::allocator<unsigned short> > const&, std::vector<unsig
+   31 linre::(anonymous namespace)::TableBuilder::build_set(std::vector<unsigned short, std::allocator<unsigned short> > const&, std::vector<unsig
+   21 linre::(anonymous namespace)::TableBuilder::build_walk() [clone .cold]
+   485 linre::(anonymous namespace)::TableBuilder::closure(std::vector<unsigned short, std::allocator<unsigned short> > const&, bool, bool, std::ve
+   9 linre::(anonymous namespace)::TableBuilder::closure(std::vector<unsigned short, std::allocator<unsigned short> > const&, bool, bool, std::ve
+   673 linre::(anonymous namespace)::TableBuilder::decisions() [clone .constprop.0]
+   44 linre::(anonymous namespace)::TableBuilder::decisions() [clone .constprop.0] [clone .cold]
+   18 linre::(anonymous namespace)::TableBuilder::~TableBuilder()
+   287 linre::(anonymous namespace)::backtrack(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned int, unsigned int*, un
+   524 linre::(anonymous namespace)::grow(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&, bool)
+   4 linre::(anonymous namespace)::grow(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&, bool) [clone .cold]
+   111 linre::(anonymous namespace)::grow_walk(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&) [clone .part.0]
+   56 linre::(anonymous namespace)::table_run(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned long)
+   265 linre::(anonymous namespace)::walk(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned int, unsigned int*, unsigne
+   7 linre::Regex::group_count() const
+   49 linre::Regex::group_index(std::basic_string_view<char, std::char_traits<char> >) const
+   199 linre::Regex::match(std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, linre::Scratch&) 
+   7 linre::Regex::min_length() const
+   30 linre::Regex::pattern[abi:cxx11]() const
+   127 linre::Regex::prepare(linre::Scratch&) const
+   288 linre::Regex::probe(linre::Engine, std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, li
+   11 linre::Regex::program_size() const
+   9 linre::Regex::table_states() const
+   85 linre::Regex::test(std::basic_string_view<char, std::char_traits<char> >, linre::Scratch&) const
+   8 linre::Regex::walks() const
+   15 linre::Scratch::Scratch()
+   5 linre::Scratch::Scratch(linre::Scratch&&)
+   47 linre::Scratch::memory() const
+   73 linre::Scratch::operator=(linre::Scratch&&)
+   67 linre::Scratch::~Scratch()
+   53 linre::Set::Impl::run(linre::Set::Impl::Part const&, unsigned char const*, unsigned long)
+   85 linre::Set::first(std::basic_string_view<char, std::char_traits<char> >, linre::Scratch&) const
+   46 linre::Set::join(std::span<linre::Regex const, 18446744073709551615ul>, linre::Limits const&) [clone .cold]
+   30 linre::Set::joined() const
+   210 linre::Set::match(std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, linre::Scratch&) co
+   30 linre::Set::memory() const
+   20 linre::Set::operator[](unsigned long) const
+   12 linre::Set::passes() const
+   27 linre::Set::prepare(linre::Scratch&) const
+   9 linre::Set::size() const
+   19 linre::Set::table_states() const
+   23 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+   3 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+   97 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+   23 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+   3 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+   9 std::vector<linre::(anonymous namespace)::Frag, std::allocator<linre::(anonymous namespace)::Frag> >::operator[](unsigned long) [clone .part
+   30 std::vector<linre::(anonymous namespace)::Frag, std::allocator<linre::(anonymous namespace)::Frag> >::~vector()
+   9 std::vector<linre::(anonymous namespace)::Inst, std::allocator<linre::(anonymous namespace)::Inst> >::operator[](unsigned long) [clone .part
+   68 std::vector<linre::Regex, std::allocator<linre::Regex> >::~vector()
+where the four entry points lie (address, address mod 64):
+  bench/tmp/c211/base/agensio_bench_regex
+    000000000001d530  48  linre::Set::first(std::b
+    000000000001d650  16  linre::Set::match(std::b
+    000000000001cb20  32  linre::Regex::test(std::
+    000000000001cc70  48  linre::Regex::match(std:
+  bench/tmp/regex-build/agensio_bench_regex
+    000000000001e310  16  linre::Set::first(std::b
+    000000000001e430  48  linre::Set::match(std::b
+    000000000001d900   0  linre::Regex::test(std::
+    000000000001da50  16  linre::Regex::match(std:
+
+== linre_bench : functions with linre:: in their name, before 92 , after 97 ; the same instruction for instruction 70 , different 22 , only before 0 , only after 5
+different (instructions before, after):
+   42 43 linre::(anonymous namespace)::Compiler::patch(std::vector<unsigned int, std::allocator<unsigned int> > const&, unsigned int)
+   1417 1413 linre::(anonymous namespace)::Compiler::repeat(linre::(anonymous namespace)::Node const&, linre::(anonymous namespace)::Frag, unsigned int, 
+   127 127 linre::(anonymous namespace)::Compiler::repeat(linre::(anonymous namespace)::Node const&, linre::(anonymous namespace)::Frag, unsigned int, 
+   2191 2117 linre::(anonymous namespace)::Compiler::run() [clone .constprop.0]
+   138 135 linre::(anonymous namespace)::Compiler::run() [clone .constprop.0] [clone .cold]
+   560 563 linre::(anonymous namespace)::Reader::char_class(unsigned long&)
+   1004 968 linre::(anonymous namespace)::Reader::open_group(unsigned long&)
+   85 85 linre::(anonymous namespace)::Reader::open_group(unsigned long&) [clone .cold]
+   1171 1097 linre::(anonymous namespace)::TableBuilder::build()
+   81 76 linre::(anonymous namespace)::TableBuilder::build() [clone .cold]
+   856 854 linre::(anonymous namespace)::TableBuilder::build_back()::{lambda(std::vector<unsigned short, std::allocator<unsigned short> >)#1}::operator
+   196 196 linre::(anonymous namespace)::TableBuilder::build_walk()
+   2418 2517 linre::Regex::compile(std::basic_string_view<char, std::char_traits<char> >, linre::Options const&, linre::Regex&, linre::Error&)
+   265 265 linre::Regex::compile(std::basic_string_view<char, std::char_traits<char> >, linre::Options const&, linre::Regex&, linre::Error&) [clone .co
+   36 40 linre::Regex::memory() const
+   7 7 linre::Regex::repeats_empty() const
+   1885 1894 linre::Set::Impl::join(std::span<linre::Regex const, 18446744073709551615ul>, unsigned int, linre::Set::Impl::Part&)
+   209 214 linre::Set::Impl::join(std::span<linre::Regex const, 18446744073709551615ul>, unsigned int, linre::Set::Impl::Part&) [clone .cold]
+   907 907 linre::Set::join(std::span<linre::Regex const, 18446744073709551615ul>, linre::Limits const&)
+   3 3 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+   89 94 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+   3 3 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+only after:
+   650 linre::(anonymous namespace)::TableBuilder::build_reach()
+   16 linre::(anonymous namespace)::TableBuilder::build_reach() [clone .cold]
+   7 linre::Regex::anchored_end() const
+   7 linre::Regex::anchored_start() const
+   58 linre::Regex::may_begin_with(std::basic_string_view<char, std::char_traits<char> >) const
+the same:
+   97 linre::(anonymous namespace)::Compiler::emit(linre::(anonymous namespace)::Wide const&)
+   2 linre::(anonymous namespace)::Compiler::emit(linre::(anonymous namespace)::Wide const&) [clone .cold]
+   539 linre::(anonymous namespace)::Compiler::too_large() [clone .isra.0]
+   47 linre::(anonymous namespace)::Compiler::too_large() [clone .isra.0] [clone .cold]
+   484 linre::(anonymous namespace)::Pike::run(unsigned int*)
+   278 linre::(anonymous namespace)::Reader::alternate_top()
+   12 linre::(anonymous namespace)::Reader::alternate_top() [clone .cold]
+   277 linre::(anonymous namespace)::Reader::concat_top()
+   12 linre::(anonymous namespace)::Reader::concat_top() [clone .cold]
+   343 linre::(anonymous namespace)::Reader::escaped(unsigned long&, bool, linre::(anonymous namespace)::Reader::Escaped&) [clone .constprop.0]
+   11 linre::(anonymous namespace)::Reader::escaped(unsigned long&, bool, linre::(anonymous namespace)::Reader::Escaped&) [clone .constprop.0] [cl
+   185 linre::(anonymous namespace)::Reader::push(linre::(anonymous namespace)::Node const&)
+   2 linre::(anonymous namespace)::Reader::push(linre::(anonymous namespace)::Node const&) [clone .cold]
+   284 linre::(anonymous namespace)::Reader::push_set(linre::(anonymous namespace)::ByteSet const&)
+   2 linre::(anonymous namespace)::Reader::push_set(linre::(anonymous namespace)::ByteSet const&) [clone .cold]
+   896 linre::(anonymous namespace)::Reader::repeat(unsigned long&)
+   86 linre::(anonymous namespace)::Reader::repeat(unsigned long&) [clone .cold]
+   565 linre::(anonymous namespace)::TableBuilder::build_back()
+   41 linre::(anonymous namespace)::TableBuilder::build_back() [clone .cold]
+   12 linre::(anonymous namespace)::TableBuilder::build_back()::{lambda(std::vector<unsigned short, std::allocator<unsigned short> >)#1}::operator
+   885 linre::(anonymous namespace)::TableBuilder::build_set(std::vector<unsigned short, std::allocator<unsigned short> > const&, std::vector<unsig
+   31 linre::(anonymous namespace)::TableBuilder::build_set(std::vector<unsigned short, std::allocator<unsigned short> > const&, std::vector<unsig
+   21 linre::(anonymous namespace)::TableBuilder::build_walk() [clone .cold]
+   485 linre::(anonymous namespace)::TableBuilder::closure(std::vector<unsigned short, std::allocator<unsigned short> > const&, bool, bool, std::ve
+   9 linre::(anonymous namespace)::TableBuilder::closure(std::vector<unsigned short, std::allocator<unsigned short> > const&, bool, bool, std::ve
+   673 linre::(anonymous namespace)::TableBuilder::decisions() [clone .constprop.0]
+   44 linre::(anonymous namespace)::TableBuilder::decisions() [clone .constprop.0] [clone .cold]
+   18 linre::(anonymous namespace)::TableBuilder::~TableBuilder()
+   287 linre::(anonymous namespace)::backtrack(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned int, unsigned int*, un
+   524 linre::(anonymous namespace)::grow(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&, bool)
+   4 linre::(anonymous namespace)::grow(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&, bool) [clone .cold]
+   111 linre::(anonymous namespace)::grow_walk(linre::(anonymous namespace)::Work&, linre::(anonymous namespace)::Compiled const&) [clone .part.0]
+   56 linre::(anonymous namespace)::table_run(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned long)
+   265 linre::(anonymous namespace)::walk(linre::(anonymous namespace)::Compiled const&, unsigned char const*, unsigned int, unsigned int*, unsigne
+   7 linre::Regex::group_count() const
+   49 linre::Regex::group_index(std::basic_string_view<char, std::char_traits<char> >) const
+   199 linre::Regex::match(std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, linre::Scratch&) 
+   7 linre::Regex::min_length() const
+   30 linre::Regex::pattern[abi:cxx11]() const
+   127 linre::Regex::prepare(linre::Scratch&) const
+   288 linre::Regex::probe(linre::Engine, std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, li
+   11 linre::Regex::program_size() const
+   9 linre::Regex::table_states() const
+   85 linre::Regex::test(std::basic_string_view<char, std::char_traits<char> >, linre::Scratch&) const
+   8 linre::Regex::walks() const
+   15 linre::Scratch::Scratch()
+   5 linre::Scratch::Scratch(linre::Scratch&&)
+   47 linre::Scratch::memory() const
+   73 linre::Scratch::operator=(linre::Scratch&&)
+   67 linre::Scratch::~Scratch()
+   53 linre::Set::Impl::run(linre::Set::Impl::Part const&, unsigned char const*, unsigned long)
+   85 linre::Set::first(std::basic_string_view<char, std::char_traits<char> >, linre::Scratch&) const
+   46 linre::Set::join(std::span<linre::Regex const, 18446744073709551615ul>, linre::Limits const&) [clone .cold]
+   30 linre::Set::joined() const
+   210 linre::Set::match(std::basic_string_view<char, std::char_traits<char> >, std::span<linre::Span, 18446744073709551615ul>, linre::Scratch&) co
+   30 linre::Set::memory() const
+   20 linre::Set::operator[](unsigned long) const
+   12 linre::Set::passes() const
+   27 linre::Set::prepare(linre::Scratch&) const
+   9 linre::Set::size() const
+   19 linre::Set::table_states() const
+   23 std::_Sp_counted_ptr_inplace<linre::Regex::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+   3 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_destroy()
+   97 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_dispose()
+   23 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::_M_get_deleter(std::type_info const&)
+   3 std::_Sp_counted_ptr_inplace<linre::Set::Impl, std::allocator<void>, (__gnu_cxx::_Lock_policy)2>::~_Sp_counted_ptr_inplace()
+   9 std::vector<linre::(anonymous namespace)::Frag, std::allocator<linre::(anonymous namespace)::Frag> >::operator[](unsigned long) [clone .part
+   30 std::vector<linre::(anonymous namespace)::Frag, std::allocator<linre::(anonymous namespace)::Frag> >::~vector()
+   9 std::vector<linre::(anonymous namespace)::Inst, std::allocator<linre::(anonymous namespace)::Inst> >::operator[](unsigned long) [clone .part
+   68 std::vector<linre::Regex, std::allocator<linre::Regex> >::~vector()
+where the four entry points lie (address, address mod 64):
+  bench/tmp/c211/base/linre_bench
+    000000000002c230  48  linre::Set::first(std::b
+    000000000002c350  16  linre::Set::match(std::b
+    000000000002b820  32  linre::Regex::test(std::
+    000000000002b970  48  linre::Regex::match(std:
+  bench/tmp/regex-build/lib/linre/linre_bench
+    000000000002d690  16  linre::Set::first(std::b
+    000000000002d7b0  48  linre::Set::match(std::b
+    000000000002cc80   0  linre::Regex::test(std::
+    000000000002cdd0  16  linre::Regex::match(std:
+

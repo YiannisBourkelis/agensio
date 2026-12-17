@@ -1,6 +1,8 @@
 # Design: `[[site.rewrite]]`, a path answered as another path of the site
 
-Status: designed and decided, nothing built. The owner decided the names on 2026-12-16 (the table
+Status: designed and decided; step 0 of section 13 is built (2026-12-17: the engine committed, and
+what the server asks of a compiled pattern), nothing of the table itself. The owner decided the
+names on 2026-12-16 (the table
 is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]`;
 `reports/URL rewrite setting names.md` is the research under that choice), then every question of
 section 14 as recommended. A second reviewer then read the design twice. Its sixteen findings of
@@ -948,15 +950,21 @@ to   = "/archive"
 
 Each its own commit, with tests that fail on the code before it.
 
-0. **`lib/linre` as it stands**, committed with its tests, fuzzer and results (it is untracked
-   today). Then what the server needs of it, read from the compiled pattern: whether it is tied
-   to the text's start and to its end, and whether some text that begins with given bytes can
-   match. That one query serves the leading-slash refusal (the bytes are `/`; 5.2) and the note
-   for a prefix rule (the bytes are its `from`; section 7): the match table is a whole
-   automaton, so it is a walk over the bytes and one lookup of the states that can still reach a
-   match. Whether a pattern has its table and whether its groups are found in one pass it says
-   already (`table_states()`, `walks()`), and a set says which pattern takes a text without
-   finding groups (`Set::first`).
+0. **Done, 2026-12-17.** `lib/linre` as it stood, committed with its tests, fuzzer and results.
+   Then what the server needs of it, read from the compiled pattern: whether it is tied to the
+   text's start and to its end (`Regex::anchored_start()`, `anchored_end()`: read off the
+   program, a proof when true), and whether some text that begins with given bytes can match
+   (`Regex::may_begin_with(prefix)`). That one query serves the leading-slash refusal (the
+   bytes are `/`; 5.2) and the note for a prefix rule (section 7: its `from` itself is asked
+   with `test()`, the paths below it with `from` and a `/` as the bytes): the match table is a
+   whole automaton, so it is a walk over the bytes and one lookup of a bit, kept for each row
+   when the pattern is compiled, that says whether any text still leads from there to a match.
+   It is exact for a pattern with its table and says "may" for one without, which the server
+   refuses before it asks (decision 11). Whether a pattern has its table and whether its groups
+   are found in one pass it said already (`table_states()`, `walks()`), and a set says which
+   pattern takes a text without finding groups (`Set::first`). Held to RE2's matches, to the
+   matcher itself by brute force, and by the fuzzer; measured in
+   `bench/results/regex-20261217.md`.
 1. **`src/core/rewrite.hpp`**: compiling `from` and `to` (a path or `"unchanged"`), the writer of
    6.3, the order of 5.5, both kinds as one function of (rules, kind, path, query), unit tests,
    `fuzz_rewrite` over (rule, path, query) with the assertions of section 12. The rule sets of

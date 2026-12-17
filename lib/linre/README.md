@@ -61,6 +61,26 @@ same however the list was cut.
 A compiled `Regex` or `Set` is immutable and may be shared by any number of threads. A `Scratch`
 belongs to one thread.
 
+### What a pattern says of every text
+
+A rule can be judged when it is loaded, before any text is asked:
+
+```cpp
+re.anchored_start();      // no match begins after the text's start
+re.anchored_end();        // no match ends before the text's end
+re.may_begin_with("/");   // whether some text that begins with these bytes matches
+```
+
+- `anchored_start()` and `anchored_end()` are read off the compiled program, so they see what the
+  pattern's text hides: `^/a|/b$` is tied to neither end (it reads "starts with `/a`, or ends with
+  `/b`"), `^(?:/a|/b)$` to both. True is a proof. A pattern that holds a way no text can take
+  (`b^c|^a$`) may answer false though each of its matches is so tied.
+- `may_begin_with(prefix)` is read off the match table, one lookup a byte of the prefix, and is
+  exact: `^a/(.*)$` cannot match a text that begins with `/`, `^(?:a|/a)$` can; `^/api/(.*)$`
+  takes texts below `/api/` and none below `/blog/`. The pattern is asked as `test()` asks it, so
+  one that may match anywhere takes a text whatever it begins with. A pattern without its match
+  table (`table_states() == 0`) answers true, which says nothing.
+
 ## The syntax
 
 What Perl, PCRE and RE2 share, less what cannot be matched in linear time:
@@ -132,7 +152,9 @@ A text longer than 2 GB matches nothing.
    a range or a set, split two ways, record a position, test an anchor.
 3. **Tables**, built when the pattern is compiled, each within `table_cells` and a work budget:
    - the *match table*: a deterministic automaton over the program (bytes folded into the classes
-     the pattern tells apart), which says whether a text matches at about a nanosecond a byte;
+     the pattern tells apart), which says whether a text matches at about a nanosecond a byte; and
+     a bit for each of its rows, whether any text still leads from there to a match (more rows
+     than the one "no" can be without: `a$b` after its `a`), which is what `may_begin_with` reads;
    - for the groups, what the next byte says at every fork of the program, and a second table read
      from the text's end, whose rows say which instructions can still reach a match.
 4. **Four matchers**, each linear:
@@ -154,16 +176,20 @@ pattern ends with (`...\.jpg$`), is answered without being read.
 ## How it is tested
 
 - `tests/unit.cpp`: the syntax, the refusals, the limits, linear time on the classic pathological
-  patterns, no allocation after `prepare()`, the set; every case through every matcher.
+  patterns, no allocation after `prepare()`, the set; every case through every matcher. What a
+  pattern says of every text is held to the matcher itself: over a small alphabet, a prefix may
+  begin a matching text exactly when one of its continuations matches.
 - `tests/diff_re2.cpp` (`tests/diff.sh`): linre against RE2 on random patterns and on every pattern
   of up to six pieces over a small alphabet: whether each text matches, where, and every group, for
   every matcher, and for lists of four patterns the set's answer and groups. Outside the empty
   repeats above, not one difference is accepted. The run of 2026-12-13: 12,000,000 random patterns
   and 49,659,540 enumerated ones (1,496,954 compiled by both), 481 million texts, and 3,374,232
-  lists asked 120 million texts; 0 differences.
+  lists asked 120 million texts; 0 differences. Since 2026-12-17 the same run holds what a pattern
+  says of every text to RE2's match of each: 243 million matches, 0 differences.
 - `tests/fuzz_linre.cpp` (libFuzzer with AddressSanitizer and UBSan; `tests/check.hpp` says what is
   held): the matchers against each other on arbitrary patterns and texts under arbitrary limits,
-  and a set against its patterns asked one by one. `tests/corpus/` seeds it and is replayed by the
+  what a pattern says of every text against the match found, and a set against its patterns asked
+  one by one. `tests/corpus/` seeds it and is replayed by the
   unit tests. The run of 2026-12-13: 1,790,836 inputs, clean; its corpus of 12,300 inputs replayed
   under valgrind's memcheck, no read of memory never written.
 
@@ -201,6 +227,11 @@ Ryzen 9 9900X, the server's hardened build):
 PCRE2's JIT is faster where a rule matches and its groups are wanted (three to five times on one
 rule), and every other engine is faster per byte on texts of kilobytes (linre 1.07 ns a byte, RE2
 0.92, PCRE2 0.59, its JIT 0.20).
+
+What a pattern says of every text (`bench/results/regex-20261217.md`, the benchmark's last table):
+the two ties are flags, `may_begin_with` about 0.85 ns a byte of the prefix; marking the table's
+rows adds 0 to 5 % to compiling a rule of the kind a site writes (7 % on a table of 4,099 rows) and
+32 bytes to what it holds; a match runs the instructions it ran before.
 
 ## Not built
 

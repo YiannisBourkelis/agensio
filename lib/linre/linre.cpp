@@ -698,6 +698,7 @@ struct Compiled {
     u32 groups = 0;
     u32 marks = 0;
     bool anchored = false;        // a match can only begin at the text's start
+    bool anchored_end = false;    // a match can only end at the text's end
     bool empty_loop = false;      // a repeat that can run again over an operand that can match nothing
     u32 min_len = 0;
     std::string suffix;           // every match ends the text, with these bytes
@@ -723,6 +724,11 @@ struct Compiled {
     std::vector<u64> live;
     u32 back_shift = 0;
     u32 live_words = 0;
+
+    // The match table's rows from which some text still reaches a match, a bit a row: more than
+    // row 0 can be without one (`a$b` after its "a"). What Regex::may_begin_with answers from, when
+    // a configuration loads: last here, so that what a match reads lies where it did without it.
+    std::vector<u64> reach;
 };
 
 bool is_eater(Op op) noexcept { return op == Op::byte || op == Op::range || op == Op::set; }
@@ -1105,6 +1111,39 @@ public:
         return !closure(ends, false, true, none);
     }
 
+    // Whether a match can end only at the text's end: no way leads from the program's start to a
+    // match without passing a `$`, which holds nowhere else, and after which nothing is eaten. A
+    // `^` is let through wherever it stands, so a way no text can take (`a^b`) counts as one, and
+    // the answer errs to "no".
+    bool anchored_end() {
+        ++gen_;
+        todo_.clear();
+        todo_.push_back(0);
+        while (!todo_.empty()) {
+            const u16 pc = todo_.back();
+            todo_.pop_back();
+            if (seen_[pc] == gen_) continue;
+            seen_[pc] = gen_;
+            const Inst& in = m_.prog[pc];
+            switch (in.op) {
+            case Op::match: return false;
+            case Op::split:
+                todo_.push_back(in.b);
+                todo_.push_back(in.out);
+                break;
+            case Op::byte:
+            case Op::range:
+            case Op::set:
+            case Op::save:
+            case Op::begin: todo_.push_back(in.out); break;
+            case Op::end:
+            case Op::fail:
+            case Op::nop: break;
+            }
+        }
+        return true;
+    }
+
     // Bytes the program treats alike share a class: every set an instruction eats splits the
     // classes it cuts through.
     void classes() {
@@ -1183,6 +1222,41 @@ public:
         }
         m_.states = static_cast<u32>(kernels.size());
         return true;
+    }
+
+    // Which rows of the match table still lead to a match: the row "yes", a row that answers yes
+    // when the text ends there, and every row a byte takes to one of those. Found backwards from
+    // them, each cell of the table looked at twice.
+    void build_reach() {
+        const u32 stride = m_.stride, eot = stride - 1, rows = m_.states;
+        const std::vector<u16>& t = m_.table;
+        // The rows that lead to each row, listed one row after another: `at[r]` ends up where the
+        // list of row r begins, and `at[r + 1]` where it ends.
+        std::vector<u32> at(std::size_t{rows} + 1, 0);
+        for (u32 r = 2; r < rows; ++r)
+            for (u32 c = 0; c < eot; ++c) ++at[t[std::size_t{r} * stride + c] / stride];
+        for (u32 r = 0; r < rows; ++r) at[r + 1] += at[r];
+        std::vector<u16> from(at[rows]);
+        for (u32 r = 2; r < rows; ++r)
+            for (u32 c = 0; c < eot; ++c) from[--at[t[std::size_t{r} * stride + c] / stride]] = static_cast<u16>(r);
+
+        m_.reach.assign((std::size_t{rows} + 63) / 64, 0);
+        todo_.clear();
+        const auto reached = [&](u32 r) {
+            u64& word = m_.reach[r >> 6];
+            const u64 bit = u64{1} << (r & 63);
+            if ((word & bit) != 0) return;
+            word |= bit;
+            todo_.push_back(static_cast<u16>(r));
+        };
+        reached(1);
+        for (u32 r = 2; r < rows; ++r)
+            if (t[std::size_t{r} * stride + eot] == stride) reached(r);
+        while (!todo_.empty()) {
+            const u32 r = todo_.back();
+            todo_.pop_back();
+            for (u32 k = at[r]; k < at[r + 1]; ++k) reached(from[k]);
+        }
     }
 
     // The joint table of several programs laid one after another (`entries[k]`: where the k-th
@@ -1861,7 +1935,10 @@ bool Regex::compile(std::string_view pattern, const Options& options, Regex& out
     measure(tree, *impl);
     TableBuilder builder(*impl, options.limits.table_cells);
     impl->anchored = builder.anchored();
-    if (!builder.build()) {
+    impl->anchored_end = builder.anchored_end();
+    if (builder.build()) {
+        builder.build_reach();
+    } else {
         impl->table.clear();
         impl->table.shrink_to_fit();
         impl->states = 0;
@@ -1889,7 +1966,7 @@ std::size_t Regex::memory() const noexcept {
     if (!impl_) return 0;
     return sizeof(Impl) + impl_->prog.capacity() * sizeof(Inst) + impl_->sets.capacity() * sizeof(ByteSet) +
            impl_->table.capacity() * sizeof(u16) + impl_->pattern.capacity() + impl_->decide.capacity() +
-           impl_->back.capacity() * sizeof(u16) + impl_->live.capacity() * sizeof(u64);
+           impl_->back.capacity() * sizeof(u16) + impl_->live.capacity() * sizeof(u64) + impl_->reach.capacity() * sizeof(u64);
 }
 
 std::uint32_t Regex::program_size() const noexcept { return impl_ ? static_cast<u32>(impl_->prog.size()) : 0; }
@@ -1897,6 +1974,22 @@ std::uint32_t Regex::table_states() const noexcept { return impl_ ? impl_->state
 bool Regex::walks() const noexcept { return impl_ && impl_->walk; }
 std::uint32_t Regex::min_length() const noexcept { return impl_ ? impl_->min_len : 0; }
 bool Regex::repeats_empty() const noexcept { return impl_ && impl_->empty_loop; }
+bool Regex::anchored_start() const noexcept { return impl_ && impl_->anchored; }
+bool Regex::anchored_end() const noexcept { return impl_ && impl_->anchored_end; }
+
+bool Regex::may_begin_with(std::string_view prefix) const noexcept {
+    if (!impl_ || prefix.size() > kMaxText) return false;
+    const Compiled& m = *impl_;
+    if (m.table.empty()) return true;  // not known without the table
+    const u16* t = m.table.data();
+    u32 s = m.start;
+    for (const char ch : prefix) {
+        if (s <= m.stride) break;  // "no" and "yes" lead to themselves
+        s = t[s + m.cls[static_cast<u8>(ch)]];
+    }
+    const u32 row = s / m.stride;
+    return ((m.reach[row >> 6] >> (row & 63)) & 1) != 0;
+}
 
 void Regex::prepare(Scratch& scratch) const {
     if (!impl_) return;

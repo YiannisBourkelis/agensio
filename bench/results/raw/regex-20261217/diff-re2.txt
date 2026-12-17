@@ -1,0 +1,2 @@
+random: 12000000 patterns, 12000000 compiled by both, 0 only by RE2, 300000000 texts, 158548237 matches, 0 differences; 858451 repeat something empty, 89 of them answered differently; the walk took 11141484; 3000000 lists of four, 2999775 with a joint table, asked 75000000 texts
+exhaust: 49659540 patterns, 1496954 compiled by both, 1034633 only by RE2, 181131434 texts, 84536611 matches, 0 differences; 62376 repeat something empty, 0 of them answered differently; the walk took 1434578; 374232 lists of four, 374232 with a joint table, asked 45282072 texts

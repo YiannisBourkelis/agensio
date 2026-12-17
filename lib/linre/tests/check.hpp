@@ -3,7 +3,8 @@
 // feed, and the text after it. A pattern is compiled under the options' limits; when it compiles,
 // the table, the backtracker, the Pike machine and the automatic choice must agree on whether the
 // text matches, the three that record groups on every group, and what the pattern says of itself
-// (its shortest match) must hold of the match found. Any disagreement aborts.
+// (its shortest match, where its matches begin and end, which bytes a matching text may begin
+// with) must hold of the match found. Any disagreement aborts.
 //
 // An input whose first byte has its top bit set is a list of patterns instead: a line each, an
 // empty line, then the text. Those that compile are joined into a Set, whose answer must be the
@@ -76,7 +77,20 @@ inline void one(const std::uint8_t* data, std::size_t size) {
     if (by_choice != by_pike) fail("the automatic choice and the Pike machine disagree", pattern, text);
     if (re.test(text, scratch) != (by_pike == 1)) fail("test() and the Pike machine disagree", pattern, text);
     if (re.match(text, {}, scratch) != (by_pike == 1)) fail("match() without groups and the Pike machine disagree", pattern, text);
+
+    // What the pattern says of every text must hold of this one. Once no text that begins with
+    // these bytes matches, none that begins with more of them does, and this text does not.
+    bool may = true;
+    for (std::size_t k = 0; k <= text.size(); k = k < 96 || k == text.size() ? k + 1 : text.size()) {
+        const bool now = re.may_begin_with(text.substr(0, k));
+        if (now && !may) fail("a text may match again after bytes that no matching text begins with", pattern, text);
+        may = now;
+    }
+    if (by_pike == 1 && !may) fail("a text matches that no matching text may begin with", pattern, text);
+    if (re.table_states() == 0 && !may) fail("a pattern without its table says what it cannot know", pattern, text);
     if (by_pike != 1) return;
+    if (re.anchored_start() && pike[0].begin != 0) fail("a match begins after the start, of a pattern tied to it", pattern, text);
+    if (re.anchored_end() && pike[0].end != text.size()) fail("a match ends before the end, of a pattern tied to it", pattern, text);
 
     if (text.size() < re.min_length()) fail("a match shorter than the pattern's shortest", pattern, text);
     for (std::size_t k = 0; k < count; ++k) {

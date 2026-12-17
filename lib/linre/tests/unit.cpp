@@ -1,11 +1,13 @@
 // linre's unit tests: what matches and where, what is refused and with which words, the limits, the
 // three matchers held to each other, linear time on the patterns that stall a backtracking matcher,
-// and no allocation in a match. No framework: a failed check prints its line and the run exits 1.
+// what a pattern says of every text at once, and no allocation in a match. No framework: a failed
+// check prints its line and the run exits 1.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <new>
 #include <string>
@@ -645,6 +647,175 @@ void test_set() {
     CHECK(hundred.first("/other", scratch) == linre::Set::none);
 }
 
+// What a pattern says of every text at once, for whoever checks a rule when it is loaded: whether
+// its matches are tied to the text's start and to its end, and whether a text that begins with
+// given bytes can match at all.
+void test_every_text() {
+    const auto compiled = [](std::string_view pattern, const linre::Options& options = {}) {
+        linre::Regex re;
+        linre::Error err;
+        if (!linre::Regex::compile(pattern, options, re, err)) {
+            std::printf("FAIL: /%.*s/ does not compile: %s\n", static_cast<int>(pattern.size()), pattern.data(), err.message.c_str());
+            ++g_failed;
+        }
+        return re;
+    };
+
+    // Tied to the start, to the end: judged on the compiled pattern, so "^/a|/b$", which reads as
+    // "starts with /a, or ends with /b", is tied to neither.
+    struct Tie {
+        const char* pattern;
+        bool start, end;
+    };
+    for (const Tie& c : std::initializer_list<Tie>{
+             {"^/a$", true, true},
+             {"\\A/a\\z", true, true},
+             {"^(?:/a|/b)$", true, true},
+             {"^/old/.*$", true, true},
+             {"^.*$", true, true},
+             {"^/a.*?$", true, true},
+             {"^(/[a-z]+)*/?$", true, true},
+             {"(?i)^/API$", true, true},
+             {"^(a$|b$)", true, true},
+             {"^(?:a|b)c$|^d$", true, true},
+             {"^$", true, true},
+             {"^/((\\d)(?:-[\\w-]*)?)/.+\\.(jpe?g|png|webp|avif)$", true, true},
+             {"^/a|/b$", false, false},
+             {"/a", false, false},
+             {"a*", false, false},
+             {"x|^y$", false, false},
+             {"^/a", true, false},
+             {"^", true, false},
+             {"^a$|^b", true, false},
+             {"^(a|b$)", true, false},
+             {"/a$", false, true},
+             {"$", false, true},  // it matches at the end of any text, which is not its start
+             {"(?:^|x)a$", false, true},
+             {"\\.(?:css|js)$", false, true},
+         }) {
+        const linre::Regex re = compiled(c.pattern);
+        if (re.anchored_start() != c.start || re.anchored_end() != c.end) {
+            std::printf("FAIL /%s/: tied to the start %d and to the end %d, want %d and %d\n", c.pattern, re.anchored_start() ? 1 : 0,
+                        re.anchored_end() ? 1 : 0, c.start ? 1 : 0, c.end ? 1 : 0);
+            ++g_failed;
+        }
+    }
+
+    // Whether some text that begins with these bytes matches.
+    struct Begin {
+        const char* pattern;
+        const char* prefix;
+        bool may;
+    };
+    for (const Begin& c : std::initializer_list<Begin>{
+             // A rule for a request path: does any path, which begins with '/', match it?
+             {"^[/]a$", "/", true},
+             {"^\\x2Fa$", "/", true},
+             {"^(?:/a|/b)$", "/", true},
+             {"^.*$", "/", true},
+             {"^.(.*)$", "/", true},
+             {"^(?:abc)?/a$", "/", true},
+             {"^(?:b)?/a$", "/", true},
+             {"^(?:a|/a)$", "/", true},
+             {"^a/(.*)$", "/", false},
+             {"^[a-z]+$", "/", false},
+             {"^$", "/", false},
+             {"^images_ie/?([^/]+)\\.(jpe?g|png|gif)$", "/", false},  // a rule written for an .htaccess file
+             // A rule beside a prefix: does it take anything below it?
+             {"^/api/(.*)$", "/api/", true},
+             {"^/api/(.*)$", "/api", true},
+             {"^/api/(.*)$", "", true},
+             {"^/api/(.*)$", "/blog/", false},
+             {"^/api/(.*)$", "/apiculture", false},
+             {"^/blog/(.*)$", "/api/", false},
+             {"^/api(?:/(.*))?$", "/ap", true},
+             {"^/api(?:/(.*))?$", "/api", true},
+             {"^/api(?:/(.*))?$", "/api/products", true},
+             {"^/api(?:/(.*))?$", "/apiculture", false},
+             {"^/api(?:/(.*))?$", "/b", false},
+             // A pattern that may match anywhere takes a text whatever it begins with.
+             {"foo", "zzz", true},
+             {"foo$", "zzz", true},
+             {"a*", "zzz", true},
+             {"^foo", "f", true},
+             {"^foo", "foobar", true},
+             {"^foo", "g", false},
+             {"^foo$", "fo", true},
+             {"^foo$", "foo", true},
+             {"^foo$", "foox", false},
+             // After "a" the first way waits for the text's end and then for a "b": nothing leads on
+             // from there, though the table has a row for it.
+             {"^a$b|^c$", "", true},
+             {"^a$b|^c$", "c", true},
+             {"^a$b|^c$", "a", false},
+             {"^a$b|^c$", "cc", false},
+             // Patterns no text matches.
+             {"a^b", "", false},
+             {"$a", "", false},
+             {"$a", "a", false},
+             {"(?i)^/API$", "/a", true},
+             {"(?i)^/API$", "/Ap", true},
+             {"(?i)^/API$", "/b", false},
+             {"^/καφές/(\\d+)$", "/κ", true},
+             {"^/καφές/(\\d+)$", "/καφές/1", true},
+             {"^/καφές/(\\d+)$", "/καφές/x", false},
+         }) {
+        const linre::Regex re = compiled(c.pattern);
+        CHECK(re.table_states() != 0);
+        if (re.may_begin_with(c.prefix) != c.may) {
+            std::printf("FAIL /%s/: a text that begins with \"%s\" %s match, want the other\n", c.pattern, c.prefix,
+                        c.may ? "cannot" : "may");
+            ++g_failed;
+        }
+    }
+
+    // A table of thousands of rows, each asked whether it leads on.
+    linre::Regex wide = compiled("^(?:a|b)*a(?:a|b){12}$");
+    CHECK(wide.table_states() > 4000);
+    CHECK(wide.may_begin_with("") && wide.may_begin_with("abba") && wide.may_begin_with(std::string(40, 'b')));
+    CHECK(!wide.may_begin_with("c") && !wide.may_begin_with("abc") && !wide.may_begin_with(std::string(40, 'b') + "/"));
+
+    // Held to the matcher itself: over a small alphabet, a text of up to four bytes may begin a
+    // matching text exactly when one of its continuations by up to five bytes matches. (Each
+    // pattern here that can still match does so within five more bytes.)
+    std::vector<std::string> texts{""};
+    std::vector<std::size_t> first_of_length{0};
+    for (int length = 1; length <= 5; ++length) {
+        first_of_length.push_back(texts.size());
+        const std::size_t from = first_of_length[static_cast<std::size_t>(length) - 1], to = texts.size();
+        for (std::size_t k = from; k < to; ++k)
+            for (const char ch : {'/', 'a', 'b'}) texts.push_back(texts[k] + ch);
+    }
+    linre::Scratch scratch;
+    for (const char* pattern : {"^/a$", "^(?:/a|/b)$", "^a/(.*)$", "^/a+b$", "^(?:ab)*/$", "a/b", "b$", "^$", "^a$b|^b$",
+                                "^/(?:a|b){2}$", "^.(.*)$", "^[^/]+/a$", "^/a|/b$", "(?:^|/)ab$", "^(?:a|/a)b?$", "a^b",
+                                "^(?:/[ab]+)*$", "^/(a|b/)*a$", "^(?i)/A/B$", "$", "^"}) {
+        const linre::Regex re = compiled(pattern);
+        CHECK(re.table_states() != 0);
+        for (std::size_t p = 0; p < first_of_length[5]; ++p) {  // every text of up to four bytes
+            bool want = false;
+            for (std::size_t w = 0; w < texts.size() && !want; ++w) want = re.test(texts[p] + texts[w], scratch);
+            if (re.may_begin_with(texts[p]) != want) {
+                std::printf("FAIL /%s/: a text that begins with \"%s\" %s match, and the matcher says the other\n", pattern,
+                            texts[p].c_str(), want ? "cannot" : "may");
+                ++g_failed;
+            }
+        }
+    }
+
+    // Without its table a pattern does not know: it says "may", which says nothing. Where its
+    // matches begin and end it knows all the same.
+    linre::Options no_table;
+    no_table.limits.table_cells = 0;
+    const linre::Regex blind = compiled("^a$", no_table);
+    CHECK(blind.table_states() == 0 && blind.may_begin_with("zzz") && blind.may_begin_with(""));
+    CHECK(blind.anchored_start() && blind.anchored_end());
+    CHECK(!compiled("a", no_table).anchored_start() && !compiled("a", no_table).anchored_end());
+    // A pattern not compiled matches nothing and says nothing.
+    const linre::Regex none;
+    CHECK(!none.anchored_start() && !none.anchored_end() && !none.may_begin_with("") && !none.may_begin_with("/"));
+}
+
 void test_no_allocation() {
     const char* const patterns[] = {"^/(\\d)(-[\\w-]+)?/.+\\.jpg$", "(?:a|b)*a(?:a|b){15}", "(a+)+b", "\\.(?:css|js)$"};
     const std::string texts[] = {"/1-large_default/blue-shirt.jpg", "/index.php", std::string(9000, 'a') + "b",
@@ -730,6 +901,7 @@ int main() {
     test_linear_time();
     test_walk();
     test_set();
+    test_every_text();
     test_no_allocation();
     test_corpus();
     if (g_failed != 0) {

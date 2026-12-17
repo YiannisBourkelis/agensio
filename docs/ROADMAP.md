@@ -470,7 +470,8 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       prototype since 2026-12-13, measured in `bench/results/regex-20261213.md`). Designed and
       decided 2026-12-16 and 2026-12-17 (`docs/design-rewrite.md`: its section 13 is the order of
       the steps, its section 14 the decisions); a second reviewer read the design twice (its
-      sections 15 and 16) and nothing is built.
+      sections 15 and 16). Step 0 is built (2026-12-17: the engine committed, and what the server
+      asks of a compiled pattern); nothing of the table itself.
 - [ ] Checkpoint: h1 compliance run (a scripted curl/python suite in `tests/`), fuzzers
       clean for 1h, benchmark unchanged.
       Audit 2026-11-13: the fuzzers run weekly and every change has its A/B; the compliance

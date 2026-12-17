@@ -9,7 +9,7 @@ for s in $(seq 1 "$N"); do "$B/linre_diff_re2" random "$s" "$COUNT" > "$OUT/rand
 wait
 for p in $(seq 0 $((N - 1))); do "$B/linre_diff_re2" exhaust "$TOKENS" "$LEN" "$p" "$N" > "$OUT/exhaust-$p.log" 2>&1 & done
 wait
-grep -h -E "^(DIFFERENT|ONLY LINRE|GROUPS)" "$OUT"/*.log | head -40 && fail=1
+grep -h -E "^(DIFFERENT|ONLY LINRE|GROUPS|SAYS)" "$OUT"/*.log | head -40 && fail=1
 for kind in random exhaust; do
   tail -q -n 1 "$OUT"/$kind-*.log | awk -v kind=$kind '
     { for (i = 1; i <= NF; i++) {

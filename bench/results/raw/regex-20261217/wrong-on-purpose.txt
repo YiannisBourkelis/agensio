@@ -1,0 +1,31 @@
+Two builds of lib/linre wrong on purpose, to see that the new checks catch a wrong answer (2026-12-17).
+Each is the library with one line changed; its unit tests (tests/unit.cpp, which runs tests/check.hpp
+over the corpus) and the random mode of tests/diff_re2.cpp (which stops past 200 differences) run against it.
+
+a. Regex::anchored_end() answers yes for every compiled pattern:
+     bool Regex::anchored_end() const noexcept { return impl_ != nullptr; }
+   unit tests: aborted by tests/check.hpp on the first corpus input that shows it
+     | linre check failed: a match ends before the end, of a pattern tied to it
+     |   pattern (20 bytes): (?:a|b)*a(?:a|b){12}
+     |   text (18 bytes): bbabbbbbbbbbbbbbbb
+   against RE2: exit 1, 201 SAYS lines; the first three and the count line:
+     | SAYS /^(?:1){1,2}/ on "1\nb_.xA1Aax\nAxaa111\n1_ b- x-a/ac": tied to the end, and RE2's match ends before it
+     | SAYS /^(?:1){1,2}/ on "1.jpg": tied to the end, and RE2's match ends before it
+     | SAYS /^(?:1){1,2}/ on "1 .bac": tied to the end, and RE2's match ends before it
+     | random seed 1: 20 patterns, 20 compiled by both, 0 only by RE2, 485 texts, 235 matches, 201 differences; 0 patterns repeat something empty, 0 of them answered differently; 20 walked; 4 sets, 4 joined,
+
+b. Regex::may_begin_with() answers yes only once a match is certain (the table's row 1):
+     return row == 1;      in place of      return ((m.reach[row >> 6] >> (row & 63)) & 1) != 0;
+   unit tests: 865 FAIL lines, then aborted by tests/check.hpp; the first two and the abort:
+     | FAIL /^[/]a$/: a text that begins with "/" cannot match, want the other
+     | FAIL /^\x2Fa$/: a text that begins with "/" cannot match, want the other
+     | FAIL /$/: a text that begins with "baa/" cannot match, and the matcher salinre check failed: a text matches that no matching text may begin with
+     |   pattern (17 bytes): \.(?:css|js|png)$
+     |   text (11 bytes): /a/b.MIN.JS
+   against RE2: exit 1, 201 SAYS lines; the first three and the count line:
+     | SAYS /^(?:[a-c]|[a-c])$/ on "b": no matching text may begin as this one does
+     | SAYS /^(?:1){1,2}/ on "1\nb_.xA1Aax\nAxaa111\n1_ b- x-a/ac": no matching text may begin as this one does
+     | SAYS /^(?:1){1,2}/ on "1.jpg": no matching text may begin as this one does
+     | random seed 1: 40 patterns, 40 compiled by both, 0 only by RE2, 997 texts, 526 matches, 201 differences; 0 patterns repeat something empty, 0 of them answered differently; 40 walked; 9 sets, 9 joined,
+
+With the library as committed: unit tests 'linre: all checks passed', exit 0; against RE2 0 differences (diff-re2.txt).

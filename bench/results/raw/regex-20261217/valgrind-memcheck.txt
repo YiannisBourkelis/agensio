@@ -1,0 +1,18 @@
+valgrind 3.24.0 (memcheck), image agensio-devbox-perf, the library and its unit tests built without
+-ftrivial-auto-var-init (so nothing is zeroed by the compiler):
+  g++ -std=c++20 -O2 -g -Wall -Wextra -Ilib/linre -DLINRE_CORPUS_DIR=... lib/linre/linre.cpp lib/linre/tests/unit.cpp
+--show-mismatched-frees=no because the test program counts allocations with its own operator new over malloc.
+The unit tests ask the three answers of step 0 (anchored_start, anchored_end, may_begin_with) of every
+corpus input, in tests/check.hpp, beside every matcher and the set.
+
+1. The unit tests with the repository's corpus (33 inputs):
+   valgrind --error-exitcode=9 --track-origins=yes --show-mismatched-frees=no bench/tmp/c211/vg/linre_tests
+   linre: all checks passed
+   total heap usage: 586,310 allocs, 586,310 frees, 59,779,953 bytes allocated
+   ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)        (5 s, exit 0)
+
+2. The same with the fuzz run's corpus (10,946 inputs, bench/tmp/c211/fuzz/corpus/linre) as the corpus
+   directory, each input through every matcher, the three answers and, for a list, the set:
+   linre: all checks passed
+   total heap usage: 32,469,506 allocs, 32,469,506 frees, 2,313,550,215 bytes allocated
+   ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)        (5 min 24 s, exit 0)

@@ -1,7 +1,8 @@
 // linre held to RE2: the same pattern and text given to both, and every answer compared: whether
 // there is a match, where it is, and what every group recorded; and linre's three matchers each
-// compared too, so a difference names the one that is wrong. RE2 runs in its Latin-1 mode, which is
-// linre's reading of a text: bytes.
+// compared too, so a difference names the one that is wrong. What a pattern says of every text
+// (where its matches begin and end, which bytes a matching text may begin with) is held to RE2's
+// match of each text. RE2 runs in its Latin-1 mode, which is linre's reading of a text: bytes.
 //
 //   linre_diff_re2 random  SEED COUNT   COUNT random patterns, each against random texts
 //   linre_diff_re2 exhaust TOKENS LEN   every pattern of up to TOKENS pieces against every text of
@@ -122,6 +123,20 @@ void compare(const std::string& pattern, const std::vector<std::string>& texts, 
         if (ours.test(text, scratch) != m2) {
             ++t.differences;
             std::printf("DIFFERENT /%s/ on \"%s\" (test): linre %d, RE2 %d\n", show(pattern).c_str(), show(text).c_str(), !m2, m2);
+        }
+        // What linre says of every text, held to RE2's match of this one: a text that matches
+        // begins, at every length, with bytes a matching text may begin with; and the match of a
+        // pattern tied to the text's start or end begins or ends there.
+        if (m2) {
+            const char* wrong = nullptr;
+            for (std::size_t k = 0; k <= text.size(); ++k)
+                if (!ours.may_begin_with(std::string_view(text).substr(0, k))) wrong = "no matching text may begin as this one does";
+            if (ours.anchored_start() && want[0].begin != 0) wrong = "tied to the start, and RE2's match begins later";
+            if (ours.anchored_end() && want[0].end != text.size()) wrong = "tied to the end, and RE2's match ends before it";
+            if (wrong != nullptr) {
+                ++t.differences;
+                std::printf("SAYS /%s/ on \"%s\": %s\n", show(pattern).c_str(), show(text).c_str(), wrong);
+            }
         }
         if (t.differences > 200) return;
     }

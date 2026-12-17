@@ -228,18 +228,23 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - top level, not yet moved: `config`, `path`, `mime`, `http_date`, `file`, `cache`,
   `response` (status lines, error pages), `tls_stream.hpp`, `server`, `main`.
 - `lib/linre/` (a prototype of 2026-12-13, **not linked into the server**; the rule table that will use it,
-  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, not built): the
+  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, its step 0 built): the
   regular-expression engine for pattern rules, a library of its own (`linre.hpp`, `linre.cpp`, the standard
   library only; its `README.md` is the reference): linear time whatever the pattern and the text, every size
   bounded when a pattern is compiled, no recursion, no allocation in a match; what cannot be matched that way
   (back-references, look-around) is refused with a reason. A match table per pattern, a match's groups in one
   pass (the walk), and a rule list asked as one (`linre::Set`, cut into parts where one table does not hold
-  it). Built by the root `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
+  it). What a compiled pattern says of every text, for the checks of a rule at load (2026-12-17, the design's
+  step 0): `Regex::anchored_start()` and `anchored_end()` (read off the program, proofs when true: `^/a|/b$` is
+  tied to neither) and `Regex::may_begin_with(prefix)` (some text beginning with these bytes matches: one lookup
+  a byte in the match table and a bit a row kept at compile, exact; "may" without the table). Built by the root
+  `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
   `linre_unit`), its fuzzer and `build/agensio_bench_regex` (`tests/bench_regex.cpp`: `redirect::match` and
   `refuse::match` beside the same rules as expressions). Held to RE2 by `lib/linre/tests/diff.sh BUILD`, which
   with `linre_bench` (RE2, PCRE2, std::regex) needs the image `agensio-devbox:regex`
   (`bench/docker/Dockerfile.devbox-regex`: the devbox plus libre2-dev and libpcre2-dev, for the tests and the
-  benchmark only; nothing of them is linked into the library). Measured: `bench/results/regex-20261213.md`.
+  benchmark only; nothing of them is linked into the library). Measured: `bench/results/regex-20261213.md`,
+  and `regex-20261217.md` for step 0.
 Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded from
 `tests/fuzz/regressions/<name>/`, and `fuzz_linre` from `lib/linre/tests/corpus/`; all run by
 `scripts/fuzz-all.sh`).

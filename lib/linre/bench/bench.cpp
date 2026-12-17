@@ -1,7 +1,8 @@
 // linre measured against RE2, PCRE2 (interpreted, as nginx and Apache httpd run it by default, and
 // with its JIT) and the standard library's std::regex, on the rules and paths a web server sees:
-// nanoseconds a call and heap allocations a call, as a Markdown table on stdout, and after it what
-// compiling a pattern costs and what the compiled pattern holds.
+// nanoseconds a call and heap allocations a call, as a Markdown table on stdout, after it what
+// compiling a pattern costs and what the compiled pattern holds, and last what a pattern says of
+// every text (tied to the start, to the end, may begin with these bytes) and what asking costs.
 //
 //   taskset -c 3 linre_bench            every row
 //   taskset -c 3 linre_bench --quick    shorter samples
@@ -247,22 +248,25 @@ void run(const Row& row) {
     std::fflush(stdout);
 }
 
+// The patterns of the two tables that follow the calls: rules of the kind a site writes, then one
+// with a long program and the two textbook ones whose table doubles with every repeat.
+const char* const kLoadPatterns[] = {
+    R"(^/(\d)(-[\w-]+)?/.+\.jpg$)",
+    R"(^/blog/(\d{4})/(\d{2})/([^/]+)/?$)",
+    R"(\.(?:css|js|png|jpg|gif|svg|woff2)$)",
+    R"((?:wp-login|xmlrpc)\.php)",
+    R"(^/api/?(.*)$)",
+    R"((?i)^/(?:index|home|default)\.(?:php|html?)$)",
+    R"(^/[a-z]{1,500}$)",
+    R"((?:a|b)*a(?:a|b){12})",
+    R"((?:a|b)*a(?:a|b){15})",
+};
+
 // What a pattern costs before its first match: compiling it (once, when the configuration loads)
 // and what it then holds.
 void compile_costs(const std::vector<std::string>& shop) {
     std::printf("\n| pattern | instructions | match table rows | groups in one pass | bytes held | compiling |\n|---|---|---|---|---|---|\n");
-    const char* const patterns[] = {
-        R"(^/(\d)(-[\w-]+)?/.+\.jpg$)",
-        R"(^/blog/(\d{4})/(\d{2})/([^/]+)/?$)",
-        R"(\.(?:css|js|png|jpg|gif|svg|woff2)$)",
-        R"((?:wp-login|xmlrpc)\.php)",
-        R"(^/api/?(.*)$)",
-        R"((?i)^/(?:index|home|default)\.(?:php|html?)$)",
-        R"(^/[a-z]{1,500}$)",
-        R"((?:a|b)*a(?:a|b){12})",
-        R"((?:a|b)*a(?:a|b){15})",
-    };
-    for (const char* p : patterns) {
+    for (const char* p : kLoadPatterns) {
         linre::Regex re;
         linre::Error err;
         const Cell c = measure([&] { return linre::Regex::compile(p, {}, re, err) ? 1 : 0; });
@@ -285,6 +289,27 @@ void compile_costs(const std::vector<std::string>& shop) {
     });
     std::printf("| the eleven shop rules, joined (beyond the rules' own %zu bytes) | - | %u in %zu table(s) | - | %zu | %.1f us |\n", held,
                 set.table_states(), set.passes(), set.memory(), c.ns / 1e3);
+}
+
+// What the checks of a rule ask of a compiled pattern when the configuration loads, and what asking
+// costs: the two ties are flags kept at compile, may_begin_with() one lookup a byte of the prefix
+// in the match table and then one bit. The 64-byte prefix is a slash and 63 letters, which the
+// patterns that take any path read to its end.
+void says_costs() {
+    std::printf("\n| pattern | tied to the start | tied to the end | may begin with `/` | the two ties | may_begin_with, 1 byte | may_begin_with, 64 "
+                "bytes |\n|---|---|---|---|---|---|---|\n");
+    const std::string longer = "/" + std::string(63, 'a');
+    for (const char* p : kLoadPatterns) {
+        linre::Regex re;
+        linre::Error err;
+        if (!linre::Regex::compile(p, {}, re, err)) continue;
+        const Cell ties = measure([&] { return (re.anchored_start() ? 1 : 0) + (re.anchored_end() ? 2 : 0); });
+        const Cell one = measure([&] { return re.may_begin_with("/") ? 1 : 0; });
+        const Cell many = measure([&] { return re.may_begin_with(longer) ? 1 : 0; });
+        std::printf("| `%s` | %s | %s | %s | %.1f | %.1f | %.1f |\n", p, re.anchored_start() ? "yes" : "no", re.anchored_end() ? "yes" : "no",
+                    re.table_states() == 0 ? "not known (no table)" : re.may_begin_with("/") ? "yes" : "no", ties.ns, one.ns, many.ns);
+        std::fflush(stdout);
+    }
 }
 
 }  // namespace
@@ -351,5 +376,6 @@ int main(int argc, char** argv) {
     std::printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     for (const Row& row : rows) run(row);
     compile_costs(shop);
+    says_costs();
     return 0;
 }

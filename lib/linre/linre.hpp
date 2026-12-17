@@ -7,6 +7,7 @@
 //   linre::Scratch scratch;                    // one per thread
 //   linre::Span g[3];
 //   if (re.match("/1-large_default/blue-shirt.jpg", g, scratch)) { ... g[1], g[2] ... }
+//   if (!re.anchored_start() || !re.anchored_end() || !re.may_begin_with("/")) ...  // a rule judged when loaded
 //
 // What it promises:
 //   - Time. A match takes time proportional to the text's length times the pattern's size, whatever
@@ -132,6 +133,17 @@ public:
     // records, and with lazy repeats inside where the match ends, differs between Perl, PCRE and
     // RE2; linre takes the first way in the order they are tried (README.md, "Empty repeats").
     bool repeats_empty() const noexcept;
+
+    // What the pattern says of every text at once, for whoever checks a rule when it is loaded
+    // and not when it is asked. The first two are proofs when true: a pattern that holds a way no
+    // text can take (`b^c|^a$`) may answer false though each of its matches is so tied.
+    bool anchored_start() const noexcept;  // no match begins after the text's start
+    bool anchored_end() const noexcept;    // no match ends before the text's end
+    // Whether some text that begins with `prefix` matches, the pattern asked as test() asks it
+    // (anywhere in the text). Read off the match table with one lookup a byte of `prefix`, and
+    // exact: false says that no text with these bytes first is worth asking. A pattern without its
+    // table (table_states() == 0) answers true, which says nothing.
+    bool may_begin_with(std::string_view prefix) const noexcept;
 
     // One matcher alone: 1 a match, 0 none, -1 when that matcher does not apply to this pattern and
     // text (no table was built; the text is too long for the backtracker's memory). For tests.
