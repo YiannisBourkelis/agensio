@@ -119,6 +119,7 @@
 #include "core/access.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
+#include "core/rewrite.hpp"
 #include "core/private_cache.hpp"
 #ifdef AGENSIO_HAS_AUTH
 #include <crypt.h>
@@ -13514,6 +13515,460 @@ static void test_redirect_rules() {
     fs::remove_all(dir);
 }
 
+// [[site.rewrite]] (docs/design-rewrite.md, step 1): a rule compiled, the order of 5.5, the writer of
+// 6.3 and the rule sets of section 10, each address held to what its application's file says.
+static void test_rewrite_rules() {
+    using namespace agensio::rewrite;
+    auto spec = [](std::string_view from, std::string_view to, Match m = Match::prefix, When w = When::always, Part query = Part::unset,
+                   Part remainder = Part::unset) {
+        Spec s;
+        s.from = std::string(from);
+        s.to = std::string(to);
+        s.match = m;
+        s.when = w;
+        s.query = query;
+        s.remainder = remainder;
+        return s;
+    };
+    auto re = [&](std::string_view from, std::string_view to, When w = When::always, Part query = Part::unset) {
+        return spec(from, to, Match::regex, w, query);
+    };
+    auto err = [](const Spec& s) {
+        Rule r;
+        linre::Regex pattern;
+        return compile(s, r, pattern);
+    };
+    auto has = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
+    // A site's rules asked as a request asks them: the result as "path?query", "=" for a path a rule
+    // leaves, "-" for one no rule takes, "414" and "404".
+    struct Site {
+        std::shared_ptr<const RuleSet> set;
+        Problem problem;
+        linre::Scratch scratch;
+        std::string path, query;
+        Applied last;
+        explicit Site(const std::vector<Spec>& specs) {
+            set = build(specs, problem);
+            if (set) prepare(*set, scratch);
+        }
+        std::string ask(When w, std::string_view p, std::string_view q = "", std::size_t limit = 16384) {
+            if (!set) return "<" + problem.message + ">";
+            last = apply(*set, w, p, q, scratch, path, query, limit);
+            switch (last.outcome) {
+                case Outcome::none: return "-";
+                case Outcome::unchanged: return "=";
+                case Outcome::too_long: return "414";
+                case Outcome::not_a_path: return "404";
+                case Outcome::rewritten: break;
+            }
+            return query.empty() ? path : path + "?" + query;
+        }
+    };
+    const When always = When::always, no_file = When::no_file;
+
+    // ---- `from`, a path (5.2): the redirect table's matchers, and no query parameters.
+    CHECK(err(spec("/downloads", "/archive")).empty() && err(spec("/", "/x")).empty() && err(spec("/old/", "/")).empty());
+    CHECK(err(spec("/guide", "/manual/index.html", Match::exact)).empty());
+    CHECK(has(err(spec("downloads", "/archive")), "starting with '/'"));
+    CHECK(has(err(spec("/a/../b", "/x")), "normalised") && has(err(spec("/a//b", "/x")), "normalised"));
+    CHECK(has(err(spec("^/a/(.*)$", "/x")), "match = \"regex\"") && has(err(spec("^/a$", "/x", Match::exact)), "match = \"regex\""));
+    CHECK(has(err(spec("/a?x=1", "/b", Match::exact)), "[[site.redirect]]") && has(err(spec("/a?x=1", "/b")), "[[site.redirect]]"));
+    CHECK(has(err(spec("/a", "/b", Match::exact, always, Part::unset, Part::drop)), "prefix rule"));
+    CHECK(has(err(spec("^/a$", "/b", Match::regex, always, Part::unset, Part::keep)), "prefix rule"));
+    CHECK(err(spec("/a", "/b", Match::prefix, always, Part::drop, Part::drop)).empty());
+
+    // ---- `from`, a pattern: the whole path (decision 1), a text beginning with '/' (decision 12),
+    // read off the compiled pattern and never off its first character.
+    for (std::string_view ok : {R"(^[/]a$)", R"(^\x2Fa$)", R"(^(?:/a|/b)$)", R"(^.*$)", R"(^.(.*)$)", R"(^(?:abc)?/a$)", R"(^(?:a|/a)$)",
+                                R"(^/blog/(\d{4})/(\d{2})/([^/]+)/?$)", R"((?i)^/(?:index|home)\.html?$)", "^/\xce\xba\xce\xb1\xcf\x86\xce\xad\xcf\x82/(\\d+)$"})
+        CHECK(err(re(ok, "/x")).empty());
+    for (std::string_view no_path : {R"(^a/(.*)$)", R"(^[a-z]+$)", R"(^$)", R"(^products/(.*)$)"}) {
+        const std::string why = err(re(no_path, "/x"));
+        CHECK(has(why, "begins with '/'") && has(why, ".htaccess"));
+    }
+    {
+        const std::string why = err(re(R"(^/a|/b$)", "/x"));  // "starts with /a, or ends with /b"
+        CHECK(has(why, "whole path") && has(why, "^(?:/a|/b)$"));
+        CHECK(has(err(re(R"(/a)", "/x")), "whole path") && has(err(re(R"(^/a)", "/x")), "path's end") && has(err(re(R"(/a$)", "/x")), "path's start"));
+        CHECK(has(err(re(R"((?i)^/a|/b$)", "/x")), "(?i)^(?:/a|/b)$") && has(err(re(R"(^/a|/b\$)", "/x")), "neither"));
+        CHECK(!has(err(re(R"(^/a|/b\$)", "/x")), "Grouped") && !has(err(re(R"(/a|/b)", "/x")), "Grouped"));
+        CHECK(has(err(re(R"(\.php$)", "/x")), "whole path"));
+    }
+    CHECK(has(err(re(R"(^/(a)\1$)", "/x")), "back-references") && has(err(re(R"(^/(?=a)a$)", "/x")), "look-ahead"));
+    CHECK(has(err(re(R"(^/a(b$)", "/x")), "byte "));  // where in the pattern
+    CHECK(has(err(re(R"(^/(?:a|b)*a(?:a|b){15}$)", "/x")), "match table"));  // decision 11
+    CHECK(has(err(re(std::string(1100, 'a'), "/x")), "longer than"));
+    // A pattern whose groups are not found in one pass (decision 15) loads while its rule places none.
+    CHECK(err(re(R"(^/(a*)*$)", "/x")).empty() && err(re(R"(^/(a*)*$)", "unchanged")).empty());
+    CHECK(has(err(re(R"(^/(a*)*$)", "/x/$1")), "one pass"));
+    CHECK(has(err(re("", "/x")), "missing"));
+
+    // ---- `to` (5.3): refused with what to write.
+    CHECK(has(err(spec("/a", "")), "missing") && has(err(spec("/a", "news")), "starting with '/'"));
+    CHECK(has(err(spec("/a", "false")), "\"unchanged\"") && has(err(spec("/a", "true")), "\"unchanged\""));
+    CHECK(has(err(spec("/a", "https://other.example/x")), "[[site.redirect]]") && has(err(spec("/a", "http://other.example")), "proxy"));
+    CHECK(has(err(spec("/a", "//other.example/x")), "another host"));
+    CHECK(has(err(spec("/a", "/b#part")), "fragment"));
+    CHECK(has(err(spec("/a", "/b c")), "percent-encode") && has(err(spec("/a", "/b\\c")), "percent-encode") &&
+          has(err(spec("/a", "/caf\xc3\xa9")), "percent-encode") && has(err(spec("/a", "/b%zz")), "%-escape"));
+    CHECK(has(err(spec("/a", "/x?")), "query = \"drop\"") && has(err(spec("/a", "/x?a=1?")), "query = \"drop\"") && has(err(spec("/a", "/x?")), "%3F"));
+    for (std::string_view dots : {"/a/%2E%2E/b", "/a/../b", "/a/./b", "/a/%2e/b", "/..", "/a/.."}) CHECK(has(err(spec("/a", dots)), "'..'"));
+    CHECK(has(err(spec("/a", "/a%2Fb")), "separator") && has(err(spec("/a", "/a%5Cb")), "separator") && has(err(spec("/a", "/a%5cb")), "separator"));
+    CHECK(has(err(spec("/a", "/a%00b")), "control character") && has(err(spec("/a", "/a%0Ab")), "control character") &&
+          has(err(spec("/a", "/a%7Fb")), "control character"));
+    CHECK(has(err(spec("/a", std::string(2100, 'a').insert(0, "/"))), "longer than"));
+    // groups
+    const std::string three = R"(^/(\d)(\d)?/(.*)$)";
+    CHECK(err(re(three, "/img/$1/$2/$3")).empty() && err(re(three, "/x?a=$1&b=${2}&c=${3}")).empty() && err(re(three, "/p/${1}0")).empty());
+    {
+        const std::string why = err(re(three, "/p/$10"));
+        CHECK(has(why, "${10}") && has(why, "${1}0"));
+    }
+    CHECK(has(err(re(three, "/p/$0")), "whole") && has(err(re(three, "/p/${0}")), "whole"));
+    CHECK(has(err(re(three, "/p/\\1")), "$1"));
+    CHECK(has(err(re(three, "/p/$")), "%24") && has(err(re(three, "/p/$x")), "%24") && has(err(re(three, "/p$/x")), "%24"));
+    CHECK(has(err(re(three, "/p/${")), "${") && has(err(re(three, "/p/${}")), "${") && has(err(re(three, "/p/${1")), "${"));
+    CHECK(has(err(re(three, "/p/$4")), "3 groups") && has(err(re(three, "/p/${12}")), "3 groups"));
+    CHECK(has(err(re(R"(^/(a)$)", "/p/$2")), "1 group"));
+    CHECK(has(err(re(three, "/p/${nope}")), "nope"));
+    CHECK(err(re(R"(^/u/(?<name>[a-z]+)$)", "/users/${name}.html")).empty());
+    CHECK(has(err(spec("/a", "/b/$1")), "match = \"regex\"") && has(err(spec("/a", "/b/$1", Match::exact)), "match = \"regex\""));
+    {
+        std::string many = "/";
+        for (int i = 0; i < 32; ++i) many += "$1";
+        CHECK(err(re(three, many)).empty());
+        CHECK(has(err(re(three, many + "$1")), "32"));
+    }
+    // "unchanged" (decisions 10 and 14): a value of `to`, with nothing beside it to act on.
+    CHECK(err(spec("/a", "unchanged")).empty() && err(spec("/a", "unchanged", Match::exact)).empty() && err(re(R"(^/a/.*$)", "unchanged")).empty());
+    CHECK(has(err(spec("/a", "unchanged", Match::prefix, always, Part::drop)), "unchanged") &&
+          has(err(spec("/a", "unchanged", Match::prefix, always, Part::unset, Part::keep)), "unchanged"));
+
+    // ---- A `to` is read as written, then decoded (5.3): nothing decoded and nothing a group gives is
+    // read again as syntax.
+    {
+        Site s({re(R"(^/report/(\d+)$)", "/archive/%241/report-$1.pdf"), re(R"(^/q/(\d+)$)", "/a%3Fb/$1"),
+                re(R"(^/price/(\d+)$)", "/x?price=%2410&id=$1"), re(R"(^/ten/(\d)$)", "/p/${1}0"), re(R"(^/u/(?<name>[a-z]+)$)", "/users/${name}.html"),
+                re(R"(^/sp/(.*)$)", "/a%20b/$1")});
+        CHECK_EQ(s.ask(always, "/report/42"), std::string("/archive/$1/report-42.pdf"));
+        CHECK_EQ(s.ask(always, "/q/7"), std::string("/a?b/7"));  // one path, no query: the '?' is a byte of it
+        CHECK(s.query.empty() && s.path == "/a?b/7");
+        CHECK_EQ(s.ask(always, "/price/7"), std::string("/x?price=%2410&id=7"));
+        CHECK_EQ(s.ask(always, "/ten/7"), std::string("/p/70"));
+        CHECK_EQ(s.ask(always, "/u/ada"), std::string("/users/ada.html"));
+        CHECK_EQ(s.ask(always, "/sp/x"), std::string("/a b/x"));
+    }
+
+    // ---- Which rule decides (5.5): an exact rule, the first pattern in the order written, the
+    // longest prefix; the two kinds are two tables.
+    {
+        Site s({spec("/static", "/assets"), re(R"(^/static/v\d+/(.*)$)", "/static/$1"), re(R"(^/static/v1/(.*)$)", "/never/$1"),
+                spec("/static/v1/app.js", "/exact.js", Match::exact), spec("/a", "/x"), spec("/a/b", "/y"), spec("/old/", "/"),
+                spec("/gone", "/archive", Match::prefix, always, Part::unset, Part::drop), spec("/static/v1/app.js", "/later.js", Match::exact, no_file)});
+        CHECK(s.set && s.problem.message.empty());
+        CHECK_EQ(s.ask(always, "/static/v1/app.js"), std::string("/exact.js"));
+        CHECK(s.last.rule && s.last.rule->index == 3);
+        CHECK_EQ(s.ask(always, "/static/v1/site.css"), std::string("/static/site.css"));  // the first pattern written, not the second
+        CHECK_EQ(s.ask(always, "/static/site.css"), std::string("/assets/site.css"));
+        CHECK_EQ(s.ask(always, "/static"), std::string("/assets"));
+        CHECK_EQ(s.ask(always, "/statics/x"), std::string("-"));  // whole segments
+        CHECK_EQ(s.ask(always, "/a/b/c"), std::string("/y/c"));
+        CHECK_EQ(s.ask(always, "/a/c"), std::string("/x/c"));
+        CHECK_EQ(s.ask(always, "/a/"), std::string("/x/"));
+        CHECK_EQ(s.ask(always, "/ab"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/old/x"), std::string("/x"));  // one '/' at the join
+        CHECK_EQ(s.ask(always, "/old/"), std::string("/"));
+        CHECK_EQ(s.ask(always, "/old"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/gone/2019/x.pdf"), std::string("/archive"));
+        CHECK_EQ(s.ask(always, "/"), std::string("-"));
+        CHECK_EQ(s.ask(no_file, "/static/v1/app.js"), std::string("/later.js"));
+        CHECK_EQ(s.ask(no_file, "/static/site.css"), std::string("-"));
+        CHECK(!s.set->empty(always) && !s.set->empty(no_file));
+        for (std::size_t i = 0; i < s.set->rules.size(); ++i) CHECK(s.set->rules[i].index == i);
+    }
+    {
+        Site none({});
+        CHECK(none.set && none.set->empty(always) && none.set->empty(no_file) && none.ask(always, "/a") == "-");
+        Site one({spec("/a", "/b", Match::exact), spec("/b", "/c", Match::exact)});  // no second pass (6.2)
+        CHECK(one.set->empty(no_file));
+        CHECK_EQ(one.ask(always, "/a"), std::string("/b"));
+        CHECK_EQ(one.ask(always, "/b"), std::string("/c"));
+        CHECK_EQ(one.ask(no_file, "/a"), std::string("-"));
+    }
+    // An exception is an ordinary rule whose result is the path it took (5.3, 5.5).
+    for (const When kind : {always, no_file}) {
+        Site s({re(R"(^/(?:api|assets)(?:/.*)?$)", "unchanged", kind), re(R"(^/(.*)$)", "/pages/$1", kind)});
+        CHECK_EQ(s.ask(kind, "/api/x", "a=1"), std::string("="));
+        CHECK(s.last.rule && s.last.rule->index == 0 && s.last.rule->unchanged);
+        CHECK_EQ(s.ask(kind, "/assets"), std::string("="));
+        CHECK_EQ(s.ask(kind, "/about", "a=1"), std::string("/pages/about?a=1"));
+        CHECK_EQ(s.ask(kind, "/apiculture"), std::string("/pages/apiculture"));
+        CHECK_EQ(s.ask(kind == always ? no_file : always, "/about"), std::string("-"));
+        Site p({spec("/api", "unchanged", Match::prefix, kind), re(R"(^/(.*)$)", "/pages/$1", kind), spec("/health", "unchanged", Match::exact, kind)});
+        CHECK_EQ(p.ask(kind, "/api/x"), std::string("/pages/api/x"));  // a prefix does not hold against a pattern
+        CHECK_EQ(p.ask(kind, "/health"), std::string("="));           // an exact rule does
+    }
+
+    // ---- The query (5.3, 6.1): what `to` writes first, then the query so far; an empty query is none.
+    {
+        Site s({re(R"(^/en/(.*)$)", "/catalog/$1?lang=en"), re(R"(^/catalog/(.*)$)", "/index.php?item=$1", no_file),
+                re(R"(^/de/(.*)$)", "/catalog/$1?lang=de", always, Part::drop), re(R"(^/article$)", "/a.php"),
+                re(R"(^/article2$)", "/a.php", always, Part::drop), re(R"(^/article3$)", "/a.php?id=3"), spec("/left", "unchanged", Match::exact)});
+        CHECK_EQ(s.ask(always, "/en/chair", "page=2"), std::string("/catalog/chair?lang=en&page=2"));
+        const std::string path1 = s.path, query1 = s.query;  // the second kind sees what the first built
+        CHECK_EQ(s.ask(no_file, path1, query1), std::string("/index.php?item=chair&lang=en&page=2"));
+        CHECK_EQ(s.ask(always, "/de/chair", "page=2"), std::string("/catalog/chair?lang=de"));
+        const std::string path2 = s.path, query2 = s.query;
+        CHECK_EQ(s.ask(no_file, path2, query2), std::string("/index.php?item=chair&lang=de"));  // the dropped query does not come back
+        CHECK_EQ(s.ask(always, "/article"), std::string("/a.php"));  // "/article" and "/article?": no '?' written
+        CHECK(s.query.empty());
+        CHECK_EQ(s.ask(always, "/article", "x=1"), std::string("/a.php?x=1"));
+        CHECK_EQ(s.ask(always, "/article2", "x=1"), std::string("/a.php"));
+        CHECK_EQ(s.ask(always, "/article3"), std::string("/a.php?id=3"));
+        CHECK_EQ(s.ask(always, "/article3", "x=1&id=9"), std::string("/a.php?id=3&x=1&id=9"));  // two texts joined: it knows no parameters
+        CHECK_EQ(s.ask(always, "/left", "x=1"), std::string("="));
+    }
+    // A group in the query can neither end a value nor add a parameter, and decodes once to its bytes.
+    {
+        Site s({re(R"(^/api(?:/(.*))?$)", "/webservice/dispatcher.php?url=$1")});
+        CHECK_EQ(s.ask(always, "/api/a&admin=1"), std::string("/webservice/dispatcher.php?url=a%26admin%3D1"));
+        CHECK_EQ(s.ask(always, "/api/products/12", "display=full"), std::string("/webservice/dispatcher.php?url=products/12&display=full"));
+        CHECK_EQ(s.ask(always, "/api"), std::string("/webservice/dispatcher.php?url="));
+        CHECK_EQ(s.ask(always, "/api/"), std::string("/webservice/dispatcher.php?url="));
+        CHECK_EQ(s.ask(always, "/apiculture"), std::string("-"));
+        const std::string group = "a b%+#?&=;:@!$'()*,~-._/\xc3\xa9\\\"<>[]^`{|}";
+        CHECK_EQ(s.ask(always, "/api/" + group), std::string("/webservice/dispatcher.php?url=a%20b%25%2B%23%3F%26%3D%3B%3A%40%21%24%27%28%29%2A%2C~-._/"
+                                                             "%C3%A9%5C%22%3C%3E%5B%5D%5E%60%7B%7C%7D"));
+        std::string back;
+        CHECK(s.query.size() >= 4 && agensio::redirect::decode(std::string_view(s.query).substr(4), back) && back == group);
+    }
+
+    // ---- Checked again (6.3): slashes merged at a join, a dot segment is no path.
+    {
+        Site s({re(R"(^/old(.*)$)", "/new/$1"), re(R"(^/p(\d?)/(.*)$)", "/img/$1/$2"), re(R"(^/a(\.\.)b/(.*)$)", "/x/$1/$2"),
+                re(R"(^/c(\.)d(\.)e$)", "/x/$1$2/y"), re(R"(^/f(\.)g$)", "/x/$1/y"), re(R"(^/h(\.\.\.)i$)", "/x/$1"), re(R"(^/j(\.)k$)", "/x/$1"),
+                re(R"(^/l(\.)m$)", "/x/$1hidden"), re(R"(^/twice/(.*)$)", "//$1")});
+        CHECK(!s.set && has(s.problem.message, "another host") && s.problem.rule == 8);
+    }
+    {
+        Site s({re(R"(^/old(.*)$)", "/new/$1"), re(R"(^/p(\d?)/(.*)$)", "/img/$1/$2"), re(R"(^/a(\.\.)b/(.*)$)", "/x/$1/$2"),
+                re(R"(^/c(\.)d(\.)e$)", "/x/$1$2/y"), re(R"(^/f(\.)g$)", "/x/$1/y"), re(R"(^/h(\.\.\.)i$)", "/x/$1"), re(R"(^/j(\.)k$)", "/x/$1"),
+                re(R"(^/l(\.)m$)", "/x/$1hidden")});
+        CHECK_EQ(s.ask(always, "/old/x"), std::string("/new/x"));
+        CHECK_EQ(s.ask(always, "/old"), std::string("/new/"));
+        CHECK_EQ(s.ask(always, "/p/a.jpg"), std::string("/img/a.jpg"));  // a group that took nothing leaves one '/'
+        CHECK_EQ(s.ask(always, "/p7/a.jpg"), std::string("/img/7/a.jpg"));
+        CHECK_EQ(s.ask(always, "/a..b/y"), std::string("404"));
+        CHECK(s.last.rule && s.last.rule->index == 2);
+        CHECK_EQ(s.ask(always, "/c.d.e"), std::string("404"));  // two groups join into a segment neither held
+        CHECK_EQ(s.ask(always, "/f.g"), std::string("404"));
+        CHECK_EQ(s.ask(always, "/h...i"), std::string("/x/..."));  // three dots are a name
+        CHECK_EQ(s.ask(always, "/j.k"), std::string("404"));       // a final "."
+        CHECK_EQ(s.ask(always, "/l.m"), std::string("/x/.hidden"));
+    }
+
+    // ---- Length (6.3): the result whole or 414, never a part of it.
+    {
+        Site s({re(R"(^/g/(.*)$)", "/p/$1?x=$1"), spec("/dl", "/archive"), spec("/one", "/two", Match::exact)});
+        const std::string path = "/g/" + std::string(200, 'a') + "&b";
+        const std::string whole = s.ask(always, path, "q=1", 1 << 20);
+        CHECK_EQ(whole, "/p/" + std::string(200, 'a') + "&b?x=" + std::string(200, 'a') + "%26b&q=1");
+        CHECK_EQ(s.ask(always, path, "q=1", whole.size()), whole);
+        CHECK_EQ(s.ask(always, path, "q=1", whole.size() - 1), std::string("414"));
+        CHECK(s.last.rule && s.last.rule->index == 0);
+        for (std::size_t limit = 0; limit < whole.size(); limit += 37) CHECK_EQ(s.ask(always, path, "q=1", limit), std::string("414"));
+        const std::string kept = s.ask(always, "/dl/x", std::string(300, 'q'), 1 << 20);
+        CHECK_EQ(kept, "/archive/x?" + std::string(300, 'q'));
+        CHECK_EQ(s.ask(always, "/dl/x", std::string(300, 'q'), kept.size()), kept);
+        CHECK_EQ(s.ask(always, "/dl/x", std::string(300, 'q'), kept.size() - 1), std::string("414"));
+        CHECK_EQ(s.ask(always, "/one", "", 4), std::string("/two"));
+        CHECK_EQ(s.ask(always, "/one", "", 3), std::string("414"));
+        // The path is counted before it is written, a group's bytes with it.
+        const std::string twice = "/g/" + std::string(500, 'b');
+        CHECK_EQ(s.ask(always, twice, "", 3 + 500 + 3 + 500), "/p/" + std::string(500, 'b') + "?x=" + std::string(500, 'b'));
+        CHECK_EQ(s.ask(always, twice, "", 3 + 500 + 3 + 499), std::string("414"));
+        CHECK_EQ(s.ask(always, twice, "", 3 + 500), std::string("414"));  // the path alone fits, its query does not
+        CHECK_EQ(s.ask(always, twice, "", 3 + 499), std::string("414"));
+        CHECK(s.path.empty() && s.query.empty());
+    }
+    // A prefix rule's join (6.3): one '/' between `to` and the rest, whichever of the two brings it.
+    {
+        Site s({spec("/legacy/", "/modern"), spec("/both/", "/kept/"), spec("/", "/app")});
+        CHECK_EQ(s.ask(always, "/legacy/x/y"), std::string("/modern/x/y"));
+        CHECK_EQ(s.ask(always, "/legacy/"), std::string("/modern"));
+        CHECK_EQ(s.ask(always, "/both/x"), std::string("/kept/x"));
+        CHECK_EQ(s.ask(always, "/x/y"), std::string("/app/x/y"));
+        CHECK_EQ(s.ask(always, "/"), std::string("/app"));
+        CHECK_EQ(s.ask(always, "/legacy/x/y", "", 11), std::string("/modern/x/y"));
+        CHECK_EQ(s.ask(always, "/legacy/x/y", "", 10), std::string("414"));
+        CHECK_EQ(s.ask(always, "/legacy/x/y", "", 7), std::string("414"));  // `to` fits, the '/' of the join does not
+    }
+    // The caller's path is normalised, so no group and no remainder holds "//". One that did, from
+    // a caller that asked with a raw path, is merged as it is written and counted as written.
+    {
+        Site s({re(R"(^/g/(.*)$)", "/p/$1"), spec("/dl", "/archive")});
+        CHECK_EQ(s.ask(always, "/g/a//b///c"), std::string("/p/a/b/c"));
+        CHECK_EQ(s.ask(always, "/g//a"), std::string("/p/a"));
+        CHECK_EQ(s.ask(always, "/g/a//b///c", "", 8), std::string("/p/a/b/c"));
+        CHECK_EQ(s.ask(always, "/g/a//b///c", "", 7), std::string("414"));
+        CHECK_EQ(s.ask(always, "/dl/x//y"), std::string("/archive/x/y"));
+        CHECK_EQ(s.ask(always, "/dl//x//y", "", 12), std::string("/archive/x/y"));
+        CHECK_EQ(s.ask(always, "/dl//x//y", "", 11), std::string("414"));
+        CHECK(s.path.empty() && s.query.empty());
+    }
+    // A path past the one-pass bound (decision 15): 414 under a rule that places a group, and under
+    // no other.
+    {
+        Site s({re(R"(^/((\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$)", "/img/p/$2/$1.$3"), re(R"(^/big/.*$)", "/fixed"),
+                re(R"(^/left/.*$)", "unchanged"), spec("/dl", "/archive")});
+        const std::size_t big = std::size_t{1} << 20;
+        auto image = [](std::size_t length) { return "/1-x/" + std::string(length - 9, 'a') + ".jpg"; };
+        CHECK(image(16384).size() == 16384 && kMaxGroupPath == 16384);
+        CHECK_EQ(s.ask(always, image(16383), "", big), std::string("/img/p/1/1-x.jpg"));
+        CHECK_EQ(s.ask(always, image(16384), "", big), std::string("/img/p/1/1-x.jpg"));
+        CHECK_EQ(s.ask(always, image(16385), "", big), std::string("414"));
+        CHECK(s.last.rule && s.last.rule->index == 0);
+        CHECK_EQ(s.ask(always, image(40000), "", big), std::string("414"));
+        CHECK_EQ(s.ask(always, "/1-x/" + std::string(40000, 'a') + ".gif", "", big), std::string("-"));  // which rule takes a path: at any length
+        for (const std::size_t length : {std::size_t{16383}, std::size_t{16385}, std::size_t{40000}}) {
+            CHECK_EQ(s.ask(always, "/big/" + std::string(length, 'a'), "", big), std::string("/fixed"));
+            CHECK_EQ(s.ask(always, "/left/" + std::string(length, 'a'), "", big), std::string("="));
+            CHECK_EQ(s.ask(always, "/dl/" + std::string(length, 'a'), "", big), "/archive/" + std::string(length, 'a'));
+            CHECK_EQ(s.ask(always, "/none/" + std::string(length, 'a'), "", big), std::string("-"));
+        }
+        CHECK(!s.set->of(always).every_pattern_places);  // which pattern first, then that one's groups
+    }
+
+    // ---- The rule sets of section 10, each address as its application's file says.
+    {  // PrestaShop: an image rule for each count of digits, the category images, the webservice.
+        std::vector<Spec> rules;
+        std::string digits, dirs;
+        for (int n = 1; n <= 8; ++n) {
+            digits += R"((\d))";
+            dirs += "/$" + std::to_string(n + 1);
+            const std::string ending = n + 2 > 9 ? "${" + std::to_string(n + 2) + "}" : "$" + std::to_string(n + 2);
+            rules.push_back(re("^/(" + digits + R"((?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$)", "/img/p" + dirs + "/$1." + ending));
+        }
+        CHECK(rules[0].from == R"(^/((\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$)" && rules[0].to == "/img/p/$2/$1.$3");
+        CHECK(rules[7].to == "/img/p/$2/$3/$4/$5/$6/$7/$8/$9/$1.${10}");
+        rules.push_back(re(R"(^/c/([\w.-]+)/.+\.(jpe?g|png|webp|avif)$)", "/img/c/$1.$2"));
+        rules.push_back(re(R"(^/api(?:/(.*))?$)", "/webservice/dispatcher.php?url=$1"));
+        Site s(rules);
+        CHECK(s.set && s.set->rules.size() == 10 && s.set->of(always).every_pattern_places);
+        CHECK_EQ(s.ask(always, "/2-home_default/hummingbird-printed-t-shirt.jpg"), std::string("/img/p/2/2-home_default.jpg"));
+        CHECK_EQ(s.ask(always, "/21-medium_default/brown-bear-cushion.webp"), std::string("/img/p/2/1/21-medium_default.webp"));
+        CHECK_EQ(s.ask(always, "/12345678-large_default/a-b.avif"), std::string("/img/p/1/2/3/4/5/6/7/8/12345678-large_default.avif"));
+        CHECK(s.last.rule && s.last.rule->index == 7);
+        CHECK_EQ(s.ask(always, "/12345678/x.jpeg"), std::string("/img/p/1/2/3/4/5/6/7/8/12345678.jpeg"));
+        CHECK_EQ(s.ask(always, "/7/x.png"), std::string("/img/p/7/7.png"));
+        CHECK_EQ(s.ask(always, "/123456789-large_default/a.jpg"), std::string("-"));  // nine digits: no rule
+        CHECK_EQ(s.ask(always, "/2-home_default/hummingbird.gif"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/c/3-category_default/clothes.jpg"), std::string("/img/c/3-category_default.jpg"));
+        CHECK_EQ(s.ask(always, "/api"), std::string("/webservice/dispatcher.php?url="));
+        CHECK_EQ(s.ask(always, "/api/"), std::string("/webservice/dispatcher.php?url="));
+        CHECK_EQ(s.ask(always, "/api/products", "output_format=JSON"), std::string("/webservice/dispatcher.php?url=products&output_format=JSON"));
+        CHECK_EQ(s.ask(always, "/apiculture"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/index.php", "controller=cart"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/men/1-hummingbird-printed-t-shirt.html"), std::string("-"));
+        // The bound again where every pattern places a group: the set finds the groups as it finds the rule.
+        const std::string longest = "/2-home_default/" + std::string(kMaxGroupPath - 20, 'a') + ".jpg";
+        CHECK(longest.size() == kMaxGroupPath);
+        CHECK_EQ(s.ask(always, longest, "", std::size_t{1} << 20), std::string("/img/p/2/2-home_default.jpg"));
+        CHECK_EQ(s.ask(always, "/2-home_default/a" + longest.substr(16), "", std::size_t{1} << 20), std::string("414"));
+        CHECK_EQ(s.ask(always, "/x" + longest, "", std::size_t{1} << 20), std::string("-"));
+        // The form of its nginx file, each digit named twice: 18 references for eight digits.
+        Site nginx({re(R"(^/(\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)(-[\w-]+)?/.+\.(jpe?g|png|webp|avif)$)",
+                       "/img/p/$1/$2/$3/$4/$5/$6/$7/$8/$1$2$3$4$5$6$7$8$9.${10}")});
+        CHECK_EQ(nginx.ask(always, "/12345678-large_default/a-b.avif"), std::string("/img/p/1/2/3/4/5/6/7/8/12345678-large_default.avif"));
+        CHECK_EQ(nginx.ask(always, "/12345678/x.jpeg"), std::string("/img/p/1/2/3/4/5/6/7/8/12345678.jpeg"));
+    }
+    {  // Magento: the version segment is in no file's name; a file not made yet is made by a script.
+        Site s({re(R"(^/static/version\d*/(.*)$)", "/static/$1"), re(R"(^/static/(.*)$)", "/static.php?resource=$1", no_file)});
+        CHECK_EQ(s.ask(always, "/static/version1702/frontend/Magento/luma/en_US/css/styles-m.css"),
+                 std::string("/static/frontend/Magento/luma/en_US/css/styles-m.css"));
+        const std::string found = s.path;
+        CHECK_EQ(s.ask(no_file, found), std::string("/static.php?resource=frontend/Magento/luma/en_US/css/styles-m.css"));
+        CHECK_EQ(s.ask(always, "/static/frontend/a.css"), std::string("-"));
+        CHECK_EQ(s.ask(always, "/static/version/a.css"), std::string("/static/a.css"));
+        CHECK_EQ(s.ask(no_file, "/media/a.png"), std::string("-"));
+    }
+    {  // WordPress multisite in subdirectories, and the rule of a network older than 3.5.
+        Site s({re(R"(^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$)", "/$1", no_file), re(R"(^/[_0-9a-zA-Z-]+/(.*\.php)$)", "/$1", no_file),
+                re(R"(^/(?:[_0-9a-zA-Z-]+/)?files/(.+)$)", "/wp-includes/ms-files.php?file=$1", always, Part::drop)});
+        CHECK_EQ(s.ask(no_file, "/shop2/wp-admin/post.php", "post=7&action=edit"), std::string("/wp-admin/post.php?post=7&action=edit"));
+        CHECK(s.last.rule && s.last.rule->index == 0);
+        CHECK_EQ(s.ask(no_file, "/shop2/wp-admin/"), std::string("/wp-admin/"));
+        CHECK_EQ(s.ask(no_file, "/shop2/wp-content/themes/twentytwentyfive/style.css"), std::string("/wp-content/themes/twentytwentyfive/style.css"));
+        CHECK_EQ(s.ask(no_file, "/shop2/wp-includes/js/jquery/jquery.min.js"), std::string("/wp-includes/js/jquery/jquery.min.js"));
+        CHECK_EQ(s.ask(no_file, "/shop2/wp-login.php"), std::string("/wp-login.php"));
+        CHECK(s.last.rule && s.last.rule->index == 1);
+        CHECK_EQ(s.ask(no_file, "/shop2/hello-world/"), std::string("-"));  // the front controller's, through try_files
+        CHECK_EQ(s.ask(no_file, "/wp-login.php"), std::string("-"));       // the first segment is required
+        CHECK_EQ(s.ask(always, "/wp-admin/index.php"), std::string("-"));   // why the rules are no_file: a script that is there is never asked
+        CHECK_EQ(s.ask(always, "/shop2/files/2024/05/photo.png", "w=100"), std::string("/wp-includes/ms-files.php?file=2024/05/photo.png"));
+        CHECK_EQ(s.ask(always, "/files/a.png", "w=100"), std::string("/wp-includes/ms-files.php?file=a.png"));
+    }
+    {  // DokuWiki: exact rules for the root, groups placed in a query, the reader behind everything.
+        Site s({spec("/", "/doku.php", Match::exact), spec("/index.php", "/doku.php", Match::exact), re(R"(^/_media/(.*)$)", "/lib/exe/fetch.php?media=$1"),
+                re(R"(^/_detail/(.*)$)", "/lib/exe/detail.php?media=$1"), re(R"(^/_export/([^/]+)/(.*)$)", "/doku.php?do=export_$1&id=$2"),
+                re(R"(^/(.*)$)", "/doku.php?id=$1", no_file)});
+        CHECK_EQ(s.ask(always, "/"), std::string("/doku.php"));  // the page, and no redirect
+        CHECK_EQ(s.ask(always, "/index.php", "id=start"), std::string("/doku.php?id=start"));
+        CHECK_EQ(s.ask(always, "/_media/wiki/dokuwiki-128.png", "w=64"), std::string("/lib/exe/fetch.php?media=wiki/dokuwiki-128.png&w=64"));
+        CHECK_EQ(s.ask(always, "/_detail/wiki/a b.png"), std::string("/lib/exe/detail.php?media=wiki/a%20b.png"));
+        CHECK_EQ(s.ask(always, "/_export/pdf/docs/start"), std::string("/doku.php?do=export_pdf&id=docs/start"));
+        CHECK_EQ(s.ask(always, "/docs/start"), std::string("-"));
+        CHECK_EQ(s.ask(no_file, "/docs/start", "do=edit"), std::string("/doku.php?id=docs/start&do=edit"));
+        CHECK_EQ(s.ask(always, "/_media/wiki/a+b&c=d.png"), std::string("/lib/exe/fetch.php?media=wiki/a%2Bb%26c%3Dd.png"));
+        std::string read;  // what the application reads
+        CHECK(s.query.size() >= 6 && agensio::redirect::decode(std::string_view(s.query).substr(6), read) && read == "wiki/a+b&c=d.png");
+    }
+    {  // Files that moved: no pattern needed.
+        Site s({spec("/downloads", "/archive")});
+        CHECK_EQ(s.ask(always, "/downloads/2024/report.pdf", "v=2"), std::string("/archive/2024/report.pdf?v=2"));
+        CHECK_EQ(s.ask(always, "/downloads"), std::string("/archive"));
+    }
+
+    // ---- The list as a whole: a rule that does not compile, the same rule twice, the site's limits.
+    {
+        Problem p;
+        CHECK(!build(std::vector<Spec>{spec("/a", "/b"), re(R"(^a$)", "/x")}, p) && p.rule == 1 && has(p.message, "begins with '/'"));
+        p = {};
+        CHECK(!build(std::vector<Spec>{re(R"(^/a$)", "/x"), spec("/a", "/y"), re(R"(^/a$)", "/z")}, p) && p.rule == 2 && has(p.message, "rule 1"));
+        p = {};
+        CHECK(!build(std::vector<Spec>{spec("/a", "/x", Match::exact), spec("/b", "/x", Match::exact), spec("/a", "unchanged", Match::exact)}, p) && p.rule == 2);
+        p = {};
+        CHECK(!build(std::vector<Spec>{spec("/a", "/x"), spec("/a", "/y")}, p) && p.rule == 1);
+        p = {};
+        CHECK(build(std::vector<Spec>{spec("/a", "/x"), spec("/a", "/y", Match::exact), spec("/a", "/z", Match::prefix, no_file), re(R"(^/a$)", "/w"),
+                                      re(R"(^/a$)", "/w", no_file)},
+                    p) != nullptr);
+        std::vector<Spec> many;
+        for (std::size_t i = 0; i < kMaxPatterns; ++i) many.push_back(re("^/s" + std::to_string(i) + "/(.*)$", "/t/$1"));
+        const auto full = build(many, p);
+        CHECK(full && full->of(always).pattern_rule.size() == kMaxPatterns && full->pattern_bytes > 0 && full->pattern_bytes <= kMaxPatternBytes);
+        many.push_back(re("^/one-more/(.*)$", "/t/$1", no_file));
+        p = {};
+        CHECK(!build(many, p) && p.rule == kMaxPatterns && has(p.message, "64"));
+        std::vector<Spec> literal;
+        for (std::size_t i = 0; i < kMaxRules; ++i) literal.push_back(spec("/p" + std::to_string(i), "/q", i % 2 ? Match::exact : Match::prefix));
+        CHECK(build(literal, p) != nullptr);
+        literal.push_back(spec("/one-more", "/q"));
+        p = {};
+        CHECK(!build(literal, p) && p.rule == kMaxRules && has(p.message, "1000"));
+        std::vector<Spec> heavy;  // each holds about 19 KB: the bound on what a site's patterns hold comes first
+        for (int i = 0; i < 20; ++i) heavy.push_back(re("^/h" + std::to_string(i) + "/[a-z]{1,500}$", "/x"));
+        p = {};
+        CHECK(!build(heavy, p) && has(p.message, "256 KB") && p.rule != Problem::site && p.rule < 20);
+        heavy.resize(10);  // within it by themselves, and past it with the table that joins them
+        p = {};
+        CHECK(!build(heavy, p) && has(p.message, "256 KB") && has(p.message, "joint tables") && p.rule == Problem::site);
+        heavy.resize(5);
+        const auto five = build(heavy, p);
+        CHECK(five && five->pattern_bytes > 5 * 16 * 1024 && five->pattern_bytes <= kMaxPatternBytes);
+    }
+}
+
 static void test_hsts_key() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-hsts-" + std::to_string(::getpid()));
@@ -20445,6 +20900,7 @@ int main() {
     test_site_trusted_proxies();
     test_hsts_key();
     test_redirect_rules();
+    test_rewrite_rules();
     test_response_headers();
     test_rule_cache_fields();
     test_mime_types();

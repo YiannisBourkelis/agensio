@@ -1,7 +1,10 @@
 # Design: `[[site.rewrite]]`, a path answered as another path of the site
 
-Status: designed and decided; step 0 of section 13 is built (2026-12-17: the engine committed, and
-what the server asks of a compiled pattern), nothing of the table itself. The owner decided the
+Status: designed and decided; steps 0 and 1 of section 13 are built (2026-12-17: the engine
+committed with what the server asks of a compiled pattern, then the rules as a library of their
+own, `src/core/rewrite.hpp`, with its tests, its fuzzer and the measurements of
+`bench/results/rewrite-20261217.md`). Nothing of it is linked into the server or on the request
+path: that is step 2, which waits for the owner. The owner decided the
 names on 2026-12-16 (the table
 is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]`;
 `reports/URL rewrite setting names.md` is the research under that choice), then every question of
@@ -665,55 +668,81 @@ A reload that brings a rule that does not load sets that site's file aside, as f
 
 ## 9. What it costs
 
-Measured on the prototype (`bench/results/regex-20261213.md`; one core of a Ryzen 9 9900X, the
-server's hardened build). Nothing is linked into the server yet, so every request figure below is
-arithmetic from the prototype until the A/Bs of steps 2 and 3. The prototype's rule list is not
-the recipe of section 10: it is eleven shop rules in the older form (eight image rules, two
-category rules and the webservice rule, each for `.jpg` alone). Step 1 measures the ten rules of
-section 10.
+Measured twice (one core of a Ryzen 9 9900X, the server's hardened build). First on the prototype
+(`bench/results/regex-20261213.md`), whose rule list is not the recipe of section 10: it is eleven
+shop rules in the older form (eight image rules, two category rules and the webservice rule, each
+for `.jpg` alone), and what it timed is the engine's match alone. Then at step 1
+(`bench/results/rewrite-20261217.md`): the ten rules of section 10 through `rewrite::apply`, the
+function a request will call, with the result written. Nothing is linked into the server yet, so
+a share of a request below is arithmetic against a plain 1 KB request (2.0 us) until the A/Bs of
+steps 2 and 3.
 
-| | cost |
-|---|---|
-| a site without rewrite rules | one test of an empty set (2.0 ns measured for the same test in `redirect::match`) |
-| the prototype's eleven patterns, a path none takes | 3.6 ns as one `linre::Set`: 0.2 % of a plain 1 KB request (2.0 us) |
-| the same, a path one takes, with its groups | 50 to 112 ns: 2.5 to 5.6 % of that request, on the requests that are rewritten |
-| a `no_file` rule | nothing for a path that is answered: a site with `no_file` rules alone runs no matcher on a file that is found. Asked at exits the lookup reaches already (5.4), so no filesystem call is added. A script is stat-ed on every request today |
-| building the result | no allocation for a file or a proxied application once the worker's strings have grown. A rewritten request to a script copies its query into the exchange, a string made per request: it allocates when the query is longer than a string's own space, as the copies of the script and the path do today |
-| compiling a rule at load | 5 to 25 us a typical pattern; 76 us to join the eleven |
-| memory | 1.1 to 3.1 KB a typical pattern; the eleven hold 23.5 KB and their joint table 3.2 KB |
+| | the prototype | step 1, the rules of section 10 |
+|---|---|---|
+| a site without rewrite rules | one test of an empty set (2.0 ns measured for the same test in `redirect::match`) | 1.5 ns, the test the caller makes |
+| a path no pattern takes | 3.6 ns as one `linre::Set`: 0.2 % of that request | 8.0 to 9.3 ns where the first bytes decide (the set's 2.8 to 4.4 and the call around it): 0.4 to 0.5 %. 27.7 to 45.1 ns for a path that differs from a rule's only at its ending: 1.4 to 2.3 % |
+| a path one takes, with its groups | 50 to 112 ns: 2.5 to 5.6 %, on the requests that are rewritten | an image, 96.9 to 201.0 ns: the set's 76.9 to 137.1 and 20 to 64 for writing four to twenty pieces; 4.8 to 10 %. The webservice, 31.8 to 69.8 ns |
+| an exact or a prefix rule | | 13 to 16 ns a hit. A path no prefix rule can take: 3.6 ns |
+| a `no_file` rule | nothing for a path that is answered: a site with `no_file` rules alone runs no matcher on a file that is found. Asked at exits the lookup reaches already (5.4), so no filesystem call is added. A script is stat-ed on every request today | step 3's |
+| building the result | no allocation for a file or a proxied application once the worker's strings have grown. A rewritten request to a script copies its query into the exchange, a string made per request: it allocates when the query is longer than a string's own space, as the copies of the script and the path do today | `rewrite::apply` allocates nothing once the two strings it writes have grown: counted |
+| compiling a rule at load | 5 to 25 us a typical pattern; 76 us to join the eleven | 0.59 ms for the ten, checked and joined (8,616 allocations); 17 us Magento's two, 38 us DokuWiki's six |
+| memory | 1.1 to 3.1 KB a typical pattern; the eleven hold 23.5 KB and their joint table 3.2 KB | the ten hold 49.0 KB by the engine's count (the figure the 256 KB bound is held to) and 56.8 KB of the allocator's with the rules themselves; a worker's scratch for them is 88 KB |
+
+Step 1's patterns are larger than the prototype's (four endings a rule, an optional suffix), which
+is why they compile slower, hold twice the memory and match in 77 to 137 ns where the prototype's
+took 50 to 112.
 
 A site's `always` patterns are one set and its `no_file` patterns another; exact rules are found
-by hash and prefix rules behind a first-byte test, as redirects are. Each worker has one
+by hash and prefix rules behind a first-byte test, as redirects are (and with the redirect
+table's cost where many prefix rules share a first byte: each is tried, longest first, 1.4 ns a
+rule, so 0.65 to 0.71 us with five hundred of them; measured for redirects on 2026-12-13, seen
+again here, and an index by segment would serve both tables: not built). Each worker has one
 `linre::Scratch`, sized on the worker's own loop when it takes a new generation (`Set::prepare`),
 after which a match allocates nothing, and the five strings of 6.3. Compiled rules never change
 after load. A site holds them through one shared pointer, not by value as it holds its redirect
-rules: the configuration is held twice today (the boot copy and the generation), and by value
-2,000 sites of the eleven patterns would hold 108 MB where 54 are needed.
+rules: the configuration is held twice today (the boot copy and the generation), and by step 1's
+figure 2,000 sites of section 10's ten rules hold 114 MB through the pointer, where by value they
+would hold 227.
 
 **Time is linear in the path**, and what is measured is this: about a nanosecond a byte for each
 pass through a table; a set that does not fit one table is cut into parts and is a pass a part; a
 match with groups reads the path once more. A path is at most `max_header_size` long. Only what
 is matched through its tables is let in (decisions 11 and 15): `linre` can match a pattern whose
 table does not fit, and find groups past its one-pass bound, with slower matchers, linear as
-well, which nothing has measured. So the server refuses such a pattern at load, and answers 414
-where a path past the bound would need them (6.3). Step 1 measures those matchers, and they can
-be let in then with a figure.
+well. So the server refuses such a pattern at load, and answers 414 where a path past the bound
+would need them (6.3). Step 1 measured those matchers on the first image rule, beside the one the
+server uses (the table and one more pass for the groups: 81 ns for a path of 47 bytes, 23.6 us for
+16,383). The backtracker takes two to three and a half times that (168 to 278 ns; 3.0 us for
+1,024 bytes) and applies only while the path times the pattern fits its bounded memory: at 4,096
+bytes it does not. The simulation applies at every length and takes eleven to twelve times that:
+930 ns for 47 bytes, 281 us for 16,384, 552 us for 32,768, about 17 ns a byte. Past the bound the simulation is the only
+matcher there is, so letting it in would give a path of 32 KB under a group rule half a
+millisecond of a worker. Step 1's recommendation is that both stay out: the refusal at load and
+the 414 are what the code does, and the figure is here for the owner to decide otherwise.
 
 **Limits, per site** (decisions 6, 11 and 15): 1,000 exact and prefix rules as for redirects; 64
 patterns; 256 KB of compiled patterns, refused past it with the figure reached; 32 references in
 one `to`; `linre`'s default limits for one pattern (1,024 bytes, 32 groups, nesting 32, repeats to
-1,000), fixed and not keys; 16,384 bytes for a path whose rule places a group.
+1,000), fixed and not keys; 16,384 bytes for a path whose rule places a group. Which of the two
+bounds on patterns a site meets first depends on their size (step 1): 256 KB holds forty patterns
+of the PrestaShop list's kind, four such lists, and sixty-four small ones (`^/section-7/(.*)$`)
+hold 90 KB. The refusal for the second says the figure reached, and names the rule that passes
+it where one rule does (where the joint tables do, it says so).
 
 **Reloads** compile every site's patterns again, as they parse every site's file again: 2,000
-PrestaShop sites are 0.3 to 0.7 s of compiling by the figures above (5 to 25 us a pattern, 76 us
-to join a site's eleven). Measured at step 2, with 2,000 sites with rules and without: the
-reload's whole time, the longest wait of a request meanwhile, and the peak of memory while the
-old generation still serves. Keeping an unchanged site's compiled set across a reload is possible
-(the shared pointer is what it needs) and is not built unless those figures say so.
+PrestaShop sites are 1.2 s of compiling by step 1's figure (0.59 ms a site's ten rules; the
+prototype's figures had said 0.3 to 0.7 s). Measured at step 2, with 2,000 sites with rules and
+without: the reload's whole time, the longest wait of a request meanwhile, and the peak of memory
+while the old generation still serves. Two things would take most of it away, and neither is
+built unless those figures say so: keeping an unchanged site's compiled set across a reload (the
+shared pointer is what it needs), and one compiled set for sites whose rules are the same text,
+which 2,000 shops of one application are (one set of 57 KB and one compile where there are 2,000
+of each).
 
 **Gate.**
 
-- Step 1, in `build/agensio_bench_regex`: a miss decided at the first byte; a miss decided late
+- Step 1, in `build/agensio_bench_regex` (`--rewrite` for these tables alone; measured,
+  `bench/results/rewrite-20261217.md`): a miss decided at the first byte; a miss decided late
   (a long prefix shared with a rule); a hit with groups and the writer; the largest set the
   limits allow; the matchers that need no table. And the one-pass bound, with the same patterns
   on paths of 16,383, 16,384, 16,385 and 32,768 bytes, each apart: no match, a match whose `to`
@@ -975,11 +1004,34 @@ Each its own commit, with tests that fail on the code before it.
    pattern takes a text without finding groups (`Set::first`). Held to RE2's matches, to the
    matcher itself by brute force, and by the fuzzer; measured in
    `bench/results/regex-20261217.md`.
-1. **`src/core/rewrite.hpp`**: compiling `from` and `to` (a path or `"unchanged"`), the writer of
-   6.3, the order of 5.5, both kinds as one function of (rules, kind, path, query), unit tests,
-   `fuzz_rewrite` over (rule, path, query) with the assertions of section 12. The rule sets of
-   section 10 are unit tests here: each loads, and each of its addresses comes out as its
-   application's file says. The measurements of section 9's step 1. Nothing on the request path.
+1. **Done, 2026-12-17.** **`src/core/rewrite.hpp`**: compiling `from` and `to` (a path or
+   `"unchanged"`), the writer of 6.3, the order of 5.5, both kinds as one function of (rules,
+   kind, path, query), unit tests, `fuzz_rewrite` over (rule, path, query) with the assertions of
+   section 12. The rule sets of section 10 are unit tests here: each loads, and each of its
+   addresses comes out as its application's file says. The measurements of section 9's step 1.
+   Nothing on the request path.
+
+   As built: `rewrite::compile` (one rule, every refusal with what to write), `rewrite::build` (a
+   site's list, the limits, the rule that passes one named), `rewrite::prepare` (a worker's
+   scratch) and `rewrite::apply` (one kind asked once: `none`, `unchanged`, `rewritten`, 414 or
+   404), in a library of their own (`agensio_rewrite`) that the unit tests, the fuzzer and the
+   benchmark link and the server does not: its binary is the same file, byte for byte, before and
+   after. The result's path is counted first and written in place into the caller's string. The
+   fuzzer holds every answer to a second, plain reading of the rules (the order of 5.5 as a scan,
+   the groups from the engine's simulation, the result built a byte at a time) and to the
+   assertions of section 12; fifteen wrong versions of the code, each one rule of this design
+   broken, are each stopped by the unit tests, and fourteen by the fuzzer's seeds (the fifteenth
+   needs a path that is not normalised, which the fuzzer never asks and a unit row does).
+
+   What the measurements found, for the steps after it (section 9 holds the figures):
+   the patterns of section 10 are twice the prototype's in memory and compile time, so the
+   reload of step 2 is where a shared or kept set would show; 256 KB is reached by forty such
+   patterns before the bound of 64; many prefix rules with one first byte are tried one by one,
+   as the redirect table's are; and a kind that mixes rules with groups and rules without asks
+   the set which rule and then that pattern for its groups, one pass more than a kind whose
+   every rule places a group (about 11 ns of 58 for a short path, 41 us against 24 at the
+   bound: the engine could give the groups of a pattern its set has named, which is the second
+   half of `Set::match`; not built). The slower matchers were measured and stay out (section 9).
 2. **`[[site.rewrite]]` with `when = "always"`**: the parser and the load checks, the reference
    rows and `docs/keys.md`, the dispatcher's step, the worker's strings of 6.3, the target handed
    to PHP, CGI and a proxy (6.4), the slash redirect (6.5), `path_check`, `-t --explain`,

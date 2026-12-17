@@ -471,7 +471,11 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       decided 2026-12-16 and 2026-12-17 (`docs/design-rewrite.md`: its section 13 is the order of
       the steps, its section 14 the decisions); a second reviewer read the design twice (its
       sections 15 and 16). Step 0 is built (2026-12-17: the engine committed, and what the server
-      asks of a compiled pattern); nothing of the table itself.
+      asks of a compiled pattern), and step 1 the same day: the rules as a library of their own
+      (`src/core/rewrite.hpp`: a rule compiled, a site's list built, one kind asked, the result
+      written), with its unit tests, `fuzz_rewrite` and the measurements of
+      `bench/results/rewrite-20261217.md`. Nothing of it is linked into the server or on the
+      request path: that is step 2.
 - [ ] Checkpoint: h1 compliance run (a scripted curl/python suite in `tests/`), fuzzers
       clean for 1h, benchmark unchanged.
       Audit 2026-11-13: the fuzzers run weekly and every change has its A/B; the compliance

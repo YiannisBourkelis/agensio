@@ -1,0 +1,11 @@
+^/static/version\d*/(.*)$
+/static/$1
+r
+^/static/(.*)$
+/static.php?resource=$1
+rn
+
+/static/version1702/frontend/Magento/luma/en_US/css/styles-m.css
+/static/frontend/a.css
+/static/version/a.css?v=2
+/media/a.png

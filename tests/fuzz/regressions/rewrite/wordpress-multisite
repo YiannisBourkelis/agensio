@@ -1,0 +1,17 @@
+^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$
+/$1
+rn
+^/[_0-9a-zA-Z-]+/(.*\.php)$
+/$1
+rn
+^/(?:[_0-9a-zA-Z-]+/)?files/(.+)$
+/wp-includes/ms-files.php?file=$1
+rq
+
+/shop2/wp-admin/post.php?post=7&action=edit
+/shop2/wp-admin/
+/shop2/wp-login.php
+/shop2/hello-world/
+/wp-login.php
+/shop2/files/2024/05/photo.png?w=100
+/files/a.png

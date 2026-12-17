@@ -5,7 +5,10 @@ prefix. `scripts/fuzz-all.sh` seeds each target with its directory; new inputs g
 corpus, never here. `agensio_tests` replays `parser/`, `chunked/`, `fcgi/`, `path/` and `json/`
 on every build with the invariants the fuzzers assert. Hand-written attack strings, the seeds
 that show a target its input format (`refuse/`: patterns, an empty line, paths; `redirect/`: rules
-as three lines, from, to and flags, an empty line, then request targets; `response_headers/`: rules
+as three lines, from, to and flags, an empty line, then request targets; `rewrite/`: the same shape,
+its flags `r` a pattern, `e` exact, `n` `when = "no_file"`, `q`/`Q` and `d`/`D` the query and the
+remainder dropped or kept, and a target that begins with `+` made longer than the engine's one-pass
+bound; `response_headers/`: rules
 one per line, path, flags, verb, name, value and endings separated by tabs, an empty line, then
 probes, path, a status byte, the served file, flags and the answer's own fields; the input's length
 modulo 3 makes the site php, static or without app, the first two with the security baseline;

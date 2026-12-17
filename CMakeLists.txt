@@ -325,10 +325,18 @@ target_compile_definitions(linre PUBLIC $<$<BOOL:${AGENSIO_HARDEN}>:$<$<NOT:$<CO
                                          $<$<BOOL:${AGENSIO_HARDEN}>:_GLIBCXX_ASSERTIONS>)
 target_link_options(linre PUBLIC $<TARGET_PROPERTY:agensio_core,INTERFACE_LINK_OPTIONS>)
 set_target_properties(linre PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# The rewrite rules ([[site.rewrite]], docs/design-rewrite.md step 1): compiled, indexed and applied
+# in src/core/rewrite.cpp, a library of its own until the rule table is on the request path (step
+# 2). The server does not link it, so its binary holds nothing of the rules or of linre; the unit
+# tests, the benchmark and fuzz_rewrite do.
+add_library(agensio_rewrite STATIC src/core/rewrite.cpp)
+target_link_libraries(agensio_rewrite PUBLIC agensio_core linre)
+set_target_properties(agensio_rewrite PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(AGENSIO_TESTS)
   add_test(NAME linre_unit COMMAND linre_tests)
+  target_link_libraries(agensio_tests PRIVATE agensio_rewrite)
   add_executable(agensio_bench_regex tests/bench_regex.cpp)
-  target_link_libraries(agensio_bench_regex PRIVATE agensio_core linre)
+  target_link_libraries(agensio_bench_regex PRIVATE agensio_rewrite)
 endif()
 
 # Benchmark upstream for the reverse proxy (roadmap D0): shares nothing with agensio_core.
@@ -355,6 +363,14 @@ if(AGENSIO_FUZZ)
       target_link_libraries(fuzz_${t} PRIVATE ZLIB::ZLIB)
     endif()
   endforeach()
+  # The rewrite rules ([[site.rewrite]], core/rewrite.*) with the engine their patterns compile to,
+  # as the rules' own library holds them: the rule compiler, the index and the writer.
+  add_executable(fuzz_rewrite tests/fuzz/fuzz_rewrite.cpp src/core/rewrite.cpp src/path.cpp lib/linre/linre.cpp)
+  target_include_directories(fuzz_rewrite PRIVATE src lib/linre)
+  target_link_libraries(fuzz_rewrite PRIVATE asio)
+  target_compile_features(fuzz_rewrite PRIVATE cxx_std_20)
+  target_compile_options(fuzz_rewrite PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -g -O1 -fno-omit-frame-pointer -UNDEBUG)
+  target_link_options(fuzz_rewrite PRIVATE -fsanitize=fuzzer,address,undefined)
   # The password files and Basic credentials: the server's own parser, so a build with
   # authentication only (libxcrypt and OpenSSL), linked as the server links them.
   if(AGENSIO_HAS_AUTH)

@@ -174,7 +174,7 @@ scripts/asan-root-check.sh                 # by hand, not part of the release ch
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
-build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre)
+build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre); --rewrite: the rewrite rules' tables alone
 lib/linre/tests/diff.sh BUILD_DIR          # lib/linre against RE2 on every core, in agensio-devbox:regex (bench/docker/Dockerfile.devbox-regex)
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \
   -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && cmake --build build-fuzz
@@ -228,7 +228,7 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - top level, not yet moved: `config`, `path`, `mime`, `http_date`, `file`, `cache`,
   `response` (status lines, error pages), `tls_stream.hpp`, `server`, `main`.
 - `lib/linre/` (a prototype of 2026-12-13, **not linked into the server**; the rule table that will use it,
-  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, its step 0 built): the
+  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, its steps 0 and 1 built): the
   regular-expression engine for pattern rules, a library of its own (`linre.hpp`, `linre.cpp`, the standard
   library only; its `README.md` is the reference): linear time whatever the pattern and the text, every size
   bounded when a pattern is compiled, no recursion, no allocation in a match; what cannot be matched that way
@@ -245,7 +245,21 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   (`bench/docker/Dockerfile.devbox-regex`: the devbox plus libre2-dev and libpcre2-dev, for the tests and the
   benchmark only; nothing of them is linked into the library). Measured: `bench/results/regex-20261213.md`,
   and `regex-20261217.md` for step 0.
-Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded from
+- `core/rewrite.hpp/.cpp` (2026-12-17, the design's step 1; **not linked into the server**, nothing of it on the
+  request path until step 2): the rules of `[[site.rewrite]]` as a library of their own (`agensio_rewrite`, linked
+  by the unit tests, `fuzz_rewrite` and `build/agensio_bench_regex` only). `rewrite::compile` reads one rule
+  (`from` as a path through the redirect table's own code or as a pattern, which must be tied to both ends, have
+  its match table and match some path that begins with `/`; `to` split at its first `?` as written, searched for
+  `$1`, `${12}`, `${name}` as written, then its path's own bytes decoded; every refusal says what to write),
+  `rewrite::build` a site's list (two kinds, `always` and `no_file`, each with its exact rules by hash, its
+  patterns as one `linre::Set` in the order written and its prefix rules longest first; 1,000 exact and prefix
+  rules, 64 patterns, 256 KB of compiled patterns with their joint tables, the rule that passes a bound named),
+  `rewrite::apply` asks one kind once: an exact rule, else the first pattern, else the longest prefix; the result
+  written in place into the caller's two strings, a group in the path as matched, a group in the query
+  percent-encoded but for the unreserved characters and `/`, slashes merged at a join, a `.` or `..` segment 404,
+  the bound checked before each piece and 414 past it, as for a path over 16,384 bytes under a rule that places a
+  group (the engine's one-pass bound). Measured: `bench/results/rewrite-20261217.md`.
+Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded from
 `tests/fuzz/regressions/<name>/`, and `fuzz_linre` from `lib/linre/tests/corpus/`; all run by
 `scripts/fuzz-all.sh`).
 
