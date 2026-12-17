@@ -708,7 +708,8 @@ agensio writes every byte of it; nothing from the request is copied unencoded:
 
 - **Patterns with captures** (`/blog/*.html` to `/blog/*`) are not in the first step; the agent
   writes one exact rule per page from the old sitemap (6.3). A single `*` within one segment is
-  the candidate if a real case needs it.
+  the candidate if a real case needs it. Decided 2026-12-16 instead: this table takes
+  `match = "regex"` once `[[site.rewrite]]` is built (`docs/design-rewrite.md`, step 6); not built.
 - **A site-wide form for every address** (a trailing slash or none, lowercase, `/index.html` to
   `/`) is not offered: it fights the applications' own rules (WordPress adds the slash, Laravel
   removes it). Exact rules where needed; agensio still adds the slash to a real directory.
@@ -1210,7 +1211,8 @@ These are not redirects or response fields, but the reviews met them, and each i
 - **Upstreams by host name**: three applications, and 3.8 % of `_redirects` files proxy a path to a
   named host; `upstream` takes an address only.
 - **Internal rewrites that drop a segment**: Magento's versioned static addresses, PrestaShop's
-  image addresses, WordPress multisite in subdirectories.
+  image addresses, WordPress multisite in subdirectories. Designed 2026-12-16 as `[[site.rewrite]]`
+  (`docs/design-rewrite.md`); not built.
 - **Recipes that work today**: Matrix's `/.well-known/matrix/server` and `client` as JSON files
   through an exact location (tested on alpha.72), with `Access-Control-Allow-Origin` once rules
   exist.

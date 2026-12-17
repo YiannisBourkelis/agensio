@@ -119,7 +119,7 @@ short of it.
 | F2 | Directory listing, off by default | 1.0 |
 | F3 | A status or metrics endpoint a monitoring system scrapes over HTTP (Prometheus text), with per-upstream and per-certificate figures; a request id in the access and error logs (ROADMAP F2b, H5) | 1.0 |
 | F4 | TLS policy keys | 1.0, with H2 |
-| F5 | Rewrites with captures | no regex engine; see A6 to A8 for what replaces it (section 7) |
+| F5 | Rewrites with captures | decided 2026-12-13 and 2026-12-16 (question 3): `[[site.rewrite]]`, with patterns through agensio's own linear-time engine `lib/linre`; designed in `docs/design-rewrite.md`, not built. It covers A7 and the Magento and PrestaShop part of A8 |
 | F6 | TLS client certificates. The feature notes infer all five have them; a hosting server rarely needs them, and since Let's Encrypt dropped client authentication from its certificates in 2026 they need a private CA | after |
 
 ## 4. What applications and administrators expect
@@ -132,8 +132,8 @@ short of it.
 | A4 | Internal redirect for protected downloads, both dialects: the `X-Accel-Redirect` answer and the negotiated `X-Sendfile-Type` request field | Moodle, WooCommerce, Rails, Discourse, Symfony | 1.0 |
 | A5 | Managed application processes (F14: the unit installed by the helper, start, stop, restart) and "static first, else the upstream" (design-site-operations 5 and 7) | Laravel queues, Octane and Reverb, Rails, Django, Node | 1.0 |
 | A6 | Wildcard `server_name` routed (a certificate's wildcard is matched today; a site is found by one hash lookup of the exact name) | WordPress multisite in subdomain mode, SaaS sites | 1.0 |
-| A7 | One leading path segment stripped before routing | WordPress multisite in subdirectory mode | section 7 |
-| A8 | A `try_files` target built from host, path and query with method and cookie conditions; capture and substitute | file-based page caches (WP Super Cache, W3 Total Cache, Statamic full measure; each also works through PHP), Magento, PrestaShop | after |
+| A7 | One leading path segment stripped before routing | WordPress multisite in subdirectory mode | no primitive of its own: two `when = "no_file"` rules of F5 (`docs/design-rewrite.md` 10) |
+| A8 | A `try_files` target built from host, path and query with method and cookie conditions; capture and substitute | file-based page caches (WP Super Cache, W3 Total Cache, Statamic full measure; each also works through PHP), Magento, PrestaShop | Magento and PrestaShop through F5; the page caches' conditions on host, method and cookie after (`docs/design-rewrite.md` 11) |
 | A9 | ACME Renewal Information (RFC 9773). Let's Encrypt's default goes to 64 days in February 2027 and 45 in February 2028, with renewals expected by ARI | every site with `tls = "auto"` | 1.0 |
 | A10 | TLS-ALPN-01 (no port 80), external account binding and a second CA as fallback; `docs/tls.md` corrected meanwhile (it names CAs that need the binding) | hosts without port 80; ZeroSSL, Google | 1.0 for TLS-ALPN-01, after for the rest |
 | A11 | Wildcard certificates through DNS-01 with a hook (ROADMAP H3a) | wildcard sites | after |
@@ -199,6 +199,11 @@ AI output.
    applications really need? If so, is WordPress multisite in subdirectory mode in 1.0 (one
    primitive, A7), and are Magento and PrestaShop named as not supported from their official
    configuration?
+   **Answered.** 2026-12-13: a regex engine, agensio's own (`lib/linre`: linear time whatever the
+   pattern, every size bounded at load, measured in `bench/results/regex-20261213.md`), not RE2
+   and not `std::regex`. 2026-12-16: the rules are `[[site.rewrite]]` (`docs/design-rewrite.md`,
+   its section 14 the decisions), which serves all three applications from rules the
+   configuration writes, so no typed primitive per application is added.
 4. **The response cache (A18).** After 1.0 as recommended, with the position written down, or
    in? It is the one feature WordPress hosts will name first.
 5. **Bots (A19).** A user-agent block inside the server is a test on the request path for every

@@ -465,6 +465,12 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       instead of a 503. The C5 burst (wrk dropping 64 queued requests on the Laravel
       pool, then a strict client) now yields 7154 x 200 and no 503 where it gave 30k
       503s; gate `ab-20260918-003305.md` flat (proxy JSON 1.010, static 0.96-1.00).
+- [ ] E10 `[[site.rewrite]]`: a path answered as another path of the site, by exact, prefix and
+      pattern rules, the patterns through agensio's own linear-time engine (`lib/linre`, a
+      prototype since 2026-12-13, measured in `bench/results/regex-20261213.md`). Designed and
+      decided 2026-12-16 and 2026-12-17 (`docs/design-rewrite.md`: its section 13 is the order of
+      the steps, its section 14 the decisions); a second reviewer read the design twice (its
+      sections 15 and 16) and nothing is built.
 - [ ] Checkpoint: h1 compliance run (a scripted curl/python suite in `tests/`), fuzzers
       clean for 1h, benchmark unchanged.
       Audit 2026-11-13: the fuzzers run weekly and every change has its A/B; the compliance
