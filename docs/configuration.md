@@ -3588,7 +3588,7 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   strings the worker keeps, so a request rewritten to a file allocates nothing; a script's
   exchange keeps its own copy of the query, a proxied one the target it sent on. Sites that write
   the same rules share one compiled list, and a reload compiles only the lists it does not hold
-  yet; a site's patterns hold about 65 KB where the list is the site's own (ten patterns of the
+  yet; a site's patterns hold about 58 KB where the list is the site's own (ten patterns of the
   first example's kind). Measured in `bench/results/`, see the design's section 9: a path no rule
   takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us.
 

@@ -727,7 +727,7 @@ that comes to hold less is not charged its old figure), refused past it with the
 references in one `to`; `linre`'s default limits for one pattern (1,024 bytes, 32 groups, nesting
 32, repeats to 1,000), fixed and not keys; 16,384 bytes for a path whose rule places a group. Which
 of the two bounds on patterns a site meets first depends on their size (step 1): 256 KB holds forty
-patterns of the PrestaShop list's kind, four such lists (235 KB), and sixty-four small ones
+patterns of the PrestaShop list's kind, four such lists (212 KB), and sixty-four small ones
 (`^/section-7/(.*)$`) hold 88 KB. The refusal for the second says the figure reached, and names
 the rule that passes it where one rule does (where the joint tables do, it says so).
 
@@ -795,13 +795,17 @@ within such rows' noise (about 0.1 us), since their first rule ends the search. 
 is the dearest of the four servers written in C once sites stop writing the same rules: 69 KB a
 site against 19 to 38, the price of tables that make the match linear, bounded by 256 KB a site.
 
-**What a pattern holds, reviewed** (2026-12-17, `linre-memory-bc-20261217.md`): of the ten patterns'
-bytes, two parts held what nothing used, and both were taken out. A pattern kept an empty name for
-each group without one (55, 1,760 bytes a list), and a match table, grown a row at a time, kept room
-for up to twice its rows (2,640 bytes). The ten hold 46.5 KB by the engine's count (49.0 before) and
-52.4 KB allocated (56.8); a site whose list is its own 64.7 KB (69.1); no code a match runs changed.
-The review's two other proposals are not built: one compiled pattern shared by the lists that hold
-its text, within a load, and back tables of the exact width.
+**What a pattern holds, reviewed** (2026-12-17, `linre-memory-bc-20261217.md`,
+`linre-back-width-20261217.md`): of the ten patterns' bytes, three parts held what nothing used, and
+all three were taken out. A pattern kept an empty name for each group without one (55, 1,760 bytes a
+list); a match table, grown a row at a time, kept room for up to twice its rows (2,640 bytes); and the
+walk's second table held each row as wide as the next power of two of the pattern's byte classes
+(6,626 bytes), where a row is now its classes wide and the row an offset names is found by one
+multiply where the walk reads `live`. The ten hold 40.1 KB by the engine's count (49.0 before) and
+45.9 KB allocated (56.8); a site whose list is its own 58.3 KB (69.1); a request the same
+instructions. Which patterns have a walk did not change: the bound still counts a back row at the
+power-of-two width, so no rule loads or is refused that did not before. The review's other proposal
+is not built: one compiled pattern shared by the lists that hold its text, within a load.
 
 
 **Gate.**

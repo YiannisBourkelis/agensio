@@ -714,15 +714,18 @@ struct Compiled {
     // For the walk. `decide`: for each split and each class of the next byte (the last column: the
     // text's end), 0 the first way, 1 the other, 2 when the byte does not say and `live` is asked.
     // `back`: the second table, read from the text's end: a row is the set of instructions from
-    // which the rest of the text still reaches a match; row << back_shift + class -> the row one
-    // byte earlier. `live`: each row's set as bits, twice: at a position inside the text, and at
-    // the text's start, where `^` holds.
+    // which the rest of the text still reaches a match, one cell for each class of byte (the text's
+    // end is not one); row * (stride - 1) + class -> the offset of the row one byte earlier.
+    // `back_inverse` is 65,536 / (stride - 1) rounded up, so that offset * back_inverse >> 16 is the
+    // row: with width w and w * back_inverse = 65,536 + e, e < w, a row r gives r * 65,536 + r * e,
+    // and r * e < r * w, an offset, below 65,536. `live`: each row's set as bits, twice: at a
+    // position inside the text, and at the text's start, where `^` holds.
     bool walk = false;
     bool walk_live = false;  // some split, or the match's start, needs `live`
     std::vector<u8> decide;
     std::vector<u16> back;
     std::vector<u64> live;
-    u32 back_shift = 0;
+    u32 back_inverse = 0;
     u32 live_words = 0;
 
     // The match table's rows from which some text still reaches a match, a bit a row: more than
@@ -1419,8 +1422,8 @@ public:
     // The second table, for the walk: rows from the text's end backwards. Row 0 is the end itself.
     bool build_back() {
         const u32 classes = m_.stride - 1;
-        u32 shift = 0;
-        while ((1u << shift) < classes) ++shift;
+        u32 padded = 1;  // the bound below counts a row this wide: see there
+        while (padded < classes) padded <<= 1;
         const u32 words = static_cast<u32>((m_.prog.size() + 63) / 64);
         u8 sample[256];
         for (unsigned b = 256; b-- > 0;) sample[m_.cls[b]] = static_cast<u8>(b);
@@ -1433,7 +1436,7 @@ public:
             m_.live.resize(at + 2 * std::size_t{words}, 0);
             alive(kernel, count, end, false, m_.live.data() + at);
             alive(kernel, count, end, true, m_.live.data() + at + words);
-            m_.back.resize(m_.back.size() + (std::size_t{1} << shift), 0);
+            m_.back.resize(m_.back.size() + classes, 0);
             rows.emplace(kernel, static_cast<u32>(kernels.size()));
             kernels.push_back(std::move(kernel));
         };
@@ -1452,17 +1455,19 @@ public:
                 auto it = rows.find(kernel);
                 if (it == rows.end()) {
                     // The bound of the match table, in bytes, for each of the two: rows of two bytes a cell,
-                    // and the sets, eight bytes a word.
-                    if (((kernels.size() + 1) << shift) > cells_ || (kernels.size() + 1) * u64{8} * words > cells_ || work_ > kWork)
+                    // and the sets, eight bytes a word. A row is counted as wide as the next power of two,
+                    // as wide as rows were until 2026-12-17, so that the same patterns have the walk; within
+                    // it every offset is below 65,536.
+                    if ((kernels.size() + 1) * u64{padded} > cells_ || (kernels.size() + 1) * u64{8} * words > cells_ || work_ > kWork)
                         return false;
                     add(kernel);
                     it = rows.find(kernel);
                 }
-                m_.back[(std::size_t{row} << shift) + c] = static_cast<u16>(it->second << shift);
+                m_.back[std::size_t{row} * classes + c] = static_cast<u16>(it->second * classes);
             }
             if (work_ > kWork) return false;
         }
-        m_.back_shift = shift;
+        m_.back_inverse = (65536 + classes - 1) / classes;
         m_.live_words = words;
         return true;
     }
@@ -1615,7 +1620,7 @@ int walk(const Compiled& m, const u8* t, u32 n, u32* out, u32 nslots, Work& w) n
             }
             known = pos;
         }
-        const u64* bits = m.live.data() + (std::size_t{rows[pos]} >> m.back_shift) * 2 * m.live_words + (pos == 0 ? m.live_words : 0);
+        const u64* bits = m.live.data() + std::size_t{(u32{rows[pos]} * m.back_inverse) >> 16} * 2 * m.live_words + (pos == 0 ? m.live_words : 0);
         return ((bits[pc >> 6] >> (pc & 63)) & 1) != 0;
     };
     u32 pos = 0;

@@ -274,6 +274,20 @@ void test_memory() {
     linre::Error err;
     CHECK(linre::Regex::compile("(a)(b)(c)", {}, unnamed, err) && unnamed.group_count() == 3 && unnamed.group_index("c") == 0);
     CHECK(held("(a)(b)(c)") > 0 && held("(a)(b)(c)") < held("(a)(b)(?<c>c)"));
+    // The walk's second table holds a row as wide as the pattern's byte classes. In z^b^c^d... no
+    // `^` after a byte ever holds, so each further `^b` adds two instructions and a byte class, and
+    // a row to neither table: the same bytes each time (six steps, while the pattern's text stays
+    // inside its string's own buffer).
+    std::vector<std::size_t> widths;
+    std::string pattern = "z";
+    for (const char c : std::string_view("bcdefg")) {
+        pattern += '^';
+        pattern += c;
+        widths.push_back(held(pattern));
+    }
+    for (std::size_t k = 2; k < widths.size(); ++k) CHECK(widths[k] - widths[k - 1] == widths[1] - widths[0]);
+    linre::Regex unanchored;
+    CHECK(linre::Regex::compile(pattern, {}, unanchored, err) && unanchored.walks());
 }
 
 void test_refusals() {
