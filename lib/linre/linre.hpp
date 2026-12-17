@@ -30,6 +30,7 @@
 // the whole list, what is refused and why.
 #pragma once
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -144,6 +145,12 @@ public:
     // exact: false says that no text with these bytes first is worth asking. A pattern without its
     // table (table_states() == 0) answers true, which says nothing.
     bool may_begin_with(std::string_view prefix) const noexcept;
+    // Whether every text matches that begins with `prefix` and holds after it only bytes of `rest`
+    // (a bit a byte value): the question "does this rule take everything below here?". A walk over
+    // the match table's rows that such texts reach, each asked whether a text that ends there
+    // matches; exact, and a proof when true. A pattern without its table answers false, which
+    // says nothing. It allocates (a bit a row): for when a rule is loaded, not for a request.
+    bool takes_all(std::string_view prefix, const std::bitset<256>& rest) const;
 
     // One matcher alone: 1 a match, 0 none, -1 when that matcher does not apply to this pattern and
     // text (no table was built; the text is too long for the backtracker's memory). For tests.

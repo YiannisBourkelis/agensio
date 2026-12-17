@@ -69,6 +69,7 @@ A rule can be judged when it is loaded, before any text is asked:
 re.anchored_start();      // no match begins after the text's start
 re.anchored_end();        // no match ends before the text's end
 re.may_begin_with("/");   // whether some text that begins with these bytes matches
+re.takes_all("/", bytes); // whether every text that begins with them, and goes on with bytes of that class, matches
 ```
 
 - `anchored_start()` and `anchored_end()` are read off the compiled program, so they see what the
@@ -80,6 +81,15 @@ re.may_begin_with("/");   // whether some text that begins with these bytes matc
   takes texts below `/api/` and none below `/blog/`. The pattern is asked as `test()` asks it, so
   one that may match anywhere takes a text whatever it begins with. A pattern without its match
   table (`table_states() == 0`) answers true, which says nothing.
+- `takes_all(prefix, rest)` is the other question of a rule list: whether this rule takes
+  everything below a point, so that nothing after it is ever asked. `rest` is a `std::bitset<256>`,
+  a bit a byte value the texts may go on with (a request path holds no control character, so a
+  dot's refusal of a line feed does not count against `^/(.*)$`). It walks the rows of the match
+  table that such texts reach, and each must answer yes for a text that ends there: exact, a
+  proof when true, at most one visit a row. `^/(?:api|assets)(?:/.*)?$` takes everything that
+  begins with `/api/` and not everything that begins with `/api` (`/apiculture`). A pattern
+  without its table answers false, which says nothing. It allocates a bit a row, so it is for
+  when a rule is loaded.
 
 ## The syntax
 

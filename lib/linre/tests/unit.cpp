@@ -2,6 +2,7 @@
 // three matchers held to each other, linear time on the patterns that stall a backtracking matcher,
 // what a pattern says of every text at once, and no allocation in a match. No framework: a failed
 // check prints its line and the run exits 1.
+#include <bitset>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -803,12 +804,88 @@ void test_every_text() {
         }
     }
 
+    // takes_all: every text that begins with these bytes and goes on with bytes of a class
+    // matches. A path holds no control character, which is the class a rule's check asks with.
+    std::bitset<256> printable;
+    for (unsigned b = 0x20; b < 256; ++b)
+        if (b != 0x7f) printable.set(b);
+    std::bitset<256> any;
+    any.set();
+    struct All {
+        const char* pattern;
+        const char* prefix;
+        bool takes;
+    };
+    for (const All& c : std::initializer_list<All>{
+             {"^/(.*)$", "/", true},
+             {"^/.*$", "/", true},
+             {"^.*$", "/", true},
+             {"^.*$", "", true},
+             {"^.(.*)$", "/", true},
+             {"^/(?:x|.*)$", "/", true},
+             {"^/(?:api|assets)(?:/.*)?$", "/", false},
+             {"^/(?:api|assets)(?:/.*)?$", "/api/", true},
+             {"^/(?:api|assets)(?:/.*)?$", "/api", false},  // "/apiculture"
+             {"^/[^/]*$", "/", false},                      // a second slash
+             {"^/a.*$", "/", false},
+             {"^/a.*$", "/a", true},
+             {"^/.*\\.php$", "/", false},
+             {"^/.+$", "/", false},  // "/" itself
+             {"^/.+$", "/x", true},
+             {"^/(.*)$", "", false},  // a text that begins otherwise
+             {"^/(.*)$", "a", false},
+             {"(?i)^/A(.*)$", "/a", true},
+             {"^/καφές/.*$", "/καφές/", true},
+             {"^/καφές/.*$", "/καφέ", false},
+             // Not tied to an end: a match anywhere in the text counts, as test() has it.
+             {"/", "/", true},
+             {"a", "/", false},
+             {"", "", true},
+             {"$", "x", true},
+             {"a^b", "", false},
+         }) {
+        const linre::Regex re = compiled(c.pattern);
+        CHECK(re.table_states() != 0);
+        if (re.takes_all(c.prefix, printable) != c.takes) {
+            std::printf("FAIL /%s/: %s text that begins with \"%s\" matches, want the other\n", c.pattern, c.takes ? "not every" : "every",
+                        c.prefix);
+            ++g_failed;
+        }
+    }
+    // The class decides: a dot takes no line feed unless the pattern says so, and a class of no
+    // byte leaves the prefix alone to be asked.
+    CHECK(!compiled("^/(.*)$").takes_all("/", any) && compiled("(?s)^/(.*)$").takes_all("/", any));
+    CHECK(compiled("^/a$").takes_all("/a", std::bitset<256>{}) && !compiled("^/a$").takes_all("/", std::bitset<256>{}));
+    CHECK(wide.takes_all("", std::bitset<256>{}) == false && compiled("^(?:a|b)*$").takes_all("ab", std::bitset<256>{}.set('a').set('b')));
+    CHECK(!compiled("^(?:a|b)*$").takes_all("ab", std::bitset<256>{}.set('a').set('c')));
+    // Held to the matcher itself, over the alphabet of the texts above: a text of up to three
+    // bytes begins only matching texts exactly when each of its continuations by up to five bytes
+    // matches. (Each pattern here that some continuation fails does so within five bytes.)
+    std::bitset<256> small;
+    small.set('/').set('a').set('b');
+    for (const char* pattern : {"^/a$", "^/.*$", "^.*$", "^/(a|b|/)*$", "^(?:/[ab]+)*$", "^/[ab]*(?:/.*)?$", "^.(.*)$", "^[^/]+/a$", "^/a|/b$", "a", "/",
+                                "^(?:a|/a)b?$", "^/(?:a|b)(?:/.*)?$", "^/(?:a.*|b.*|/.*)?$", "$", "^", "a^b", "^/(?:[ab/]{0,3}|.{4,})$",
+                                "^/(?:[ab/]{0,3}|.{5,})$"}) {
+        const linre::Regex re = compiled(pattern);
+        CHECK(re.table_states() != 0);
+        for (std::size_t p = 0; p < first_of_length[4]; ++p) {  // every text of up to three bytes
+            bool want = true;
+            for (std::size_t w = 0; w < texts.size() && want; ++w) want = re.test(texts[p] + texts[w], scratch);
+            if (re.takes_all(texts[p], small) != want) {
+                std::printf("FAIL /%s/: %s text that begins with \"%s\" matches, and the matcher says the other\n", pattern,
+                            want ? "not every" : "every", texts[p].c_str());
+                ++g_failed;
+            }
+        }
+    }
+
     // Without its table a pattern does not know: it says "may", which says nothing. Where its
     // matches begin and end it knows all the same.
     linre::Options no_table;
     no_table.limits.table_cells = 0;
     const linre::Regex blind = compiled("^a$", no_table);
     CHECK(blind.table_states() == 0 && blind.may_begin_with("zzz") && blind.may_begin_with(""));
+    CHECK(!compiled("^.*$", no_table).takes_all("", any) && !linre::Regex{}.takes_all("", any));
     CHECK(blind.anchored_start() && blind.anchored_end());
     CHECK(!compiled("a", no_table).anchored_start() && !compiled("a", no_table).anchored_end());
     // A pattern not compiled matches nothing and says nothing.

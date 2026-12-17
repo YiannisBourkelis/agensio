@@ -1991,6 +1991,46 @@ bool Regex::may_begin_with(std::string_view prefix) const noexcept {
     return ((m.reach[row >> 6] >> (row & 63)) & 1) != 0;
 }
 
+bool Regex::takes_all(std::string_view prefix, const std::bitset<256>& rest) const {
+    if (!impl_ || impl_->table.empty() || prefix.size() > kMaxText) return false;  // not known without the table
+    const Compiled& m = *impl_;
+    const u16* t = m.table.data();
+    const u32 stride = m.stride, eot = stride - 1;
+    u32 s = m.start;
+    for (const char ch : prefix) {
+        if (s <= stride) break;  // "no" and "yes" lead to themselves
+        s = t[s + m.cls[static_cast<u8>(ch)]];
+    }
+    // The classes a byte of `rest` falls in: a row is left through these columns alone.
+    std::vector<u32> columns;
+    std::bitset<256> listed;
+    for (u32 b = 0; b < 256; ++b)
+        if (rest[b] && !listed[m.cls[b]]) {
+            listed.set(m.cls[b]);
+            columns.push_back(m.cls[b]);
+        }
+    // Every row such a text can be in when it ends must answer yes there. Row 1 does for every
+    // text that follows; row 0 for none.
+    std::vector<u64> seen((std::size_t{m.states} + 63) / 64, 0);
+    std::vector<u32> todo{s / stride};
+    seen[todo[0] >> 6] |= u64{1} << (todo[0] & 63);
+    while (!todo.empty()) {
+        const u32 row = todo.back();
+        todo.pop_back();
+        if (row == 1) continue;
+        if (row == 0 || t[std::size_t{row} * stride + eot] != stride) return false;
+        for (const u32 c : columns) {
+            const u32 next = t[std::size_t{row} * stride + c] / stride;
+            u64& word = seen[next >> 6];
+            const u64 bit = u64{1} << (next & 63);
+            if ((word & bit) != 0) continue;
+            word |= bit;
+            todo.push_back(next);
+        }
+    }
+    return true;
+}
+
 void Regex::prepare(Scratch& scratch) const {
     if (!impl_) return;
     grow(*scratch.d_, *impl_, false);

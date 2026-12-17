@@ -11,6 +11,7 @@
 // first of them that matches when asked one by one, with that pattern's own groups.
 #pragma once
 
+#include <bitset>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -87,6 +88,20 @@ inline void one(const std::uint8_t* data, std::size_t size) {
         may = now;
     }
     if (by_pike == 1 && !may) fail("a text matches that no matching text may begin with", pattern, text);
+    // And once every text that begins with these bytes matches, this one does, and so does every
+    // text that begins with more of them.
+    {
+        std::bitset<256> any;
+        any.set();
+        bool all = false;
+        for (std::size_t k = 0; k <= text.size(); k = k < 16 || k == text.size() ? k + 1 : text.size()) {
+            const bool now = re.takes_all(text.substr(0, k), any);
+            if (all && !now) fail("not every text matches any more after bytes that only matching texts begin with", pattern, text);
+            all = now;
+            if (now && by_pike != 1) fail("a text does not match though every text that begins as it does matches", pattern, text);
+            if (now && re.table_states() == 0) fail("a pattern without its table says what it cannot know", pattern, text);
+        }
+    }
     if (re.table_states() == 0 && !may) fail("a pattern without its table says what it cannot know", pattern, text);
     if (by_pike != 1) return;
     if (re.anchored_start() && pike[0].begin != 0) fail("a match begins after the start, of a pattern tied to it", pattern, text);

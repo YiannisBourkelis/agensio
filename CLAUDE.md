@@ -236,8 +236,11 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   pass (the walk), and a rule list asked as one (`linre::Set`, cut into parts where one table does not hold
   it). What a compiled pattern says of every text, for the checks of a rule at load (2026-12-17, the design's
   step 0): `Regex::anchored_start()` and `anchored_end()` (read off the program, proofs when true: `^/a|/b$` is
-  tied to neither) and `Regex::may_begin_with(prefix)` (some text beginning with these bytes matches: one lookup
-  a byte in the match table and a bit a row kept at compile, exact; "may" without the table). Built by the root
+  tied to neither), `Regex::may_begin_with(prefix)` (some text beginning with these bytes matches: one lookup
+  a byte in the match table and a bit a row kept at compile, exact; "may" without the table) and
+  `Regex::takes_all(prefix, rest)` (every text matches that begins with these bytes and goes on with bytes of the
+  class `rest`: a walk over the table's rows such texts reach, each asked for a text that ends there; exact, a
+  proof when true, false without the table; it allocates, so for a rule's load only). Built by the root
   `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
   `linre_unit`), its fuzzer and `build/agensio_bench_regex` (`tests/bench_regex.cpp`: `redirect::match` and
   `refuse::match` beside the same rules as expressions). Held to RE2 by `lib/linre/tests/diff.sh BUILD`, which
