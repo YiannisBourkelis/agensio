@@ -3587,10 +3587,12 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   and prefix rules are found behind a test of the path's first byte. The result is written into
   strings the worker keeps, so a request rewritten to a file allocates nothing; a script's
   exchange keeps its own copy of the query, a proxied one the target it sent on. Sites that write
-  the same rules share one compiled list, and a reload compiles only the lists it does not hold
-  yet; a site's patterns hold about 58 KB where the list is the site's own (ten patterns of the
-  first example's kind). Measured in `bench/results/`, see the design's section 9: a path no rule
-  takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us.
+  the same rules share one compiled list, a pattern several lists write is compiled once, and a
+  reload compiles only the lists and patterns it does not hold yet; a site's patterns hold about
+  58 KB where no other site writes them (ten patterns of the first example's kind), and 25 KB where
+  all but one are another site's too. Each site is charged its patterns' whole size against its
+  256 KB, whoever shares them. Measured in `bench/results/`, see the design's section 9: a path
+  no rule takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us.
 
 `path_check` (`agensio ctl path-check NAME PATH`, MCP `path_check`) answers "which rule took the
 request?": it names the rule by its `from` and `match`, says whether it changed the path or left

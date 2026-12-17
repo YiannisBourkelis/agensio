@@ -14244,6 +14244,24 @@ static void test_rewrite_config() {
         const Config noted = load_config(dir / "w.toml", &second);
         CHECK(noted.sites[0].rewrites == noted.sites[1].rewrites && noted.sites[0].rewrites == second.sites[1].rewrites);
         CHECK(noted.sites[0].rewrite_notes.size() == 1 && noted.sites[0].rewrite_notes[0].first == "rewrite_result_refused" && noted.sites[1].rewrite_notes.empty());
+        // One compiled pattern for one pattern text, across lists and from the running configuration
+        // (the copies of a compiled pattern share its text, so the text's address tells): two lists a
+        // rule apart hold the same image pattern, a list that changes keeps the patterns it still
+        // writes, and each site is charged for all its patterns hold, as if it held them alone.
+        const auto pattern_of = [](const Config& c, std::size_t s, std::size_t p) -> const std::string& {
+            return c.sites[s].rewrites->of(rewrite::When::always).patterns[p].pattern();
+        };
+        const std::string image = re("^/((\\d)(?:-[\\w-]*)?)/.+\\.(jpe?g|png)$", "/img/p/$2/$1.$3");
+        std::ofstream(dir / "w.toml") << site("one.test", image + re("^/api/(.*)$", "/api.php?u=$1")) + site("two.test", image + re("^/rest/(.*)$", "/api.php?u=$1"));
+        const Config lists = load_config(dir / "w.toml");
+        CHECK(lists.sites[0].rewrites != lists.sites[1].rewrites);
+        CHECK(&pattern_of(lists, 0, 0) == &pattern_of(lists, 1, 0) && &pattern_of(lists, 0, 1) != &pattern_of(lists, 1, 1));
+        rewrite::Problem alone;
+        CHECK(rewrite::build(lists.sites[1].rewrite_specs, alone)->pattern_bytes == lists.sites[1].rewrites->pattern_bytes);
+        std::ofstream(dir / "w.toml") << site("one.test", image + re("^/api/v2/(.*)$", "/api.php?u=$1")) + site("two.test", image + re("^/rest/(.*)$", "/api.php?u=$1"));
+        const Config edited = load_config(dir / "w.toml", &lists);
+        CHECK(edited.sites[0].rewrites != lists.sites[0].rewrites && edited.sites[1].rewrites == lists.sites[1].rewrites);
+        CHECK(&pattern_of(edited, 0, 0) == &pattern_of(lists, 0, 0) && pattern_of(edited, 0, 1) == "^/api/v2/(.*)$");
     }
     fs::remove_all(dir);
 }

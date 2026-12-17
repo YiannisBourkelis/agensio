@@ -67,16 +67,19 @@
   Caddy, which try their rules one after another; an image the first rule takes adds 0.16 us in
   agensio, 0.14 to 0.26 in nginx and 0.19 in lighttpd, level within such rows' noise.
 
-  Compiled rules are shared: sites that write the same rules hold one compiled list, and a reload
-  compiles only the lists the running configuration does not hold. Without that, 2,000 sites of
-  the ten patterns took 1.84 to 1.87 s to reload (0.50 s without rules) and 170 to 420 MB; with
-  it 0.56 to 0.63 s and 57 to 68 MB, or 178 to 202 MB where every site's list is its own
-  (`rewrite-reload-20261217-045420.md` before, `-060720.md` after). A site's own list of ten such
-  patterns holds 58 KB, more than nginx (19), Apache (21) and lighttpd (38) hold for the same
-  rules: the price of tables that make a match linear in the path, bounded at 256 KB a site of
-  what the patterns hold (69 KB before a compiled pattern dropped what it does not use and held
-  its walk's rows at their exact width: `linre-memory-bc-20261217.md`,
-  `linre-back-width-20261217.md`).
+  Compiled rules are shared: sites that write the same rules hold one compiled list, a pattern
+  several lists write is compiled once, and a reload compiles only the lists and patterns the
+  running configuration does not hold. Without that, 2,000 sites of the ten patterns took 1.84 to
+  1.87 s to reload (0.50 s without rules) and 170 to 420 MB; with it 0.52 to 0.6 s and 57 to 68
+  MB, or 91 to 136 MB where every site's list is its own by its last rule, whose start takes 0.60
+  s where compiling each list's patterns took 1.58 (`rewrite-reload-20261217-045420.md` before,
+  `-060720.md` with the lists shared, `rewrite-share-20261217.md` with the patterns). A list of
+  ten such patterns holds 58 KB where no other list writes them, 25 KB where all but one are
+  another list's too; nginx (19), Apache (21) and lighttpd (38) hold less for one list: the price
+  of tables that make a match linear in the path, bounded at 256 KB a site of what the patterns
+  hold, each site charged for its patterns whoever shares them (69 KB before a compiled pattern
+  dropped what it does not use and held its walk's rows at their exact width:
+  `linre-memory-bc-20261217.md`, `linre-back-width-20261217.md`).
 
   Tests: `test_rewrite_config` (the parser, every refusal and note, the shared lists across a
   reload), `tests/rewrite.sh`, 58 rows run by the integration suite, all but three failing on the

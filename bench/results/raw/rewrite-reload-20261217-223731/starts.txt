@@ -1,0 +1,3 @@
+no rules 0.11 s
+ten patterns a site, the same in every site 0.17 s
+ten patterns a site, every site's its own 0.60 s

@@ -724,6 +724,11 @@ struct Config {
     // own. Measured with 2,000 sites of PrestaShop's ten patterns: a reload 1.86 s where every site's
     // list was compiled, and 124 MB a generation (bench/results/rewrite-reload-*.md).
     std::unordered_map<std::string, std::shared_ptr<const rewrite::RuleSet>> rewrite_sets;
+    // The compiled patterns of those lists by their text, while a configuration loads: a pattern
+    // several lists write (a list a rule apart from another, a list changed by a reload) is compiled
+    // once. Filled from the running configuration's lists when a load begins, and empty once it
+    // ends: the lists hold the patterns they use, and nothing else keeps one.
+    rewrite::Patterns rewrite_patterns;
     // Credential files the hosting rules find readable by others or by a group not the site's
     // (services/pools.hpp isolate_hosting, 2026-10-22). They set no site aside, since a site stopped
     // makes no file private again: the helper tightens them as the site's account at a start and on

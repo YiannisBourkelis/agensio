@@ -43,10 +43,15 @@ bool ends_with_dollar(std::string_view text) noexcept {
 
 // A pattern as `from` (5.2): compiled, and judged by what the compiled pattern says of every text,
 // never by how its text begins or ends.
-std::string compile_pattern(std::string_view text, linre::Regex& pattern) {
+std::string compile_pattern(std::string_view text, linre::Regex& pattern, Patterns* known) {
     if (text.empty()) return "from is missing: a pattern for the whole path ('^/old/(.*)$')";
-    linre::Error err;
-    if (!linre::Regex::compile(text, {}, pattern, err)) return "from, at byte " + std::to_string(err.offset) + " of the pattern: " + err.message;
+    if (const auto kept = known ? known->find(text) : Patterns::iterator(); known && kept != known->end()) {
+        pattern = kept->second;  // judged below as one compiled here: the checks are what the pattern says of every text
+    } else {
+        linre::Error err;
+        if (!linre::Regex::compile(text, {}, pattern, err)) return "from, at byte " + std::to_string(err.offset) + " of the pattern: " + err.message;
+        if (known) known->emplace(text, pattern);
+    }
     const bool start = pattern.anchored_start(), end = pattern.anchored_end();
     if (!start || !end) {
         std::string why = "from must describe the whole path, and this pattern is ";
@@ -391,14 +396,14 @@ Applied ask_patterns(const RuleSet& set, const Kind& kind, std::string_view path
 
 }  // namespace
 
-std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern) {
+std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern, Patterns* known) {
     rule = Rule{};
     pattern = linre::Regex{};
     rule.match = spec.match;
     rule.when = spec.when;
     rule.to = spec.to;
     if (spec.match == Match::regex) {
-        if (std::string why = compile_pattern(spec.from, pattern); !why.empty()) return why;
+        if (std::string why = compile_pattern(spec.from, pattern, known); !why.empty()) return why;
         rule.from = spec.from;
     } else {
         // The redirect table's matchers and its code. Asked first, what its messages would say
@@ -417,7 +422,7 @@ std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern) {
     return compile_to(spec, pattern, rule);
 }
 
-std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& problem) {
+std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& problem, Patterns* known) {
     problem = Problem{};
     const auto fail = [&](std::size_t rule, std::string message) -> std::shared_ptr<const RuleSet> {
         problem.rule = rule;
@@ -432,7 +437,7 @@ std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& probl
     for (std::size_t i = 0; i < specs.size(); ++i) {
         Rule rule;
         linre::Regex pattern;
-        if (std::string why = compile(specs[i], rule, pattern); !why.empty()) return fail(i, std::move(why));
+        if (std::string why = compile(specs[i], rule, pattern, known); !why.empty()) return fail(i, std::move(why));
         const auto k = static_cast<std::size_t>(rule.when);
         Kind& kind = set->kinds[k];
         if (rule.match == Match::regex) {
@@ -457,7 +462,7 @@ std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& probl
             rule.pattern = static_cast<std::uint16_t>(patterns[k].size());
             kind.pattern_rule.push_back(rule.index);
             kind.spans = std::max(kind.spans, rule.spans);
-            bytes += pattern.memory();
+            bytes += pattern.memory();  // in full, shared or not
             if (passed_at == Problem::site && bytes > kMaxPatternBytes) passed_at = i;
             patterns[k].push_back(std::move(pattern));
             break;

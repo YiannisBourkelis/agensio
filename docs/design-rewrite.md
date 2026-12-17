@@ -759,6 +759,21 @@ site's file changed, compiles one. With every site's list its own, the longest w
 server was 3 ms where it is 0.1 to 0.2 without (seen in both runs, cause not looked for; the
 idle `malloc_trim` over a heap of 180 MB is the likely one).
 
+**Patterns shared between lists** (2026-12-17, the memory review's A, `rewrite-share-20261217.md`).
+Sites whose lists differ, a list a rule apart from another's, still write most of the same
+patterns, and each list compiled each of them again. A load now holds the compiled patterns by
+their text (`Config::rewrite_patterns`, `rewrite::Patterns`): a pattern several lists write is
+compiled once and every list holds that one, while each list's joint table stays its own. The
+index is filled from the running configuration's lists when a load begins, so a list a reload
+changes keeps the patterns it still writes, and is emptied when the load ends: nothing but the
+lists keeps a compiled pattern. Every pattern is compiled with linre's default options, so its
+text is the whole key, and the checks of a rule (5.2) are asked of a pattern found there as of one
+compiled. A site is charged for all its patterns hold, shared or not, so whether a list loads never
+depends on another. With 2,000 sites whose last rule names a path of their own: the start 1.58 to
+0.60 s, resident after it 157 to 91 MB and at a reload's peak 200 to 135 MB; a site of 1,000 such
+58.0 to 24.7 KB. A reload of the same configuration took as long as before, 0.55 to 0.6 s: it
+compiled nothing before either.
+
 **Step 2, as measured** (2026-12-17, one worker, the hardened release build, base the commit
 before the rules; an editor's indexer held one of the machine's 24 threads throughout):
 
@@ -804,8 +819,8 @@ walk's second table held each row as wide as the next power of two of the patter
 multiply where the walk reads `live`. The ten hold 40.1 KB by the engine's count (49.0 before) and
 45.9 KB allocated (56.8); a site whose list is its own 58.3 KB (69.1); a request the same
 instructions. Which patterns have a walk did not change: the bound still counts a back row at the
-power-of-two width, so no rule loads or is refused that did not before. The review's other proposal
-is not built: one compiled pattern shared by the lists that hold its text, within a load.
+power-of-two width, so no rule loads or is refused that did not before. The review's other proposal,
+one compiled pattern for the lists that write its text, is under "Reloads" above.
 
 
 **Gate.**

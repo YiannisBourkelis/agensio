@@ -111,6 +111,11 @@ struct Kind {
     bool empty() const noexcept { return exact.empty() && pattern_rule.empty() && prefixes.empty(); }
 };
 
+// Compiled patterns by their text, for the lists of one configuration load: a pattern several lists
+// write is compiled once, and every list that writes it holds that one (each list's joint table stays
+// its own). Every pattern is compiled with linre's default options, so its text is the whole key.
+using Patterns = std::unordered_map<std::string, linre::Regex, Kind::Hash, std::equal_to<>>;
+
 // A site's rules, compiled. Never changed once built: a site holds one through a shared pointer,
 // and every worker asks it with its own linre::Scratch.
 struct RuleSet {
@@ -130,12 +135,15 @@ struct Problem {
 };
 
 // One rule compiled: "" and `rule` filled (`pattern` too for match = "regex"), else why not, with
-// what to write. Everything that can be said of a rule by itself (5.2, 5.3, section 7).
-std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern);
+// what to write. Everything that can be said of a rule by itself (5.2, 5.3, section 7). A pattern
+// `known` holds is taken from there, and one compiled here is added to it.
+std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern, Patterns* known = nullptr);
 
 // The rules compiled and indexed, or null with `problem`: a rule that does not compile, two rules
-// of one `match` with the same `from` and `when`, a limit of the site.
-std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& problem);
+// of one `match` with the same `from` and `when`, a limit of the site. A site is charged for all its
+// patterns hold, whether another list of `known` holds them too: whether a list loads never depends
+// on the others.
+std::shared_ptr<const RuleSet> build(std::span<const Spec> specs, Problem& problem, Patterns* known = nullptr);
 
 // All the memory asking `set` can need, allocated now: afterwards a match allocates nothing.
 void prepare(const RuleSet& set, linre::Scratch& scratch);

@@ -2619,7 +2619,7 @@ void parse_rewrites(const toml::array& arr, SiteConfig& site, Config& cfg, const
         site.rewrites = kept->second;
     } else {
         rewrite::Problem problem;
-        site.rewrites = rewrite::build(site.rewrite_specs, problem);
+        site.rewrites = rewrite::build(site.rewrite_specs, problem, &cfg.rewrite_patterns);
         if (!site.rewrites)
             fail(where + (problem.rule == rewrite::Problem::site ? std::string(" [[site.rewrite]]") : " [[rewrite]] #" + std::to_string(problem.rule + 1)) +
                  ": " + problem.message);
@@ -5397,7 +5397,12 @@ bool write_served_record(const Config& cfg, std::string& error) {
 
 Config load_config(const fs::path& path, const Config* running, bool use_record) {
     Config cfg;
-    if (running) cfg.rewrite_sets = running->rewrite_sets;  // a list that did not change is not compiled again
+    if (running) {
+        cfg.rewrite_sets = running->rewrite_sets;  // a list that did not change is not compiled again
+        for (const auto& [rules, set] : running->rewrite_sets)  // nor a pattern a list held
+            for (const rewrite::Kind& kind : set->kinds)
+                for (std::size_t i = 0; i < kind.patterns.size(); ++i) cfg.rewrite_patterns.emplace(kind.patterns[i].pattern(), kind.patterns[i]);
+    }
     std::error_code ec;
     cfg.config_path = fs::absolute(path, ec);
     fs::path base_dir = cfg.config_path.parent_path();
@@ -5984,6 +5989,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
             if (site.rewrites) used.insert(site.rewrites.get());
         std::erase_if(cfg.rewrite_sets, [&](const auto& entry) { return !used.contains(entry.second.get()); });
     }
+    cfg.rewrite_patterns = rewrite::Patterns();
     return cfg;
 }
 
