@@ -256,6 +256,21 @@ void test_group_api() {
     CHECK(re.program_size() > 0 && re.table_states() > 2);
 }
 
+// What a compiled pattern holds is what it uses, and memory() counts all of it.
+void test_memory() {
+    const auto held = [](const char* pattern) {
+        linre::Regex re;
+        linre::Error err;
+        return linre::Regex::compile(pattern, {}, re, err) ? re.memory() : 0;
+    };
+    // The same program and table: a group's name is what differs, and only a pattern that names a
+    // group keeps the names.
+    linre::Regex unnamed;
+    linre::Error err;
+    CHECK(linre::Regex::compile("(a)(b)(c)", {}, unnamed, err) && unnamed.group_count() == 3 && unnamed.group_index("c") == 0);
+    CHECK(held("(a)(b)(c)") > 0 && held("(a)(b)(c)") < held("(a)(b)(?<c>c)"));
+}
+
 void test_refusals() {
     // What the syntax leaves out, each named.
     refused("(a)\\1", "back-references");
@@ -973,6 +988,7 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 int main() {
     test_matching();
     test_group_api();
+    test_memory();
     test_refusals();
     test_limits();
     test_linear_time();

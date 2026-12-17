@@ -694,7 +694,7 @@ struct Compiled {
     std::string pattern;
     std::vector<Inst> prog;       // prog[0] is where a match starts
     std::vector<ByteSet> sets;
-    std::vector<std::string> names;
+    std::vector<std::string> names;  // of group i + 1; none when no group has one
     u32 groups = 0;
     u32 marks = 0;
     bool anchored = false;        // a match can only begin at the text's start
@@ -1930,7 +1930,8 @@ bool Regex::compile(std::string_view pattern, const Options& options, Regex& out
     auto impl = std::make_shared<Impl>();
     impl->pattern = std::string(pattern);
     impl->groups = static_cast<u32>(tree.names.size());
-    impl->names = tree.names;
+    if (std::any_of(tree.names.begin(), tree.names.end(), [](const std::string& name) { return !name.empty(); }))
+        impl->names = tree.names;  // without a name, group_index answers 0 for every one, as it would
     if (!Compiler(tree, options.limits, *impl, err).run()) return false;
     measure(tree, *impl);
     TableBuilder builder(*impl, options.limits.table_cells);
@@ -1964,9 +1965,13 @@ const std::string& Regex::pattern() const noexcept {
 
 std::size_t Regex::memory() const noexcept {
     if (!impl_) return 0;
-    return sizeof(Impl) + impl_->prog.capacity() * sizeof(Inst) + impl_->sets.capacity() * sizeof(ByteSet) +
-           impl_->table.capacity() * sizeof(u16) + impl_->pattern.capacity() + impl_->decide.capacity() +
-           impl_->back.capacity() * sizeof(u16) + impl_->live.capacity() * sizeof(u64) + impl_->reach.capacity() * sizeof(u64);
+    const Compiled& m = *impl_;
+    std::size_t bytes = sizeof(Impl) + m.prog.capacity() * sizeof(Inst) + m.sets.capacity() * sizeof(ByteSet) +
+                        m.table.capacity() * sizeof(u16) + m.pattern.capacity() + m.suffix.capacity() + m.decide.capacity() +
+                        m.back.capacity() * sizeof(u16) + m.live.capacity() * sizeof(u64) + m.reach.capacity() * sizeof(u64) +
+                        m.names.capacity() * sizeof(std::string);
+    for (const std::string& name : m.names) bytes += name.capacity();
+    return bytes;
 }
 
 std::uint32_t Regex::program_size() const noexcept { return impl_ ? static_cast<u32>(impl_->prog.size()) : 0; }
