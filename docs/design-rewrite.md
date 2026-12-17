@@ -8,9 +8,9 @@ is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]
 section 14 as recommended. A second reviewer then read the design twice. Its sixteen findings of
 the first round are judged in section 15 and its thirteen of the second in section 16; all are
 worked into this text, with the owner's decisions that came of them (9 to 12 on 2026-12-16, 13 to
-15 on 2026-12-17). The reviewer's last verdict: ready to build after the changes of section 16.
-The engine for pattern rules is `lib/linre` (`lib/linre/README.md`, measured in
-`bench/results/regex-20261213.md`).
+15 on 2026-12-17; 16, on the gate, the same day). The reviewer's last verdict: ready to build
+after the changes of section 16. The engine for pattern rules is `lib/linre`
+(`lib/linre/README.md`, measured in `bench/results/regex-20261213.md`).
 
 ## 1. Why
 
@@ -723,6 +723,16 @@ old generation still serves. Keeping an unchanged site's compiled set across a r
   asked for an image one takes.
 - Step 3, the same gate: Magento's file that exists (one rule, a file found); Magento's file made
   by its script (both kinds); an existing WordPress script on a multisite.
+- Step 2, beside other servers (decision 16), `bench/rewrite/run.sh`: the pattern rules of
+  section 10's PrestaShop site in agensio, in nginx as it runs by default and with `pcre_jit on`,
+  in Apache httpd, lighttpd and Caddy, one worker each. Three requests a server: the same site
+  without the rules (the server's own baseline, so that a row says what the rules add), a path no
+  rule takes, and an image a rule rewrites to a file. The CPU a request costs the server, and the
+  memory each holds with a thousand sites of those rules, read once after its start. **The whole
+  run lasts at most five minutes** (the owner's bound): 5 s a row, two rounds alternated, which is
+  180 s of load, and the script prints its time. A row added later takes its seconds from the
+  others. What the engines alone cost is `bench/results/regex-servers-20261217.md`; a difference
+  below the noise of such rows (about 3 %) is reported as that, not as a figure.
 - At steps 2 and 3, a kind that is absent must cost nothing, each row its own:
 
   | the site | the request |
@@ -974,8 +984,8 @@ Each its own commit, with tests that fail on the code before it.
    rows and `docs/keys.md`, the dispatcher's step, the worker's strings of 6.3, the target handed
    to PHP, CGI and a proxy (6.4), the slash redirect (6.5), `path_check`, `-t --explain`,
    `docs/configuration.md`, the cookbook's first recipes, the integration rows, the worker's
-   scratch at a reload, the A/B and the reload measurement of section 9. `lib/linre` is linked
-   into the server from here; `CLAUDE.md` says so.
+   scratch at a reload, the A/B, the reload measurement and the comparison with other servers of
+   section 9. `lib/linre` is linked into the server from here; `CLAUDE.md` says so.
 3. **`when = "no_file"`**: the lookup's exits of 5.4 (the static handler's and the script
    check), the once-only rule, the integration rows, its A/B rows.
 4. **Managed sites**: the `rewrites` field, the `ctl` flags, the preview, the approval, the MCP
@@ -1087,6 +1097,12 @@ After the second round (section 16), on 2026-12-17:
     groups the engine cannot find in one pass is refused at load** (6.3, section 7). Measured at
     step 1, and the slower matchers are let in then or the 414 stays. Not taken: a key for the
     length; the slower matcher unmeasured.
+
+On 2026-12-17, after step 0, asked how a rewrite here compares with other servers':
+
+16. **The gate of step 2 holds a comparison with other servers**, and its whole run lasts at most
+    five minutes (section 9). Until then only the engines are compared
+    (`bench/results/regex-servers-20261217.md`): there is no rewrite here to put beside nginx's.
 
 Earlier, in the same conversation: the engine is agensio's own (`lib/linre`, 2026-12-13), not RE2
 and not `std::regex`; the library keeps the name `linre`; and no preset may hold a rule the
