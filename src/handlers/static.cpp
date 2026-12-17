@@ -429,12 +429,17 @@ void StaticHandler::serve_file(Stream& s, File&& f, const FileInfo& fi, const Se
 // A directory asked for without its slash: 301 to the slash form, written as every other redirect
 // is (core/redirect.hpp: the path encoded again, the query kept) and with their day's lifetime, so a
 // directory that later becomes a page stops redirecting (Chromium keeps a 301 without one forever).
+//
+// Behind a rewrite rule ([[site.rewrite]], docs/design-rewrite.md 6.5) the redirect goes to the address
+// the client asked for with its slash, never to the path the request was answered by, which would
+// send the visitor to an address the site never published: /shop2/wp-admin answered by the directory
+// /wp-admin goes to /shop2/wp-admin/. The query is the one sent, as always.
 void StaticHandler::redirect_slash(Stream& s, WorkerState& ws) {
     Response& r = s.response;
     const ErrorPage& page = error_page(301);
     r.status = 301;
     r.head = s.request.method == Method::head;
-    redirect::directory_location(r.scratch, ws.path, redirect::query_of(s.request.target));
+    redirect::directory_location(r.scratch, ws.rewritten ? ws.asked_path : ws.path, redirect::query_of(s.request.target));
     r.headers.add("Location", r.scratch);
     r.headers.add("Cache-Control", "max-age=86400");
     r.prebuilt_headers = page.headers;
@@ -502,6 +507,17 @@ StaticHandler::Lookup StaticHandler::index_lookup(const LocationConfig& loc, Wor
     return Lookup::responded;
 }
 
+// A directory reached without its slash behind a rewrite rule, when the address the client asked for
+// already ends in '/' (a rule from /docs/ to the directory /manual): there is no slash to add to that
+// address, so nothing is redirected and the directory is answered as if the path it was reached by
+// had its slash (docs/design-rewrite.md 6.5). True: ws.path is that form, and the caller routes it
+// as it routes a fallback's target, so its own location and the site's protections meet it.
+static bool slash_form(WorkerState& ws) {
+    if (!ws.rewritten || ws.asked_path.empty() || ws.asked_path.back() != '/') return false;
+    ws.path.push_back('/');
+    return true;
+}
+
 // The rule without try_files: a directory URI serves its index (403 without one, 404 if
 // the directory does not exist); a file URI serves the file, redirects to the slash form
 // for a directory, and is 404 otherwise.
@@ -523,6 +539,7 @@ StaticHandler::Lookup StaticHandler::plain_lookup(Stream& s, const LocationConfi
         return Lookup::responded;
     }
     if (fi.is_directory) {
+        if (slash_form(ws)) return Lookup::redirect;
         redirect_slash(s, ws);
         return Lookup::responded;
     }
@@ -559,6 +576,7 @@ StaticHandler::Lookup StaticHandler::try_files_lookup(Stream& s, const LocationC
                 fs_path_of(loc, ws);
                 FileInfo dir;
                 if (stat_path(ws.fs_path.c_str(), dir) && dir.is_directory) {
+                    if (slash_form(ws)) return Lookup::redirect;
                     redirect_slash(s, ws);
                     return Lookup::responded;
                 }

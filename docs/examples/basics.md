@@ -424,6 +424,73 @@ agensio ctl path-check example.com /blog/2024/x                                 
 **Reference:** [Path redirects](../configuration.md#14b-path-redirects-siteredirect),
 [redirects.md](../redirects.md) 5 and 6.
 
+## An address kept while its files moved
+
+**When:** files moved on disk, or were always kept somewhere else, and the addresses visitors
+know must go on answering as they are: no redirect, nothing in the address bar changes. (When the
+visitor should learn the new address, it is a redirect: the recipe above.)
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/example.com.toml
+[[site]]
+server_name = ["example.com"]
+root = "/var/www/example.com/web"
+tls = "auto"
+
+[[site.rewrite]]
+from = "/downloads"            # the section: /downloads/2024/report.pdf is the file archive/2024/report.pdf
+to = "/archive"
+
+[[site.rewrite]]
+from = "/about"
+match = "exact"                # this address alone
+to = "/pages/about.html"
+
+[[site.rewrite]]               # a pattern describes the whole path; its groups are placed in `to`
+match = "regex"
+from = '^/photos/(\d{4})/([\w-]+)\.jpg$'
+to = "/media/$1/full/$2.jpg"
+```
+
+**What it does.** `/downloads/2024/report.pdf` answers `200` with the file
+`archive/2024/report.pdf`, `/downloadsx` is untouched (only whole segments match), `/about` is the
+file `pages/about.html`, and `/photos/2024/harbour.jpg` is `media/2024/full/harbour.jpg`. A rule is
+asked once and its result is never matched again, so rules cannot loop and need no flags. Which
+rule decides: an exact rule, else the first pattern in the order written, else the longest
+prefix. The site's `refuse` patterns, address rules and password rules judge the address asked
+for and then the path it became, so a rule never opens what the site protects. Easy to get wrong:
+a pattern is the whole path from its first `/` (a rule copied from an `.htaccess` file gets the
+slash and its directory put back, and `agensio -t` refuses one that could never match); `$10` is
+written `${10}`; a directory reached through a rule is redirected to the address asked for with
+its `/` added (`/downloads` to `/downloads/`), which a prefix rule takes and an exact rule does
+not, so map a directory with a prefix rule.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml       # refuses a pattern that cannot match, notes a rule another one hides
+curl -sI https://example.com/downloads/2024/report.pdf | grep -iE '^(HTTP|location)'   # 200, no Location
+agensio ctl path-check example.com /photos/2024/harbour.jpg    # the rule, the path it became, the file that answers
+agensio ctl path-check example.com /downloads                  # the redirect to /downloads/, and what answers that
+```
+
+**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
+version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
+any site.
+
+**MCP:** `path_check` names the rule that took a path and what it became.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[design-rewrite.md](../design-rewrite.md).
+
 ## Several sites on one address, and the catch-all
 
 **When:** one host serves several domains on the same ports, and you decide what a request for

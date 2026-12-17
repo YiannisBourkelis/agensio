@@ -17,6 +17,10 @@ struct ProxyHandler::Exchange : std::enable_shared_from_this<Exchange> {
     UpstreamBodyInput body;
     std::vector<char> chunk;  // body read scratch
     std::shared_ptr<HttpRequest> req;
+    // The target a rewrite rule's result was sent on as ([[site.rewrite]], docs/design-rewrite.md 6.4),
+    // written here and read by the head's builder; kept for the line a failure writes, which names it
+    // beside the target the client sent. Empty for a request no rule rewrote.
+    std::string sent_on;
     bool completed = false;
 };
 
@@ -244,6 +248,15 @@ void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, 
     out.append(target.substr(std::min(target.size(), target.find('?'))));
 }
 
+void ProxyHandler::rewritten_target(std::string& out, const LocationConfig& loc, std::string_view path, std::string_view query) {
+    if (!loc.proxy.rewrite.empty()) {
+        out.append(loc.proxy.rewrite);
+        path.remove_prefix(std::min(path.size(), loc.path.size()));
+    }
+    redirect::append_path(out, path);
+    if (!query.empty()) out.append("?").append(query);
+}
+
 std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationConfig& loc, WorkerState& ws,
                                                      UpstreamPool& pool, std::function<void()> done) {
     auto x = std::make_shared<Exchange>();
@@ -257,7 +270,23 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
     ws.scratch.clear();
     std::string_view target = req.target;
     std::string rewritten;
-    if (!loc.proxy.rewrite.empty()) {
+    if (ws.rewritten) {
+        // A rewrite rule built the path and the query: the application is sent those, the path
+        // escaped as a Location's path is (what a path may hold as it is, anything else as an
+        // escape: never a raw '?', '#', '%', space or byte beyond ASCII), then the query. An upstream
+        // with a path replaces its location's prefix on that, as for any request. It is a new
+        // spelling of the path, not the client's (RFC 3986 2.2; the rules judged the decoded path
+        // whichever spelling came). Bounded as the result itself is: 414 past max_header_size.
+        std::string& out = x->sent_on;
+        rewritten_target(out, loc, ws.path, ws.query);
+        if (out.size() > static_cast<const SiteConfig*>(ws.site)->rewrite_limit) {
+            upstream_error(s, 414);
+            x->completed = true;
+            x->done();
+            return nullptr;
+        }
+        target = out;
+    } else if (!loc.proxy.rewrite.empty()) {
         upstream_target(rewritten, loc, target, ws.path);
         target = rewritten;
     }
@@ -298,6 +327,7 @@ void ProxyHandler::finish(Exchange& x, UpstreamResult& res) {
         const std::string& origin = x.req->address().key;
         std::string msg = "proxy " + origin + " " + to_string(res.failure) + " for " +
                           std::string(s.request.method_name) + " " + std::string(s.request.target);
+        if (!x.sent_on.empty()) msg += " (a rewrite rule sent it on as " + x.sent_on.substr(0, 200) + ")";
         if (res.error) msg += " (" + res.error.message() + ")";
         switch (res.failure) {
             case UpstreamFailure::connect_refused: msg += ": nothing is listening on " + origin; break;

@@ -178,6 +178,8 @@ set(AGENSIO_CORE_SOURCES
   src/http1/parser.cpp
   src/cache.cpp
   src/core/router.cpp
+  src/core/rewrite.cpp
+  lib/linre/linre.cpp
   src/services/log.cpp
   src/services/pools.cpp
   src/services/accounts.cpp
@@ -235,7 +237,10 @@ set(AGENSIO_CORE_SOURCES
   src/server.cpp
   $<$<BOOL:${AGENSIO_HAS_TLS}>:src/core/openssl_compat.cpp>)
 add_library(agensio_core STATIC ${AGENSIO_CORE_SOURCES})
-target_include_directories(agensio_core PUBLIC src)
+# lib/linre: the engine behind [[site.rewrite]]'s patterns (core/rewrite.*), compiled into the core
+# from its one source file, as the server is compiled (the library's own target, below, is for its
+# tests and benchmarks).
+target_include_directories(agensio_core PUBLIC src lib/linre)
 target_link_libraries(agensio_core PUBLIC asio tomlplusplus)
 target_compile_definitions(agensio_core PUBLIC
   AGENSIO_VERSION="${AGENSIO_VERSION_STRING}"
@@ -313,9 +318,10 @@ add_executable(agensio_bench_header tests/bench_header.cpp)
 
 # ---------------------------------------------------------------- linre (lib/linre)
 # The regular-expression engine for pattern rules: a library of its own (one source file, no
-# dependency), matching in linear time. Not linked into the server: built here for its unit tests,
-# its fuzzer (scripts/fuzz-all.sh) and the benchmark beside agensio's own path matchers
-# (tests/bench_regex.cpp), and compiled as the server is, with the same hardening and sanitizers.
+# dependency), matching in linear time. The server holds it since [[site.rewrite]] (docs/design-rewrite.md
+# step 2): its source file is one of the core's, above. The library's own target is built here for
+# its unit tests, its fuzzer (scripts/fuzz-all.sh) and its benchmark, compiled as the server is, with
+# the same hardening and sanitizers; nothing that links the core links it too.
 set(LINRE_TESTS ${AGENSIO_TESTS} CACHE BOOL "Build linre's tests" FORCE)
 set(LINRE_FUZZ ${AGENSIO_FUZZ} CACHE BOOL "Build linre's libFuzzer target (clang)" FORCE)
 add_subdirectory(lib/linre)
@@ -325,18 +331,11 @@ target_compile_definitions(linre PUBLIC $<$<BOOL:${AGENSIO_HARDEN}>:$<$<NOT:$<CO
                                          $<$<BOOL:${AGENSIO_HARDEN}>:_GLIBCXX_ASSERTIONS>)
 target_link_options(linre PUBLIC $<TARGET_PROPERTY:agensio_core,INTERFACE_LINK_OPTIONS>)
 set_target_properties(linre PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# The rewrite rules ([[site.rewrite]], docs/design-rewrite.md step 1): compiled, indexed and applied
-# in src/core/rewrite.cpp, a library of its own until the rule table is on the request path (step
-# 2). The server does not link it, so its binary holds nothing of the rules or of linre; the unit
-# tests, the benchmark and fuzz_rewrite do.
-add_library(agensio_rewrite STATIC src/core/rewrite.cpp)
-target_link_libraries(agensio_rewrite PUBLIC agensio_core linre)
-set_target_properties(agensio_rewrite PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(AGENSIO_TESTS)
   add_test(NAME linre_unit COMMAND linre_tests)
-  target_link_libraries(agensio_tests PRIVATE agensio_rewrite)
+  # The redirect and refuse matchers beside the same rules as patterns, and the rewrite rules' tables.
   add_executable(agensio_bench_regex tests/bench_regex.cpp)
-  target_link_libraries(agensio_bench_regex PRIVATE agensio_rewrite)
+  target_link_libraries(agensio_bench_regex PRIVATE agensio_core)
 endif()
 
 # Benchmark upstream for the reverse proxy (roadmap D0): shares nothing with agensio_core.
@@ -348,7 +347,7 @@ if(AGENSIO_FUZZ)
   foreach(t parser path chunked fcgi http_head json archive hpack hpack_roundtrip quic_packet transport_params qpack refuse fields log_line redirect sql_scan php_constraint)
     add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.cpp src/http1/parser.cpp src/path.cpp src/services/archive.cpp src/http2/hpack.cpp
                    src/http/field_codec.cpp src/http3/qpack.cpp src/control/loglines.cpp src/services/php_requirements.cpp)
-    target_include_directories(fuzz_${t} PRIVATE src)
+    target_include_directories(fuzz_${t} PRIVATE src lib/linre)  # config.hpp names the rewrite rules' types
     target_link_libraries(fuzz_${t} PRIVATE asio)
     target_compile_features(fuzz_${t} PRIVATE cxx_std_20)
     target_compile_definitions(fuzz_${t} PRIVATE $<$<BOOL:${AGENSIO_HAS_ZLIB}>:AGENSIO_HAS_ZLIB=1>)
@@ -363,8 +362,8 @@ if(AGENSIO_FUZZ)
       target_link_libraries(fuzz_${t} PRIVATE ZLIB::ZLIB)
     endif()
   endforeach()
-  # The rewrite rules ([[site.rewrite]], core/rewrite.*) with the engine their patterns compile to,
-  # as the rules' own library holds them: the rule compiler, the index and the writer.
+  # The rewrite rules ([[site.rewrite]], core/rewrite.*) with the engine their patterns compile to:
+  # the rule compiler, the index and the writer, without the rest of the core.
   add_executable(fuzz_rewrite tests/fuzz/fuzz_rewrite.cpp src/core/rewrite.cpp src/path.cpp lib/linre/linre.cpp)
   target_include_directories(fuzz_rewrite PRIVATE src lib/linre)
   target_link_libraries(fuzz_rewrite PRIVATE asio)
@@ -375,7 +374,7 @@ if(AGENSIO_FUZZ)
   # authentication only (libxcrypt and OpenSSL), linked as the server links them.
   if(AGENSIO_HAS_AUTH)
     add_executable(fuzz_auth_users tests/fuzz/fuzz_auth_users.cpp src/core/auth.cpp)
-    target_include_directories(fuzz_auth_users PRIVATE src ${XCRYPT_INCLUDE_DIR})
+    target_include_directories(fuzz_auth_users PRIVATE src lib/linre ${XCRYPT_INCLUDE_DIR})
     target_compile_features(fuzz_auth_users PRIVATE cxx_std_20)
     target_compile_definitions(fuzz_auth_users PRIVATE AGENSIO_HAS_TLS=1 AGENSIO_HAS_AUTH=1)
     target_compile_options(fuzz_auth_users PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -g -O1 -fno-omit-frame-pointer -UNDEBUG)
@@ -386,7 +385,7 @@ if(AGENSIO_FUZZ)
   # -DAGENSIO_TLS=ON on a host whose OpenSSL has the QUIC TLS API (3.5).
   if(AGENSIO_HAS_QUIC)
     add_executable(fuzz_quic_conn tests/fuzz/fuzz_quic_conn.cpp src/quic/crypto.cpp src/quic/tls.cpp src/file.cpp)
-    target_include_directories(fuzz_quic_conn PRIVATE src)
+    target_include_directories(fuzz_quic_conn PRIVATE src lib/linre)
     target_compile_features(fuzz_quic_conn PRIVATE cxx_std_20)
     target_compile_definitions(fuzz_quic_conn PRIVATE AGENSIO_HAS_TLS=1 AGENSIO_HAS_QUIC=1 AGENSIO_FUZZ_HOOKS=1)
     target_compile_options(fuzz_quic_conn PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -g -O1 -fno-omit-frame-pointer -UNDEBUG)
@@ -397,7 +396,7 @@ if(AGENSIO_FUZZ)
   # it links a copy of the whole core built with the fuzzer's coverage, the sanitizers, the
   # assertions and the fuzz hook (Http2Connection::fuzz_age); agensio_core itself is unchanged.
   add_library(agensio_core_fuzz STATIC ${AGENSIO_CORE_SOURCES})
-  target_include_directories(agensio_core_fuzz PUBLIC src)
+  target_include_directories(agensio_core_fuzz PUBLIC src lib/linre)
   target_compile_features(agensio_core_fuzz PUBLIC cxx_std_20)
   target_link_libraries(agensio_core_fuzz PUBLIC asio tomlplusplus)
   target_compile_definitions(agensio_core_fuzz PUBLIC $<TARGET_PROPERTY:agensio_core,INTERFACE_COMPILE_DEFINITIONS> AGENSIO_FUZZ_HOOKS=1)

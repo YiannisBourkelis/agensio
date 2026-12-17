@@ -55,7 +55,9 @@ socket).
   upstream (`bench/upstream/`, D0); `bench/proxy/run.sh` is the comparison against nginx
   and Caddy. Access rules (`src/core/access.hpp`, the access step of
   `handlers/dispatch.cpp`) are gated with `bench/ab.sh <base-ref> -A`, which adds two rows for
-  sites with rules. HTTP/2 code (`src/http2/`) is gated with `bench/ab.sh <base-ref> -2`, which
+  sites with rules. Rewrite rules (`src/core/rewrite.*`, the rewrite step of `handlers/dispatch.cpp`)
+  are gated with the same `-A` (rows `rw-miss` and `rw-hit`), and `bench/rewrite/run.sh` is their
+  comparison against nginx, Apache httpd, lighttpd and Caddy, five minutes at most. HTTP/2 code (`src/http2/`) is gated with `bench/ab.sh <base-ref> -2`, which
   adds four h2load rows, and `bench/h2/run.sh` is its comparison against nginx and Caddy;
   the static rows of that A/B must stay flat. Linux-only work (kTLS, io_uring, Landlock, FUSE behaviour) is developed there.
   Never trade throughput for convenience on the hot path (no allocations per request that
@@ -176,6 +178,10 @@ bench/run.sh                               # 5 s per case; -d 15s for publishabl
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
 build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre); --rewrite: the rewrite rules' tables alone
 lib/linre/tests/diff.sh BUILD_DIR          # lib/linre against RE2 on every core, in agensio-devbox:regex (bench/docker/Dockerfile.devbox-regex)
+bench/rewrite/run.sh                       # rewrite rules beside nginx (with and without pcre_jit), Apache, lighttpd and Caddy, in agensio-devbox:rewrite (bench/rewrite/Dockerfile); under five minutes
+bench/rewrite/reload.sh                    # a reload of 2,000 sites with rules and without: its time, the longest wait of a request meanwhile, memory
+bench/rewrite/calls.sh -B BASE_BINARY      # system calls and allocations a request with rules and without, beside a binary of the commit before
+bench/rewrite/instructions.sh BASE_BINARY  # instructions, cycles and L1i misses a request for both binaries (perf stat; root in agensio-devbox-perf, after bench/ab.sh <base> -A -P)
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \
   -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && cmake --build build-fuzz
 build-fuzz/fuzz_parser corpus -max_len=4096 -max_total_time=60   # and fuzz_path
@@ -227,8 +233,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   fuzzed), `http_client` (`HttpRequest`: HTTP/1.1 framing both ways, keep-alive rules).
 - top level, not yet moved: `config`, `path`, `mime`, `http_date`, `file`, `cache`,
   `response` (status lines, error pages), `tls_stream.hpp`, `server`, `main`.
-- `lib/linre/` (a prototype of 2026-12-13, **not linked into the server**; the rule table that will use it,
-  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, its steps 0 and 1 built): the
+- `lib/linre/` (a prototype of 2026-12-13, **compiled into the server since 2026-12-17**, the design's step 2:
+  `linre.cpp` is one of `agensio_core`'s sources and `[[site.rewrite]]`'s patterns are its only user;
+  `docs/design-rewrite.md` holds the design and its decisions): the
   regular-expression engine for pattern rules, a library of its own (`linre.hpp`, `linre.cpp`, the standard
   library only; its `README.md` is the reference): linear time whatever the pattern and the text, every size
   bounded when a pattern is compiled, no recursion, no allocation in a match; what cannot be matched that way
@@ -248,9 +255,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   (`bench/docker/Dockerfile.devbox-regex`: the devbox plus libre2-dev and libpcre2-dev, for the tests and the
   benchmark only; nothing of them is linked into the library). Measured: `bench/results/regex-20261213.md`,
   and `regex-20261217.md` for step 0.
-- `core/rewrite.hpp/.cpp` (2026-12-17, the design's step 1; **not linked into the server**, nothing of it on the
-  request path until step 2): the rules of `[[site.rewrite]]` as a library of their own (`agensio_rewrite`, linked
-  by the unit tests, `fuzz_rewrite` and `build/agensio_bench_regex` only). `rewrite::compile` reads one rule
+- `core/rewrite.hpp/.cpp` (2026-12-17, the design's step 1; one of `agensio_core`'s sources since step 2, the
+  library `agensio_rewrite` gone; what a request meets of it is under "Rewrite rules" below): the rules of
+  `[[site.rewrite]]`. `rewrite::compile` reads one rule
   (`from` as a path through the redirect table's own code or as a pattern, which must be tied to both ends, have
   its match table and match some path that begins with `/`; `to` split at its first `?` as written, searched for
   `$1`, `${12}`, `${name}` as written, then its path's own bytes decoded; every refusal says what to write),
@@ -883,6 +890,44 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   over an app.
   Gate: `bench/ab.sh <ref> -A` (rows `headers` and `baseline`), `-P` with `-A` (rows `proxy-hdr` and
   `proxy-cache`, the latter with a `Cache-Control` set: the read before the loop).
+- **Rewrite rules** (2026-12-17, `docs/design-rewrite.md` step 2, `docs/configuration.md` 14d): `[[site.rewrite]]`
+  (`from`, `to`, `match`, `when`, `remainder`, `query`), a path of the site answered as another path of it, the
+  visitor keeping the address. Only `when = "always"` so far (`"no_file"` is refused at load until step 3; a
+  managed site has no field for rules until step 4). `parse_rewrites` and `check_rewrites` in `config.cpp`: a
+  site's rules compiled once at load (`rewrite::build`, `SiteConfig::rewrites`, a shared pointer), an exact or
+  prefix rule that `refuse` or a redirect rule covers whole refused, the notes `rewrite_takes_every_path`,
+  `rewrite_one_answer`, `rewrite_behind_pattern`, `rewrite_result_refused`, `rewrite_skips_validation`,
+  `rewrite_empty_repeat` and `rewrite_long_path` through `access_notices` (`-t`, the error log, health). Sites
+  whose rules are the same text share one compiled set, and a reload takes the running configuration's sets with
+  it (`Config::rewrite_sets`, keyed by the rules as written, pruned to what the new sites use): built because the
+  reload's figures asked for it, 2,000 sites of PrestaShop's ten patterns reloaded in 1.84 to 1.87 s and held 170 to 420 MB with every list compiled at every reload, 0.56 to 0.63 s and 57 to 68 MB now, 178 to 202 MB where every site's list is its own (`rewrite-reload-20261217-045420.md`, `-060720.md`). `Dispatcher::route` asks the rules once
+  (`Dispatcher::rewrite`; one test of `SiteConfig::rewrite_always` for a site without them) after `refuse`, the
+  redirect rules, the address rules and the password rules have judged the address asked for; never for
+  `OPTIONS *`, a certificate validation path or a path with an encoded separator. A result is written into the
+  worker's spare strings and swapped in whole (`WorkerState::path`, `query`, `asked_path`, `rewritten`: one
+  routing of one request, one turn of the loop), judged again (`Dispatcher::judge`: `refuse`, the address rules,
+  the password rules, the code a `try_files` fallback's hop runs too) and routed by its own location; it is never
+  matched again and the redirect table is not asked about it. Past `max_header_size`, or past 16,384 bytes under
+  a rule that places a group, the answer is 414 (a page of its own); a `.` or `..` segment in a result is 404.
+  The handlers: the static handler serves the new path's file and redirects a directory to the address asked for
+  with its slash (`redirect_slash`, `slash_form` in `handlers/static.cpp`), never to the inner path; FastCGI and
+  CGI take the script and path info from the new path and `QUERY_STRING` from the exchange's own copy of the new
+  query (the parameters are written after the body, when the worker's strings are another request's),
+  `REQUEST_URI` as sent; the proxy sends `ProxyHandler::rewritten_target` (the path escaped again as a
+  `Location`'s is, an upstream's path replacing its location's prefix, the query), which its exchange keeps. A
+  worker's `linre::Scratch` is sized for every site's set when it takes a generation (`prepare_rewrites` in
+  `server.cpp`: before its thread runs at a start, on its own loop at a reload), after which a match allocates
+  nothing. The access log shows the request as sent; an address refusal, a failed password and an upstream
+  failure name both paths in the error log. `path_check` names the rule and gives `rewrite`, `query_string`,
+  `upstream_target`, the decision `too_long` and, behind a slash redirect, `after_redirect`; `-t --explain`
+  prints the rules. Tests: `test_rewrite_config`, `tests/rewrite.sh` (58 rows, run by the integration suite: what
+  each handler is told, the protections on both paths, the limits, every protocol, a reload). Gate: `bench/ab.sh
+  <ref> -A` (rows `rw-miss`, `rw-hit`), `bench/rewrite/run.sh`, `reload.sh`, `calls.sh` and `instructions.sh` (the
+  count that tells work from a row's swing: use it when an A/B row moves by a few percent). Measured
+  (`ab-20261217-054002.md`, `rewrite-instructions-`, `rewrite-servers-`, `rewrite-calls-20261217-*.md`): a site without rules 4,577 user instructions a cached 1 KB request before and 4,572 after, the static, access and password rows 0.97 to 1.03; with the ten patterns a path none takes +317 instructions, 0.04 us (the row 1.020), an image one rewrites +2,402, 0.16 us (1.064); the same system calls, no allocation for a file, one for a script whose built query is over 15 bytes; a proxied request 17,879 instructions before and after (its A/B rows read 1.011 to 1.043, their swing); beside nginx, lighttpd, Apache and Caddy, which try rules one by one, a miss adds 0.04 us against 0.29 to 0.38, 0.36, 3.4 and 3.3, a hit on the first rule is level with nginx and lighttpd; a site's own list of ten patterns holds 69 KB (nginx 19, Apache 21, lighttpd 38). Two rules learned there: a docroot written just before
+  a benchmark is served uncached for its first two seconds (`file_settled`), so a script lets it settle; and a
+  reload is prepared on worker 0, whose connections wait while the configuration loads (half a second for 2,000
+  sites, with rules or without: not the rules' cost, and not changed).
 - **Automatic certificates** (H3, `src/services/acme.*`, `services/json.hpp`): `tls = "auto"`
   plus `[server] acme = { email }`; ACME v2 with HTTP-01 against any RFC 8555 CA, JWS ES256
   and CSRs through OpenSSL. Placeholder certificate at start, order at once, challenge
@@ -1583,7 +1628,10 @@ h2spec passes only when a stream whose response is complete keeps reading its bo
 
 Benchmark hygiene: `pkill -x nginx` does not kill nginx (it retitles its processes); a
 stale instance keeps the ports and silently serves the next run. `bench/run.sh` now
-refuses to start when a port is busy; kill with `pkill -f 'nginx: '`.
+refuses to start when a port is busy; kill with `pkill -f 'nginx: '`. A file written in the
+last second or two is served uncached, opened and read for every request (`file_settled`,
+alpha.110): a benchmark that writes its own docroot waits 2.5 s before its first row, or copies
+with `cp -p` (2026-12-17: the rewrite comparison's first trial read 6.6 us for a 1 KB file).
 
 What got us there, in order of impact:
 

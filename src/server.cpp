@@ -1619,6 +1619,17 @@ void apply_server_header(WorkerState& ws, const std::string& value) {
     ws.limit_answer.append("\r\nConnection: close\r\nRetry-After: 2\r\n\r\n").append(kConnectionLimitBody);
 }
 
+// The memory a worker's matcher needs for the rewrite rules of every site of a generation
+// ([[site.rewrite]], rewrite::prepare), taken when the worker takes the generation: before its
+// thread runs at a start, on its own loop at a reload. After it a match allocates nothing. The
+// scratch only grows, so a request still answered by the generation before finds what it needs,
+// and a set this missed would grow it at its first match: this is for the cost of a request, never
+// for its safety. Nothing for a configuration without rules.
+void prepare_rewrites(WorkerState& ws, const Config& cfg) {
+    for (const SiteConfig& site : cfg.sites)
+        if (site.rewrites) rewrite::prepare(*site.rewrites, ws.rewrite_scratch);
+}
+
 }  // namespace
 
 void Server::build_workers() {
@@ -1893,7 +1904,10 @@ void Server::run() {
     }
     // A credential left readable while the server was down (2026-10-22): made private before accepting.
     if (provisioner_.available() && !gen_->cfg.exposed_credentials.empty()) log_tightened(gen_->cfg, tighten_credentials(gen_->cfg), "start");
-    for (auto& w : workers_) w->gen = gen_;
+    for (auto& w : workers_) {
+        w->gen = gen_;
+        prepare_rewrites(w->state, gen_->cfg);
+    }
     arm_trash_expiry();
     arm_log_expiry();
     arm_certificate_watch();
@@ -2528,6 +2542,7 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
             w->gen = gen;
             apply_server_header(w->state, gen->cfg.server_header);  // the one key of every answer's head (alpha.110)
             w->state.logs.set_format(gen->cfg.log.format);          // [log] format applies on reload (2026-11-02)
+            prepare_rewrites(w->state, gen->cfg);                   // the matcher's memory for the new rules, on this worker's loop
             if (pending->fetch_sub(1, std::memory_order_acq_rel) != 1) return;
             const std::size_t dropped = cache_.retain_scopes(*live);
             for (auto& x : workers_) asio::post(x->ctx, [x = x.get()] { x->state.local.drop_stale(); });

@@ -271,6 +271,82 @@ agensio ctl site-update magazine.example.com --redirect "/index.php/ / 301" --ye
 **Reference:** [Path redirects](../configuration.md#14b-path-redirects-siteredirect),
 [Drupal](../configuration.md#4c-drupal-app--drupal).
 
+## Clean addresses for scripts that read the query
+
+**When:** an application's own scripts take their input in the query (`product.php?id=42`), its
+documentation or its `.htaccess` file gives rewrite rules for clean addresses, and those rules
+name more than one script, so a single front controller (`try_files`) does not cover them.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/shop.example.com.toml
+[[site]]
+server_name = ["shop.example.com"]
+root = "/var/www/shop.example.com/web"
+app = "php"
+user = "shop"
+tls = "auto"
+
+[[site.rewrite]]               # /product/42 and /product/42/red-shoes
+match = "regex"
+from = '^/product/(\d+)(?:/[\w-]*)?$'
+to = "/product.php?id=$1"
+
+[[site.rewrite]]               # /api, /api/ and /api/orders/7, never /apiculture
+match = "regex"
+from = '^/api(?:/(.*))?$'
+to = "/webservice.php?route=$1"
+
+[[site.rewrite]]               # the manual's own images and stylesheets stay files...
+match = "regex"
+from = '^/manual/(?:img|css)/.*$'
+to = "unchanged"
+
+[[site.rewrite]]               # ...and every other address below /manual/ is a page of the script
+match = "regex"
+from = '^/manual/(.+)$'
+to = "/manual.php?page=$1"
+```
+
+**What it does.** `/product/42/red-shoes?color=red` runs `product.php` with `QUERY_STRING`
+`id=42&color=red`: what the rule writes comes first, the request's own query follows (`query =
+"drop"` leaves it out). `REQUEST_URI` stays `/product/42/red-shoes?color=red`, the address as the
+visitor sent it, which is what nginx and Apache give and what applications that build links
+expect. A group placed in the query is percent-encoded, so `/api/a&admin=1` gives
+`route=a%26admin%3D1` and can never add a parameter. Patterns are asked in the order written and
+the first that matches decides: the `"unchanged"` rule stands before the rule it is an exception
+to and leaves `/manual/img/logo.png` to be served as the file it is. A result is not matched
+again, and it meets the site's own rules like any request: a rule into a script the site does not
+run is `404`. Easy to get wrong: rules under `RewriteCond ... !-f` (only where no file answers)
+are not this table's `always` rules; for one front controller that is `try_files`, as in the
+recipe above. An Apache rule without `QSA` whose target holds a query, and an nginx replacement
+ending in `?`, drop the request's query: `query = "drop"`.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+curl -s 'https://shop.example.com/product/42/red-shoes?color=red' | head -5
+agensio ctl path-check shop.example.com /api/orders/7          # the rule, the script and the query it is given
+agensio ctl path-check shop.example.com /manual/img/logo.png   # the "unchanged" rule took it: the file
+```
+
+**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
+version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
+any site.
+
+**MCP:** `path_check` names the rule that took a path, the script and the query it is given.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[Plain PHP](../configuration.md#2-plain-php-app--php).
+
 ## Grav
 
 **When:** a Grav site, the admin plugin included.

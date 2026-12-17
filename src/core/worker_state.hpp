@@ -7,6 +7,7 @@
 
 #include "cache.hpp"
 #include "core/auth.hpp"
+#include "core/rewrite.hpp"
 #include "http_date.hpp"
 #include "net/cidr.hpp"
 #include "services/log.hpp"
@@ -23,6 +24,7 @@ struct WorkerState {
     struct AuthJob {
         bool pending = false;
         std::string password, hash, user, site, realm, client, method, path;
+        std::string asked;  // the address asked for, when a rewrite rule led the request to `path`: the line names both
         auth::Key key{};
         bool known = false, locked = false;
         std::int64_t expires = 0;
@@ -44,6 +46,18 @@ struct WorkerState {
     std::string path;     // normalised request path
     std::string log_path; // the cleaned path a log line is judged by (core/log_exclude.hpp): `path` is the request routed last
     bool encoded_separator = false;  // the target spelled a '/' or '\\' as a percent escape (%2F, %5C): filesystem handlers answer 404
+    // [[site.rewrite]] (docs/design-rewrite.md 6.3): what a rule made of the request routed now. Once a
+    // rule has rewritten it, `path` is the path it is answered by and `query` its query (without the '?',
+    // empty for none), `asked_path` the normalised path the client asked for, which the redirect to a
+    // directory's slash form is written from; the target as sent stays in the request. A result is
+    // written into the spares, which nothing reads, and takes its place by a swap once it is whole. All
+    // of it belongs to one routing of one request, in one turn of the loop: what must outlive that (a
+    // script's query, an application's target) is copied into its exchange. Capacity retained.
+    bool rewritten = false;
+    std::string asked_path;
+    std::string query;
+    std::string path_spare, query_spare;
+    linre::Scratch rewrite_scratch;  // the matcher's memory, sized for each site's rules when the worker takes a generation
     std::string fs_path;  // filesystem path being served
     const void* site = nullptr;  // the SiteConfig chosen for the current request (for the access log)
     bool method_allowed = true;  // the current location accepts the request method (else only a try_files fallback may)

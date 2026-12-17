@@ -49,6 +49,14 @@
 #             And "exact:/sub/index.html:64" (127.0.0.1:8088, sixteen exact .php locations that deny,
 #             a long rules.private, before a cached file: the router's pass over exact locations,
 #             from 0.1.0-alpha.109 also asking whether the path is one's path-info form).
+#             And "rw-miss:/sub/index.html:64" (127.0.0.1:8086, a site with PrestaShop's ten
+#             [[site.rewrite]] patterns of docs/design-rewrite.md 10, benchmarked on a cached file
+#             none of them takes: what the rules cost a request they do not meet) and
+#             "rw-hit:/2-small_default/shirt.jpg:64" (the same site, an image address the first
+#             pattern takes, answered by a cached 1 KB file: the match, its groups and the result
+#             written). A base without the table gets the same site without rules and is asked for
+#             the file's own path, /img/p/2/2-small_default.jpg: the same bytes on both sides, so
+#             the rows measure the rules. core/rewrite.hpp and the dispatcher's rewrite step.
 #             With -P also "proxy-hdr:/json:64" (127.0.0.1:8091, the benchmark
 #             upstream behind a site with set, default and remove rules: the upstream loop's half)
 #             and "proxy-cache:/json:64" (127.0.0.1:8089, the same site with a success-only
@@ -185,7 +193,7 @@ sed "s#@WORKERS@#$WORKERS#g; s#@BENCH@#$BENCH#g; s#@SENDFILE_MIN@#${SENDFILE_MIN
 sed "s#@WORKERS@#$WORKERS#g; s#@BENCH@#$BENCH#g; s#@SENDFILE_MIN@#${SENDFILE_MIN:-48KB}#g; s#@ACCESS_LOG@#${ACCESS_LOG:-off}#g; s#@H3@#, \"h3\"#g" "$BENCH/agensio.toml" > "$BENCH/tmp/ab-agensio-h3.toml"
 # The access gate's two sites go into every config (before the proxy one is built from it).
 if [ $ACCESS = 1 ]; then
-  SPECS+=("access:/:64" "access-all:/:64" "refuse:/sub/index.html:64" "hsts:/:64" "redir-miss:/:64" "redir-hit:/x:64" "headers:/sub/index.html:64" "baseline:/:64" "exact:/sub/index.html:64")
+  SPECS+=("access:/:64" "access-all:/:64" "refuse:/sub/index.html:64" "hsts:/:64" "redir-miss:/:64" "redir-hit:/x:64" "headers:/sub/index.html:64" "baseline:/:64" "exact:/sub/index.html:64" "rw-miss:/sub/index.html:64" "rw-hit:/2-small_default/shirt.jpg:64")
   # Response headers (0.1.0-alpha.89, docs/headers.md 9): a rule at / and a deeper one, a file under
   # the deeper one; a base before them gets the same site without rules. With -P, a proxied answer
   # through set, default and remove rules, the base the same proxy site without them.
@@ -233,6 +241,26 @@ if [ $ACCESS = 1 ]; then
     printf '\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:8099"]\n\n[[site.redirect]]\nfrom = "/"\nto = "https://example.org"\nstatus = 301\n'
   } > "$BENCH/tmp/ab-redir-rules.toml"
   printf '\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:8098"]\nroot = "%s/www"\n\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:8099"]\nredirect = "https://example.org"\n' "$BENCH" > "$BENCH/tmp/ab-redir-old.toml"
+  # Rewrite rules (docs/design-rewrite.md 9): PrestaShop's ten patterns, a cached file none of them
+  # takes and an image address the first one takes; a base without the table gets the same site
+  # without rules, and is asked for the image by the path of its file.
+  mkdir -p "$BENCH/tmp/ab-rw-www/sub" "$BENCH/tmp/ab-rw-www/img/p/2"
+  # cp -p: a file modified in the last second or two is served uncached (file_settled), and the copies keep the originals' times.
+  cp -p "$BENCH/www/sub/index.html" "$BENCH/tmp/ab-rw-www/sub/index.html"; cp -p "$BENCH/www/index.html" "$BENCH/tmp/ab-rw-www/img/p/2/2-small_default.jpg"
+  printf '\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:8086"]\nroot = "%s/tmp/ab-rw-www"\n' "$BENCH" > "$BENCH/tmp/ab-rw-none.toml"
+  python3 - "$BENCH/tmp/ab-rw-none.toml" > "$BENCH/tmp/ab-rw-rules.toml" <<'RW_RULES'
+import sys
+out = open(sys.argv[1]).read()
+def rule(frm, to):
+    return f"\n[[site.rewrite]]\nmatch = \"regex\"\nfrom = '{frm}'\nto = \"{to}\"\n"
+for n in range(1, 9):
+    dirs = "".join(f"${i}/" for i in range(2, n + 2))
+    ending = f"${n + 2}" if n + 2 < 10 else f"${{{n + 2}}}"
+    out += rule("^/(" + "(\\d)" * n + "(?:-[\\w-]*)?)/.+\\.(jpe?g|png|webp|avif)$", f"/img/p/{dirs}$1.{ending}")
+out += rule("^/c/([\\w.-]+)/.+\\.(jpe?g|png|webp|avif)$", "/img/c/$1.$2")
+out += rule("^/api(?:/(.*))?$", "/webservice/dispatcher.php?url=$1")
+sys.stdout.write(out)
+RW_RULES
   # A TLS site on 8449 that sends HSTS on the 1 KB answer: the site's hsts key (0.1.0-alpha.75 on),
   # or for a base before it the / location's add_headers, the same field on that answer; each
   # side gets the form its binary loads (start below).
@@ -397,6 +425,11 @@ start() {  # binary
       cat "$cfg" "$BENCH/tmp/$f" > "$BENCH/tmp/ab-side-redir.toml"
       if "$1" -t -c "$BENCH/tmp/ab-side-redir.toml" >/dev/null 2>&1; then cfg="$BENCH/tmp/ab-side-redir.toml"; echo "  (redirect rows: ${f#ab-redir-})"; break; fi
     done
+    SIDE_RW=0
+    for f in ab-rw-rules.toml ab-rw-none.toml; do  # the rewrite site in the form this side loads
+      cat "$cfg" "$BENCH/tmp/$f" > "$BENCH/tmp/ab-side-rw.toml"
+      if "$1" -t -c "$BENCH/tmp/ab-side-rw.toml" >/dev/null 2>&1; then cfg="$BENCH/tmp/ab-side-rw.toml"; [ $f = ab-rw-rules.toml ] && SIDE_RW=1; echo "  (rewrite rows: ${f#ab-rw-})"; break; fi
+    done
     cat "$cfg" "$BENCH/tmp/ab-baseline.toml" > "$BENCH/tmp/ab-side-base.toml" && cfg="$BENCH/tmp/ab-side-base.toml"  # every side loads it
     local hdr="ab-hdr-rules.toml ab-hdr-plain.toml ab-hdr-loc.toml ab-hdr-none.toml"
     for f in $hdr; do  # the response headers site in the form this side loads
@@ -470,6 +503,8 @@ measure() {  # side round -> appends "side round spec cpu_us rps" lines to $RAW/
       headers) url="http://127.0.0.1:8092$path" ;;
       baseline) url="http://127.0.0.1:8090$path" ;;
       exact) url="http://127.0.0.1:8088$path" ;;
+      rw-miss) url="http://127.0.0.1:8086$path" ;;
+      rw-hit) if [ $SIDE_RW = 1 ]; then url="http://127.0.0.1:8086$path"; else url="http://127.0.0.1:8086/img/p/2/2-small_default.jpg"; fi ;;
       proxy-hdr) [ $SIDE_PROXY = 1 ] || continue; url="http://127.0.0.1:8091$path" ;;
       proxy-cache) [ $SIDE_PROXY = 1 ] || continue; url="http://127.0.0.1:8089$path" ;;
       auth) url="http://127.0.0.1:8096$path" ;;

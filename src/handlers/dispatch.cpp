@@ -96,6 +96,7 @@ bool Dispatcher::admit(Stream& s, const SiteConfig& site, std::string_view path,
             if (!s.conn.client_address.empty() && s.conn.peer)
                 l.append(" (from X-Forwarded-For; peer ").append(s.conn.peer->peer_ip().to_string()).append(")");
             l.append(" ").append(s.request.method_name).append(" ").append(path.substr(0, 200));
+            if (ws.rewritten) l.append(" (a rewrite rule's answer for ").append(std::string_view(ws.asked_path).substr(0, 200)).append(")");
             return l;
         };
         WorkerState::AccessLog& al = ws.access_log;
@@ -236,7 +237,8 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
         return AuthOutcome::answered;
     }
     if (parsed == auth::Parsed::malformed) {
-        auth_failed_line(client.to_string(), site.server_names.front(), rule.realm, "", "malformed credentials", s.request.method_name, ws.path);
+        auth_failed_line(client.to_string(), site.server_names.front(), rule.realm, "", "malformed credentials", s.request.method_name, ws.path,
+                         ws.rewritten ? std::string_view(ws.asked_path) : std::string_view());
         auth_challenge(s, rule);
         return AuthOutcome::answered;
     }
@@ -292,6 +294,8 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
     job.client = client.to_string();
     job.method.assign(s.request.method_name);
     job.path = ws.path;
+    if (ws.rewritten) job.asked = ws.asked_path;
+    else job.asked.clear();
     job.key = key;
     job.known = user != nullptr;
     job.locked = user && user->locked;
@@ -324,7 +328,7 @@ void Dispatcher::start_auth(WorkerState& ws, asio::io_context& ctx, std::functio
                 done(AuthState::Result::verified);
                 return;
             }
-            auth_failed_line(job->client, job->site, job->realm, job->user, reason, job->method, job->path);
+            auth_failed_line(job->client, job->site, job->realm, job->user, reason, job->method, job->path, job->asked);
             done(AuthState::Result::failed);
         });
     };
@@ -394,12 +398,15 @@ void Dispatcher::auth_busy(Stream& s) {
 
 // One line per failed login, for the owner and fail2ban: the client first (a name the client
 // chose comes later and is escaped, so it cannot pass for another address), never the password.
+// `asked`: the address the client asked for when a rewrite rule led the request to `path`, the rule's
+// own; the line names both, after everything the fail2ban filter reads.
 void Dispatcher::auth_failed_line(std::string_view client, std::string_view site, std::string_view realm, std::string_view user,
-                                  std::string_view reason, std::string_view method, std::string_view path) {
+                                  std::string_view reason, std::string_view method, std::string_view path, std::string_view asked) {
     if (!log_ || !log_->enabled(LogLevel::warn)) return;
     std::string line = "auth failed: client ";
     line.append(client).append(" site ").append(site).append(" realm \"").append(log_text(realm)).append("\" user \"");
     line.append(log_text(user)).append("\" (").append(reason).append(") ").append(log_text(method)).append(" ").append(log_text(path.substr(0, 200)));
+    if (!asked.empty()) line.append(" (a rewrite rule's answer for ").append(log_text(asked.substr(0, 200))).append(")");
     log_->warn(line);
 }
 
@@ -601,6 +608,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     Response& r = s.response;
     r.reset();
     r.keep_alive = req.keep_alive;
+    ws.rewritten = false;  // what a rewrite rule made of a request belongs to one routing of it
 
     // Bodies on requests nobody reads are drained by the connection after the response
     // (nginx behaviour); oversize bodies were already refused with 413 before we ran.
@@ -714,6 +722,15 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
                 case AuthOutcome::answered: return nullptr;
                 case AuthOutcome::pending: return &auth_pending();
             }
+    // [[site.rewrite]] (docs/configuration.md 14d, docs/design-rewrite.md 6.1): the rules asked for
+    // every request, once, with the path the checks above passed. Never for certificate validation,
+    // and never for a path that spelled a separator as an escape: a group would carry a '/' the
+    // client did not write as one. One flag test for a site without such rules.
+    if (site->rewrite_always && !ws.encoded_separator && !certificate_validation(ws.path)) switch (rewrite(s, *site, ws)) {
+            case AuthOutcome::allowed: break;
+            case AuthOutcome::answered: return nullptr;
+            case AuthOutcome::pending: return &auth_pending();
+        }
     const LocationConfig* loc = validation ? &site->validation : &Router::location(*site, ws.path);
     // A separator spelled as a percent escape (%2F, %5C) never names a file: 404 before any
     // handler that resolves paths on disk runs, Apache's AllowEncodedSlashes Off (2026-10-02
@@ -781,6 +798,59 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
     return false;
 }
 
+// The site's protections on a path the request was led to, ws.path: a try_files fallback's target, a
+// directory's index of another location, a rewrite rule's result. `refuse` first (404 for everyone,
+// so a restricted client learns nothing), then the address rules, then the password rules, as route()
+// judges the path the client asked for. `preflight`: a CORS preflight on a path agensio answers
+// itself is not asked for a password, as in route(); a fallback never carries one here (a static
+// location's OPTIONS is answered before any lookup).
+Dispatcher::AuthOutcome Dispatcher::judge(Stream& s, const SiteConfig& site, WorkerState& ws, bool preflight) {
+    if (!site.refuse.empty() && refuse::decide(site.refuse, ws.path, ws.access_scratch)) {
+        static_.error(s, 404, s.request.keep_alive);
+        return AuthOutcome::answered;
+    }
+    if (!site.access.empty() && !admit(s, site, ws.path, ws)) return AuthOutcome::answered;
+    if (!site.auth.empty() && !(preflight && cors_preflight(s.request) && Router::location(site, ws.path).kind == HandlerKind::static_))
+        if (const AuthRule* rule = protecting_rule(site, ws.path, ws.access_scratch)) return check_auth(s, site, *rule, ws);
+    return AuthOutcome::allowed;
+}
+
+// [[site.rewrite]], the rules with when = "always" (docs/design-rewrite.md 6.1 to 6.3): asked once
+// with the path and the query as the client sent them. A rule that takes the path writes its result
+// into the worker's spare strings, which nothing reads, and the result takes the effective place
+// by a swap once it is whole: ws.path the path the request is answered by, ws.query its query,
+// ws.asked_path the path asked for. The target in the request never changes (the access log,
+// REQUEST_URI, the redirect to a directory's slash form). The result is then judged as a request
+// for that path is (6.2): refuse, the address rules, the password rules. It is not matched against
+// the rules again, and the redirect table is not asked about it. `allowed`: go on to the location
+// of ws.path, rewritten or not.
+Dispatcher::AuthOutcome Dispatcher::rewrite(Stream& s, const SiteConfig& site, WorkerState& ws) {
+    const rewrite::Applied a = rewrite::apply(*site.rewrites, rewrite::When::always, ws.path, redirect::query_of(s.request.target), ws.rewrite_scratch,
+                                              ws.path_spare, ws.query_spare, site.rewrite_limit);
+    switch (a.outcome) {
+        case rewrite::Outcome::none:
+        case rewrite::Outcome::unchanged: return AuthOutcome::allowed;  // as a request no rule took
+        case rewrite::Outcome::too_long:  // past max_header_size, or past the one-pass bound under a rule that places a group
+            static_.error(s, 414, s.request.keep_alive);
+            return AuthOutcome::answered;
+        case rewrite::Outcome::not_a_path:  // a '.' or '..' segment no rule means: not resolved, not served
+            static_.error(s, 404, s.request.keep_alive);
+            return AuthOutcome::answered;
+        case rewrite::Outcome::rewritten: break;
+    }
+#ifdef _WIN32
+    if (!windows_path_ok(ws.path_spare)) {
+        static_.error(s, 404, s.request.keep_alive);
+        return AuthOutcome::answered;
+    }
+#endif
+    ws.asked_path.swap(ws.path);   // the normalised path asked for, kept for the slash redirect and the log
+    ws.path.swap(ws.path_spare);   // the result; the spare now holds a text nobody reads
+    ws.query.swap(ws.query_spare);
+    ws.rewritten = true;
+    return judge(s, site, ws, true);
+}
+
 const LocationConfig* Dispatcher::serve_static(Stream& s, const LocationConfig& loc, WorkerState& ws, int& hops) {
     if (static_.serve_location(s, loc, ws) == StaticHandler::Outcome::done) return nullptr;
     // try_files fallback: ws.path is the new target; route it again, bounded so two
@@ -790,17 +860,11 @@ const LocationConfig* Dispatcher::serve_static(Stream& s, const LocationConfig& 
         return nullptr;
     }
     const auto* site = static_cast<const SiteConfig*>(ws.site);
-    if (!site->refuse.empty() && refuse::decide(site->refuse, ws.path, ws.access_scratch)) {  // nor into a refused one
-        static_.error(s, 404, s.request.keep_alive);
-        return nullptr;
+    switch (judge(s, *site, ws, false)) {  // a fallback cannot step into a refused path, a restricted one, or around a password
+        case AuthOutcome::allowed: break;
+        case AuthOutcome::answered: return nullptr;
+        case AuthOutcome::pending: return &auth_pending();
     }
-    if (!site->access.empty() && !admit(s, *site, ws.path, ws)) return nullptr;  // a fallback cannot step into a restricted path
-    if (!site->auth.empty())  // nor around a password
-        if (const AuthRule* rule = protecting_rule(*site, ws.path, ws.access_scratch)) switch (check_auth(s, *site, *rule, ws)) {
-                case AuthOutcome::allowed: break;
-                case AuthOutcome::answered: return nullptr;
-                case AuthOutcome::pending: return &auth_pending();
-            }
     const LocationConfig* next = &Router::location(*site, ws.path);
     if (!check_method(s, *next, ws)) return nullptr;
     return next;

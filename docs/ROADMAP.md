@@ -474,8 +474,14 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       asks of a compiled pattern), and step 1 the same day: the rules as a library of their own
       (`src/core/rewrite.hpp`: a rule compiled, a site's list built, one kind asked, the result
       written), with its unit tests, `fuzz_rewrite` and the measurements of
-      `bench/results/rewrite-20261217.md`. Nothing of it is linked into the server or on the
-      request path: that is step 2.
+      `bench/results/rewrite-20261217.md`. Step 2 the same day: `[[site.rewrite]]` with
+      `when = "always"` on the request path (`docs/configuration.md` 14d): the parser and the load
+      checks, the dispatcher's step, what PHP, CGI and a proxied application are told, the slash
+      redirect, `path_check`, `tests/rewrite.sh` (58 rows), compiled lists shared between sites
+      and kept across a reload, and its gate (`ab-20261217-054002.md`, `rewrite-instructions-`,
+      `rewrite-servers-`, `rewrite-reload-` and `rewrite-calls-20261217-*.md`). Open: step 3
+      (`when = "no_file"`, where most `.htaccess` rules belong), step 4 (managed sites, the
+      approval), step 5 (the applications, live), step 6 (pattern redirects).
 - [ ] Checkpoint: h1 compliance run (a scripted curl/python suite in `tests/`), fuzzers
       clean for 1h, benchmark unchanged.
       Audit 2026-11-13: the fuzzers run weekly and every change has its A/B; the compliance

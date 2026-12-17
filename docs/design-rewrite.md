@@ -673,9 +673,9 @@ Measured twice (one core of a Ryzen 9 9900X, the server's hardened build). First
 shop rules in the older form (eight image rules, two category rules and the webservice rule, each
 for `.jpg` alone), and what it timed is the engine's match alone. Then at step 1
 (`bench/results/rewrite-20261217.md`): the ten rules of section 10 through `rewrite::apply`, the
-function a request will call, with the result written. Nothing is linked into the server yet, so
-a share of a request below is arithmetic against a plain 1 KB request (2.0 us) until the A/Bs of
-steps 2 and 3.
+function a request calls, with the result written. Neither had the rules in the server: a share
+of a request in the table below is arithmetic against a plain 1 KB request (2.0 us). Step 2 put
+them on the request path and measured them there: "Step 2, as measured", below the table.
 
 | | the prototype | step 1, the rules of section 10 |
 |---|---|---|
@@ -702,7 +702,8 @@ after which a match allocates nothing, and the five strings of 6.3. Compiled rul
 after load. A site holds them through one shared pointer, not by value as it holds its redirect
 rules: the configuration is held twice today (the boot copy and the generation), and by step 1's
 figure 2,000 sites of section 10's ten rules hold 114 MB through the pointer, where by value they
-would hold 227.
+would hold 227. Since step 2 the pointer is also what lets sites that write the same rules hold
+one set, and a reload keep a set that did not change ("Reloads", below).
 
 **Time is linear in the path**, and what is measured is this: about a nanosecond a byte for each
 pass through a table; a set that does not fit one table is cut into parts and is a pass a part; a
@@ -729,15 +730,70 @@ of the PrestaShop list's kind, four such lists, and sixty-four small ones (`^/se
 hold 90 KB. The refusal for the second says the figure reached, and names the rule that passes
 it where one rule does (where the joint tables do, it says so).
 
-**Reloads** compile every site's patterns again, as they parse every site's file again: 2,000
-PrestaShop sites are 1.2 s of compiling by step 1's figure (0.59 ms a site's ten rules; the
-prototype's figures had said 0.3 to 0.7 s). Measured at step 2, with 2,000 sites with rules and
-without: the reload's whole time, the longest wait of a request meanwhile, and the peak of memory
-while the old generation still serves. Two things would take most of it away, and neither is
-built unless those figures say so: keeping an unchanged site's compiled set across a reload (the
-shared pointer is what it needs), and one compiled set for sites whose rules are the same text,
-which 2,000 shops of one application are (one set of 57 KB and one compile where there are 2,000
-of each).
+**Reloads.** As first built at step 2, a reload compiled every site's patterns again, as it parses
+every site's file again, and the figures said what this section had held back for them
+(`bench/results/rewrite-reload-20261217-045420.md`, 2,000 sites, two workers): 1.84 to 1.87 s
+from the signal to the new generation where the same sites without rules take 0.50 to 0.53, a
+request on the first worker waiting as long (a reload is prepared there), 170 MB resident at the
+start and 324 to 436 at a reload's peak where the sites without rules hold 49 and 70. So both of
+the two things named here are built (`Config::rewrite_sets`): a list of rules is compiled once
+for all the sites that write it the same (the key is the rules as written, every field of every
+rule), which 2,000 shops of one application are, and a reload takes the running configuration's
+sets with it and compiles only a list it does not hold, then drops the sets no site uses any
+more. A set never changes once built and every worker matches with a scratch of its own, so
+sharing one needs nothing else. Measured again (`rewrite-reload-20261217-060720.md`):
+
+| 2,000 sites | SIGHUP to the new generation | the longest wait of a request | resident: before / peak / after | start to the first answer |
+|---|---|---|---|---|
+| no rules | 0.46 to 0.52 s | 458 to 521 ms | 49 to 56 / 69 to 70 / 49 to 56 MB | 0.11 s |
+| the ten patterns, the same in every site | 0.56 to 0.57 s | 553 to 572 ms | 57 to 68 / 99 to 100 / 68 MB | 0.17 s |
+| the ten patterns, every site's list its own | 0.56 to 0.63 s | 561 to 629 ms | 178 to 202 / 220 to 222 / 191 to 202 MB | 1.51 s |
+| before, every list compiled at every reload | 1.84 to 1.87 s | 1,840 to 1,886 ms | 170 to 294 / 324 to 436 / 294 to 418 MB | 1.46 s |
+
+No request failed in any of them. What is left is the reload itself: half a second for 2,000
+sites whatever they hold, during which the first worker's connections wait, because a reload is
+prepared on that worker's loop. That is not the rules' and is not changed here. A reload that
+brings 2,000 new lists compiles them all, as the start does (1.5 s); the common reload, one
+site's file changed, compiles one. With every site's list its own, the longest wait on a quiet
+server was 3 ms where it is 0.1 to 0.2 without (seen in both runs, cause not looked for; the
+idle `malloc_trim` over a heap of 180 MB is the likely one).
+
+**Step 2, as measured** (2026-12-17, one worker, the hardened release build, base the commit
+before the rules; an editor's indexer held one of the machine's 24 threads throughout):
+
+| | figure | file |
+|---|---|---|
+| a site without rules, the cached 1 KB page | 4,577 user instructions a request before, 4,572 after; the A/B's static, access and password rows 0.97 to 1.03 | `rewrite-instructions-20261217-055620.md`, `ab-20261217-054002.md` |
+| the ten patterns, a cached file none takes | +317 instructions and +100 cycles a request (about 18 ns: 4 % of the server's own cycles, 0.7 % of the request with the kernel's); the A/B row 1.020; beside the same site without rules +0.04 us, 1.4 % | the same two; `rewrite-servers-20261217-060340.md` |
+| the ten patterns, an image the first rewrites | +2,402 instructions and +842 cycles (about 150 ns); the A/B row 1.064; +0.16 us, 5.7 % | the same |
+| a proxied request, no rules | 17,879 instructions before and after, the kernel's the same. The A/B's five proxy rows read 1.011 to 1.043, which is those rows' swing and not work | `rewrite-instructions-20261217-055620.md` |
+| system calls and allocations | the same calls with rules and without, on a cached file, a missing file and a script, and as the commit before; no allocation for a file, rewritten or not; a script 12 allocations before and after, and one more when a rule built a query longer than a string's own 15 bytes (the exchange's copy, 6.3) | `rewrite-calls-20261217-060815.md` |
+| memory, 1,000 sites of the ten patterns | 8.6 KB a site where the sites write the same rules, 69 KB where every site's list is its own | `rewrite-servers-20261217-060340.md` |
+
+The miss costs twice step 1's figure for `rewrite::apply` alone (8 to 9 ns): the rest is the
+dispatcher's step around it and tables that are not in the nearest cache between two requests,
+as they were in the loop that measured the function. Profiled on that row, nothing else stands
+there: no allocation, no copy.
+
+**Beside other servers** (decision 16; `rewrite-servers-20261217-060340.md`, 191 s, each server's
+own form of the same rules, CPU a request and what the rules add to that server's own row):
+
+| server | no rules, us | a path no rule takes | an image a rule rewrites | the rules, KB a site of 1,000 |
+|---|---|---|---|---|
+| agensio | 2.73 | 2.77 (+0.04) | 2.89 (+0.16) | 8.6 shared, 69 each its own |
+| nginx 1.26 | 4.07 | 4.46 (+0.38) | 4.33 (+0.26) | 19 |
+| nginx, `pcre_jit on` | 4.04 | 4.33 (+0.29) | 4.18 (+0.14) | |
+| Apache httpd 2.4 | 55.6 | 59.0 (+3.4) | 65.3 (+9.7) | 21 |
+| lighttpd 1.4 | 2.73 | 3.09 (+0.36) | 2.92 (+0.19) | 38 |
+| Caddy 2.11 | 29.4 | 32.7 (+3.3) | 36.3 (+6.9) | 166 |
+
+What it says: the others try their rules one after another, so a path none takes is their
+dearest request (every rule tried) and costs them seven to nine times what it costs agensio,
+which asks all ten as one table; an image the first rule takes is level with nginx and lighttpd
+within such rows' noise (about 0.1 us), since their first rule ends the search. In memory agensio
+is the dearest of the four servers written in C once sites stop writing the same rules: 69 KB a
+site against 19 to 38, the price of tables that make the match linear, bounded by 256 KB a site.
+
 
 **Gate.**
 
@@ -1032,12 +1088,62 @@ Each its own commit, with tests that fail on the code before it.
    every rule places a group (about 11 ns of 58 for a short path, 41 us against 24 at the
    bound: the engine could give the groups of a pattern its set has named, which is the second
    half of `Set::match`; not built). The slower matchers were measured and stay out (section 9).
-2. **`[[site.rewrite]]` with `when = "always"`**: the parser and the load checks, the reference
-   rows and `docs/keys.md`, the dispatcher's step, the worker's strings of 6.3, the target handed
-   to PHP, CGI and a proxy (6.4), the slash redirect (6.5), `path_check`, `-t --explain`,
-   `docs/configuration.md`, the cookbook's first recipes, the integration rows, the worker's
-   scratch at a reload, the A/B, the reload measurement and the comparison with other servers of
-   section 9. `lib/linre` is linked into the server from here; `CLAUDE.md` says so.
+2. **Done, 2026-12-17.** **`[[site.rewrite]]` with `when = "always"`**: the parser and the load
+   checks, the reference rows and `docs/keys.md`, the dispatcher's step, the worker's strings of
+   6.3, the target handed to PHP, CGI and a proxy (6.4), the slash redirect (6.5), `path_check`,
+   `-t --explain`, `docs/configuration.md`, the cookbook's first recipes, the integration rows, the
+   worker's scratch at a reload, the A/B, the reload measurement and the comparison with other
+   servers of section 9. `lib/linre` is linked into the server from here; `CLAUDE.md` says so.
+
+   As built: `parse_rewrites` and `check_rewrites` in `config.cpp` (section 7's refusals and
+   notes); `Dispatcher::rewrite` in `handlers/dispatch.cpp`, one test of a flag for a site
+   without rules, the result written into the worker's two spare strings and swapped in whole;
+   `Dispatcher::judge`, the three protections on a path a request was led to, which the
+   `try_files` fallback's hop runs too; a script's query and a proxied target copied into their
+   exchange; each worker's scratch sized when it takes a generation (`prepare_rewrites` in
+   `server.cpp`); a 414 page; `path_check` with `rewrite`, `query_string`, `upstream_target`,
+   `after_redirect` and the decision `too_long`. `rewrite.cpp` and `linre.cpp` are two of the
+   core's sources, and the library `agensio_rewrite` of step 1 is gone. `tests/rewrite.sh`, 58
+   rows run by the integration suite, holds this section's table for the `always` kind: what each
+   handler is told (a file, CGI, PHP, a proxied origin that echoes its request line), a request
+   routed between a POST's head and its body, the protections on both paths, the limits at the
+   byte, HTTP/1.1, HTTP/2 with and without TLS and HTTP/3 giving the same values, `path_check`
+   against the request itself, a reload under a loop of rewritten requests. On the commit before
+   the server refuses the configuration and all but three rows fail. The sanitizer build runs the same
+   rows and the unit tests with no report; `fuzz_rewrite` and `fuzz_linre` a minute each, clean.
+
+   Decided while building, each the reading of this design that changes least; the owner may
+   decide any of them otherwise:
+
+   - `when = "no_file"` is refused at load ("not in this version") until step 3, so that no
+     configuration loads with a rule that is silently never asked.
+   - A result that fails the Windows path rules is 404 (6.3 says the rules "run again" and not
+     what a failure answers).
+   - A directory reached behind a rule is redirected to the address asked for with its slash
+     whatever led there (the rule's result itself, or a `try_files` fallback after it), and
+     `path_check` follows the slash redirect one step only for a rewritten request, as section 8
+     says; for other requests it answers as before.
+   - A CORS preflight for a rewritten path that a static location answers is not asked for a
+     password, as the same preflight for the path itself is not.
+   - A proxied exchange keeps the target it sent on, so that the line a failure writes names it
+     beside the target the client sent.
+   - The notes' codes and levels: `rewrite_result_refused` and `rewrite_one_answer` are warnings;
+     `rewrite_takes_every_path`, `rewrite_behind_pattern`, `rewrite_skips_validation`,
+     `rewrite_empty_repeat` and `rewrite_long_path` are info. A pattern that repeats something
+     that can match nothing is noted when its `to` places no group and refused when it places one
+     (the engine cannot find such a pattern's groups in one pass, decision 15).
+   - Compiled lists are shared between sites that write the same rules and kept across a reload
+     (section 9, "Reloads"): the reload's figures asked for it.
+
+   Left for the steps that own them: `path_check` names a rule by its `from`, `match` and `when`
+   and has no `source` yet (every rule is the site's own until presets carry rules, step 5), and
+   it takes no proposed rules as a preview (step 4, with the managed field). A note is not yet
+   part of a `site_update` answer, for the same reason.
+
+   What the measurements found beyond section 9's figures: a docroot written just before a
+   benchmark is served uncached for its first two seconds (`file_settled`), which read as a 6.6 us
+   request in the comparison's first trial, so the scripts let it settle; and a reload stalls the
+   first worker's connections for its whole length, with rules or without.
 3. **`when = "no_file"`**: the lookup's exits of 5.4 (the static handler's and the script
    check), the once-only rule, the integration rows, its A/B rows.
 4. **Managed sites**: the `rewrites` field, the `ctl` flags, the preview, the approval, the MCP
@@ -1049,7 +1155,10 @@ Each its own commit, with tests that fail on the code before it.
 6. **`[[site.redirect]]` takes `match = "regex"`** with the same groups in `to` (decision 7).
 
 The ThreadSanitizer run is worth offering with step 2: the compiled sets are shared by every
-worker and each worker's scratch changes at a reload.
+worker and each worker's scratch changes at a reload. Run at step 2 (2026-12-17):
+`scripts/tsan-check.sh`, the unit tests and the integration and reload suites, and
+`bench/rewrite/reload.sh -b build-tsan/agensio -n 300 -w 4`, four workers asked while the server
+reloads with one list shared by its sites and with a list a site: nothing reported.
 
 **What the tests hold**, beside the risks of section 12 (the reviewer's lists of both rounds,
 each a row):

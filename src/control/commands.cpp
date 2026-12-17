@@ -4,8 +4,10 @@
 #include "core/private_cache.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
+#include "core/rewrite.hpp"
 #include "core/router.hpp"
 #include "core/script_split.hpp"
+#include "handlers/proxy.hpp"
 #include "handlers/static.hpp"
 #include "core/strings.hpp"
 
@@ -505,6 +507,16 @@ json::Value site_summary(const SiteConfig& s, std::time_t now, const TlsFacts* t
 
 // A [[site.redirect]] rule as site_show and path_check give it (docs/redirects.md 5): as written,
 // with the lifetime it sends.
+// A rewrite rule as the site's file writes it ([[site.rewrite]], docs/configuration.md 14d): named
+// by its from, its match and its kind, never by a number an index or a sort could change.
+json::Value rewrite_rule_json(const rewrite::Rule& r) {
+    json::Value j = json::Value::object().set("from", r.from).set("match", r.match == rewrite::Match::exact ? "exact" : r.match == rewrite::Match::regex ? "regex" : "prefix");
+    j.set("when", r.when == rewrite::When::always ? "always" : "no_file").set("to", r.to);
+    if (r.match == rewrite::Match::prefix && !r.unchanged && !r.keep_remainder) j.set("remainder", "drop");
+    if (!r.unchanged && !r.keep_query) j.set("query", "drop");
+    return j;
+}
+
 json::Value redirect_rule_json(const RedirectRule& r) {
     json::Value j = json::Value::object().set("from", r.text).set("match", r.exact ? "exact" : "prefix").set("status", r.status);
     if (r.status != 410) j.set("to", r.to);
@@ -956,7 +968,9 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
 // script run or the origin it goes to. A description, never a request: it reads the running
 // configuration and stats files as the worker would, and contacts no upstream. The access rules
 // depend on the client and are only named here (access_check decides them for an address).
-json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error) {
+// `depth`: 1 for the request a redirect to a directory's slash form leads to, which a rewritten
+// request's answer follows one step (docs/design-rewrite.md 8) and no further.
+static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error, int depth) {
     std::string path;
     bool encoded = false;
     if (raw_path.empty() || raw_path.front() != '/' || !normalize_target(raw_path, path, &encoded)) {
@@ -1021,16 +1035,50 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
                                    : t.from == MimeType::From::server ? "[mime_types] in the main file"
                                                                       : "the site's mime_types");
     };
+    // [[site.rewrite]] (docs/design-rewrite.md 6 and 8): the path the client asked for, the query as it
+    // is at this step (the one sent until a rule builds another), and whether a rule rewrote the request.
+    const std::string asked = path;
+    const std::size_t sent_qm = raw_path.find('?');
+    const std::string_view sent_query = sent_qm == std::string_view::npos ? std::string_view() : raw_path.substr(sent_qm + 1);
+    std::string query(sent_query);
+    bool rewritten = false, rewrites_asked = false;
+    auto rule_text = [](const rewrite::Rule& r) {
+        return "from \"" + r.from + "\" (" + (r.when == rewrite::When::always ? "always" : "no_file") + ", " +
+               (r.match == rewrite::Match::exact ? "exact" : r.match == rewrite::Match::regex ? "regex" : "prefix") + ")";
+    };
     // A directory asked for without its slash: the static handler's 301, written as it writes it
-    // (redirect::directory_location: the path encoded again, the query kept, a day; D5).
+    // (redirect::directory_location: the path encoded again, the query kept, a day; D5). Behind a
+    // rewrite rule it goes to the address asked for with its slash, never to the path the rule led
+    // to (6.5), and the request that follows it is a new one the rules must take: described here,
+    // one step, since an exact rule does not take it.
     auto directory_redirect = [&]() {
-        const std::size_t qm = raw_path.find('?');
         std::string loc;
-        redirect::directory_location(loc, path, qm == std::string_view::npos ? std::string_view() : raw_path.substr(qm + 1));
+        redirect::directory_location(loc, rewritten ? asked : path, sent_query);
         v.set("redirect_location", loc);
-        return finish("redirect", 301, "301 to " + loc + ": a directory, which browsers keep (max-age=86400)");
+        std::string summary = "301 to " + loc + ": a directory, which browsers keep (max-age=86400)";
+        if (rewritten) {
+            summary += "; the redirect goes to the address asked for with its slash, never to " + path;
+            if (depth == 0) {
+                std::string why;
+                json::Value then = path_check_at(cfg, site, loc, why, 1);
+                if (why.empty()) {
+                    summary += "; the request that follows it: " + std::string(then.get("summary"));
+                    v.set("after_redirect", std::move(then));
+                }
+            }
+        }
+        return finish("redirect", 301, summary);
+    };
+    // The directory behind a rewrite rule when the address asked for already ends in '/': nothing
+    // to redirect to, so it is answered as if the path the rule led to had its slash (6.5).
+    auto slash_form = [&]() {
+        if (!rewritten || asked.back() != '/') return false;
+        steps.push(path + ": a directory, and the address asked for ends in '/': answered as " + path + "/, with no redirect");
+        path.push_back('/');
+        return true;
     };
     std::string scratch;
+    linre::Scratch matching;
     for (int hop = 0; hop <= StaticHandler::kMaxInternalRedirects; ++hop) {
         if (const RefusePattern* p = refuse::decide(site.refuse, path, scratch)) {
             v.set("refused_by", p->text);
@@ -1041,7 +1089,7 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
         if (!site.refuse.empty()) steps.push(path + ": no refuse pattern matches");
         // Path redirects (docs/redirects.md 5): after refuse, before the access and password rules,
         // on the path the client asked for only, never a target try_files or an index reached.
-        if (hop == 0 && !site.redirects.empty()) {
+        if (hop == 0 && !rewritten && !site.redirects.empty()) {  // nor a rewrite rule's result (6.2)
             const std::size_t qm = raw_path.find('?');
             const std::string_view query = qm == std::string_view::npos ? std::string_view() : raw_path.substr(qm + 1);
             if (const RedirectRule* r = redirect::match(site.redirects, path, query, encoded)) {
@@ -1091,6 +1139,56 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
                                              "\")" + (r->skip_text.empty() ? std::string() : ", except from the addresses of skip_for") +
                                              (r->plain_http ? std::string() : "; over plain HTTP from another host it gets 403 and is never asked"));
         }
+        // [[site.rewrite]], the rules asked for every request: once, with the path the checks above
+        // passed, before a location is chosen; the result is judged by those checks again (not by the
+        // redirect table, and not by the rules a second time) and then meets its own location.
+        if (!rewrites_asked && site.rewrite_always) {
+            rewrites_asked = true;
+            if (encoded) {
+                steps.push(path + ": the rewrite rules are not asked: the path spells a separator as a percent escape (%2F, %5C)");
+            } else if (path.starts_with("/.well-known/acme-challenge/") || path.starts_with("/.well-known/pki-validation/")) {
+                steps.push(path + ": the rewrite rules are not asked: a certificate validation path is never rewritten");
+            } else {
+                std::string to_path, to_query;
+                const rewrite::Applied a = rewrite::apply(*site.rewrites, rewrite::When::always, path, query, matching, to_path, to_query, site.rewrite_limit);
+                if (a.outcome == rewrite::Outcome::none) {
+                    steps.push(path + ": no rewrite rule matches");
+                } else {
+                    json::Value rj = rewrite_rule_json(*a.rule);
+                    const std::string rule = "rewrite rule " + rule_text(*a.rule);
+                    switch (a.outcome) {
+                        case rewrite::Outcome::unchanged:
+                            rj.set("outcome", "unchanged");
+                            v.set("rewrite", std::move(rj));
+                            steps.push(path + ": " + rule + " takes the path and leaves it as it is (to = \"unchanged\"): no other rewrite rule is asked");
+                            break;
+                        case rewrite::Outcome::too_long:
+                            rj.set("outcome", "too_long");
+                            v.set("rewrite", std::move(rj));
+                            return finish("too_long", 414,
+                                          "414: " + rule + " takes " + path +
+                                              (path.size() > rewrite::kMaxGroupPath && a.rule->spans != 0
+                                                   ? ", which is longer than 16,384 bytes, the longest path a rule that places a group is asked to rewrite"
+                                                   : ", and its result is longer than [server] max_header_size (" + std::to_string(site.rewrite_limit) + " bytes)"));
+                        case rewrite::Outcome::not_a_path:
+                            rj.set("outcome", "not_a_path");
+                            v.set("rewrite", std::move(rj));
+                            return finish("not_found", 404, "404: " + rule + " takes " + path + ", and the path it builds from the groups holds a '.' or '..' segment, which is never resolved");
+                        default: {
+                            rj.set("outcome", "rewritten").set("path", to_path).set("query", to_query);
+                            v.set("rewrite", std::move(rj));
+                            steps.push(path + ": " + rule + " answers it as " + to_path + (to_query.empty() ? std::string() : "?" + to_query) +
+                                       "; the visitor keeps the address asked for, and refuse, the address rules and the password rules judge the new path too");
+                            path = std::move(to_path);
+                            query = std::move(to_query);
+                            rewritten = true;
+                            --hop;     // the rule's result is no try_files hop
+                            continue;  // judged from the top: refuse, the access and password notes, then its location
+                        }
+                    }
+                }
+            }
+        }
         const LocationConfig& loc = Router::location(site, path);
         steps.push(path + ": " + describe(loc));
         json::Value lj = json::Value::object().set("path", loc.path).set("match", loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix").set("handler", loc.handler);
@@ -1105,6 +1203,15 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
             if (!loc.deny_suffixes.empty() && refused_suffix(path, loc.deny_suffixes))
                 return finish("refused", 404, "404: " + path + " ends with an ending " + describe(loc) + " refuses before the application sees it");
             v.set("upstream", upstream_json(loc.proxy));
+            if (rewritten) {  // the target the application is sent: the new path escaped again, then the new query (6.4)
+                std::string target;
+                ProxyHandler::rewritten_target(target, loc, path, query);
+                if (target.size() > site.rewrite_limit)
+                    return finish("too_long", 414, "414: the target the application would be sent for " + path + " is longer than [server] max_header_size (" +
+                                                       std::to_string(site.rewrite_limit) + " bytes)");
+                v.set("upstream_target", target);
+                return finish("proxied", 0, path + " goes to the application (" + describe(loc) + ") as " + target + ", which answers it");
+            }
             return finish("proxied", 0, path + " goes to the application (" + describe(loc) + "), which answers it");
         }
         if (loc.kind == HandlerKind::fastcgi || loc.kind == HandlerKind::cgi) {
@@ -1129,6 +1236,11 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
             const std::string file = fs_of(script);
             v.set("file", file);
             if (!stat_is(file, false)) return finish("not_found", 404, "404: no script " + file + " for " + describe(loc) + ", answered before the application");
+            if (rewritten) {  // what the script is told (6.4): the new query, and the target as the client sent it
+                v.set("query_string", query);
+                return finish("runs", 0, "runs " + script + (info.empty() ? "" : " with PATH_INFO " + info) + " (" + describe(loc) + "), with QUERY_STRING \"" + query +
+                                             "\" and REQUEST_URI as the client sent it");
+            }
             return finish("runs", 0, "runs " + script + (info.empty() ? "" : " with PATH_INFO " + info) + " (" + describe(loc) + ")");
         }
         if (loc.kind != HandlerKind::static_) return finish("handled", 0, path + " is answered by the " + loc.handler + " handler (" + describe(loc) + ")");
@@ -1187,7 +1299,10 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
                 typed(loc, file);
                 return finish("static", 200, "200: the file " + file + " (" + describe(loc) + ")", file);
             }
-            if (stat_is(file, true)) return directory_redirect();
+            if (stat_is(file, true)) {
+                if (slash_form()) continue;
+                return directory_redirect();
+            }
             return finish("not_found", 404, "404: no file " + file);
         }
         for (const TryStep& step : loc.try_files) {
@@ -1209,7 +1324,8 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
                         }
                         if (r == 2) next = true;
                     } else if (stat_is(fs_of(path), true)) {
-                        return directory_redirect();
+                        if (!slash_form()) return directory_redirect();
+                        next = true;
                     }
                     break;
                 case TryStep::Kind::status:
@@ -1227,6 +1343,10 @@ json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_vi
         if (!next) return finish("not_found", 404, "404: try_files of " + describe(loc) + " found nothing");
     }
     return finish("error", 500, "500: more than " + std::to_string(StaticHandler::kMaxInternalRedirects) + " internal redirects");
+}
+
+json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error) {
+    return path_check_at(cfg, site, raw_path, error, 0);
 }
 
 // HSTS as a site holds it (docs/redirects.md 4, the alpha.101 and .102 reports): the field it sends

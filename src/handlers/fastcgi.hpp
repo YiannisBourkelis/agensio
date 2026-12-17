@@ -54,7 +54,8 @@ public:
     // ws.fs_path) holds whichever request the worker routed last. `ws` lends its scratch buffer only.
     static void append_request_params(std::string& out, Stream& s, const SiteConfig& site, const LocationConfig& loc,
                                       WorkerState& ws, std::string_view fs_path, std::string_view path,
-                                      std::string_view path_info, std::uint64_t content_length, bool length_known);
+                                      std::string_view path_info, std::uint64_t content_length, bool length_known,
+                                      const std::string* query = nullptr);
 
 private:
     struct Exchange;

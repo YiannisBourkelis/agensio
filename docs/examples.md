@@ -54,6 +54,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Certificates from certbot](examples/basics.md#certificates-from-certbot): a wildcard over DNS-01, the key the server's account must read, renewals loaded by themselves or by a deploy hook, an existing `--webroot` certbot.
 - [One canonical host](examples/basics.md#one-canonical-host): the bare name redirected to www in one hop, or the reverse.
 - [Pages and sections that moved, and a domain that moved](examples/basics.md#pages-and-sections-that-moved-and-a-domain-that-moved): `[[site.redirect]]` rules, exact or a whole section, a POST kept, 410 for what is gone, and an old domain sent to its new host in one hop.
+- [An address kept while its files moved](examples/basics.md#an-address-kept-while-its-files-moved): `[[site.rewrite]]` rules, a section, one page and a pattern with groups answered as other paths of the site, the visitor's address unchanged.
 - [Several sites on one address, and the catch-all](examples/basics.md#several-sites-on-one-address-and-the-catch-all): sites matched by name, certificates by SNI, 421 for unknown names, and one catch-all.
 - [IPv6 for every site: the host's addresses](examples/basics.md#ipv6-for-every-site-the-hosts-addresses): `[server] listen_tls` and `listen_plain`, `[::]` for both families, restart-only; files written before alpha.120 handed back with `--listen-default`; one restart for the host.
 - [A mistake in one site's file](examples/basics.md#a-mistake-in-one-sites-file): one file set aside, the other sites served, its last good version kept on reload; `-t --strict`, health.
@@ -77,6 +78,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Laravel](examples/php.md#laravel): the project as `root` with `public/` served, only `/index.php` runs, and the project's secrets kept private.
 - [Drupal](examples/php.md#drupal): the PHP that Drupal's own `.htaccess` lets run, `sites/default/files`, and `site-install` plus `site-copy` for `settings.php`.
 - [Old addresses with /index.php/ in them](examples/php.md#old-addresses-with-indexphp-in-them): one rule from `/index.php/` to `/`, so old links move to the clean addresses while `/index.php` itself, which forms post to, runs as before.
+- [Clean addresses for scripts that read the query](examples/php.md#clean-addresses-for-scripts-that-read-the-query): pattern rules that run a script with their groups in its query, an `"unchanged"` exception, and what the script is told.
 - [Grav](examples/php.md#grav): only `index.php` runs, Grav's private directories, and why the preset must be the application's.
 - [A PHP application without a preset, from its own rules](examples/php.md#a-php-application-without-a-preset-from-its-own-rules): `app = "php"` narrowed to Kanboard's entry points, front controller, cached assets and `refuse` patterns, or the same as `rules`.
 - [A PHP application with a public/ directory](examples/php.md#a-php-application-with-a-public-directory): `served_dir` serves `public/` while `root` stays the project, which PHP may read and `site-install` fills; its one entry point, so an uploaded `.php` never runs.

@@ -3404,6 +3404,206 @@ the same name, `agensio ctl site-update NAME --decline-response-header X-Frame-O
 stays its own key ([redirects.md](redirects.md) 4), and a location's `add_headers` keeps adding its
 fields to that location's successful answers; a rule's `set` and `remove` act on those too.
 
+## 14d. Rewrite rules: `[[site.rewrite]]`
+
+The design, with the reasons, what other servers do and where their users go wrong, is
+[design-rewrite.md](design-rewrite.md). A rule answers a path **as another path of the same
+site**: the visitor keeps the address they asked for, and nothing tells them of the path behind
+it. A redirect (14b) sends the visitor to the new address; a rewrite hides it.
+
+```toml
+[[site.rewrite]]
+from = "/downloads"       # a section: /downloads, /downloads/ and /downloads/2024/report.pdf
+to   = "/archive"         # answered as /archive, /archive/ and /archive/2024/report.pdf
+
+[[site.rewrite]]
+from  = "/about"
+match = "exact"           # this path alone
+to    = "/pages/about.html"
+
+[[site.rewrite]]          # a pattern describes the whole path; its groups are placed in `to`
+match = "regex"
+from  = '^/((\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to    = "/img/p/$2/$1.$3"
+
+[[site.rewrite]]
+match = "regex"
+from  = '^/api(?:/(.*))?$'
+to    = "/webservice/dispatcher.php?url=$1"
+```
+
+| request | answered as |
+|---|---|
+| `/downloads/2024/report.pdf?v=2` | the file `/archive/2024/report.pdf` (the query is the request's) |
+| `/downloadsx` | itself (not the segment `downloads`) |
+| `/about` | the file `/pages/about.html`; `/about/` is another path, and no rule's |
+| `/2-home_default/shirt.jpg` | the file `/img/p/2/2-home_default.jpg` |
+| `/api/products/12?display=full` | the script `/webservice/dispatcher.php` with the query `url=products/12&display=full` |
+| `/apiculture` | itself |
+
+| field | values | default |
+|---|---|---|
+| `from` | the path the rule takes, as `match` reads it | required |
+| `match` | `"prefix"` (whole segments), `"exact"`, `"regex"` | `"prefix"` |
+| `to` | a path of this site with an optional `?query`, or `"unchanged"` | required |
+| `when` | `"always"`: asked for every request | `"always"`, the only value in this version |
+| `remainder` | `"keep"` or `"drop"` (prefix rules): the rest of the path after `to` | `"keep"` |
+| `query` | `"keep"` or `"drop"`: the request's query after the query `to` writes | `"keep"` |
+
+`match`, `remainder` and `query` mean what they mean in `[[site.redirect]]`. There is no `status`
+and no `cache`, since a rewrite never answers the visitor, and there are no flags.
+
+- **A rule is asked once, and its result is never matched again.** With `/a` to `/b` and `/b` to
+  `/c`, `/a` is answered by the file `/b` and `/b` by the file `/c`. Rules copied from nginx or an
+  `.htaccess` file that rely on a second pass are written as one rule each. A loop cannot be
+  written, so there is nothing like `last`, `break`, `[L]` or `[END]` to stop one.
+- **Which rule decides:** an exact rule for the path; else the first pattern that matches, in the
+  order written; else the longest prefix. Exact and prefix rules go by what they name, never by
+  their place in the file; patterns cannot be ranked that way, so theirs is the file's order. A
+  pattern is asked before a prefix rule, so beside `from = "/static"` the rule
+  `^/static/v\d+/(.*)$` answers the paths it takes. Two rules of one `match` with the same `from`
+  are refused.
+- **A pattern describes the whole path, from its first `/` to its end.** `^/old/.*$` is "every
+  path below `/old/`". A pattern that could match in the middle of a path is refused at load
+  (`^/a|/b$` reads as "starts with `/a`, or ends with `/b`": write `^(?:/a|/b)$`), and so is one
+  that no path beginning with `/` can match: a pattern from an `.htaccess` file is written without
+  the leading slash and without the directory the file lies in, so `^products/(.*)$` in
+  `/shop/.htaccess` is `^/shop/products/(.*)$` here. Patterns are matched against the decoded,
+  normalised path, case-sensitive unless they say `(?i)`, never against the query.
+- **The pattern syntax** is that of `lib/linre` (its `README.md`, "The syntax"): what Perl, PCRE
+  and RE2 share of groups, classes (`\d`, `\w`, `[a-z]`), repeats (`*`, `+`, `?`, `{2,5}`),
+  alternation and `(?i)`. It is matched in linear time whatever the pattern and the path, so no
+  pattern can stall a worker. What cannot be matched that way is refused with the construct and
+  its place: back-references, look-ahead and look-behind, `\b`.
+- **`to` is a path of this site**, written as a URL is written (a space is `%20`). A scheme, a host
+  or a fragment is refused: sending a visitor elsewhere is `[[site.redirect]]`, fetching from
+  elsewhere is a proxy location. A pattern rule places its groups with `$1` to `$9`, `${12}` for a
+  higher number and `${name}` for a group written `(?<name>...)`; a group that took no part in the
+  match gives nothing. `$1` directly before a digit is refused, because `$10` means group 10 to
+  some engines and group 1 with a `0` to others: write `${10}` or `${1}0`. A dollar sign that is no
+  reference is `%24`.
+- **Groups cannot change what a result means.** A group placed in the path gives its bytes as
+  matched; a group placed in the query is percent-encoded but for letters, digits, `-._~` and `/`,
+  so `/api/a&admin=1` gives `url=a%26admin%3D1`: it can never end a value or add a parameter. A
+  result that holds a `.` or `..` segment is `404`, never resolved.
+- **The query:** what `to` writes after `?` comes first, and the request's own follows it after
+  `&` (`query = "drop"` leaves it out). `keep` joins two texts and knows no parameters: a name
+  both hold is sent twice. A `to` that ends in `?` is refused (nginx's way to drop the query;
+  here it is `query = "drop"`). An empty query is no query: `/article?` rewritten goes on without
+  its `?`.
+- **`to = "unchanged"`** takes its paths and leaves them and their query as they are, so no later
+  pattern and no prefix rule is asked for them. It is how a path is kept out of a later rule's
+  reach, since a pattern cannot say "everything but":
+
+  ```toml
+  [[site.rewrite]]
+  match = "regex"
+  from  = '^/(?:api|assets)(?:/.*)?$'
+  to    = "unchanged"
+
+  [[site.rewrite]]
+  match = "regex"
+  from  = '^/(.*)$'
+  to    = "/pages/$1"
+  ```
+
+  An exception that must hold against a pattern is an exact rule or a pattern written before it; a
+  prefix rule does not hold against one, and `agensio -t` notes such a pair.
+- **Where rules stand:** the site, `http` and `canonical`, `refuse`, the redirect rules, the
+  address rules and the password rules judge **the address asked for** first. Then the rewrite
+  rules are asked, once. A rewritten path passes `refuse`, the address rules and the password
+  rules again, and then meets its own location's rules (refused endings, hidden files, which
+  scripts may run). So a rule gives a path a second address and never opens anything: a protected
+  address stays protected whatever a rule would make of it, and a rule into a protected or
+  refused path is answered as that path is (`401`, `403`, `404`). The redirect table is not asked
+  about a result: with a redirect on `/b`, `/a` is still answered by the file `/b`.
+- **Never rewritten:** `OPTIONS *`, the certificate validation paths
+  (`/.well-known/acme-challenge/`, `/.well-known/pki-validation/`, answered from the site's own
+  files as they are never redirected), and a path that spelled a separator as `%2F` or `%5C`.
+- **A directory behind a rule** is redirected to its slash form only when the address asked for
+  has no final slash, and then to that address with one `/` added and the query as sent, never to
+  the inner path: `/guide` answered by the directory `/manual` goes to `/guide/`. The redirected
+  request is a new request and the rule must take it: a prefix rule does, an exact rule does not
+  (map a directory with a prefix rule, or name its index). An address that ends in `/` mapped to
+  a directory (`from = "/docs/"`, `to = "/manual"`) is answered by the directory's index, no
+  redirect.
+
+What each handler is told after a rewrite:
+
+| | value |
+|---|---|
+| static files | the file of the new path |
+| PHP and CGI: `SCRIPT_FILENAME`, `SCRIPT_NAME`, `PATH_INFO` | from the new path |
+| `QUERY_STRING` | the new query |
+| `REQUEST_URI` | the target as the visitor sent it, unchanged |
+| a proxied application | the new path and the new query; an `upstream` with a path replaces its location's prefix |
+| the access log, `access_log_exclude_paths`, the fail2ban jails | the request line as sent |
+| `[[site.response_headers]]` | the rules of the path asked for; `endings` by the file served |
+
+`REQUEST_URI` as sent beside the new `QUERY_STRING` is what nginx's `fastcgi_params` and Apache
+give, and what applications are written for: WordPress finds a sub-site in `REQUEST_URI`,
+PrestaShop's dispatcher reads `$_GET['url']`. An application that builds an address from both sees
+a mix, here as under those servers.
+
+**A proxied application is sent a new spelling of the path.** The target is written from the
+rewritten path's decoded bytes: what a path may hold goes as it is, and a `?`, a `#`, a `%`, a
+space, a control character and a byte beyond ASCII go as escapes. A reserved character the
+visitor sent as an escape (`%3B`, `%40`) therefore arrives unescaped; an application whose routing
+depends on that spelling must know it (nginx does the same after a rewrite). A request no rule
+took, or one an `"unchanged"` rule took, is sent on as the visitor wrote it. What the application
+writes into a `Location`, a link or a cookie's path is passed on as it is: nothing maps the inner
+path back.
+
+**Limits.** `[server] max_header_size` bounds what a rule writes: the new path with its query, and
+the target sent to a proxied application (whose escapes can make it three times the path). Past
+it the answer is `414` and nothing of the result is used. A site takes at most 1,000 exact and
+prefix rules and 64 patterns, whose compiled form is at most 256 KB; the rule that passes a bound
+is named at load. Where `max_header_size` was raised above its 16 KB, a path longer than 16,384
+bytes taken by a pattern rule that places a group is `414` (a rule that places no group, an exact
+or a prefix rule go on at any length); `agensio -t` notes it.
+
+- **Refused at load**, each with what to write instead: a pattern with a construct the engine
+  does not take, one that can match in the middle of a path, one no path beginning with `/` can
+  match; a `to` that is not a path of the site (a scheme, a host, a fragment, `false`), that holds
+  a `.` or `..` segment, `%2F`, `%5C` or a control character, a bare `$`, `\1`, `$0`, `$1` before a
+  digit, a group the pattern lacks, a final `?`; `remainder` on a rule that is not a prefix rule,
+  `query` or `remainder` beside `"unchanged"`, query parameters in `from`; `status` or `cache`
+  (they are `[[site.redirect]]`'s); the same `from` twice; an exact or prefix rule no request can
+  reach, because `refuse` covers its whole `from` or a redirect rule answers every path it names
+  first.
+- **Noted** by `agensio -t`, the error log and health: a rule whose fixed result the site's own
+  rules answer `404` (`rewrite_result_refused`); a pattern that takes every path of the site, in
+  the words that fit its result (`rewrite_takes_every_path`, and `rewrite_one_answer` when every
+  path gets the one answer, a site's own stylesheets and images too); a prefix rule beside a
+  pattern that takes its paths first (`rewrite_behind_pattern`); a rule over the certificate
+  validation paths (`rewrite_skips_validation`); a pattern that repeats something that can match
+  nothing, as `(a*)*` does, which engines read differently (`rewrite_empty_repeat`); the 414 of
+  long paths above (`rewrite_long_path`).
+- **In the logs:** the access log shows the request as sent. A refusal by an address rule, a
+  failed password and an application's failure name both paths in the error log: `... (a rewrite
+  rule's answer for /team)`.
+- **Cost:** a site without rules pays one test of a flag. With rules, an exact rule is one hash
+  lookup, the patterns are asked as one table in one pass over the path whatever their number,
+  and prefix rules are found behind a test of the path's first byte. The result is written into
+  strings the worker keeps, so a request rewritten to a file allocates nothing; a script's
+  exchange keeps its own copy of the query, a proxied one the target it sent on. Sites that write
+  the same rules share one compiled list, and a reload compiles only the lists it does not hold
+  yet; a site's patterns hold about 70 KB where the list is the site's own (ten patterns of the
+  first example's kind). Measured in `bench/results/`, see the design's section 9: a path no rule
+  takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us.
+
+`path_check` (`agensio ctl path-check NAME PATH`, MCP `path_check`) answers "which rule took the
+request?": it names the rule by its `from` and `match`, says whether it changed the path or left
+it, gives the path and the query the handler is given (`rewrite`, `query_string`, a proxied
+application's `upstream_target`), and where the answer is the redirect to the slash form it
+follows that one step and says what answers the request that follows (`after_redirect`).
+`agensio -t --explain` prints the rules as the tables above.
+
+`when = "no_file"` (a rule asked only where no file answers, the place of most `.htaccess` rules
+under `RewriteCond ... !-f`) and rules on a managed site (`site_update`) come with later steps of
+the design; a configuration that names `"no_file"` is refused, and until then a front controller
+is `try_files`, as before.
+
 ## 15. Control socket
 
 ```toml

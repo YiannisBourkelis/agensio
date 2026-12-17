@@ -1,0 +1,3 @@
+2026/12/17 06:07:27 [warn] reloaded /home/yiannis/projects/agensio/bench/tmp/rewrite-reload/run/plain.toml: 2000 site(s), 1 listener(s), 0 bound, 0 closed
+2026/12/17 06:07:29 [warn] reloaded /home/yiannis/projects/agensio/bench/tmp/rewrite-reload/run/plain.toml: 2000 site(s), 1 listener(s), 0 bound, 0 closed
+2026/12/17 06:07:31 [warn] reloaded /home/yiannis/projects/agensio/bench/tmp/rewrite-reload/run/plain.toml: 2000 site(s), 1 listener(s), 0 bound, 0 closed

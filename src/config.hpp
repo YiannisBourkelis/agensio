@@ -20,6 +20,7 @@
 #include "core/auth.hpp"
 #include "core/request.hpp"
 #include "core/response_rules.hpp"
+#include "core/rewrite.hpp"
 #include "core/site_fields.hpp"
 #include "handlers/encoding.hpp"
 #include "net/cidr.hpp"
@@ -336,6 +337,20 @@ struct SiteConfig {
     RedirectSet redirects;
     bool redirects_all = false;
     std::vector<std::pair<std::string, std::string>> redirect_notes;  // code, text
+    // [[site.rewrite]] (docs/design-rewrite.md, docs/configuration.md 14d): a path of the site answered
+    // as another path of it, the visitor keeping the address asked for. rewrite_specs: the rules as
+    // written, in the file's order (what -t --explain prints). rewrites: the same rules compiled once
+    // at load (core/rewrite.hpp), held through a pointer, so the copies of the configuration the
+    // server holds share one set; never changed afterwards, and asked by each worker with its own
+    // scratch. rewrite_always: the set has rules asked before a location is chosen (when =
+    // "always"), the one flag a request tests. rewrite_limit: [server] max_header_size, which bounds
+    // what a rule may build (414 past it). rewrite_notes: what -t, the error log and health say
+    // about the rules (a pattern that takes every path, a prefix rule a pattern answers before).
+    std::vector<rewrite::Spec> rewrite_specs;
+    std::shared_ptr<const rewrite::RuleSet> rewrites;
+    bool rewrite_always = false;
+    std::size_t rewrite_limit = 16 * 1024;
+    std::vector<std::pair<std::string, std::string>> rewrite_notes;  // code, text
     // [[site.response_headers]] (alpha.89, docs/headers.md 2, core/response_rules.hpp): the rules as
     // written and their per-field resolution by path; header_notes, what -t, the error log and
     // health say about them (a CSP set over an application's own, X-XSS-Protection turned on).
@@ -702,6 +717,13 @@ struct Config {
         bool log = false;
     };
     std::vector<HeldBack> held_back;
+    // The compiled [[site.rewrite]] lists of this configuration, by their rules as written
+    // (docs/design-rewrite.md 9, "Reloads"): sites whose rules are the same text share one set, and a
+    // reload takes the running configuration's sets with it, so a list that did not change is not
+    // compiled again. A set never changes once built, and each worker matches with a scratch of its
+    // own. Measured with 2,000 sites of PrestaShop's ten patterns: a reload 1.86 s where every site's
+    // list was compiled, and 124 MB a generation (bench/results/rewrite-reload-*.md).
+    std::unordered_map<std::string, std::shared_ptr<const rewrite::RuleSet>> rewrite_sets;
     // Credential files the hosting rules find readable by others or by a group not the site's
     // (services/pools.hpp isolate_hosting, 2026-10-22). They set no site aside, since a site stopped
     // makes no file private again: the helper tightens them as the site's account at a start and on

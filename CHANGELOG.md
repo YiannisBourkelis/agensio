@@ -2,6 +2,90 @@
 
 ## 0.1.0-alpha.159 (unreleased)
 
+- **Rewrite rules: `[[site.rewrite]]` answers a path as another path of the same site.** The
+  visitor keeps the address they asked for and nothing tells them of the path behind it; a redirect
+  sends them to the new address, a rewrite hides it. This is the part of `docs/design-rewrite.md`
+  that every request meets (its step 2): rules asked before a location is chosen, `when =
+  "always"`. A rule names its paths by a prefix of whole segments, by one exact path or by a
+  pattern (`match = "regex"`), and `to` is the path that answers them, with the pattern's groups
+  placed as `$1`, `${12}` or `${name}` and an optional query. PrestaShop's image addresses and its
+  webservice are written this way, and so is an address kept while its files moved
+  (`docs/configuration.md` 14d, two recipes in the cookbook). Rules asked only where no file
+  answers (`when = "no_file"`, the place of most `.htaccess` rules) are the next step: a
+  configuration that names it is refused until then, and a managed site has no field for rules
+  yet, so `site_update` cannot set them.
+
+  A rule is asked once and its result is never matched again: `/a` to `/b` and `/b` to `/c`
+  answers `/a` by the file `/b`. A loop cannot be written, so there is nothing like `last`,
+  `break` or `[L]`. An exact rule decides before the first pattern that matches, in the order
+  written, and that before the longest prefix; `to = "unchanged"` takes paths out of a later
+  rule's reach. A pattern describes the whole path and is matched in linear time by agensio's own
+  engine (`lib/linre`, compiled into the server from here on; no library is added), so no pattern
+  and no path can hold a worker: what cannot be matched that way (back-references, look-ahead,
+  look-behind) is refused when the configuration loads, with the construct and its place, as is a
+  pattern that could match in the middle of a path. A group placed in a query is percent-encoded,
+  so it can never end a value or add a parameter: `/api/a&admin=1` gives `url=a%26admin%3D1`.
+
+  A rule gives a path a second address and opens nothing. The address asked for passes `refuse`,
+  the redirect rules, the address rules and the password rules before any rule is looked at; the
+  path a rule leads to passes `refuse`, the address rules and the password rules again and then
+  meets its own location's rules. `OPTIONS *`, the certificate validation paths and a path that
+  spelled a separator as `%2F` are never rewritten.
+
+  What each handler is told: a file is the new path's file. PHP and CGI get `SCRIPT_FILENAME`,
+  `SCRIPT_NAME` and `PATH_INFO` from the new path and the new query as `QUERY_STRING`, while
+  `REQUEST_URI` stays the target as sent, which is what nginx's `fastcgi_params` and Apache give
+  and what WordPress and PrestaShop read. A proxied application is sent the new path, escaped
+  again, and the new query. A directory reached through a rule is redirected to the address asked
+  for with its slash, never to the inner path. A result longer than `max_header_size`, or a path
+  longer than 16,384 bytes under a pattern rule that places a group, is answered `414`, which has
+  its own error page now; a result with a `.` or `..` segment is `404` and is never resolved.
+
+  To see what a rule does: `path_check` (`agensio ctl path-check`, the MCP tool) names the rule
+  that took a path by its `from` and gives the path and query the handler receives (`rewrite`,
+  `query_string`, a proxied application's `upstream_target`), and behind a slash redirect what
+  answers the request that follows (`after_redirect`); `agensio -t --explain` prints the rules.
+  `agensio -t`, the error log and health note a pattern that takes every path of the site, a rule
+  whose fixed result the site itself answers `404`, a prefix rule a pattern answers before, a rule
+  over the certificate validation paths, and two matters of patterns. The access log shows the
+  request as sent; an address refusal, a failed password and an application's failure name both
+  paths in the error log (`... (a rewrite rule's answer for /team)`).
+
+  Cost. A site without rules pays one test of a flag: 4,577 user-space instructions for a cached
+  1 KB page on the commit before and 4,572 now, the A/B's static, access and password rows 0.97 to
+  1.03 (`bench/results/ab-20261217-054002.md`, three rounds against the commit before, so with the
+  password change above; `rewrite-instructions-20261217-055620.md`). On a site with PrestaShop's
+  ten patterns a path no rule takes costs 317 instructions more, 0.04 us of a 2.7 us request (the
+  A/B's row 1.020), and an image a rule rewrites 2,402 instructions, 0.16 us (1.064). The same
+  system calls as before on a file, a missing file and a script, no allocation for a rewritten
+  file, and one for a script when the query a rule built is longer than 15 bytes
+  (`rewrite-calls-20261217-060815.md`). The A/B's five proxy rows read 1.011 to 1.043; counted, a
+  proxied request runs 17,879 instructions before and after, so that is those rows' swing. Beside
+  other servers with the same rules, each in its own form
+  (`rewrite-servers-20261217-060340.md`): a path no rule takes adds 0.04 us in agensio, 0.29 to
+  0.38 in nginx (with `pcre_jit` and without), 0.36 in lighttpd, 3.4 in Apache httpd and 3.3 in
+  Caddy, which try their rules one after another; an image the first rule takes adds 0.16 us in
+  agensio, 0.14 to 0.26 in nginx and 0.19 in lighttpd, level within such rows' noise.
+
+  Compiled rules are shared: sites that write the same rules hold one compiled list, and a reload
+  compiles only the lists the running configuration does not hold. Without that, 2,000 sites of
+  the ten patterns took 1.84 to 1.87 s to reload (0.50 s without rules) and 170 to 420 MB; with
+  it 0.56 to 0.63 s and 57 to 68 MB, or 178 to 202 MB where every site's list is its own
+  (`rewrite-reload-20261217-045420.md` before, `-060720.md` after). A site's own list of ten such
+  patterns holds 69 KB, more than nginx (19), Apache (21) and lighttpd (38) hold for the same
+  rules: the price of tables that make a match linear in the path, bounded at 256 KB a site.
+
+  Tests: `test_rewrite_config` (the parser, every refusal and note, the shared lists across a
+  reload), `tests/rewrite.sh`, 58 rows run by the integration suite, all but three failing on the
+  commit before, whose server refuses the configuration: what a file, a CGI script, PHP and a
+  proxied origin are told, a request routed between a POST's head and its body, the protections
+  on both paths, the limits at the byte, HTTP/1.1, HTTP/2 and HTTP/3 giving the same values,
+  `path_check` held to the request itself, and a reload under a loop of rewritten requests. The
+  address sanitizer build runs both with no report, GCC 12 builds it, the fuzzers ran clean, and
+  ThreadSanitizer reported nothing over the unit, integration and reload suites
+  (`scripts/tsan-check.sh`) nor over a four-worker server reloaded under load, its sites sharing
+  one list and each holding its own.
+
 - **Passwords: a request that meets two password rules is verified against each rule's users.** A
   request can meet a second `[[site.auth]]` rule on its way: a `try_files` fallback whose target
   lies under another rule, or a directory whose index does. Two things were wrong there. Where the

@@ -8,11 +8,13 @@
 #include "core/log_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
+#include "core/rewrite.hpp"
 #include "core/private_cache.hpp"
 #include "core/cpus.hpp"
 #include "handlers/httparena.hpp"
 
 #include "handlers/fastcgi.hpp"
+#include "handlers/static.hpp"
 #include "path.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
@@ -23,6 +25,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <bitset>
 #include <map>
 #include <fstream>
 #include <optional>
@@ -36,6 +39,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <toml.hpp>
 #ifndef _WIN32
@@ -2489,6 +2493,261 @@ void check_redirects(SiteConfig& site, const std::string& where) {
     }
 }
 
+// A text as a TOML value, for what -t --explain prints and the notes quote: a literal string where
+// the text allows one (a pattern reads as it was written), else a basic string with its escapes.
+// (The quote characters by their codes: the unit test that holds the parser's keys to the reference
+// table pairs the quotation marks of this file's text.)
+std::string toml_text(std::string_view s) {
+    constexpr char quote = 0x22, apostrophe = 0x27, backslash = 0x5c;
+    bool plain = s.find(apostrophe) == std::string_view::npos;
+    for (const unsigned char c : s) plain = plain && c >= 0x20 && c != 0x7f;
+    std::string out;
+    if (plain && s.find(backslash) != std::string_view::npos) {
+        out.push_back(apostrophe);
+        out.append(s);
+        out.push_back(apostrophe);
+        return out;
+    }
+    out.push_back(quote);
+    for (const unsigned char c : s) {
+        if (c == quote || c == backslash) out.push_back(backslash);
+        if (c < 0x20 || c == 0x7f) {
+            char u[8];
+            std::snprintf(u, sizeof u, "%cu%04X", backslash, static_cast<unsigned>(c));
+            out += u;
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    out.push_back(quote);
+    return out;
+}
+
+// [[site.rewrite]] (docs/configuration.md 14d, docs/design-rewrite.md 5 and 7): a path of the site
+// answered as another path of it, the visitor keeping the address asked for. Each rule is read as
+// written and compiled by the rules' own code (core/rewrite.hpp), which says of a rule whatever can
+// be said of it by itself; the checks against the site's other rules wait for check_rewrites, once
+// its locations, refuse patterns and redirect rules are in.
+void parse_rewrites(const toml::array& arr, SiteConfig& site, Config& cfg, const std::string& where) {
+    // The keys of the redirect table and of other servers' rules, each with what this table has for it.
+    struct Foreign {
+        std::string_view key, say;
+    };
+    static constexpr std::string_view kNoRedirect =
+        "a rewrite never answers the visitor, who keeps the address asked for: to send the visitor to another address write a [[site.redirect]] "
+        "rule (docs/configuration.md 14b)";
+    static constexpr std::string_view kNoFlags =
+        "this table has no flags: one rule decides, and its result is not matched against the rules again, so there is nothing to stop and "
+        "nothing to repeat (docs/configuration.md 14d); remove the key";
+    static constexpr Foreign kForeign[] = {
+        {"status", kNoRedirect},
+        {"redirect", kNoRedirect},
+        {"permanent", kNoRedirect},
+        {"r", kNoRedirect},
+        {"cache", "a rewrite sends the visitor nothing a browser could keep: 'cache' is a key of [[site.redirect]] (docs/configuration.md 14b)"},
+        {"flags", kNoFlags},
+        {"flag", kNoFlags},
+        {"last", kNoFlags},
+        {"break", kNoFlags},
+        {"end", kNoFlags},
+        {"l", kNoFlags},
+        {"pt", kNoFlags},
+        {"once", kNoFlags},
+        {"repeat", kNoFlags},
+        {"qsa", "the request's query follows the rule's own by default (query = \"keep\"); remove the key"},
+        {"nc", "a pattern that ignores case starts with (?i); remove the key"},
+    };
+    auto part = [](const toml::table& t, const char* key, const std::string& w) {
+        if (!t.contains(key)) return rewrite::Part::unset;
+        const std::string v = t[key].value_or(std::string());
+        if (v == "keep") return rewrite::Part::keep;
+        if (v == "drop") return rewrite::Part::drop;
+        fail(w + "." + key + " must be \"keep\" (the default) or \"drop\"");
+    };
+    std::size_t idx = 0;
+    for (const auto& node : arr) {
+        const std::string w = where + " [[rewrite]] #" + std::to_string(++idx);
+        const toml::table* t = node.as_table();
+        if (!t) fail(where + ": each [[site.rewrite]] must be a table");
+        for (const auto& [k, v] : *t) {
+            const std::string key = to_lower(std::string(k.str()));
+            for (const Foreign& f : kForeign)
+                if (key == f.key) fail(w + ": '" + std::string(k.str()) + "': " + std::string(f.say));
+        }
+        check_keys(*t, {"[[site.rewrite]]"}, {}, w);
+        rewrite::Spec spec;
+        if (const auto from = (*t)["from"].value<std::string>()) spec.from = *from;
+        else
+            fail(w + (t->contains("from") ? ".from must be a text" : ": 'from' is required") +
+                 ": the path the rule takes (\"/downloads\"), or with match = \"regex\" a pattern for the whole path ('^/downloads/(.*)$')");
+        if (t->contains("match")) {
+            const std::string m = (*t)["match"].value_or(std::string());
+            if (m == "prefix") spec.match = rewrite::Match::prefix;
+            else if (m == "exact") spec.match = rewrite::Match::exact;
+            else if (m == "regex") spec.match = rewrite::Match::regex;
+            else fail(w + ".match must be \"prefix\" (whole segments, the default), \"exact\" or \"regex\" (a pattern for the whole path)");
+        }
+        if (const auto to = (*t)["to"].value<std::string>()) spec.to = *to;
+        else if (!t->contains("to"))
+            fail(w + ": 'to' is required: a path of this site (\"/archive\"), or \"unchanged\" for a rule that takes its paths and leaves them as they are");
+        else
+            fail(w + ".to must be a text: a path of this site (\"/archive\") or \"unchanged\"" +
+                 ((*t)["to"].is_boolean() ? "; false and true are no values here: a rule that leaves the path as it is says to = \"unchanged\"" : ""));
+        if (t->contains("when")) {
+            const std::string when = (*t)["when"].value_or(std::string());
+            // The second kind (docs/design-rewrite.md 5.4, its step 3) is not built: refused, never read as "always".
+            if (when == "no_file")
+                fail(w + ".when = \"no_file\" (a rule asked only where no file answers) is not in this version: a rule is asked for every request, "
+                         "when = \"always\", the default (docs/configuration.md 14d)");
+            if (when != "always") fail(w + ".when must be \"always\" (the default): the rule is asked for every request, before a location is chosen");
+        }
+        spec.remainder = part(*t, "remainder", w);
+        spec.query = part(*t, "query", w);
+        site.rewrite_specs.push_back(std::move(spec));
+    }
+    // One compiled set for one list of rules (Config::rewrite_sets): the key is every rule's every
+    // field as written, each text with its length before it, so no two lists share a key.
+    std::string key;
+    for (const rewrite::Spec& s : site.rewrite_specs) {
+        key.append(std::to_string(s.from.size())).append(1, ':').append(s.from).append(std::to_string(s.to.size())).append(1, ':').append(s.to);
+        key.push_back(static_cast<char>('0' + static_cast<int>(s.match)));
+        key.push_back(static_cast<char>('0' + static_cast<int>(s.when)));
+        key.push_back(static_cast<char>('0' + static_cast<int>(s.remainder)));
+        key.push_back(static_cast<char>('0' + static_cast<int>(s.query)));
+    }
+    if (const auto kept = cfg.rewrite_sets.find(key); kept != cfg.rewrite_sets.end()) {
+        site.rewrites = kept->second;
+    } else {
+        rewrite::Problem problem;
+        site.rewrites = rewrite::build(site.rewrite_specs, problem);
+        if (!site.rewrites)
+            fail(where + (problem.rule == rewrite::Problem::site ? std::string(" [[site.rewrite]]") : " [[rewrite]] #" + std::to_string(problem.rule + 1)) +
+                 ": " + problem.message);
+        cfg.rewrite_sets.emplace(std::move(key), site.rewrites);
+    }
+    site.rewrite_always = !site.rewrites->empty(rewrite::When::always);
+}
+
+// The checks of a site's rewrite rules against its other rules (docs/design-rewrite.md 7), after
+// they are in. Refused: an exact or prefix rule no request can reach. Noted (-t, the error log,
+// health): what loads and does something its writer may not expect. Everything is asked of the
+// rules as compiled, never of what is on the disk.
+void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& where) {
+    if (!site.rewrites) return;
+    site.rewrite_limit = cfg.max_header_size;
+    const rewrite::RuleSet& set = *site.rewrites;
+    using rewrite::Match;
+    auto described = [&](const rewrite::Rule& r) {
+        return "from = " + toml_text(site.rewrite_specs[r.index].from) + (r.match == Match::exact ? " (exact)" : r.match == Match::regex ? " (regex)" : "");
+    };
+    auto at = [&](const rewrite::Rule& r) { return where + " [[rewrite]] #" + std::to_string(r.index + 1); };
+    auto note = [&](const char* code, std::string text) { site.rewrite_notes.emplace_back(code, std::move(text)); };
+    std::string scratch;
+    for (const rewrite::Rule& r : set.rules) {
+        if (r.match == Match::regex) continue;
+        const bool exact = r.match == Match::exact;
+        // refuse covers the rule's whole from: a refused path is refused where it is asked for.
+        if (!site.refuse.empty()) {
+            const bool own = refuse::decide(site.refuse, r.from, scratch) != nullptr;
+            const bool below = exact || refuse::decide(site.refuse, r.from.back() == '/' ? r.from + "x" : r.from + "/x", scratch) != nullptr;
+            if (own && below)
+                fail(at(r) + ": the rule " + described(r) + " can never apply: refuse answers 404 for the paths it names, before any rule is asked");
+        }
+        // A redirect rule takes every path it names: the redirect table is asked first.
+        for (const RedirectRule& rr : site.redirects.rules)
+            if (rr.params.empty() && (rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from)))
+                fail(at(r) + ": the rule " + described(r) + " can never apply: the [[site.redirect]] rule from = \"" + rr.text + "\"" +
+                     (rr.exact ? " (exact)" : "") + " answers every path it names first (a redirect comes before a rewrite)");
+    }
+    // What a normalised path may hold after its first '/': every byte but a control character (path.cpp).
+    std::bitset<256> path_bytes;
+    for (std::size_t c = 0x20; c < 256; ++c)
+        if (c != 0x7f) path_bytes.set(c);
+    const rewrite::Kind& kind = set.of(rewrite::When::always);
+    linre::Scratch matching;
+    std::vector<bool> every(kind.pattern_rule.size());
+    for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
+        const rewrite::Rule& r = set.rules[kind.pattern_rule[p]];
+        const linre::Regex& re = kind.patterns[p];
+        // A pattern that takes every path, in the words that fit its result.
+        if ((every[p] = re.takes_all("/", path_bytes))) {
+            if (r.unchanged)
+                note("rewrite_takes_every_path", "the rule " + described(r) + " leaves every path as it is: no pattern after it and no prefix rule is asked");
+            else if (r.spans != 0)
+                note("rewrite_takes_every_path", "the rule " + described(r) + " takes every path of the site: no pattern after it and no prefix rule is asked");
+            else
+                note("rewrite_one_answer", "the rule " + described(r) + " takes every path of the site, and every path is answered by the one path " +
+                                               site.rewrite_specs[r.index].to + ": its pages' own stylesheets, scripts and images too");
+        }
+        // A rule aimed at certificate validation: those paths are never rewritten (6.1). A pattern
+        // that takes ordinary paths as well means nothing by them, as a prefix rule from "/" does not.
+        if ((re.may_begin_with("/.well-known/acme-challenge/") || re.may_begin_with("/.well-known/pki-validation/")) && !re.may_begin_with("/a"))
+            note("rewrite_skips_validation", "the rule " + described(r) + " covers certificate validation (/.well-known/acme-challenge/, "
+                                             "/.well-known/pki-validation/): those paths are never rewritten, they are answered from the site's own files");
+        if (re.repeats_empty())
+            note("rewrite_empty_repeat", "the rule " + described(r) + " repeats something that can match nothing, as (a*)* does: it takes the paths it describes, "
+                                         "but engines differ on such a repeat, so a rule copied from another server may not have meant the same there; "
+                                         "write the repeat once");
+    }
+    for (const rewrite::Rule& r : set.rules) {
+        if (r.match == Match::regex) continue;
+        const bool validation = r.from.starts_with("/.well-known") &&
+                                (std::string_view("/.well-known/acme-challenge/x").starts_with(r.from) || std::string_view("/.well-known/pki-validation/x").starts_with(r.from) ||
+                                 r.from.starts_with("/.well-known/acme-challenge/") || r.from.starts_with("/.well-known/pki-validation/"));
+        if (validation)
+            note("rewrite_skips_validation", "the rule " + described(r) + " covers certificate validation (/.well-known/acme-challenge/, "
+                                             "/.well-known/pki-validation/): those paths are never rewritten, they are answered from the site's own files");
+    }
+    // A prefix rule beside a pattern that takes its from or a path below it: the pattern is asked
+    // first (5.5). A pattern that takes every path has said so above.
+    for (const std::uint16_t at_rule : kind.prefixes) {
+        const rewrite::Rule& pr = set.rules[at_rule];
+        const std::string below = pr.from.back() == '/' ? pr.from : pr.from + "/";
+        for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
+            const linre::Regex& re = kind.patterns[p];
+            const bool own = re.test(pr.from, matching), under = re.may_begin_with(below);
+            if (!own && !under) continue;
+            if (!every[p])
+                note("rewrite_behind_pattern", "the pattern " + toml_text(re.pattern()) + " takes " +
+                                                   (own && under ? pr.from + " and paths below it" : own ? pr.from : "paths below " + pr.from) +
+                                                   ": where it does, it answers before the prefix rule " + described(pr) +
+                                                   " (a pattern is asked before a prefix; an exact rule, or a pattern written first, holds against one)");
+            break;
+        }
+    }
+    // A rule whose whole result is fixed, and which the site's own rules answer 404.
+    for (const rewrite::Rule& r : set.rules) {
+        if (r.unchanged || r.spans != 0 || (r.match == Match::prefix && r.keep_remainder)) continue;
+        std::string result;
+        for (const rewrite::Piece& piece : r.path)
+            for (const char c : std::string_view(r.path_text).substr(piece.begin, piece.size))
+                if (!(c == '/' && !result.empty() && result.back() == '/')) result.push_back(c);
+        if (result.empty()) continue;
+        std::string why;
+        if (const RefusePattern* rp = site.refuse.empty() ? nullptr : refuse::decide(site.refuse, result, scratch)) {
+            why = "the refuse pattern '" + rp->text + "' answers 404 there";
+        } else {
+            const LocationConfig& loc = Router::location(site, result);
+            if (loc.kind == HandlerKind::static_ && loc.handler == "deny") why = "the location " + loc.path + " answers 404 whatever exists (handler = \"deny\")";
+            else if (refused_request(site, loc, result)) why = "the location " + loc.path + " refuses it by its name (a hidden file, a refused ending, a backup spelling)";
+        }
+        if (!why.empty())
+            note("rewrite_result_refused", "the rule " + described(r) + " answers every path it takes as " + result + ", and " + why + ": such a request gets 404");
+    }
+    // Decision 15: a match's groups are found in one pass for a path of at most 16,384 bytes.
+    if (cfg.max_header_size > rewrite::kMaxGroupPath) {
+        const rewrite::Rule* first = nullptr;
+        std::size_t count = 0;
+        for (const rewrite::Rule& r : set.rules)
+            if (r.spans != 0 && ++count == 1) first = &r;
+        if (first)
+            note("rewrite_long_path", "[server] max_header_size is above 16 KB, and the rule " + described(*first) +
+                                          (count > 1 ? " and " + std::to_string(count - 1) + " more place" : " places") +
+                                          " a group of the path: a path longer than 16,384 bytes that such a rule takes is answered 414 (a rule that places "
+                                          "no group goes on at any length)");
+    }
+}
+
 // http (docs/redirects.md 2, alpha.76): what a request over plain HTTP gets, after tls and hsts. A
 // TLS site on port 443 listens on port 80 at the same addresses by default; elsewhere it has no plain
 // listener until `http = { listen = [...] }` names one, and its redirect keeps the TLS port.
@@ -2801,7 +3060,7 @@ void parse_response_compression(const toml::table& t, SiteConfig& site, const Co
 }
 
 void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, const std::string& where, std::vector<RootAdditions>* root_adds = nullptr) {
-    check_keys(t, {"[[site]]"}, {"auth", "access", "redirect", "response_headers"}, where);
+    check_keys(t, {"[[site]]"}, {"auth", "access", "redirect", "response_headers", "rewrite"}, where);
     SiteConfig site;
     for (auto& n : string_list(t["server_name"], (where + ".server_name").c_str()))
         site.server_names.push_back(to_lower(n));
@@ -2824,6 +3083,11 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         parse_redirects(*arr, site, where);
     } else if (t.contains("redirect")) {
         fail(where + ": 'redirect' must be an array of tables ([[site.redirect]] with from, to and status)");
+    }
+    if (const toml::array* arr = t["rewrite"].as_array()) {
+        parse_rewrites(*arr, site, cfg, where);
+    } else if (t.contains("rewrite")) {
+        fail(where + ": 'rewrite' must be an array of tables ([[site.rewrite]] with from and to, docs/configuration.md 14d)");
     }
     auto root = t["root"].value<std::string>();
     if (!root && site.app != "proxy" && !site.redirects_all) fail(where + ": 'root' is required");
@@ -3191,6 +3455,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     }
     check_refuse_conflicts(site, where);
     check_redirects(site, where);
+    check_rewrites(site, cfg, where);
     check_header_endings(site, where);
     add_security_baseline(site, where);
     note_cache_over_fallback(site);
@@ -3658,6 +3923,14 @@ void explain_config(const Config& cfg, std::ostream& out) {
             if (!r.exact && r.status != 410 && !r.keep_remainder) out << "remainder = \"drop\"\n";
             if (r.status != 410 && r.keep_query != r.params.empty()) out << "query = \"" << (r.keep_query ? "keep" : "drop") << "\"\n";
             if (r.status == 301 || r.status == 308) out << "cache = " << (r.cache_control.empty() ? std::string("\"none\"") : r.cache_control.substr(8)) << "   # seconds\n";
+        }
+        for (const auto& r : site.rewrite_specs) {  // docs/configuration.md 14d, as written and in the order written
+            out << "\n[[site.rewrite]]\nfrom = " << toml_text(r.from) << "\n";
+            if (r.match == rewrite::Match::exact) out << "match = \"exact\"\n";
+            if (r.match == rewrite::Match::regex) out << "match = \"regex\"\n";
+            out << "to = " << toml_text(r.to) << "\n";
+            if (r.remainder == rewrite::Part::drop) out << "remainder = \"drop\"\n";
+            if (r.query == rewrite::Part::drop) out << "query = \"drop\"\n";
         }
         for (const auto& r : site.access) {
             out << "\n[[site.access]]";
@@ -4331,6 +4604,12 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
     for (const auto& site : cfg.sites)
         for (const auto& [code, text] : site.redirect_notes)
             out.push_back({code, code == "redirect_skips_validation" ? "info" : "warning", site.server_names.front(), text});
+    // What check_rewrites noted (docs/design-rewrite.md 7): a pattern that takes every path, a prefix
+    // rule behind a pattern, a rule whose one result the site answers 404, a rule over certificate
+    // validation, a repeat engines read differently, the one-pass bound on a server with long heads.
+    for (const auto& site : cfg.sites)
+        for (const auto& [code, text] : site.rewrite_notes)
+            out.push_back({code, code == "rewrite_result_refused" || code == "rewrite_one_answer" ? "warning" : "info", site.server_names.front(), text});
     // What parse_response_headers noted (docs/headers.md 7): a CSP set over an application's own,
     // X-XSS-Protection turned on.
     for (const auto& site : cfg.sites)
@@ -5118,6 +5397,7 @@ bool write_served_record(const Config& cfg, std::string& error) {
 
 Config load_config(const fs::path& path, const Config* running, bool use_record) {
     Config cfg;
+    if (running) cfg.rewrite_sets = running->rewrite_sets;  // a list that did not change is not compiled again
     std::error_code ec;
     cfg.config_path = fs::absolute(path, ec);
     fs::path base_dir = cfg.config_path.parent_path();
@@ -5695,6 +5975,14 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
         else cfg.control.audit = resolve(base_dir, "logs/audit.log").string();
     } else if (root.contains("control")) {
         fail("control must be a table: [control] with socket, admins, operators, viewers, audit");
+    }
+    // The compiled rewrite lists no site of this configuration uses (a site removed, its rules
+    // changed, a file set aside) go with the configuration they came from.
+    if (!cfg.rewrite_sets.empty()) {
+        std::unordered_set<const rewrite::RuleSet*> used;
+        for (const SiteConfig& site : cfg.sites)
+            if (site.rewrites) used.insert(site.rewrites.get());
+        std::erase_if(cfg.rewrite_sets, [&](const auto& entry) { return !used.contains(entry.second.get()); });
     }
     return cfg;
 }

@@ -30,6 +30,12 @@ struct FcgiHandler::Exchange : std::enable_shared_from_this<Exchange> {
     std::string script;       // SCRIPT_FILENAME
     std::string path;         // SCRIPT_NAME and DOCUMENT_URI: the request's path as routed, the script's
     std::string path_info;    // the part of the path after the script ("/index.php/extra" -> "/extra")
+    // A rewrite rule built this request's query ([[site.rewrite]], docs/design-rewrite.md 6.3 and 6.4):
+    // QUERY_STRING is that query, the exchange's own copy as the script and the path are, since the
+    // parameters are written once the body has arrived, when the worker's strings are another
+    // request's. REQUEST_URI stays the target as the client sent it.
+    std::string query;
+    bool rewritten = false;
     bool completed = false;
 };
 
@@ -87,7 +93,8 @@ void FcgiHandler::append_http_params(std::string& out, const Headers& headers, s
 
 void FcgiHandler::append_request_params(std::string& out, Stream& s, const SiteConfig& site, const LocationConfig& loc,
                                         WorkerState& ws, std::string_view fs_path, std::string_view path,
-                                        std::string_view path_info, std::uint64_t content_length, bool length_known) {
+                                        std::string_view path_info, std::uint64_t content_length, bool length_known,
+                                        const std::string* query) {
     const Request& req = s.request;
     std::string& tmp = ws.scratch;  // per-worker scratch, capacity retained
     auto add = [&](std::string_view name, std::string_view value) { fcgi::append_param(out, name, value); };
@@ -110,8 +117,9 @@ void FcgiHandler::append_request_params(std::string& out, Stream& s, const SiteC
         tmp.assign(doc_root).append(path_info);
         add("PATH_TRANSLATED", tmp);
     }
+    // The query a rewrite rule built for this request (the caller's own copy), else the one sent.
     const std::size_t q = req.target.find('?');
-    add("QUERY_STRING", q == std::string_view::npos ? std::string_view() : req.target.substr(q + 1));
+    add("QUERY_STRING", query ? std::string_view(*query) : q == std::string_view::npos ? std::string_view() : req.target.substr(q + 1));
     if (const std::string_view ct = req.headers.get("content-type"); !ct.empty()) add("CONTENT_TYPE", ct);
     if (req.has_body && length_known) {
         tmp.clear();
@@ -175,6 +183,10 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
     x->script = ws.fs_path;
     x->path = ws.path;
     x->path_info = std::move(path_info);
+    if (ws.rewritten) {
+        x->query = ws.query;
+        x->rewritten = true;
+    }
     const FcgiOptions& opts = loc.fastcgi.options;
     const Request& req = s.request;
     const bool retry_ok = req.method == Method::get || req.method == Method::head;
@@ -193,7 +205,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         WorkerState& w = *x->ws;
         w.params_tail.clear();
         append_request_params(w.params_tail, *x->stream, *x->site, *x->loc, w, x->script, x->path, x->path_info,
-                              x->body.size, length_known);
+                              x->body.size, length_known, x->rewritten ? &x->query : nullptr);
         x->req->hold_script_length(x->stream->request.method == Method::head);
         x->req->start(x->loc->fastcgi.params_prefix, w.params_tail, std::move(x->body), x->loc->priority, retry_ok,
                       [this, x](FcgiResult& r) { finish(*x, r); });
@@ -240,6 +252,8 @@ std::string FcgiHandler::limit_line(UpstreamFailure f, const UpstreamConfig& fas
 void FcgiHandler::log_failure(const Exchange& x, const FcgiResult& res) {
     const FcgiAddress& a = x.loc->fastcgi.address;
     std::string msg = "fastcgi " + a.key + " " + to_string(res.failure) + " for " + x.script;
+    // The script is the one a rewrite rule led to: the line names the address asked for too.
+    if (x.rewritten) msg += " (a rewrite rule's answer for " + std::string(x.stream->request.target.substr(0, 200)) + ")";
     if (res.error) msg += " (" + res.error.message() + ")";
     switch (res.failure) {
         case FcgiFailure::socket_permission: {

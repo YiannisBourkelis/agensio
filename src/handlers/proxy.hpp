@@ -43,6 +43,11 @@ public:
     // The target sent to the origin of a location whose `upstream` carries a path, into `out`: that
     // path in place of the location's prefix. `target` is the request's as sent, `path` its
     // normalised path (public for tests).
+    // The target a rewrite rule's result is sent to an application as ([[site.rewrite]],
+    // docs/design-rewrite.md 6.4): the path escaped as a Location's path is, an upstream with a path
+    // replacing its location's prefix, then '?' and the query when there is one. Appended to `out`.
+    // One writer for the request and for path_check's description of it.
+    static void rewritten_target(std::string& out, const LocationConfig& loc, std::string_view path, std::string_view query);
     static void upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path);
 
 private:

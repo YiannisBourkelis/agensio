@@ -82,7 +82,11 @@ private:
     void auth_plain_http(Stream& s);
     void auth_busy(Stream& s);
     void auth_failed_line(std::string_view client, std::string_view site, std::string_view realm, std::string_view user, std::string_view reason,
-                          std::string_view method, std::string_view path);
+                          std::string_view method, std::string_view path, std::string_view asked);
+    // refuse, the address rules and the password rules on a path the request was led to (ws.path).
+    AuthOutcome judge(Stream& s, const SiteConfig& site, WorkerState& ws, bool preflight);
+    // [[site.rewrite]], when = "always": the rules asked once; a result is swapped in and judged.
+    AuthOutcome rewrite(Stream& s, const SiteConfig& site, WorkerState& ws);
 
     StaticHandler& static_;
     FcgiHandler& fcgi_;
