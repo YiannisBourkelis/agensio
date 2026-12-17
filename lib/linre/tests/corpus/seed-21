@@ -1,0 +1,6 @@
+ \.php$
+/vendor/
+^/static/
+a$|b
+
+/vendor/x.phps

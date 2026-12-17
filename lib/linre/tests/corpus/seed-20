@@ -1,0 +1,5 @@
+€^/(\d)(-[\w-]+)?/.+\.jpg$
+^/c/(\d+)(-[\w.-]+)/.+\.jpg$
+^/api/?(.*)$
+
+/c/3-category_default/clothes.jpg

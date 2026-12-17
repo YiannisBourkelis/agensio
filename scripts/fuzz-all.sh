@@ -41,7 +41,7 @@ cmake --build "$BUILD" >/dev/null || { echo "fuzz build failed"; exit 1; }
 
 # The longest input each target is given (the parsers' natural sizes); others take libFuzzer's.
 max_len() {
-  case $1 in parser|json) echo 4096 ;; archive) echo 65536 ;; quic_packet) echo 2048 ;; h2_conn) echo 8192 ;; *) echo 0 ;; esac
+  case $1 in parser|json) echo 4096 ;; archive) echo 65536 ;; quic_packet|linre) echo 2048 ;; h2_conn) echo 8192 ;; *) echo 0 ;; esac
 }
 if [ $# -gt 0 ]; then names=("$@")
 else names=(); for f in "$BUILD"/fuzz_*; do [ -x "$f" ] && names+=("${f##*/fuzz_}"); done; fi
@@ -61,6 +61,7 @@ echo "${#names[@]} fuzzer(s), $JOBS at once, $WORKERS process(es) each, $SECS s 
 
 run_one() {
   local n=$1 bin="$BUILD/fuzz_$1" corpus="$OUT/corpus/$1" seeds="$PWD/tests/fuzz/regressions/$1" work="$OUT/work/$1" args=()
+  [ "$n" = linre ] && seeds="$PWD/lib/linre/tests/corpus"  # the library keeps its own seeds, for a build outside this tree
   mkdir -p "$corpus" "$OUT/findings/$1" "$work"
   [ -d "$seeds" ] && args+=("$seeds")
   local ml; ml=$(max_len "$n"); [ "$ml" != 0 ] && args+=("-max_len=$ml")

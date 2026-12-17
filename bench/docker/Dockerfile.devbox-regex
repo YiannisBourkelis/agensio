@@ -1,0 +1,9 @@
+# The devbox plus the regular-expression libraries linre is held to and measured against: RE2 (the
+# reference of lib/linre/tests/diff_re2.cpp, and a row of the benchmark) and PCRE2, the library
+# nginx and Apache httpd match their rules with (a row of the benchmark, interpreted and with its
+# JIT). Neither is ever linked into agensio.
+#   docker build -t agensio-devbox:regex -f bench/docker/Dockerfile.devbox-regex bench/docker
+FROM agensio-devbox:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libre2-dev libpcre2-dev && rm -rf /var/lib/apt/lists/*
+USER dev

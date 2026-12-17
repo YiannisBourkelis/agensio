@@ -311,6 +311,26 @@ endif()
 
 add_executable(agensio_bench_header tests/bench_header.cpp)
 
+# ---------------------------------------------------------------- linre (lib/linre)
+# The regular-expression engine for pattern rules: a library of its own (one source file, no
+# dependency), matching in linear time. Not linked into the server: built here for its unit tests,
+# its fuzzer (scripts/fuzz-all.sh) and the benchmark beside agensio's own path matchers
+# (tests/bench_regex.cpp), and compiled as the server is, with the same hardening and sanitizers.
+set(LINRE_TESTS ${AGENSIO_TESTS} CACHE BOOL "Build linre's tests" FORCE)
+set(LINRE_FUZZ ${AGENSIO_FUZZ} CACHE BOOL "Build linre's libFuzzer target (clang)" FORCE)
+add_subdirectory(lib/linre)
+target_compile_options(linre PUBLIC $<TARGET_PROPERTY:agensio_core,INTERFACE_COMPILE_OPTIONS>)
+target_compile_definitions(linre PUBLIC $<$<BOOL:${AGENSIO_HARDEN}>:$<$<NOT:$<CONFIG:Debug>>:_FORTIFY_SOURCE=2>>
+                                         $<$<BOOL:${AGENSIO_HARDEN}>:_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST>
+                                         $<$<BOOL:${AGENSIO_HARDEN}>:_GLIBCXX_ASSERTIONS>)
+target_link_options(linre PUBLIC $<TARGET_PROPERTY:agensio_core,INTERFACE_LINK_OPTIONS>)
+set_target_properties(linre PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(AGENSIO_TESTS)
+  add_test(NAME linre_unit COMMAND linre_tests)
+  add_executable(agensio_bench_regex tests/bench_regex.cpp)
+  target_link_libraries(agensio_bench_regex PRIVATE agensio_core linre)
+endif()
+
 # Benchmark upstream for the reverse proxy (roadmap D0): shares nothing with agensio_core.
 add_executable(agensio_upstream bench/upstream/upstream.cpp)
 target_link_libraries(agensio_upstream PRIVATE asio Threads::Threads)

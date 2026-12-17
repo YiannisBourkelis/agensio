@@ -174,6 +174,8 @@ scripts/asan-root-check.sh                 # by hand, not part of the release ch
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
+build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre)
+lib/linre/tests/diff.sh BUILD_DIR          # lib/linre against RE2 on every core, in agensio-devbox:regex (bench/docker/Dockerfile.devbox-regex)
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \
   -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && cmake --build build-fuzz
 build-fuzz/fuzz_parser corpus -max_len=4096 -max_total_time=60   # and fuzz_path
@@ -225,8 +227,22 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   fuzzed), `http_client` (`HttpRequest`: HTTP/1.1 framing both ways, keep-alive rules).
 - top level, not yet moved: `config`, `path`, `mime`, `http_date`, `file`, `cache`,
   `response` (status lines, error pages), `tls_stream.hpp`, `server`, `main`.
+- `lib/linre/` (a prototype of 2026-12-13, **not linked into the server**; the rule table that will use it,
+  `[[site.rewrite]]`, is designed and decided in `docs/design-rewrite.md`, 2026-12-17, not built): the
+  regular-expression engine for pattern rules, a library of its own (`linre.hpp`, `linre.cpp`, the standard
+  library only; its `README.md` is the reference): linear time whatever the pattern and the text, every size
+  bounded when a pattern is compiled, no recursion, no allocation in a match; what cannot be matched that way
+  (back-references, look-around) is refused with a reason. A match table per pattern, a match's groups in one
+  pass (the walk), and a rule list asked as one (`linre::Set`, cut into parts where one table does not hold
+  it). Built by the root `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
+  `linre_unit`), its fuzzer and `build/agensio_bench_regex` (`tests/bench_regex.cpp`: `redirect::match` and
+  `refuse::match` beside the same rules as expressions). Held to RE2 by `lib/linre/tests/diff.sh BUILD`, which
+  with `linre_bench` (RE2, PCRE2, std::regex) needs the image `agensio-devbox:regex`
+  (`bench/docker/Dockerfile.devbox-regex`: the devbox plus libre2-dev and libpcre2-dev, for the tests and the
+  benchmark only; nothing of them is linked into the library). Measured: `bench/results/regex-20261213.md`.
 Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-six, each seeded from
-`tests/fuzz/regressions/<name>/`, all run by `scripts/fuzz-all.sh`).
+`tests/fuzz/regressions/<name>/`, and `fuzz_linre` from `lib/linre/tests/corpus/`; all run by
+`scripts/fuzz-all.sh`).
 
 ## Architecture (as implemented)
 
