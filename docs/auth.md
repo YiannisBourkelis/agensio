@@ -131,7 +131,10 @@ the same readings the access rules judge. Each internal redirect (`try_files` fa
 front controller) and a directory's index file is checked again, so `/private/` serving
 `/private/index.php`, a fallback to `/index.php`, or a `.php` location cannot step around a
 rule (nginx's per-location `auth_basic` does not hold for a regex `.php` location; agensio's
-rules are not attached to locations at all). Every method is covered, OPTIONS and TRACE too,
+rules are not attached to locations at all). A request that meets a second rule that way is
+asked for that rule's users as well: the login the client sent is verified against each
+rule's own user file, and a rule that keeps `Authorization` from the application
+(`credentials = "strip"`) still leaves it to the rules after it. Every method is covered, OPTIONS and TRACE too,
 with one exception: a CORS preflight (an `OPTIONS` with `Origin` and
 `Access-Control-Request-Method`, which a browser sends before another origin's page may call the
 path) never carries credentials (Fetch 3.3.5) and blocks the call unless it gets a `2xx` (4.8).
@@ -370,8 +373,8 @@ server.
 | exact `/cgi-bin/report` on a CGI location, request for `/cgi-bin/report/2026` | asked: the CGI handler runs `report` with `PATH_INFO = /2026` |
 | exact `/info.php`, request for `/info.phpx/y` or `/info.php.bak/x` | not covered: no such script runs |
 | exact `/x.php` on a proxied location, request for `/x.php/y` | not covered: agensio runs nothing there and cannot know what the application does; `-t` and health note it (`exact_rule_proxied_script`); use a prefix rule |
-| `/private/` whose index file lives under another rule | the index is routed as its own request and decided by its own rule |
-| a `.php` location or a `try_files` fallback to `/index.php` | checked on every hop, so a fallback cannot step from an open path into a protected one |
+| `/private/` whose index file lives under another rule | the index is routed as its own request and decided by its own rule: the login must be in that rule's user file too |
+| a `.php` location or a `try_files` fallback to `/index.php` | checked on every hop, so a fallback cannot step from an open path into a protected one, nor from one rule's users to another's; a fallback under the rule of the path asked for is answered with the one login |
 | HEAD, OPTIONS, TRACE, POST | all asked; the rules come before the method policy |
 | a CORS preflight (OPTIONS with `Origin` and `Access-Control-Request-Method`) | on a path agensio serves itself, `204` with `Allow` and the site's response-header fields, without the password (a preflight never carries one, Fetch 3.3.5); on an application's path, asked |
 | plain HTTP from another host | `403` and a page saying to use https, unless `plain_http = "allow"`; loopback and trusted https-forwarding proxies are asked |

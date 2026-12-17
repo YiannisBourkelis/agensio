@@ -178,6 +178,11 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
         s.auth.forward_field = rule.forward_user;
         s.request.headers.remove(rule.forward_user);
     }
+    // What the client sent, before any rule takes the field out of the request (AuthState::sent).
+    if (!s.auth.sent_read) {
+        s.auth.sent = s.request.headers.get("authorization");
+        s.auth.sent_read = true;
+    }
     auto strip = [&] {
         if (rule.credentials == AuthRule::Credentials::strip) s.request.headers.remove("authorization");
     };
@@ -202,10 +207,16 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
         return AuthOutcome::answered;
     }
 #ifdef AGENSIO_HAS_AUTH
-    const std::string_view header = s.request.headers.get("authorization");
+    const std::string_view header = s.auth.sent;
+    // A verification the pool ran for this request counts for the user file it was run against, and
+    // for no other: a request that meets a second rule (a try_files fallback's target, a directory's
+    // index, a rewritten path) is verified against that rule's file too. Until 0.1.0-alpha.159 the one
+    // result was read by every rule the request met, so a login good for the first rule's file
+    // passed the second's without being checked there, and was then remembered for it.
+    const AuthState::Result result = s.auth.result_users == rule.users->id ? s.auth.result : AuthState::Result::none;
     AuthMemo* memo = s.conn.auth_memo;
     if (memo && !header.empty() && memo->users_id == rule.users->id && ws.now < memo->until && memo->value == header &&
-        s.auth.result == AuthState::Result::none) {  // this connection's last verified login, the same header: one comparison
+        result == AuthState::Result::none) {  // this connection's last verified login, the same header: one comparison
         s.auth.user = memo->user;
         strip();
         return AuthOutcome::allowed;
@@ -229,7 +240,7 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
         auth_challenge(s, rule);
         return AuthOutcome::answered;
     }
-    switch (s.auth.result) {
+    switch (result) {
         case AuthState::Result::verified: {
             s.auth.user = std::string(c.user);
             std::int64_t expires = 0;
@@ -261,10 +272,16 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
         strip();
         return AuthOutcome::allowed;
     }
-    if (!verifier_ || ws.auth_inflight >= 8) {  // at most eight hashes per worker at a time; guessing waits its turn
+    // At most eight hashes per worker at a time; guessing waits its turn. And at most four for one
+    // request: each rule it meets is verified once and found in the cache when the request is routed
+    // again, so more means the cache lost them in between, and the request does not go round for ever.
+    if (!verifier_ || ws.auth_inflight >= 8 || s.auth.verifications >= 4) {
         auth_busy(s);
         return AuthOutcome::answered;
     }
+    ++s.auth.verifications;
+    s.auth.result = AuthState::Result::none;
+    s.auth.result_users = rule.users->id;
     WorkerState::AuthJob& job = ws.auth_job;
     job.pending = true;
     job.password.assign(c.password);

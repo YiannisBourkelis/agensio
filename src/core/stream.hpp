@@ -73,11 +73,30 @@ struct ConnectionInfo {
 struct AuthState {
     enum class Result : std::uint8_t { none, verified, failed, busy };  // busy: the pool was full (503)
     Result result = Result::none;
+    // The user file (AuthUserFile::id) `result` was verified against, set when the verification is
+    // asked for. A request can meet a second rule with another file (a try_files fallback's target,
+    // a directory's index, a rewritten path): the result says nothing about that one, which is
+    // verified for itself. Until 0.1.0-alpha.159 one result counted for every rule the request met.
+    std::uint64_t result_users = 0;
+    std::uint8_t verifications = 0;  // asked of the pool for this request: bounded (Dispatcher::check_auth)
+    // The Authorization value as the client sent it, read by the first rule the request meets. A rule
+    // may take the field out of the request so that the application never receives it (credentials =
+    // "strip", a client skip_for let in); the rules the request meets after that one, and the same rule
+    // met again, still judge what the client sent. A view of the request's own bytes. Until
+    // 0.1.0-alpha.159 they read the request, found no login and answered 401: on a site that strips (the
+    // default where no PHP runs) a try_files fallback or a directory's index under a password never
+    // answered, whatever the login.
+    std::string_view sent;
+    bool sent_read = false;
     bool protected_path = false;  // a rule asked for a password (or skip_for let the client in)
     std::string user;             // the verified name; empty otherwise
     std::string forward_field;    // forward_user of the rule, for a proxy location
     void reset() {
         result = Result::none;
+        result_users = 0;
+        verifications = 0;
+        sent = {};
+        sent_read = false;
         protected_path = false;
         user.clear();
         forward_field.clear();

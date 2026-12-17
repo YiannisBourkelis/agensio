@@ -29,6 +29,15 @@ printf 'p\xc3\xa4ssw\xc3\xb6rd\n' | "$BIN" passwd --method bcrypt --cost 4 jose 
 { printf 'secret\n' | "$BIN" passwd old; echo ":expires=2020-01-01"; } | tr -d '\n' >> "$T/users"; echo >> "$T/users"
 printf 'slow\n' | "$BIN" passwd --method bcrypt --cost 15 slow >> "$T/users"
 chmod 640 "$T/users"
+# Two more user files, for the site whose request meets two password rules (below): carl, dora and
+# erin are in the first; bob, dora and erin in the second, dora with another password there.
+mkdir -p "$T/two/front" "$T/two/vault" "$T/two/hall" "$T/two/solo"
+echo "vault page" > "$T/two/vault/index.html"; echo "desk page" > "$T/two/hall/index.html"; echo "solo page" > "$T/two/solo/index.html"
+for u in carl dora erin; do printf 'secret\n' | "$BIN" passwd --method bcrypt --cost 4 $u >> "$T/users-front"; done
+printf 'secret\n' | "$BIN" passwd --method bcrypt --cost 4 bob >> "$T/users-vault"
+printf 'other\n' | "$BIN" passwd --method bcrypt --cost 4 dora >> "$T/users-vault"
+printf 'secret\n' | "$BIN" passwd --method bcrypt --cost 4 erin >> "$T/users-vault"
+chmod 640 "$T/users-front" "$T/users-vault"
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 # An application and a CGI script that let shared caches keep their answers (a page-cache plugin's
 # headers), for the check that a password-protected answer is never one a shared cache may keep.
@@ -177,6 +186,51 @@ php = { socket = "unix:$T/fpm.sock" }
 path = "/"
 users = "$T/users"
 skip_for = ["127.0.0.2"]
+
+# A request that meets a password rule twice, or two of them: /front/ falls back to a page under
+# /vault, which has another user file (both pass the login on, as a PHP site does by default); the
+# directory /hall/ has its index under another rule than itself (an exact one), and /solo/ falls
+# back to a page under its own rule (these strip the login, the default where no PHP runs).
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:18142"]
+root = "$T/two"
+
+[[site.auth]]
+path = "/front"
+users = "$T/users-front"
+realm = "Front"
+credentials = "pass"
+
+[[site.auth]]
+path = "/vault"
+users = "$T/users-vault"
+realm = "Vault"
+credentials = "pass"
+
+[[site.auth]]
+path = "/solo"
+users = "$T/users-front"
+realm = "Solo"
+
+[[site.auth]]
+path = "/hall"
+users = "$T/users-front"
+realm = "Hall"
+
+[[site.auth]]
+path = "/hall/index.html"
+match = "exact"
+users = "$T/users-vault"
+realm = "Desk"
+
+[[site.location]]
+path = "/front/"
+try_files = ["\$uri", "/vault/index.html"]
+
+[[site.location]]
+path = "/solo/"
+try_files = ["\$uri", "/solo/index.html"]
 EOF
 "$BIN" -c "$T/agensio.toml" > "$T/server.out" 2>&1 & SRV=$!
 trap 'kill $SRV 2>/dev/null; kill -TERM $APP 2>/dev/null; [ -n "$FPM" ] && kill $FPM 2>/dev/null; wait $SRV 2>/dev/null' EXIT
@@ -204,6 +258,30 @@ check "still asked: a plain OPTIONS, one with Origin only, a GET from that origi
   "$(code -X OPTIONS $B/private/doc.html) $(code -X OPTIONS -H 'Origin: https://app.example' $B/private/doc.html) $(code -H 'Origin: https://app.example' $B/private/doc.html) $(code -X OPTIONS -H 'Origin: https://app.example' -H 'Access-Control-Request-Method: GET' $B/private/app/x)"
 check "the right password: 200 and the page; a wrong one and an unknown user: 401, the same page" "200 private doc|401 401 same" \
   "$(curl -sS -u anna:secret -w '%{http_code}' -o "$T/ok" $B/private/doc.html) $(cat "$T/ok")|$(code -u anna:wrong $B/private/doc.html) $(code -u nobody:secret $B/private/doc.html) $(cmp -s <(curl -sS -u anna:wrong $B/private/doc.html) <(curl -sS -u nobody:secret $B/private/doc.html) && echo same || echo differ)"
+
+# A request that meets two password rules (a try_files fallback into another rule's path, a
+# directory whose index lies under another rule) is verified against each rule's own user file.
+# Until 0.1.0-alpha.159 the first rule's verification counted for the second where the login is
+# passed on: a user of the first file alone was served the second's page, and the connection then
+# remembered the login as the second file's. Where the login is stripped, the second rule (or the
+# same rule met again) found none and answered 401 whatever the login.
+B2=http://127.0.0.1:18142
+realm() { curl -sS -D - -o "$T/two.body" "$@" | tr -d '\r' | awk 'NR==1{c=$2} tolower($1)=="www-authenticate:"{r=$3} END{print c, r}'; }
+check "a login of the first rule's file alone, falling back into the second rule's path: asked for the second's password, never its page" \
+  '401 realm="Vault", no' "$(realm -u carl:secret $B2/front/missing) $(grep -q 'vault page' "$T/two.body" && echo page || echo no)"
+check "and on one connection the fallback, then the second rule's own page: 401 both times (the login was not remembered as the second file's)" "401 401" \
+  "$(curl -sS -u carl:secret -w '%{http_code} ' -o /dev/null $B2/front/missing -o /dev/null $B2/vault/index.html | sed 's/ $//')"
+check "a login of the second file alone: asked for the first rule's password, the rule of the path it asked for" '401 realm="Front",' "$(realm -u bob:secret $B2/front/missing)"
+check "a name in both files with another password in the second: asked for the second's" '401 realm="Vault",' "$(realm -u dora:secret $B2/front/missing)"
+n0=$(verifications)
+erin1="$(curl -sS -u erin:secret -w '%{http_code} ' -o "$T/two.body" $B2/front/missing)$(cat "$T/two.body")"; n1=$(verifications)
+erin2=$(code -u erin:secret $B2/front/missing); n2=$(verifications)
+check "a login good in both files: the fallback's page, each file verified once, and nothing verified again on the next request" "200 vault page 2 200 0" \
+  "$erin1 $((n1 - n0)) $erin2 $((n2 - n1))"
+check "a directory whose index lies under another rule: the first file's login is asked for the second's, a login of both gets the page" \
+  '401 realm="Desk", 200' "$(realm -u carl:secret $B2/hall/) $(code -u erin:secret $B2/hall/)"
+check "a fallback under the rule of the path asked for, the login stripped: the page, with the right login only" "200 solo page 401 401" \
+  "$(curl -sS -u carl:secret -w '%{http_code} ' -o "$T/two.body" $B2/solo/route)$(cat "$T/two.body") $(code -u carl:wrong $B2/solo/route) $(code $B2/solo/route)"
 
 # The slow hash once per login, never per request.
 n0=$(verifications)   # jose has not logged in yet: his first request is the one verification

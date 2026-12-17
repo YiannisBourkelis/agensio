@@ -2,6 +2,29 @@
 
 ## 0.1.0-alpha.159 (unreleased)
 
+- **Passwords: a request that meets two password rules is verified against each rule's users.** A
+  request can meet a second `[[site.auth]]` rule on its way: a `try_files` fallback whose target
+  lies under another rule, or a directory whose index does. Two things were wrong there. Where the
+  login is passed on to the application (`credentials = "pass"`, the default on a site that runs
+  PHP), a login verified for the first rule's user file counted for the second rule as well, without
+  being checked against that rule's file: a user of the first file alone was served the second
+  rule's page, and the connection then remembered the login as the second file's, so its next
+  requests for that area were answered too. It needed two rules with different user files on one
+  site, a fallback or an index leading from one into the other, and a login not yet remembered by
+  the worker. Where the login is stripped (`credentials = "strip"`, the default on every other
+  site), the first rule took `Authorization` out of the request and the second rule, or the same
+  rule met again, found no login and answered `401` whatever the client had sent: a
+  password-protected static site with `try_files = ["$uri", "/index.html"]` answered `401` for
+  every address but its files, and a directory whose index has an exact rule of its own could not
+  be opened. Now a verification counts for the user file it was run against and for no other, each
+  rule a request meets reads the login as the client sent it, and a request asks the pool at most
+  four times. The application still never receives a stripped field. Found by reading the code for
+  the rewrite rules, which lead a request to a second path by design. Seven rows of `tests/auth.sh`,
+  five of which fail on the code before. A/B against the commit before, three rounds with the
+  access rows (`bench/results/ab-20261217-040430.md`): 0.974 to 1.029, the password row 0.980; the
+  same code against itself that night, with an editor's indexer running, read 0.90 to 1.19
+  (`ab-20261217-034612.md`).
+
 - **Reverse proxy: a path sent on to an origin under another prefix is escaped again.** A proxy
   location whose `upstream` carries a path (`upstream = "http://127.0.0.1:3000/"` on `/app/`)
   replaces its prefix with that path. For a request that spelled the prefix as the location writes
