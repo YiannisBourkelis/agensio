@@ -1,10 +1,9 @@
 # Design: `[[site.rewrite]]`, a path answered as another path of the site
 
-Status: designed and decided; steps 0 and 1 of section 13 are built (2026-12-17: the engine
-committed with what the server asks of a compiled pattern, then the rules as a library of their
-own, `src/core/rewrite.hpp`, with its tests, its fuzzer and the measurements of
-`bench/results/rewrite-20261217.md`). Nothing of it is linked into the server or on the request
-path: that is step 2, which waits for the owner. The owner decided the
+Status: designed and decided; steps 0 to 3 of section 13 are built: the engine with what the server
+asks of a compiled pattern and the rules as a library (2026-12-17, steps 0 and 1), `when = "always"`
+on the request path (2026-12-17, step 2) and `when = "no_file"` (2026-12-18, step 3). Managed sites
+(step 4) and the applications (step 5) wait for the owner. The owner decided the
 names on 2026-12-16 (the table
 is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]`;
 `reports/URL rewrite setting names.md` is the research under that choice), then every question of
@@ -822,6 +821,33 @@ instructions. Which patterns have a walk did not change: the bound still counts 
 power-of-two width, so no rule loads or is refused that did not before. The review's other proposal,
 one compiled pattern for the lists that write its text, is under "Reloads" above.
 
+**Step 3, as measured** (2026-12-18, one worker, the hardened release build, base f2e7b3ab, which has
+step 2's rules; `rewrite-instructions-20261218-004508.md`, `rewrite-calls-20261218-004932.md` and the
+A/B in the last row):
+
+| | figure |
+|---|---|
+| a site without rules, the cached 1 KB page | 4,572 user instructions a request before, 4,564 after |
+| a site with `no_file` rules alone (WordPress multisite's), a cached file | +12 instructions beside the same file on a site without rules: the flag the route sets and the test of it. The same system calls, no allocation |
+| Magento's two rules, the file the `always` rule leads to is there | 6,939 instructions with the `always` rule alone, 6,898 with both: a `no_file` rule that is not asked costs nothing. The same calls, no allocation |
+| a file that is not there, no rules | +19 instructions (5,813 to 5,832); the ten patterns, `always` rules only, +48 (6,005 to 6,053): the 404 now passes `not_found`. The same calls, one `openat` |
+| Magento's file made by its script | the static lookup's `openat`, which finds nothing, beside the same script asked directly; 11 allocations both |
+| a WordPress sub-site's address of a script that is there | one `newfstatat` more (the script checked at the address asked for, then at the result) and one allocation more: the HTTP/1 connection's continuation (`done`, a `std::function` holding the connection), made again for the second call of the script handler |
+| a proxied request, no rules | 17,662 to 17,703 instructions, user cycles 8,373 to 8,304 |
+| the A/B, `bench/ab.sh f2e7b3ab -A -P -2 -r 3` (`ab-20261218-005617.md`) | `nf-alone` 1.000, `nf-found` 0.984, `nf-none` 1.011, `rw-404` 1.027; `nf-made` 1.084 (beside the script asked directly: the lookup that found nothing, about 1 us); the rows of a site without rules 0.97 to 1.033, the h2 rows 0.995 to 1.023, but for the proxy rows (1.014 to 1.066) and the PHP rows (`nf-wp` 1.044 beside `nf-none-php` 1.040, a site without rules on both sides): other programs used the machine during the new side's third round, and the counts above are what changed |
+| the HTTP/3 A/B, `bench/ab.sh f2e7b3ab -3 -r 3` (`ab-20261218-011414.md`) | the h3 rows 0.988 to 1.011; its static rows 0.962 to 1.046 both ways, the same busy machine |
+
+The first build of this step put the code `route` ends with into a function of its own,
+`Dispatcher::enter`, called by `route` and by the rule's hop. Its A/B (`ab-20261217-233852.md`) read
+the HTTP/2 rows at 1.10 to 1.14. Counted, the cached page over HTTP/1 took 15 instructions more and
+76 to 88 instruction-cache misses (`rewrite-instructions-20261217-235636.md`), and the one-stream h2c
+row 13 instructions more and 7 % more user cycles (`perf stat` of the server under h2load; that run's
+files were replaced by the final one's): the call had moved the hot code. `enter` is now inlined
+into `route` and into `rule_hop` (`[[gnu::always_inline]]`), and the branches that test `rule_hop`
+are `[[unlikely]]`: 10 to 13 instructions fewer than the base on the HTTP/2 rows, user cycles level,
+over plain and TLS (`rewrite-h2-instructions-20261218-002524.md`; `ab-20261218-000522.md` is the step
+between, inlined and without the hints, its TLS rows still 1.04).
+
 
 **Gate.**
 
@@ -1144,7 +1170,7 @@ Each its own commit, with tests that fail on the code before it.
    decide any of them otherwise:
 
    - `when = "no_file"` is refused at load ("not in this version") until step 3, so that no
-     configuration loads with a rule that is silently never asked.
+     configuration loads with a rule that is silently never asked (step 3 took the refusal out).
    - A result that fails the Windows path rules is 404 (6.3 says the rules "run again" and not
      what a failure answers).
    - A directory reached behind a rule is redirected to the address asked for with its slash
@@ -1172,8 +1198,43 @@ Each its own commit, with tests that fail on the code before it.
    benchmark is served uncached for its first two seconds (`file_settled`), which read as a 6.6 us
    request in the comparison's first trial, so the scripts let it settle; and a reload stalls the
    first worker's connections for its whole length, with rules or without.
-3. **`when = "no_file"`**: the lookup's exits of 5.4 (the static handler's and the script
-   check), the once-only rule, the integration rows, its A/B rows.
+3. **Done, 2026-12-18.** **`when = "no_file"`**: the lookup's exits of 5.4 (the static handler's
+   and the script check), the once-only rule, the integration rows, its A/B rows.
+
+   As built: `StaticHandler::not_found` in `handlers/static.cpp` is the one place the static
+   lookup comes to when it found nothing to answer with (`try_files` before its last step, at the
+   end of a list without one, a lookup without `try_files` at its 404); it asks the rules once
+   (`ask_no_file`) and goes on to the fallback or the status when none takes the path. The FastCGI
+   and CGI handlers ask them where the script is not a file, with the path as routed (the script
+   and its path info joined again, the index a directory's path was given taken off).
+   `WorkerState::no_file` is set by `Dispatcher::route` for a site that has such rules and cleared
+   when they are asked or when a directory's index is routed to another location; a match sets
+   `WorkerState::rule_hop`, and `Dispatcher::rule_hop` judges the result (`judge`, as an `always`
+   rule's) and enters its location by the code `route` ends with (`Dispatcher::enter`: the encoded
+   separator, the method, a location's refused endings, OPTIONS on a static location). The hop is
+   counted with the `try_files` hops (eight at most). `take_rewrite` writes a result for both kinds,
+   so a `no_file` rule after an `always` rule starts from what that one built and the path asked for
+   stays the client's. `path_check` asks at the same exits and answers `rewrite_no_file` with the
+   `lookup` that came to it. Tests: `test_rewrite_no_file` (every exit of 5.4 through the handler
+   and through `path_check`, the closed window, the hop, a POST, the query join, 414 and 404 at the
+   step) and 23 rows of `tests/rewrite.sh`, the table of the tests below for this step; on the
+   commit before the server refuses the configuration.
+
+   Decided while building, each the reading of this design that changes least; the owner may
+   decide any of them otherwise:
+
+   - A method a static location does not serve (a POST where no fallback is listed) is answered
+     `405` before the lookup, as before, and no rule is asked: the location answered.
+   - A rule's result that is past the bound is `414` at a script exit too, and a result with a `.`
+     or `..` segment `404`, as at the static exits.
+   - The notes: a `no_file` rule a redirect covers is noted, not refused, since an `always` rule
+     can lead to its paths (`rewrite_behind_redirect`, info); a rule a catch-all pattern of its
+     kind leaves unasked is `rewrite_never_asked` (warning), the catch-all itself says nothing;
+     `no_file` rules on a site where every location proxies or denies are `rewrite_no_lookup`
+     (warning).
+   - `path_check` still opens the file it describes, so a file the server cannot read is shown
+     as served where the worker asks the rule (as for every request before this step; not
+     changed).
 4. **Managed sites**: the `rewrites` field, the `ctl` flags, the preview, the approval, the MCP
    texts, `site_show`, the security page's row.
 5. **The applications**: a live test for each of section 10, DokuWiki first, then PrestaShop,

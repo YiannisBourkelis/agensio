@@ -54,6 +54,12 @@ struct WorkerState {
     // of it belongs to one routing of one request, in one turn of the loop: what must outlive that (a
     // script's query, an application's target) is copied into its exchange. Capacity retained.
     bool rewritten = false;
+    // when = "no_file" (5.4): `no_file` is open from the routing of a request on a site with such rules
+    // until they are asked, once, where a lookup comes to its fallback or its 404 (ask_no_file in
+    // handlers/static.hpp); a directory's index routed to another location closes it unasked. `rule_hop`:
+    // a rule's result waits to be routed (Dispatcher::rule_hop).
+    bool no_file = false;
+    bool rule_hop = false;
     std::string asked_path;
     std::string query;
     std::string path_spare, query_spare;

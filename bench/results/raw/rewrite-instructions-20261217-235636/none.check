@@ -1,0 +1,3 @@
+note: * is restricted as a whole (rule /): only the addresses it allows reach any page
+warning: * rule / allows 127.0.0.1/32: a local proxy or tunnel (cloudflared, an SSH forward, a sidecar) makes every client it carries look local and pass; trust it in server.trusted_proxies so the real client is judged
+configuration /home/yiannis/projects/agensio/bench/results/raw/rewrite-instructions-20261217-235636/none.toml is OK (8 site(s))

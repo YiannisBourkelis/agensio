@@ -890,18 +890,20 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   over an app.
   Gate: `bench/ab.sh <ref> -A` (rows `headers` and `baseline`), `-P` with `-A` (rows `proxy-hdr` and
   `proxy-cache`, the latter with a `Cache-Control` set: the read before the loop).
-- **Rewrite rules** (2026-12-17, `docs/design-rewrite.md` step 2, `docs/configuration.md` 14d): `[[site.rewrite]]`
-  (`from`, `to`, `match`, `when`, `remainder`, `query`), a path of the site answered as another path of it, the
-  visitor keeping the address. Only `when = "always"` so far (`"no_file"` is refused at load until step 3; a
-  managed site has no field for rules until step 4). `parse_rewrites` and `check_rewrites` in `config.cpp`: a
-  site's rules compiled once at load (`rewrite::build`, `SiteConfig::rewrites`, a shared pointer), an exact or
-  prefix rule that `refuse` or a redirect rule covers whole refused, the notes `rewrite_takes_every_path`,
-  `rewrite_one_answer`, `rewrite_behind_pattern`, `rewrite_result_refused`, `rewrite_skips_validation`,
-  `rewrite_empty_repeat` and `rewrite_long_path` through `access_notices` (`-t`, the error log, health). Sites
+- **Rewrite rules** (2026-12-17, `docs/design-rewrite.md` steps 2 and 3, `docs/configuration.md` 14d):
+  `[[site.rewrite]]` (`from`, `to`, `match`, `when`, `remainder`, `query`), a path of the site answered as another
+  path of it, the visitor keeping the address. A managed site has no field for rules until step 4.
+  `parse_rewrites` and `check_rewrites` in `config.cpp`: a site's rules compiled once at load (`rewrite::build`,
+  `SiteConfig::rewrites`, a shared pointer; `rewrite_always`, `rewrite_no_file` say which kinds it has), an exact
+  or prefix rule that `refuse` covers whole refused, an `always` one a redirect rule covers whole refused, the
+  notes `rewrite_takes_every_path`, `rewrite_one_answer`, `rewrite_behind_pattern`, `rewrite_result_refused`,
+  `rewrite_skips_validation`, `rewrite_empty_repeat`, `rewrite_long_path`, and of the `no_file` kind
+  `rewrite_behind_redirect`, `rewrite_never_asked` and `rewrite_no_lookup`, through `access_notices` (`-t`, the
+  error log, health). Sites
   whose rules are the same text share one compiled set, and a reload takes the running configuration's sets with
   it (`Config::rewrite_sets`, keyed by the rules as written, pruned to what the new sites use): built because the
   reload's figures asked for it, 2,000 sites of PrestaShop's ten patterns reloaded in 1.84 to 1.87 s and held 170 to 420 MB with every list compiled at every reload, 0.56 to 0.63 s and 57 to 68 MB now, 178 to 202 MB where every site's list is its own (`rewrite-reload-20261217-045420.md`, `-060720.md`). A pattern several lists write is compiled once (`Config::rewrite_patterns`, `rewrite::Patterns`: the compiled patterns by their text, filled from the running configuration's lists when a load begins and emptied when it ends; each list's joint table its own, each site charged its patterns' whole size): 2,000 sites whose lists differ by their last rule start in 0.60 s and 91 MB where they took 1.58 s and 157 MB, 25 KB a site where 58 (`rewrite-share-20261217.md`). `Dispatcher::route` asks the rules once
-  (`Dispatcher::rewrite`; one test of `SiteConfig::rewrite_always` for a site without them) after `refuse`, the
+  (`Dispatcher::rewrite`; one test of `SiteConfig::rewrites` for a site without them) after `refuse`, the
   redirect rules, the address rules and the password rules have judged the address asked for; never for
   `OPTIONS *`, a certificate validation path or a path with an encoded separator. A result is written into the
   worker's spare strings and swapped in whole (`WorkerState::path`, `query`, `asked_path`, `rewritten`: one
@@ -917,17 +919,37 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `Location`'s is, an upstream's path replacing its location's prefix, the query), which its exchange keeps. A
   worker's `linre::Scratch` is sized for every site's set when it takes a generation (`prepare_rewrites` in
   `server.cpp`: before its thread runs at a start, on its own loop at a reload), after which a match allocates
-  nothing. The access log shows the request as sent; an address refusal, a failed password and an upstream
+  nothing. The `when = "no_file"` rules (step 3, design 5.4) are asked once, where a lookup comes to its fallback
+  or its 404 (`StaticHandler::not_found`: `try_files` before its last step or at the end of its list, a lookup
+  without `try_files` at its 404; the FastCGI and CGI handlers where the script is not a file, given the whole
+  path as routed), never at a found file, an index, a slash redirect, a directory's 403, a `deny` or a proxied
+  location, with the path and the query as they are then (what an `always` rule built): `WorkerState::no_file` is
+  open from the routing until they are asked (`ask_no_file` over `take_rewrite` in `handlers/static.hpp`, which
+  the `always` step shares), a directory's index routed to another location closes it; a match sets
+  `WorkerState::rule_hop`, and `Dispatcher::rule_hop` judges the result and enters its location
+  (`Dispatcher::enter`, the tail of `route`), counted with the `try_files` hops; the three connections route it
+  when a script handler returns with it set. The access log shows the request as sent; an address refusal, a failed password and an upstream
   failure name both paths in the error log. `path_check` names the rule and gives `rewrite`, `query_string`,
-  `upstream_target`, the decision `too_long` and, behind a slash redirect, `after_redirect`; `-t --explain`
-  prints the rules. Tests: `test_rewrite_config`, `tests/rewrite.sh` (58 rows, run by the integration suite: what
-  each handler is told, the protections on both paths, the limits, every protocol, a reload). Gate: `bench/ab.sh
+  `upstream_target`, the decision `too_long`, behind a slash redirect `after_redirect`, and for a `no_file` rule
+  `rewrite_no_file` with the `lookup` that came to it; `-t --explain` prints the rules. Tests:
+  `test_rewrite_config`, `test_rewrite_no_file` (every exit of 5.4 against the handler and `path_check`),
+  `tests/rewrite.sh` (81 rows, run by the integration suite: what each handler is told, the protections on both
+  paths, the limits, every protocol, a reload, the twelve-row table of the no_file exits). Gate: `bench/ab.sh
   <ref> -A` (rows `rw-miss`, `rw-hit`), `bench/rewrite/run.sh`, `reload.sh`, `calls.sh` and `instructions.sh` (the
   count that tells work from a row's swing: use it when an A/B row moves by a few percent). Measured
   (`ab-20261217-054002.md`, `rewrite-instructions-`, `rewrite-servers-`, `rewrite-calls-20261217-*.md`): a site without rules 4,577 user instructions a cached 1 KB request before and 4,572 after, the static, access and password rows 0.97 to 1.03; with the ten patterns a path none takes +317 instructions, 0.04 us (the row 1.020), an image one rewrites +2,402, 0.16 us (1.064); the same system calls, no allocation for a file, one for a script whose built query is over 15 bytes; a proxied request 17,879 instructions before and after (its A/B rows read 1.011 to 1.043, their swing); beside nginx, lighttpd, Apache and Caddy, which try rules one by one, a miss adds 0.04 us against 0.29 to 0.38, 0.36, 3.4 and 3.3, a hit on the first rule is level with nginx and lighttpd; a site's own list of ten patterns holds 58 KB, 25 where all but one are another site's too (nginx 19, Apache 21, lighttpd 38; 69 before a compiled pattern dropped what it does not use and held its walk's back rows at their exact width, the 256 KB bound counting what is held, `linre-memory-bc-20261217.md`, `linre-back-width-20261217.md`). Two rules learned there: a docroot written just before
   a benchmark is served uncached for its first two seconds (`file_settled`), so a script lets it settle; and a
   reload is prepared on worker 0, whose connections wait while the configuration loads (half a second for 2,000
-  sites, with rules or without: not the rules' cost, and not changed).
+  sites, with rules or without: not the rules' cost, and not changed). Step 3 adds the A/B rows `nf-found`,
+  `nf-alone`, `nf-none`, `rw-404`, and with php-fpm in the image `nf-made`, `nf-wp`, `nf-none-php` (all under
+  `-A`). Measured (`ab-20261218-005617.md`, the h3 rows in `ab-20261218-011414.md`, `rewrite-instructions-20261218-004508.md`,
+  `rewrite-h2-instructions-20261218-002524.md`, `rewrite-calls-20261218-004932.md`): a `no_file` rule not asked
+  costs nothing (no_file rules alone and a cached file +12 instructions, 1.000; Magento's file found −41, 0.984),
+  a file a script makes costs the lookup that found nothing (one `openat`, about 1 us, 1.084), a site without rules
+  4,572 to 4,564 instructions and the HTTP/2 rows 10 to 13 fewer. Rule learned there: the tail of `route` made a
+  call of its own (`Dispatcher::enter`) moved the hot code, the HTTP/2 rows 1.10 to 1.14 and 7 % more cycles on
+  the one-stream h2c row with 13 instructions more; it is `[[gnu::always_inline]]` and the hop's branches
+  `[[unlikely]]`. A new function on `route`'s path is counted under h2load before it counts as free.
 - **Automatic certificates** (H3, `src/services/acme.*`, `services/json.hpp`): `tls = "auto"`
   plus `[server] acme = { email }`; ACME v2 with HTTP-01 against any RFC 8555 CA, JWS ES256
   and CSRs through OpenSSL. Placeholder certificate at start, order at once, challenge

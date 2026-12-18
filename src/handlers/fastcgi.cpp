@@ -158,11 +158,22 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
             ws.path.resize(end);
         }
     }
+    const std::size_t script_end = ws.path.size();
     if (ws.path.back() == '/') ws.path.append(loc.index.empty() ? std::string("index.php") : loc.index.front());
     fs_path_of(loc, ws);
     FileInfo fi;
     if (!stat_path(ws.fs_path.c_str(), fi) || !fi.is_regular) {
-        error(s, 404);
+        int status = 404;
+        if (ws.no_file) {  // [[site.rewrite]] when = "no_file" (docs/design-rewrite.md 5.4): given the whole path as routed
+            ws.path.resize(script_end);
+            ws.path.append(path_info);
+            switch (ask_no_file(s, ws)) {
+                case rewrite::Outcome::rewritten: return nullptr;  // ws.rule_hop: the connection routes the result; `done` is not called
+                case rewrite::Outcome::too_long: status = 414; break;
+                default: break;
+            }
+        }
+        error(s, status);
         s.response.upstream = "fastcgi:no_script";
         done();
         return nullptr;

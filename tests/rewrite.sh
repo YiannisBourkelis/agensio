@@ -45,6 +45,20 @@ header('Content-Type: text/plain');
 printf("script=%s\nfile=%s\nurl=%s\nquery=%s\nbody=%s\nuri=%s\n", $_SERVER['SCRIPT_NAME'], basename($_SERVER['SCRIPT_FILENAME']),
        $_GET['url'] ?? '-', $_SERVER['QUERY_STRING'], file_get_contents('php://input'), $_SERVER['REQUEST_URI']);
 PHP
+# when = "no_file" (design 5.4): a file, a directory with an index and one without, under no try_files
+# (the site's own "/"), ["$uri", fallback] (/nf/u/) and ["$uri", "$uri/", fallback] (/nf/ud/). The rule
+# that takes them answers with rule.cgi, which shows what it was given.
+for d in p u ud; do
+  mkdir -p "$W/nf/$d/d" "$W/nf/$d/e"; printf '%s file\n' "$d" > "$W/nf/$d/f.txt"; printf '%s index\n' "$d" > "$W/nf/$d/d/index.html"
+done
+mkdir -p "$W/nf/cgi" "$W/stage" "$W/documents/manual"
+printf 'nf fallback\n' > "$W/nf-fallback.txt"; printf 'documents manual\n' > "$W/documents/manual/index.html"
+printf 'nobody reads this\n' > "$W/nf/u/locked.txt"; chmod 000 "$W/nf/u/locked.txt"
+mkfifo "$W/nf/p/pipe" "$W/nf/u/pipe"
+printf '#!/bin/sh\nprintf "Content-Type: text/plain\\r\\n\\r\\nrule:%%s\\n" "$QUERY_STRING"\n' > "$W/cgi/rule.cgi"
+printf '#!/bin/sh\nprintf "Content-Type: text/plain\\r\\n\\r\\nthere:%%s\\n" "$PATH_INFO"\n' > "$W/nf/cgi/there.cgi"
+chmod 755 "$W/cgi/rule.cgi" "$W/nf/cgi/there.cgi"
+printf '<?php\nheader("Content-Type: text/plain");\necho "there:", $_SERVER["PATH_INFO"] ?? "-", "\\n";\n' > "$W/nf/there.php"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$T/certs/key.pem" -out "$T/certs/cert.pem" -days 2 -subj "/CN=shop.test" -addext "subjectAltName=IP:127.0.0.1,DNS:shop.test" >/dev/null 2>&1
 
 # php-fpm (rows skipped when not installed) and a password user (rows skipped in a build without authentication).
@@ -108,13 +122,33 @@ def shop(port, tls):
     # The limits.
     s += rule("/q", f"/limit/{L200}.txt?k={K100}", "exact") + rule("^/g/(.*)$", "/cgi/vals.cgi?p=$1", "regex")
     s += rule("/fx", "/home.html", remainder="drop") + rule("^/fp/.*$", "/home.html", "regex")
+    # when = "no_file" (design 5.4): asked where a lookup comes to its fallback or its 404, once.
+    s += rule("/nf/door", "/hidden/b.txt", "exact", when="no_file") + rule("/nf/team", "/staff/list.txt", "exact", when="no_file")
+    if auth:
+        s += rule("/nf/peek", "/vault/secret.txt", "exact", when="no_file")
+    s += rule("/nf/db", "/app/x.sqlite3", "exact", when="no_file") + rule("/nf/cgi/opt.cgi", "/pub/a.txt", "exact", when="no_file")
+    s += rule("/moved/x", "/cgi/rule.cgi?moved=1", "exact", when="no_file") + rule("/to-moved", "/moved/x", "exact")
+    s += rule("^/nf/g/(.*)$", "/cgi/rule.cgi?g=$1", "regex", when="no_file") + rule("^/nf/j/x(.)(.)$", "/y/$1$2/z", "regex", when="no_file")
+    s += rule("^/nf/u/keep/.*$", "unchanged", "regex", when="no_file") + rule("^/nf/akeep/.*$", "unchanged", "regex")
+    s += rule("^/nf/twice/(.*)$", "/nf/again/$1", "regex", when="no_file")
+    s += rule("^/nf/(.*)$", "/cgi/rule.cgi?nf=$1", "regex", when="no_file")
+    # Both kinds: an always rule's result looked up, then a no_file rule's.
+    s += rule("^/en/(.*)$", "/catalog/$1?lang=en", "regex") + rule("^/de/(.*)$", "/catalog/$1?lang=de", "regex", query="drop")
+    s += rule("^/catalog/(manual/?)$", "/documents/$1", "regex", when="no_file") + rule("^/catalog/(.*)$", "/cgi/vals.cgi?item=$1", "regex", when="no_file")
+    s += rule("/post-in", "/stage/in?lang=en", "exact") + rule("/post-app", "/stage/app?lang=en", "exact")
+    s += rule("/stage/in", "/cgi/vals.cgi?source=catalog", "exact", when="no_file") + rule("/stage/app", "/app/post?source=catalog", "exact", when="no_file")
+    s += '\n[[site.redirect]]\nfrom = "/moved"\nto = "/elsewhere"\nstatus = 301\n'
     s += '\n[[site.access]]\npath = "/staff"\nallow = ["10.0.0.0/8"]\n'
     if auth:
         s += f'\n[[site.auth]]\npath = "/vault"\nusers = "{T}/users"\n'
-    s += f'\n[[site.location]]\npath = "/app/"\nupstream = "http://127.0.0.1:{OP}/base/"\n'
+    s += f'\n[[site.location]]\npath = "/app/"\nupstream = "http://127.0.0.1:{OP}/base/"\ndeny_suffixes = [".sqlite3"]\n'
     s += f'\n[[site.location]]\npath = "/esc/"\nupstream = "http://127.0.0.1:{OP}/{B200}/"\n'
     s += '\n[[site.location]]\npath = "/deadapp/"\nupstream = "http://127.0.0.1:1/"\n'
     s += '\n[[site.location]]\npath = "/cgi/"\nhandler = "cgi"\n'
+    s += '\n[[site.location]]\npath = "/nf/cgi/"\nhandler = "cgi"\n'
+    s += '\n[[site.location]]\npath = "/nf/u/"\ntry_files = ["$uri", "/nf-fallback.txt"]\n'
+    s += '\n[[site.location]]\npath = "/nf/ud/"\ntry_files = ["$uri", "$uri/", "/nf-fallback.txt"]\n'
+    s += '\n[[site.location]]\npath = "/stage/"\ntry_files = ["$uri", "/nf-fallback.txt"]\n'
     if php:
         s += '\n[[site.location]]\npath = ".php"\nmatch = "suffix"\nhandler = "fastcgi"\n'
     return s
@@ -262,11 +296,60 @@ check "the slash redirect behind a rule, the address near max_header_size: whole
   "$(printf '301 %s/?p=1' "$LONG" | sha256sum | cut -c1-16) $(printf '301 %s/?p=1' "$LONG" | sha256sum | cut -c1-16)" \
   "$(loc --http1.1 "$MT$LONG?p=1" | sha256sum | cut -c1-16) $(loc --http2 "$MT$LONG?p=1" | sha256sum | cut -c1-16)"
 
+# --- when = "no_file" (design 5.4): asked where the lookup comes to its fallback or its 404, and nowhere else ----------------
+nfa() {  # what a path is answered by: the first line of a 200's body, else the status and the Location
+  local c; c=$(curl -sk --max-time 10 -o "$T/nf.out" -w '%{http_code} %header{location}' "$@")
+  case $c in 200*) head -1 "$T/nf.out";; *) printf '%s' "${c% }";; esac
+}
+check "no try_files: a file, a directory's index and its slash redirect, the 403 of one without an index answer; nothing at the path asks the rule" \
+  "p file|p index|301 /nf/p/d/|403|301 /nf/p/e/|rule:nf=p/n|rule:nf=p/n/" \
+  "$(nfa "$M/nf/p/f.txt")|$(nfa "$M/nf/p/d/")|$(nfa "$M/nf/p/d")|$(nfa "$M/nf/p/e/")|$(nfa "$M/nf/p/e")|$(nfa "$M/nf/p/n")|$(nfa "$M/nf/p/n/")"
+check "[\"\$uri\", fallback]: the file answers; a directory, with an index or without, and nothing at the path ask the rule before the fallback" \
+  "u file|rule:nf=u/d|rule:nf=u/d/|rule:nf=u/e|rule:nf=u/e/|rule:nf=u/n" \
+  "$(nfa "$M/nf/u/f.txt")|$(nfa "$M/nf/u/d")|$(nfa "$M/nf/u/d/")|$(nfa "$M/nf/u/e")|$(nfa "$M/nf/u/e/")|$(nfa "$M/nf/u/n")"
+check "[\"\$uri\", \"\$uri/\", fallback]: the file, the index, both slash redirects answer; a directory without an index and nothing ask the rule" \
+  "ud file|301 /nf/ud/d/|ud index|301 /nf/ud/e/|rule:nf=ud/e/|rule:nf=ud/n" \
+  "$(nfa "$M/nf/ud/f.txt")|$(nfa "$M/nf/ud/d")|$(nfa "$M/nf/ud/d/")|$(nfa "$M/nf/ud/e")|$(nfa "$M/nf/ud/e/")|$(nfa "$M/nf/ud/n")"
+check "something that is no regular file asks the rule, and the worker never waits on a FIFO" "rule:nf=p/pipe|rule:nf=u/pipe" "$(nfa "$M/nf/p/pipe")|$(nfa "$M/nf/u/pipe")"
+if [ "$(id -u)" != 0 ]; then
+  check "a file the server cannot open asks the rule, where the fallback goes today" "rule:nf=u/locked.txt" "$(nfa "$M/nf/u/locked.txt")"
+fi
+check "a CGI script that is not there: the rule is given the whole path; one that is there runs with its path info" "rule:nf=cgi/none.cgi/x/y|there:/x/y" \
+  "$(nfa "$M/nf/cgi/none.cgi/x/y")|$(nfa "$M/nf/cgi/there.cgi/x/y")"
+if [ $PHP = yes ]; then
+  check "PHP: /there.php/articles/42 with the script there runs it, asking no rule; without it the rule is given the whole path" \
+    "there:/articles/42|rule:nf=gone.php/articles/42" "$(nfa "$M/nf/there.php/articles/42")|$(nfa "$M/nf/gone.php/articles/42")"
+fi
+check "an \"unchanged\" rule of each kind: the path is left, and the fallback, or the other kind, goes on" "nf fallback|rule:nf=akeep/x" \
+  "$(nfa "$M/nf/u/keep/x")|$(nfa "$M/nf/akeep/x")"
+check "once: a no_file rule's result that is not there either is its location's 404; the catch-all is not asked again" "404" "$(nfa "$M/nf/twice/x")"
+check "an always rule adds a query, a no_file rule keeps: both, and the request's own, in the order of 6.1" "/cgi/vals.cgi item=chair&lang=en&page=2 /en/chair?page=2" \
+  "$(body "$M/en/chair?page=2" | { o=$(cat); echo "$(echo "$o" | val script) $(echo "$o" | val query) $(echo "$o" | val uri)"; })"
+check "an always rule drops the query: the no_file rule does not bring it back" "item=chair&lang=de" "$(body "$M/de/chair?page=2" | val query)"
+check "both kinds, then a directory without its slash: the redirect to the address asked for, and the request that follows is answered" \
+  "301 /en/manual/?page=2|documents manual" "$(loc "$M/en/manual?page=2")|$(body "$M/en/manual/?page=2")"
+check "a no_file rule a redirect covers: the path asked for is the redirect's; reached through an always rule, the rule answers" "301 /elsewhere/x|rule:moved=1" \
+  "$(loc "$M/moved/x")|$(nfa "$M/to-moved")"
+check "the protections judge a no_file rule's result: refuse 404, an address rule 403" "404 403" "$(code "$M/nf/door") $(code "$M/nf/team")"
+[ $AUTH = yes ] && check "a password rule on a no_file rule's result: 401 without, the file with" "401 vault secret" "$(code "$M/nf/peek") $(body -u anna:secret "$M/nf/peek")"
+check "a result into a proxied location meets its refused endings" "404" "$(code "$M/nf/db")"
+check "OPTIONS to a script that is not there, a rule to a file: the static location's answer, 204 with Allow" "204 GET, HEAD, OPTIONS" \
+  "$(curl -sk --max-time 10 -X OPTIONS -o /dev/null -w '%{http_code} %header{allow}' "$M/nf/cgi/opt.cgi")"
+check "at the no_file step: a path of 16,384 bytes the rule places a group of is answered, one of 16,385 is 414; a '..' the groups build is 404" \
+  "16378 414 404" "$(body "$M/nf/g/$(rep a 16378)" | sed 's/^rule:g=//' | tr -d '\n' | wc -c) $(code "$M/nf/g/$(rep a 16379)") $(code "$M/nf/j/x..")"
+check "a POST to a missing path of a static location with a fallback, both kinds, another request routed before its body: its own script and query" \
+  "/cgi/vals.cgi source=catalog&lang=en&page=2 hello /post-in?page=2" \
+  "$(between '/post-in?page=2' | { o=$(cat); echo "$(echo "$o" | val script) $(echo "$o" | val query) $(echo "$o" | val body) $(echo "$o" | val uri)"; })"
+check "the same to a proxied application: its own target" "POST /base/post?source=catalog&lang=en&page=2 hello" \
+  "$(between '/post-app?page=2' | { o=$(cat); echo "$(echo "$o" | val method) $(echo "$o" | val target) $(echo "$o" | val body)"; })"
+check "-t notes the no_file rule a redirect covers (once for each of the two sites that hold it)" "2" "$("$BIN" -t -c "$T/agensio.toml" 2>&1 | grep -c '(exact, no_file) is not asked for the paths it names')"
+
 # --- every protocol decides alike ---------------------------------------------------------------------------------------------
 PATHS=("/2-small_default/shirt.jpg" "/12345678-large/x.avif" "/a" "/" "/dl" "/guide?page=2" "/guide/" "/docs/" "/book/intro" "/article?x=1" "/article-d?x=1"
        "/px/a%3Bb%3Fc%23d%20e%C3%A9?k=v" "/go" "/run?z=9" "/item/42/red/large?c=1" "/door" "/team" "/staff/out" "/g/$(rep a 16382)" "/fx/$(rep a 20000)" "/q?$(rep z 1000)")
 [ $PHP = yes ] && PATHS+=("/api" "/api/products/12?display=full" "/apiculture")
 [ $AUTH = yes ] && PATHS+=("/peek")
+PATHS+=("/nf/u/d" "/nf/ud/e/" "/nf/p/f.txt" "/nf/cgi/none.cgi/x" "/en/chair?page=2" "/en/manual?page=2" "/nf/door" "/nf/twice/x" "/nf/g/$(rep a 16379)")  # when = "no_file"
 answers() {  # file base curl-options...: a line for each path, its status, Location and body
   local out=$1 base=$2 p i=0; shift 2
   for p in "${PATHS[@]}"; do i=$((i+1)); printf '%s %s\n' "$i" "$(curl -sk --max-time 10 "$@" -w '|%{http_code}|%header{location}' "$base$p" | sha256sum | cut -c1-16)"; done > "$out"
@@ -294,6 +377,10 @@ check "path_check: the slash redirect from the address asked for, and the reques
   "$(pc '/guide' 'import json,sys; d=json.load(sys.stdin); print(d["status"], d.get("redirect_location", "-"), d.get("after_redirect", {}).get("decision", "-"))')"
 check "path_check: a refused result is 404 with the rule named" "404 /door" \
   "$(pc '/door' 'import json,sys; d=json.load(sys.stdin); print(d["status"], d["rewrite"]["from"])')"
+check "path_check: a no_file rule, the lookup that came to its fallback, and what the request became" "runs ^/nf/(.*)$ /cgi/rule.cgi nf=u/d try_files" \
+  "$(pc '/nf/u/d' 'import json,sys; d=json.load(sys.stdin); r=d["rewrite_no_file"]; print(d["decision"], r["from"], r["path"], r["query"], r["lookup"].split()[0])')"
+check "path_check: both kinds, and the query the script is told" "/catalog/chair /cgi/vals.cgi item=chair&lang=en&page=2" \
+  "$(pc '/en/chair?page=2' 'import json,sys; d=json.load(sys.stdin); print(d["rewrite"]["path"], d["rewrite_no_file"]["path"], d.get("query_string"))')"
 
 # --- a reload ---------------------------------------------------------------------------------------------------------------------------
 python3 -I tests/rewrite-origin.py loop 18514 /a 3 > "$T/loop.out" & LPID=$!

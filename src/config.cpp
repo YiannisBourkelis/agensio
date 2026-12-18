@@ -2595,11 +2595,10 @@ void parse_rewrites(const toml::array& arr, SiteConfig& site, Config& cfg, const
                  ((*t)["to"].is_boolean() ? "; false and true are no values here: a rule that leaves the path as it is says to = \"unchanged\"" : ""));
         if (t->contains("when")) {
             const std::string when = (*t)["when"].value_or(std::string());
-            // The second kind (docs/design-rewrite.md 5.4, its step 3) is not built: refused, never read as "always".
-            if (when == "no_file")
-                fail(w + ".when = \"no_file\" (a rule asked only where no file answers) is not in this version: a rule is asked for every request, "
-                         "when = \"always\", the default (docs/configuration.md 14d)");
-            if (when != "always") fail(w + ".when must be \"always\" (the default): the rule is asked for every request, before a location is chosen");
+            if (when == "no_file") spec.when = rewrite::When::no_file;
+            else if (when != "always")
+                fail(w + ".when must be \"always\" (the default: asked for every request, before a location is chosen) or \"no_file\" (asked where "
+                         "the location's own lookup for a file or a script comes to its fallback or its 404)");
         }
         spec.remainder = part(*t, "remainder", w);
         spec.query = part(*t, "query", w);
@@ -2626,6 +2625,7 @@ void parse_rewrites(const toml::array& arr, SiteConfig& site, Config& cfg, const
         cfg.rewrite_sets.emplace(std::move(key), site.rewrites);
     }
     site.rewrite_always = !site.rewrites->empty(rewrite::When::always);
+    site.rewrite_no_file = !site.rewrites->empty(rewrite::When::no_file);
 }
 
 // The checks of a site's rewrite rules against its other rules (docs/design-rewrite.md 7), after
@@ -2637,8 +2637,11 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
     site.rewrite_limit = cfg.max_header_size;
     const rewrite::RuleSet& set = *site.rewrites;
     using rewrite::Match;
+    using rewrite::When;
     auto described = [&](const rewrite::Rule& r) {
-        return "from = " + toml_text(site.rewrite_specs[r.index].from) + (r.match == Match::exact ? " (exact)" : r.match == Match::regex ? " (regex)" : "");
+        std::string kind = r.match == Match::exact ? "exact" : r.match == Match::regex ? "regex" : "";
+        if (r.when == When::no_file) kind += kind.empty() ? "no_file" : ", no_file";
+        return "from = " + toml_text(site.rewrite_specs[r.index].from) + (kind.empty() ? "" : " (" + kind + ")");
     };
     auto at = [&](const rewrite::Rule& r) { return where + " [[rewrite]] #" + std::to_string(r.index + 1); };
     auto note = [&](const char* code, std::string text) { site.rewrite_notes.emplace_back(code, std::move(text)); };
@@ -2653,41 +2656,79 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
             if (own && below)
                 fail(at(r) + ": the rule " + described(r) + " can never apply: refuse answers 404 for the paths it names, before any rule is asked");
         }
-        // A redirect rule takes every path it names: the redirect table is asked first.
-        for (const RedirectRule& rr : site.redirects.rules)
-            if (rr.params.empty() && (rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from)))
-                fail(at(r) + ": the rule " + described(r) + " can never apply: the [[site.redirect]] rule from = \"" + rr.text + "\"" +
-                     (rr.exact ? " (exact)" : "") + " answers every path it names first (a redirect comes before a rewrite)");
+        // A redirect rule takes every path it names: the redirect table is asked first. A no_file rule is
+        // still reached where an always rule leads to those paths, which the redirect table is not asked about.
+        for (const RedirectRule& rr : site.redirects.rules) {
+            if (!rr.params.empty() || !(rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from))) continue;
+            const std::string redirect = "the [[site.redirect]] rule from = \"" + rr.text + "\"" + (rr.exact ? " (exact)" : "");
+            if (r.when == When::always)
+                fail(at(r) + ": the rule " + described(r) + " can never apply: " + redirect + " answers every path it names first (a redirect comes before a rewrite)");
+            note("rewrite_behind_redirect", "the rule " + described(r) + " is not asked for the paths it names as the client sends them: " + redirect +
+                                                " answers them first; it is asked only where an always rule leads to them");
+            break;
+        }
     }
     // What a normalised path may hold after its first '/': every byte but a control character (path.cpp).
     std::bitset<256> path_bytes;
     for (std::size_t c = 0x20; c < 256; ++c)
         if (c != 0x7f) path_bytes.set(c);
-    const rewrite::Kind& kind = set.of(rewrite::When::always);
     linre::Scratch matching;
-    std::vector<bool> every(kind.pattern_rule.size());
-    for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
-        const rewrite::Rule& r = set.rules[kind.pattern_rule[p]];
-        const linre::Regex& re = kind.patterns[p];
-        // A pattern that takes every path, in the words that fit its result.
-        if ((every[p] = re.takes_all("/", path_bytes))) {
-            if (r.unchanged)
-                note("rewrite_takes_every_path", "the rule " + described(r) + " leaves every path as it is: no pattern after it and no prefix rule is asked");
-            else if (r.spans != 0)
-                note("rewrite_takes_every_path", "the rule " + described(r) + " takes every path of the site: no pattern after it and no prefix rule is asked");
-            else
-                note("rewrite_one_answer", "the rule " + described(r) + " takes every path of the site, and every path is answered by the one path " +
-                                               site.rewrite_specs[r.index].to + ": its pages' own stylesheets, scripts and images too");
+    // Each kind's patterns and prefix rules, weighed against each other only: the two kinds never compete (5.5).
+    for (const When when : {When::always, When::no_file}) {
+        const rewrite::Kind& kind = set.of(when);
+        const rewrite::Rule* takes_all = nullptr;  // the first pattern of the kind that takes every path
+        std::vector<bool> every(kind.pattern_rule.size());
+        for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
+            const rewrite::Rule& r = set.rules[kind.pattern_rule[p]];
+            const linre::Regex& re = kind.patterns[p];
+            // A pattern that takes every path, in the words that fit its result. Under no_file that is the
+            // usual form and says nothing of itself; a rule of its kind it leaves unasked is named.
+            if (takes_all && when == When::no_file) note("rewrite_never_asked", "the rule " + described(r) + " is never asked: the rule " + described(*takes_all) +
+                                                                                    " before it takes every path no file answers");
+            if ((every[p] = re.takes_all("/", path_bytes))) {
+                if (!takes_all) takes_all = &r;
+                if (when == When::no_file) {
+                } else if (r.unchanged) {
+                    note("rewrite_takes_every_path", "the rule " + described(r) + " leaves every path as it is: no pattern after it and no prefix rule is asked");
+                } else if (r.spans != 0) {
+                    note("rewrite_takes_every_path", "the rule " + described(r) + " takes every path of the site: no pattern after it and no prefix rule is asked");
+                } else {
+                    note("rewrite_one_answer", "the rule " + described(r) + " takes every path of the site, and every path is answered by the one path " +
+                                                   site.rewrite_specs[r.index].to + ": its pages' own stylesheets, scripts and images too");
+                }
+            }
+            // A rule aimed at certificate validation: those paths are never rewritten (6.1). A pattern
+            // that takes ordinary paths as well means nothing by them, as a prefix rule from "/" does not.
+            if ((re.may_begin_with("/.well-known/acme-challenge/") || re.may_begin_with("/.well-known/pki-validation/")) && !re.may_begin_with("/a"))
+                note("rewrite_skips_validation", "the rule " + described(r) + " covers certificate validation (/.well-known/acme-challenge/, "
+                                                 "/.well-known/pki-validation/): those paths are never rewritten, they are answered from the site's own files");
+            if (re.repeats_empty())
+                note("rewrite_empty_repeat", "the rule " + described(r) + " repeats something that can match nothing, as (a*)* does: it takes the paths it describes, "
+                                             "but engines differ on such a repeat, so a rule copied from another server may not have meant the same there; "
+                                             "write the repeat once");
         }
-        // A rule aimed at certificate validation: those paths are never rewritten (6.1). A pattern
-        // that takes ordinary paths as well means nothing by them, as a prefix rule from "/" does not.
-        if ((re.may_begin_with("/.well-known/acme-challenge/") || re.may_begin_with("/.well-known/pki-validation/")) && !re.may_begin_with("/a"))
-            note("rewrite_skips_validation", "the rule " + described(r) + " covers certificate validation (/.well-known/acme-challenge/, "
-                                             "/.well-known/pki-validation/): those paths are never rewritten, they are answered from the site's own files");
-        if (re.repeats_empty())
-            note("rewrite_empty_repeat", "the rule " + described(r) + " repeats something that can match nothing, as (a*)* does: it takes the paths it describes, "
-                                         "but engines differ on such a repeat, so a rule copied from another server may not have meant the same there; "
-                                         "write the repeat once");
+        // A prefix rule beside a pattern that takes its from or a path below it: the pattern is asked
+        // first (5.5). A pattern that takes every path has said so above, or names the rule here.
+        for (const std::uint16_t at_rule : kind.prefixes) {
+            const rewrite::Rule& pr = set.rules[at_rule];
+            if (takes_all && when == When::no_file) {
+                note("rewrite_never_asked", "the rule " + described(pr) + " is never asked: the rule " + described(*takes_all) +
+                                                " takes every path no file answers, and a pattern is asked before a prefix rule");
+                continue;
+            }
+            const std::string below = pr.from.back() == '/' ? pr.from : pr.from + "/";
+            for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
+                const linre::Regex& re = kind.patterns[p];
+                const bool own = re.test(pr.from, matching), under = re.may_begin_with(below);
+                if (!own && !under) continue;
+                if (!every[p])
+                    note("rewrite_behind_pattern", "the pattern " + toml_text(re.pattern()) + " takes " +
+                                                       (own && under ? pr.from + " and paths below it" : own ? pr.from : "paths below " + pr.from) +
+                                                       ": where it does, it answers before the prefix rule " + described(pr) +
+                                                       " (a pattern is asked before a prefix; an exact rule, or a pattern written first, holds against one)");
+                break;
+            }
+        }
     }
     for (const rewrite::Rule& r : set.rules) {
         if (r.match == Match::regex) continue;
@@ -2698,22 +2739,16 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
             note("rewrite_skips_validation", "the rule " + described(r) + " covers certificate validation (/.well-known/acme-challenge/, "
                                              "/.well-known/pki-validation/): those paths are never rewritten, they are answered from the site's own files");
     }
-    // A prefix rule beside a pattern that takes its from or a path below it: the pattern is asked
-    // first (5.5). A pattern that takes every path has said so above.
-    for (const std::uint16_t at_rule : kind.prefixes) {
-        const rewrite::Rule& pr = set.rules[at_rule];
-        const std::string below = pr.from.back() == '/' ? pr.from : pr.from + "/";
-        for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
-            const linre::Regex& re = kind.patterns[p];
-            const bool own = re.test(pr.from, matching), under = re.may_begin_with(below);
-            if (!own && !under) continue;
-            if (!every[p])
-                note("rewrite_behind_pattern", "the pattern " + toml_text(re.pattern()) + " takes " +
-                                                   (own && under ? pr.from + " and paths below it" : own ? pr.from : "paths below " + pr.from) +
-                                                   ": where it does, it answers before the prefix rule " + described(pr) +
-                                                   " (a pattern is asked before a prefix; an exact rule, or a pattern written first, holds against one)");
-            break;
-        }
+    // A no_file rule where nothing looks for a file or a script (a site whose locations all proxy, or
+    // answer 404 whatever exists): never asked (5.4).
+    if (site.rewrite_no_file) {
+        bool lookup = false;
+        for (const LocationConfig& loc : site.locations)
+            lookup = lookup || loc.kind == HandlerKind::fastcgi || loc.kind == HandlerKind::cgi ||
+                     (loc.kind == HandlerKind::static_ && loc.handler != "deny" && (!loc.root.empty() || !loc.alias.empty()));
+        if (!lookup)
+            note("rewrite_no_lookup", "the site's when = \"no_file\" rules are never asked: no location of it looks for a file or a script (each proxies, "
+                                      "or answers 404 whatever exists), and only a location's own lookup asks them; when = \"always\" is asked for every request");
     }
     // A rule whose whole result is fixed, and which the site's own rules answer 404.
     for (const rewrite::Rule& r : set.rules) {
@@ -3928,6 +3963,7 @@ void explain_config(const Config& cfg, std::ostream& out) {
             out << "\n[[site.rewrite]]\nfrom = " << toml_text(r.from) << "\n";
             if (r.match == rewrite::Match::exact) out << "match = \"exact\"\n";
             if (r.match == rewrite::Match::regex) out << "match = \"regex\"\n";
+            if (r.when == rewrite::When::no_file) out << "when = \"no_file\"\n";
             out << "to = " << toml_text(r.to) << "\n";
             if (r.remainder == rewrite::Part::drop) out << "remainder = \"drop\"\n";
             if (r.query == rewrite::Part::drop) out << "query = \"drop\"\n";
@@ -4606,10 +4642,14 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
             out.push_back({code, code == "redirect_skips_validation" ? "info" : "warning", site.server_names.front(), text});
     // What check_rewrites noted (docs/design-rewrite.md 7): a pattern that takes every path, a prefix
     // rule behind a pattern, a rule whose one result the site answers 404, a rule over certificate
-    // validation, a repeat engines read differently, the one-pass bound on a server with long heads.
+    // validation, a repeat engines read differently, the one-pass bound on a server with long heads; a
+    // no_file rule a redirect covers, one a catch-all of its kind leaves unasked, and no_file rules on a
+    // site where nothing looks for a file. A rule that does nothing, or not what it says, is a warning.
     for (const auto& site : cfg.sites)
-        for (const auto& [code, text] : site.rewrite_notes)
-            out.push_back({code, code == "rewrite_result_refused" || code == "rewrite_one_answer" ? "warning" : "info", site.server_names.front(), text});
+        for (const auto& [code, text] : site.rewrite_notes) {
+            const bool warning = code == "rewrite_result_refused" || code == "rewrite_one_answer" || code == "rewrite_never_asked" || code == "rewrite_no_lookup";
+            out.push_back({code, warning ? "warning" : "info", site.server_names.front(), text});
+        }
     // What parse_response_headers noted (docs/headers.md 7): a CSP set over an application's own,
     // X-XSS-Protection turned on.
     for (const auto& site : cfg.sites)

@@ -669,6 +669,10 @@ private:
                     : loc->kind == HandlerKind::cgi
                         ? dispatcher_.cgi().start(s.stream, *site, *loc, ws, worker_.upstream_pool, std::move(done))
                         : dispatcher_.proxy().start(s.stream, *loc, ws, worker_.upstream_pool, std::move(done));
+                if (ws.rule_hop) [[unlikely]] {  // no script, and a no_file rule took the path: its result is routed like a fallback
+                    loc = dispatcher_.rule_hop(s.stream, ws, hops);
+                    continue;
+                }
                 if (req && sp->gen == gen && !sp->closed) sp->upstream = std::move(req);
                 return;
             }

@@ -14023,8 +14023,11 @@ static void test_rewrite_config() {
     CHECK(has(load("", "[[site.rewrite]]\nfrom = \"/a\"\nto = false\n"), "false and true are no values here"));
     CHECK(has(load("", "[[site.rewrite]]\nfrom = \"/a\"\nto = 3\n"), ".to must be a text"));
     CHECK(has(load("", rw("/a", "/b", "match = \"glob\"\n")), ".match must be \"prefix\""));
-    CHECK(has(load("", rw("/a", "/b", "when = \"no_file\"\n")), "is not in this version"));  // step 3: refused, never read as "always"
-    CHECK(has(load("", rw("/a", "/b", "when = \"sometimes\"\n")), ".when must be \"always\""));
+    CHECK_EQ(load("", rw("/a", "/b", "when = \"no_file\"\n")), std::string("ok:"));
+    CHECK_EQ(load("", rw("/a", "/b") + rw("/a", "/c", "when = \"no_file\"\n")), std::string("ok:"));  // one from in each kind: two rules
+    CHECK(has(load("", rw("/a", "/b", "when = \"no_file\"\n") + rw("/a", "/c", "when = \"no_file\"\n")), "[[rewrite]] #2"));
+    CHECK(has(load("", rw("/a", "/b", "when = \"sometimes\"\n")), ".when must be \"always\"") &&
+          has(load("", rw("/a", "/b", "when = \"sometimes\"\n")), "or \"no_file\""));
     CHECK(has(load("", rw("/a", "/b", "remainder = \"maybe\"\n")), ".remainder must be \"keep\""));
     CHECK(has(load("", rw("/a", "/b", "query = true\n")), ".query must be \"keep\""));
     CHECK(has(load("rewrite = \"/a /b\"\n", ""), "'rewrite' must be an array of tables"));
@@ -14050,6 +14053,11 @@ static void test_rewrite_config() {
     CHECK(has(load("", "[[site.redirect]]\nfrom = \"/old\"\nmatch = \"exact\"\nto = \"/new\"\nstatus = 301\n" + rw("/old", "/b", "match = \"exact\"\n")), "can never apply"));
     CHECK_EQ(load("", "[[site.redirect]]\nfrom = \"/old?p=1\"\nmatch = \"exact\"\nto = \"/new\"\nstatus = 301\n" + rw("/old", "/b", "match = \"exact\"\n")),
              std::string("ok:"));  // only with that parameter
+    // A no_file rule is refused where refuse covers it, as an always rule is; one a redirect covers is
+    // noted: it is reached through an always rule's result, which the redirect table is not asked about.
+    CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b", "when = \"no_file\"\n")), "can never apply: refuse answers 404"));
+    CHECK_EQ(load("", redirect_old + rw("/old/x", "/b", "when = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
+    CHECK_EQ(load("", redirect_old + rw("/old", "/b", "match = \"exact\"\nwhen = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
 
     // --- noted
     CHECK_EQ(load("", re("^/(.*)$", "/index.php?u=$1")), std::string("ok:rewrite_takes_every_path;"));
@@ -14079,6 +14087,36 @@ static void test_rewrite_config() {
     // places one (its groups are not found in one pass; decision 15).
     CHECK_EQ(load("", re("^/p/(?:a*)*$", "/x")), std::string("ok:rewrite_empty_repeat;"));
     CHECK(load("", re("^/q/(b*)*$", "/y/$1")).find("cannot be found in one pass") != std::string::npos);
+    // The notes of the no_file kind (section 7): a catch-all is its usual form and says nothing of
+    // itself, but a rule of its kind it leaves unasked is named; each kind's own patterns and prefix
+    // rules are weighed against each other, never against the other kind's.
+    const std::string nf = "when = \"no_file\"\n";
+    CHECK_EQ(load("", re("^/(.*)$", "/index.php?u=$1", nf)), std::string("ok:"));
+    CHECK_EQ(load("", re("^/.*$", "/index.html", nf)), std::string("ok:"));
+    CHECK_EQ(load("", re("^/(.*)$", "unchanged", nf)), std::string("ok:"));
+    CHECK_EQ(load("", re("^/(.*)$", "/r.php?u=$1", nf) + re("^/x/(.*)$", "/y/$1", nf) + rw("/p", "/q", nf) + rw("/e", "/f", "match = \"exact\"\n" + nf)),
+             std::string("ok:rewrite_never_asked;rewrite_never_asked;"));  // the pattern after it and the prefix rule; an exact rule is asked first
+    CHECK_EQ(load("", re("^/(.*)$", "/r.php?u=$1", nf) + re("^/x/(.*)$", "/y/$1") + rw("/p", "/q")), std::string("ok:"));  // the other kind's rules are asked
+    CHECK_EQ(load("", rw("/api", "/v1", nf) + re("^/api/(.*)$", "/index.php?r=$1", nf)), std::string("ok:rewrite_behind_pattern;"));
+    CHECK_EQ(load("", rw("/api", "/v1") + re("^/api/(.*)$", "/index.php?r=$1", nf)), std::string("ok:"));  // two kinds never compete
+    CHECK_EQ(load("", re("^/\\.well-known/acme-challenge/(.*)$", "/acme/$1", nf)), std::string("ok:rewrite_skips_validation;"));
+    CHECK_EQ(load("", re("^/p/(?:a*)*$", "/x", nf)), std::string("ok:rewrite_empty_repeat;"));
+    // A no_file rule on a site where no location looks for a file or a script is never asked.
+    {
+        auto alone = [&](const std::string& site_keys) {
+            std::ofstream(dir / "w.toml") << "[[site]]\nserver_name = [\"w.test\"]\nlisten = [\"127.0.0.1:18732\"]\n" + site_keys + re("^/(.*)$", "/x/$1", nf);
+            const Config c = load_config(dir / "w.toml");
+            std::string notes;
+            for (const auto& [code, text] : c.sites[0].rewrite_notes) notes += code + ";";
+            return notes;
+        };
+        CHECK_EQ(alone("app = \"proxy\"\nupstream = \"http://127.0.0.1:9\"\n"), std::string("rewrite_no_lookup;"));
+        const std::string deny_all = "root = \"www\"\n[[site.location]]\npath = \"/\"\nhandler = \"deny\"\n";  // every path 404 whatever exists
+        CHECK_EQ(alone(deny_all), std::string("rewrite_no_lookup;"));
+        CHECK_EQ(alone("root = \"www\"\n"), std::string(""));
+        CHECK_EQ(alone(deny_all + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:9\" }\n"),
+                 std::string(""));  // a script is looked for
+    }
 
     // The notes reach -t, the error log and health as the redirect notes do, each with its severity.
     {
@@ -14088,19 +14126,29 @@ static void test_rewrite_config() {
         for (const AccessNotice& n : access_notices(c))
             if (n.code.starts_with("rewrite_")) seen += n.code + "=" + n.severity + "@" + n.site + ";";
         CHECK_EQ(seen, std::string("rewrite_takes_every_path=info@w.test;rewrite_result_refused=warning@w.test;"));
-        CHECK(c.sites[0].rewrite_always && c.sites[0].rewrites && c.sites[0].rewrite_limit == c.max_header_size);
+        CHECK(c.sites[0].rewrite_always && !c.sites[0].rewrite_no_file && c.sites[0].rewrites && c.sites[0].rewrite_limit == c.max_header_size);
+    }
+    {
+        std::ofstream(dir / "w.toml") << head + redirect_old + rw("/old/x", "/b", nf) + re("^/(.*)$", "/r.php?u=$1", nf);
+        const Config c = load_config(dir / "w.toml");
+        std::string seen;
+        for (const AccessNotice& n : access_notices(c))
+            if (n.code.starts_with("rewrite_")) seen += n.code + "=" + n.severity + ";";
+        CHECK_EQ(seen, std::string("rewrite_behind_redirect=info;rewrite_never_asked=warning;"));
+        CHECK(!c.sites[0].rewrite_always && c.sites[0].rewrite_no_file);  // no rule asked before a location is chosen
     }
     {
         std::ofstream(dir / "w.toml") << head;
         const Config c = load_config(dir / "w.toml");
-        CHECK(!c.sites[0].rewrite_always && !c.sites[0].rewrites);  // a site without rules: one flag, nothing else
+        CHECK(!c.sites[0].rewrite_always && !c.sites[0].rewrite_no_file && !c.sites[0].rewrites);  // a site without rules: one pointer, nothing else
     }
 
     // --- -t --explain prints the rules as tables that load again as the same rules
     {
         const std::string rules = re("^/((\\d)(?:-[\\w-]*)?)/.+\\.(jpe?g|png)$", "/img/p/$2/$1.$3") + rw("/old", "/new?from=old", "remainder = \"drop\"\nquery = \"drop\"\n") +
                                   rw("/a", "/b", "match = \"exact\"\n") + re("^/(?:api|assets)(?:/.*)?$", "unchanged") +
-                                  "[[site.rewrite]]\nmatch = \"regex\"\nfrom = \"^/it's/\\\\d+/(.*)$\"\nto = \"/its/$1\"\n";
+                                  "[[site.rewrite]]\nmatch = \"regex\"\nfrom = \"^/it's/\\\\d+/(.*)$\"\nto = \"/its/$1\"\n" +
+                                  re("^/static/(.*)$", "/static.php?resource=$1", nf);
         std::ofstream(dir / "w.toml") << head + rules;
         const Config c = load_config(dir / "w.toml");
         std::ostringstream out;
@@ -14110,6 +14158,7 @@ static void test_rewrite_config() {
         CHECK(has(text, "[[site.rewrite]]\nfrom = \"/old\"\nto = \"/new?from=old\"\nremainder = \"drop\"\nquery = \"drop\"\n"));
         CHECK(has(text, "[[site.rewrite]]\nfrom = \"/a\"\nmatch = \"exact\"\nto = \"/b\"\n") && has(text, "to = \"unchanged\"\n"));
         CHECK(has(text, "from = \"^/it's/\\\\d+/(.*)$\"\n"));  // a quote in the pattern: a basic string, its backslash escaped
+        CHECK(has(text, "[[site.rewrite]]\nfrom = \"^/static/(.*)$\"\nmatch = \"regex\"\nwhen = \"no_file\"\nto = \"/static.php?resource=$1\"\n"));
         std::string tables;
         for (std::size_t at = text.find("[[site.rewrite]]"); at != std::string::npos;) {
             const std::size_t next = text.find("\n[[", at + 1);
@@ -14118,8 +14167,8 @@ static void test_rewrite_config() {
         }
         std::ofstream(dir / "w.toml") << head + tables;
         const Config again = load_config(dir / "w.toml");
-        CHECK(again.sites[0].rewrite_specs.size() == 5 && c.sites[0].rewrite_specs.size() == 5);
-        for (std::size_t i = 0; i < 5 && i < again.sites[0].rewrite_specs.size(); ++i) {
+        CHECK(again.sites[0].rewrite_specs.size() == 6 && c.sites[0].rewrite_specs.size() == 6);
+        for (std::size_t i = 0; i < 6 && i < again.sites[0].rewrite_specs.size(); ++i) {
             const rewrite::Spec &a = c.sites[0].rewrite_specs[i], &b = again.sites[0].rewrite_specs[i];
             CHECK(a.from == b.from && a.to == b.to && a.match == b.match && a.when == b.when);
             CHECK((a.remainder == rewrite::Part::drop) == (b.remainder == rewrite::Part::drop) && (a.query == rewrite::Part::drop) == (b.query == rewrite::Part::drop));
@@ -14263,6 +14312,191 @@ static void test_rewrite_config() {
         CHECK(edited.sites[0].rewrites != lists.sites[0].rewrites && edited.sites[1].rewrites == lists.sites[1].rewrites);
         CHECK(&pattern_of(edited, 0, 0) == &pattern_of(lists, 0, 0) && pattern_of(edited, 0, 1) == "^/api/v2/(.*)$");
     }
+    fs::remove_all(dir);
+}
+
+// [[site.rewrite]] with when = "no_file" (docs/design-rewrite.md 5.4): the static handler asks the rules
+// at the exits its lookup already has, and nowhere else. A file, a directory's index, the redirect to a
+// directory's slash form and the 403 of a directory without an index answer themselves; nothing at the
+// path, something that is no regular file (a FIFO, a file the server cannot open) and a directory where
+// try_files does not list "$uri/" come to the fallback or the 404, and the rules are asked there, before
+// it. Once a request: a rule asked closes the window (ws.no_file), and so does a directory's index
+// routed to another location; a location that answers 404 whatever exists never asks. A request whose
+// file is found leaves the window open: no matcher ran. Then path_check, which describes the same.
+static void test_rewrite_no_file() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-nofile-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    const fs::path www = dir / "www";
+    for (const std::string sub : {"", "u/", "ud/"}) {
+        fs::create_directories(www / sub / "d");
+        fs::create_directories(www / sub / "e");
+        std::ofstream(www / sub / "f.html") << "file\n";
+        std::ofstream(www / sub / "d" / "index.html") << "index\n";
+    }
+    fs::create_directories(www / "ix");
+    fs::create_directories(www / "documents" / "manual");
+    std::ofstream(www / "ix" / "index.htm") << "its own location's\n";
+    std::ofstream(www / "fallback.html") << "fallback\n";
+    std::ofstream(www / "index.php") << "<?php\n";
+    std::ofstream(www / "documents" / "manual" / "index.html") << "documents\n";
+    for (const char* f : {"locked.html", "u/locked.html"}) {
+        std::ofstream(www / f) << "nobody reads this\n";
+        fs::permissions(www / f, fs::perms::none);
+    }
+    CHECK(::mkfifo((www / "pipe").c_str(), 0644) == 0 && ::mkfifo((www / "u" / "pipe").c_str(), 0644) == 0);
+    for (const auto& e : fs::recursive_directory_iterator(www))  // settled files: the cached ones are hits the second time
+        if (e.is_regular_file()) fs::last_write_time(e.path(), fs::file_time_type::clock::now() - std::chrono::seconds(60));
+    auto rule = [](std::string_view from, std::string_view to, std::string_view match = "regex", std::string_view when = "no_file") {
+        return "\n[[site.rewrite]]\nmatch = \"" + std::string(match) + "\"\nwhen = \"" + std::string(when) + "\"\nfrom = '" + std::string(from) + "'\nto = \"" +
+               std::string(to) + "\"\n";
+    };
+    std::ofstream(dir / "n.toml")
+        << "[[site]]\nserver_name = [\"n.test\"]\nlisten = [\"127.0.0.1:18733\"]\nroot = \"www\"\n"
+           "[[site.location]]\npath = \"/u/\"\ntry_files = [\"$uri\", \"/fallback.html\"]\n"
+           "[[site.location]]\npath = \"/ud/\"\ntry_files = [\"$uri\", \"$uri/\", \"/fallback.html\"]\n"
+           "[[site.location]]\npath = \"/s/\"\ntry_files = [\"$uri\", \"=404\"]\n"
+           "[[site.location]]\npath = \"/t/\"\ntry_files = [\"$uri\"]\n"
+           "[[site.location]]\npath = \"/z/\"\nhandler = \"deny\"\n"
+           "[[site.location]]\npath = \"/ix/\"\nindex = [\"index.htm\"]\n"
+           "[[site.location]]\npath = \"/ix/index.htm\"\nmatch = \"exact\"\n"
+           "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:9\" }\n" +
+               rule("^/en/(.*)$", "/catalog/$1?lang=en", "regex", "always") + rule("^/de/(.*)$", "/shopcat/$1?lang=de", "regex", "always") +
+               "query = \"drop\"\n" + rule("^/fr/(.*)$", "/shopcat/$1?lang=fr", "regex", "always") + rule("^/j/x(.)(.)$", "/y/$1$2/z") +
+               rule("^/u/keep/.*$", "unchanged") + rule("^/doc/(.*)$", "/f.html?doc=$1") + rule("^/shop2/(.*\\.php)$", "/$1") +
+               rule("^/catalog/(manual/?)$", "/documents/$1") + rule("^/shopcat/(.*)$", "/index.php?item=$1") + rule("^/(.*)$", "/made/$1");
+    const Config cfg = load_config(dir / "n.toml");
+    const SiteConfig& site = cfg.sites[0];
+    CHECK(site.rewrite_no_file && site.rewrite_always);
+    FileCache cache(4 << 20, 256 << 20, 0.2, 64);
+    StaticHandler handler(cfg, cache);
+    WorkerState ws;
+    rewrite::prepare(*site.rewrites, ws.rewrite_scratch);
+    // One lookup with the window open (or not): "rule:" and the result when a rule took the path, "hop:"
+    // and the path when it goes on to a fallback or another location, else the status; " open" while the
+    // window is still open (no rule was asked).
+    auto run = [&](const std::string& target, bool open = true, Method method = Method::get) {
+        ws.now = std::time(nullptr);
+        ws.site = &site;
+        ws.rewritten = false;
+        ws.rule_hop = false;
+        ws.no_file = open;
+        ws.path = target.substr(0, target.find('?'));
+        Stream s;
+        s.request.method = method;
+        s.request.target = target;
+        const LocationConfig& loc = Router::location(site, ws.path);
+        ws.method_allowed = (loc.methods & method_bit(method)) != 0;
+        const StaticHandler::Outcome out = handler.serve_location(s, loc, ws);
+        std::string r = ws.rule_hop ? "rule:" + ws.path + (ws.query.empty() ? "" : "?" + ws.query)
+                        : out == StaticHandler::Outcome::redirect ? "hop:" + ws.path
+                                                                  : std::to_string(s.response.status);
+        return r + (ws.no_file ? " open" : "");
+    };
+    // Without try_files: the 404 asks; a file, an index, the slash redirect and the 403 answer.
+    CHECK_EQ(run("/f.html"), std::string("200 open"));
+    CHECK_EQ(run("/f.html"), std::string("200 open"));  // a hit: nothing looked up, nothing asked
+    CHECK_EQ(run("/d/"), std::string("200 open"));
+    CHECK_EQ(run("/d"), std::string("301 open"));
+    CHECK_EQ(run("/e/"), std::string("403 open"));
+    CHECK_EQ(run("/e"), std::string("301 open"));
+    CHECK_EQ(run("/n"), std::string("rule:/made/n"));
+    CHECK_EQ(run("/n/"), std::string("rule:/made/n/"));
+    CHECK_EQ(run("/pipe"), std::string("rule:/made/pipe"));
+    // try_files = ["$uri", fallback]: a directory is nothing found, with its slash or without.
+    CHECK_EQ(run("/u/f.html"), std::string("200 open"));
+    CHECK_EQ(run("/u/d"), std::string("rule:/made/u/d"));
+    CHECK_EQ(run("/u/d/"), std::string("rule:/made/u/d/"));
+    CHECK_EQ(run("/u/e"), std::string("rule:/made/u/e"));
+    CHECK_EQ(run("/u/e/"), std::string("rule:/made/u/e/"));
+    CHECK_EQ(run("/u/n"), std::string("rule:/made/u/n"));
+    CHECK_EQ(run("/u/pipe"), std::string("rule:/made/u/pipe"));
+    // try_files = ["$uri", "$uri/", fallback]: a directory answers with its index or its slash redirect;
+    // one without an index goes where the fallback goes.
+    CHECK_EQ(run("/ud/f.html"), std::string("200 open"));
+    CHECK_EQ(run("/ud/d"), std::string("301 open"));
+    CHECK_EQ(run("/ud/d/"), std::string("200 open"));
+    CHECK_EQ(run("/ud/e"), std::string("301 open"));
+    CHECK_EQ(run("/ud/e/"), std::string("rule:/made/ud/e/"));
+    CHECK_EQ(run("/ud/n"), std::string("rule:/made/ud/n"));
+    // Before a status step, at the end of a list without a last step; never where every path is 404.
+    CHECK_EQ(run("/s/n"), std::string("rule:/made/s/n"));
+    CHECK_EQ(run("/t/n"), std::string("rule:/made/t/n"));
+    CHECK_EQ(run("/z/f.html"), std::string("404 open"));
+    // A file the server cannot open is a file not found (as root every file opens).
+    if (::geteuid() != 0) {
+        CHECK_EQ(run("/locked.html"), std::string("rule:/made/locked.html"));
+        CHECK_EQ(run("/u/locked.html"), std::string("rule:/made/u/locked.html"));
+    }
+    // Once: an "unchanged" rule leaves the path to the fallback, and the window is closed behind it;
+    // a closed window asks nothing; a directory's index routed to another location closes it.
+    CHECK_EQ(run("/u/keep/x"), std::string("hop:/fallback.html"));
+    CHECK_EQ(run("/u/n", false), std::string("hop:/fallback.html"));
+    CHECK_EQ(run("/ix/"), std::string("hop:/ix/index.htm"));
+    // A method the location does not serve, rescued by its fallback: the rule comes first there too.
+    CHECK_EQ(run("/u/n", true, Method::post), std::string("rule:/made/u/n"));
+    // The query: the request's own behind the rule's, or what an always rule made of it (6.1).
+    CHECK_EQ(run("/doc/x?y=1"), std::string("rule:/f.html?doc=x&y=1"));
+    ws.now = std::time(nullptr);
+    ws.site = &site;
+    ws.no_file = true;
+    ws.rule_hop = false;
+    ws.rewritten = true;  // as Dispatcher::rewrite leaves an always rule's result
+    ws.asked_path = "/en/n";
+    ws.path = "/n";
+    ws.query = "lang=en&page=2";
+    {
+        Stream s;
+        s.request.method = Method::get;
+        s.request.target = "/en/n?page=2";
+        CHECK(handler.serve_location(s, Router::location(site, ws.path), ws) == StaticHandler::Outcome::redirect);
+        CHECK(ws.rule_hop && ws.path == "/made/n" && ws.query == "lang=en&page=2" && ws.asked_path == "/en/n" && !ws.no_file);
+    }
+    // 414 past the one-pass bound, 404 for a '..' segment the groups build: answered, no hop.
+    CHECK_EQ(run("/n/" + std::string(16382, 'a')), std::string("414"));
+    CHECK_EQ(run("/j/x.."), std::string("404"));
+
+    // --- path_check names the rule, which lookup came to its fallback, and what the request became.
+    std::string err;
+    auto steps_of = [](const json::Value& v) {
+        std::string all;
+        for (const auto& s : v["steps"].items()) all += std::string(s.str()) + "\n";
+        return all;
+    };
+    auto has = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
+    json::Value v = control::path_check(cfg, site, "/doc/x?y=1", err);
+    CHECK(err.empty() && v.get("decision") == "static" && has(std::string(v.get("file")), "/www/f.html") && v["rewrite"].is_null());
+    CHECK(v["rewrite_no_file"].get("from") == "^/doc/(.*)$" && v["rewrite_no_file"].get("when") == "no_file" && v["rewrite_no_file"].get("outcome") == "rewritten" &&
+          v["rewrite_no_file"].get("path") == "/f.html" && v["rewrite_no_file"].get("query") == "doc=x&y=1" &&
+          has(std::string(v["rewrite_no_file"].get("lookup")), "no file") && has(std::string(v["rewrite_no_file"].get("lookup")), "/www/doc/x"));
+    CHECK(has(steps_of(v), "rewrite rule from \"^/doc/(.*)$\" (no_file, regex) answers it as /f.html?doc=x&y=1"));
+    v = control::path_check(cfg, site, "/f.html", err);
+    CHECK(v.get("decision") == "static" && v["rewrite_no_file"].is_null());
+    v = control::path_check(cfg, site, "/z/f.html", err);
+    CHECK(v.get("decision") == "not_found" && v["rewrite_no_file"].is_null());
+    CHECK(control::path_check(cfg, site, "/e/", err).get("decision") == "forbidden" && control::path_check(cfg, site, "/e/", err)["rewrite_no_file"].is_null());
+    v = control::path_check(cfg, site, "/ud/e/", err);
+    CHECK(v["rewrite_no_file"].get("path") == "/made/ud/e/" && has(std::string(v["rewrite_no_file"].get("lookup")), "try_files of location /ud/") &&
+          v.get("decision") == "not_found");  // the result's own lookup asks no rule again
+    v = control::path_check(cfg, site, "/u/keep/x", err);
+    CHECK(v["rewrite_no_file"].get("outcome") == "unchanged" && v.get("decision") == "static" && has(std::string(v.get("file")), "/www/fallback.html"));
+    // A script that is not there: the rule is given the whole path; one that is there is never asked.
+    v = control::path_check(cfg, site, "/shop2/index.php", err);
+    CHECK(v.get("decision") == "runs" && v["rewrite_no_file"].get("path") == "/index.php" && has(std::string(v["rewrite_no_file"].get("lookup")), "no script"));
+    v = control::path_check(cfg, site, "/index.php/articles/42", err);
+    CHECK(v.get("decision") == "runs" && v["rewrite_no_file"].is_null());
+    v = control::path_check(cfg, site, "/x.php/a", err);
+    CHECK(v["rewrite_no_file"].get("path") == "/made/x.php/a");
+    // Both kinds: each works on the path and query as the step before left them (6.1).
+    v = control::path_check(cfg, site, "/fr/chair?page=2", err);
+    CHECK(v.get("decision") == "runs" && v.get("query_string") == "item=chair&lang=fr&page=2" && v["rewrite"].get("path") == "/shopcat/chair" &&
+          v["rewrite_no_file"].get("path") == "/index.php");
+    CHECK(control::path_check(cfg, site, "/de/chair?page=2", err).get("query_string") == "item=chair&lang=de");  // what the first dropped stays dropped
+    v = control::path_check(cfg, site, "/en/manual?page=2", err);
+    CHECK(v.get("decision") == "redirect" && v.get("redirect_location") == "/en/manual/?page=2" && v["after_redirect"].get("decision") == "static" &&
+          has(std::string(v["after_redirect"].get("file")), "/www/documents/manual/index.html"));
+    fs::permissions(www / "locked.html", fs::perms::owner_all);
+    fs::permissions(www / "u" / "locked.html", fs::perms::owner_all);
     fs::remove_all(dir);
 }
 
@@ -21199,6 +21433,7 @@ int main() {
     test_redirect_rules();
     test_rewrite_rules();
     test_rewrite_config();
+    test_rewrite_no_file();
     test_response_headers();
     test_rule_cache_fields();
     test_mime_types();

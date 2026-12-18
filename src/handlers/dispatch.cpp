@@ -608,7 +608,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     Response& r = s.response;
     r.reset();
     r.keep_alive = req.keep_alive;
-    ws.rewritten = false;  // what a rewrite rule made of a request belongs to one routing of it
+    ws.rewritten = ws.no_file = ws.rule_hop = false;  // what a rewrite rule made of a request belongs to one routing of it
 
     // Bodies on requests nobody reads are drained by the connection after the response
     // (nginx behaviour); oversize bodies were already refused with 413 before we ran.
@@ -722,16 +722,24 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
                 case AuthOutcome::answered: return nullptr;
                 case AuthOutcome::pending: return &auth_pending();
             }
-    // [[site.rewrite]] (docs/configuration.md 14d, docs/design-rewrite.md 6.1): the rules asked for
-    // every request, once, with the path the checks above passed. Never for certificate validation,
-    // and never for a path that spelled a separator as an escape: a group would carry a '/' the
-    // client did not write as one. One flag test for a site without such rules.
-    if (site->rewrite_always && !ws.encoded_separator && !certificate_validation(ws.path)) switch (rewrite(s, *site, ws)) {
-            case AuthOutcome::allowed: break;
-            case AuthOutcome::answered: return nullptr;
-            case AuthOutcome::pending: return &auth_pending();
-        }
-    const LocationConfig* loc = validation ? &site->validation : &Router::location(*site, ws.path);
+    // [[site.rewrite]] (docs/configuration.md 14d, docs/design-rewrite.md 6.1): the always rules asked
+    // for every request, once, with the path the checks above passed; the no_file rules from here on,
+    // by the lookup that comes to its fallback (ws.no_file). Never for certificate validation, and
+    // never for a path that spelled a separator as an escape: a group would carry a '/' the client did
+    // not write as one. One test for a site without rules.
+    if (site->rewrites && !ws.encoded_separator && !certificate_validation(ws.path)) {
+        if (site->rewrite_always) switch (rewrite(s, *site, ws)) {
+                case AuthOutcome::allowed: break;
+                case AuthOutcome::answered: return nullptr;
+                case AuthOutcome::pending: return &auth_pending();
+            }
+        ws.no_file = site->rewrite_no_file;
+    }
+    return enter(s, *site, validation ? site->validation : Router::location(*site, ws.path), ws);
+}
+
+const LocationConfig* Dispatcher::enter(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws) {
+    const Request& req = s.request;
     // A separator spelled as a percent escape (%2F, %5C) never names a file: 404 before any
     // handler that resolves paths on disk runs, Apache's AllowEncodedSlashes Off (2026-10-02
     // alpha.45 report: /x%2F..%2Fwp-login.php reached the script). A proxied application
@@ -739,23 +747,23 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     // encodes group%2Fproject inside a path segment). One predictable test per request; the
     // site's encoded_slashes = "allow" (Apache's NoDecode, for a front controller that reads
     // REQUEST_URI) is read only once the escape was seen.
-    if (ws.encoded_separator && loc->kind != HandlerKind::proxy && !site->encoded_slashes_allow) {
+    if (ws.encoded_separator && loc.kind != HandlerKind::proxy && !site.encoded_slashes_allow) {
         static_.error(s, 404, req.keep_alive);
         return nullptr;
     }
-    if (!check_method(s, *loc, ws)) return nullptr;
+    if (!check_method(s, loc, ws)) return nullptr;
     // Endings refused before an application sees the request (a Rails site's databases,
     // logs and keys wherever they live): the static handler checks its own locations.
-    if (loc->kind != HandlerKind::static_ && !loc->deny_suffixes.empty() && refused_suffix(ws.path, loc->deny_suffixes)) {
+    if (loc.kind != HandlerKind::static_ && !loc.deny_suffixes.empty() && refused_suffix(ws.path, loc.deny_suffixes)) {
         static_.error(s, 404, req.keep_alive);
         return nullptr;
     }
     // Static locations answer OPTIONS themselves; an application (FastCGI) gets to see it.
-    if (req.method == Method::options && loc->kind == HandlerKind::static_) {
-        static_.no_content(s, loc->allow);
+    if (req.method == Method::options && loc.kind == HandlerKind::static_) {
+        static_.no_content(s, loc.allow);
         return nullptr;
     }
-    return loc;
+    return &loc;
 }
 
 bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState& ws) {
@@ -816,18 +824,12 @@ Dispatcher::AuthOutcome Dispatcher::judge(Stream& s, const SiteConfig& site, Wor
 }
 
 // [[site.rewrite]], the rules with when = "always" (docs/design-rewrite.md 6.1 to 6.3): asked once
-// with the path and the query as the client sent them. A rule that takes the path writes its result
-// into the worker's spare strings, which nothing reads, and the result takes the effective place
-// by a swap once it is whole: ws.path the path the request is answered by, ws.query its query,
-// ws.asked_path the path asked for. The target in the request never changes (the access log,
-// REQUEST_URI, the redirect to a directory's slash form). The result is then judged as a request
-// for that path is (6.2): refuse, the address rules, the password rules. It is not matched against
-// the rules again, and the redirect table is not asked about it. `allowed`: go on to the location
-// of ws.path, rewritten or not.
+// with the path and the query as the client sent them (take_rewrite, in handlers/static.hpp, which the
+// no_file rules share). The result is then judged as a request for that path is (6.2): refuse, the
+// address rules, the password rules. It is not matched against the rules of its kind again, and the
+// redirect table is not asked about it. `allowed`: go on to the location of ws.path, rewritten or not.
 Dispatcher::AuthOutcome Dispatcher::rewrite(Stream& s, const SiteConfig& site, WorkerState& ws) {
-    const rewrite::Applied a = rewrite::apply(*site.rewrites, rewrite::When::always, ws.path, redirect::query_of(s.request.target), ws.rewrite_scratch,
-                                              ws.path_spare, ws.query_spare, site.rewrite_limit);
-    switch (a.outcome) {
+    switch (take_rewrite(s, ws, rewrite::When::always)) {
         case rewrite::Outcome::none:
         case rewrite::Outcome::unchanged: return AuthOutcome::allowed;  // as a request no rule took
         case rewrite::Outcome::too_long:  // past max_header_size, or past the one-pass bound under a rule that places a group
@@ -838,21 +840,30 @@ Dispatcher::AuthOutcome Dispatcher::rewrite(Stream& s, const SiteConfig& site, W
             return AuthOutcome::answered;
         case rewrite::Outcome::rewritten: break;
     }
-#ifdef _WIN32
-    if (!windows_path_ok(ws.path_spare)) {
-        static_.error(s, 404, s.request.keep_alive);
-        return AuthOutcome::answered;
-    }
-#endif
-    ws.asked_path.swap(ws.path);   // the normalised path asked for, kept for the slash redirect and the log
-    ws.path.swap(ws.path_spare);   // the result; the spare now holds a text nobody reads
-    ws.query.swap(ws.query_spare);
-    ws.rewritten = true;
     return judge(s, site, ws, true);
+}
+
+// A no_file rule's result (6.1, step 4): through the protections as an always rule's result goes (a CORS
+// preflight to a file is not asked for a password there either), then into its own location as route()
+// enters one; a request for it in every way but the rules, which it never meets again.
+const LocationConfig* Dispatcher::rule_hop(Stream& s, WorkerState& ws, int& hops) {
+    ws.rule_hop = false;
+    if (++hops > StaticHandler::kMaxInternalRedirects) {
+        static_.error(s, 500, s.request.keep_alive);
+        return nullptr;
+    }
+    const auto& site = *static_cast<const SiteConfig*>(ws.site);
+    switch (judge(s, site, ws, true)) {
+        case AuthOutcome::allowed: break;
+        case AuthOutcome::answered: return nullptr;
+        case AuthOutcome::pending: return &auth_pending();
+    }
+    return enter(s, site, Router::location(site, ws.path), ws);
 }
 
 const LocationConfig* Dispatcher::serve_static(Stream& s, const LocationConfig& loc, WorkerState& ws, int& hops) {
     if (static_.serve_location(s, loc, ws) == StaticHandler::Outcome::done) return nullptr;
+    if (ws.rule_hop) [[unlikely]] return rule_hop(s, ws, hops);
     // try_files fallback: ws.path is the new target; route it again, bounded so two
     // locations pointing at each other cannot loop.
     if (++hops > StaticHandler::kMaxInternalRedirects) {

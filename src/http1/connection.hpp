@@ -1028,6 +1028,11 @@ private:
                     : loc->kind == HandlerKind::cgi
                         ? dispatcher_.cgi().start(*stream_, *site, *loc, ws, worker_.upstream_pool, std::move(done))
                         : dispatcher_.proxy().start(*stream_, *loc, ws, worker_.upstream_pool, std::move(done));
+                if (ws.rule_hop) [[unlikely]] {  // no script, and a no_file rule took the path: its result is routed like a fallback
+                    handler_busy_ = false;
+                    loc = dispatcher_.rule_hop(*stream_, ws, hops);
+                    continue;
+                }
                 if (req && request_gen_ == gen) {
                     upstream_ = std::move(req);
                     upstream_->on_slow(&Http1Connection::on_slow_exchange, this, gen);

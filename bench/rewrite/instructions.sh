@@ -64,6 +64,21 @@ row plain   "no rules, the cached 1 KB page"                                  "$
 row rw-miss "ten patterns, a cached file none takes (the base: no rules)"     "$RAW/none.toml"  http://127.0.0.1:8086/sub/index.html             "$RAW/rules.toml" http://127.0.0.1:8086/sub/index.html
 row rw-hit  "ten patterns, an image the first rewrites (the base: the file's own path)" "$RAW/none.toml" http://127.0.0.1:8086/img/p/2/2-small_default.jpg "$RAW/rules.toml" http://127.0.0.1:8086/2-small_default/shirt.jpg
 row proxy   "no rules, a proxied request (/json)"                             "$B/ab-agensio-proxy.toml" http://127.0.0.1:8093/json              "$B/ab-agensio-proxy.toml" http://127.0.0.1:8093/json
+# when = "no_file" (step 3): bench/ab.sh's sites on 8081 to 8083, for a base that has the always rules;
+# the base form holds Magento's always rule alone and 8083 without rules.
+if [ -f "$B/ab-nf-rules.toml" ]; then
+  cat "$B/ab-agensio.toml" "$B/ab-nf-base.toml" > "$RAW/nf-base.toml"
+  cat "$B/ab-agensio.toml" "$B/ab-nf-rules.toml" > "$RAW/nf-rules.toml"
+  chown --reference="$B/ab-agensio.toml" "$RAW/nf-base.toml" "$RAW/nf-rules.toml"
+  "$BASE" -t -c "$RAW/nf-base.toml" > "$RAW/nf-base.check" 2>&1 || { echo "nf-base.toml does not load in the base:"; head -n 3 "$RAW/nf-base.check"; exit 1; }
+  "$NEW" -t -c "$RAW/nf-rules.toml" > "$RAW/nf-rules.check" 2>&1 || { echo "nf-rules.toml does not load:"; head -n 3 "$RAW/nf-rules.check"; exit 1; }
+  row nf-found "Magento's two rules, the file the always rule leads to is there (the base: the always rule alone)" \
+      "$RAW/nf-base.toml" http://127.0.0.1:8081/static/version1702/a.css "$RAW/nf-rules.toml" http://127.0.0.1:8081/static/version1702/a.css
+  row nf-alone "WordPress multisite's no_file rules alone, a cached file (the base: no rules)" \
+      "$RAW/nf-base.toml" http://127.0.0.1:8083/sub/index.html "$RAW/nf-rules.toml" http://127.0.0.1:8083/sub/index.html
+  row nf-none "no rules, a file that is not there" "$RAW/nf-base.toml" http://127.0.0.1:8082/missing.html "$RAW/nf-rules.toml" http://127.0.0.1:8082/missing.html
+  row rw-404 "ten patterns, a file that is not there and no rule takes" "$RAW/rules.toml" http://127.0.0.1:8086/missing.html "$RAW/rules.toml" http://127.0.0.1:8086/missing.html
+fi
 
 {
   echo "# Instructions a request, with rewrite rules and without, $(date -u +%Y-%m-%d)"

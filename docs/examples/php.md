@@ -324,10 +324,11 @@ expect. A group placed in the query is percent-encoded, so `/api/a&admin=1` give
 the first that matches decides: the `"unchanged"` rule stands before the rule it is an exception
 to and leaves `/manual/img/logo.png` to be served as the file it is. A result is not matched
 again, and it meets the site's own rules like any request: a rule into a script the site does not
-run is `404`. Easy to get wrong: rules under `RewriteCond ... !-f` (only where no file answers)
-are not this table's `always` rules; for one front controller that is `try_files`, as in the
-recipe above. An Apache rule without `QSA` whose target holds a query, and an nginx replacement
-ending in `?`, drop the request's query: `query = "drop"`.
+run is `404`. Easy to get wrong: a rule under `RewriteCond %{REQUEST_FILENAME} !-f` (only where no
+file answers) is a `when = "no_file"` rule, as in the next recipe, and one front controller for
+every missing path is `try_files`, as in the recipe above. An Apache rule without `QSA` whose
+target holds a query, and an nginx replacement ending in `?`, drop the request's query: `query =
+"drop"`.
 
 **Check it.**
 
@@ -346,6 +347,64 @@ any site.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
 [Plain PHP](../configuration.md#2-plain-php-app--php).
+
+## Files a script makes the first time they are asked for
+
+**When:** a script makes a file on its first request and writes it where the next request finds
+it (thumbnails, resized images, compiled stylesheets), and the application's `.htaccess` sends a
+path to the script only under `RewriteCond %{REQUEST_FILENAME} !-f`, or its nginx configuration
+does it in a `try_files ... @rewrite` block.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/photos.example.com.toml
+[[site]]
+server_name = ["photos.example.com"]
+root = "/var/www/photos.example.com/web"
+app = "php"
+user = "photos"
+tls = "auto"
+
+[[site.rewrite]]               # /thumbs/2024/beach-640.jpg: the file once it is there, the script before
+match = "regex"
+when = "no_file"
+from = '^/thumbs/(.+)-(\d+)\.(jpe?g|png|webp)$'
+to = "/thumb.php?src=$1.$3&width=$2"
+```
+
+**What it does.** `/thumbs/2024/beach-640.jpg` is served as the file `thumbs/2024/beach-640.jpg`
+when it is there, with nothing asked. When it is not, the rule is asked where the location would
+answer `404`, and the request runs `thumb.php` with `QUERY_STRING` `src=2024/beach.jpg&width=640`;
+the script makes the file, and from then on the file answers. A path the rule does not take is
+`404` as before. The rule is asked once, with the path that was looked up: its result is not
+matched again, so `thumb.php` missing too is a `404`, never a loop. `refuse`, the address rules
+and the password rules judge the result as they judged the address asked for. Easy to get wrong: a
+`no_file` rule is asked only where a location looks for a file or a script; on a proxied site it
+is never asked (`agensio -t` says so, `rewrite_no_lookup`). On a site with a front controller
+(`try_files` ending in `/index.php`), the rule is asked before the front controller, and a path it
+does not take still reaches `/index.php`.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+agensio ctl path-check photos.example.com /thumbs/2024/beach-640.jpg   # rewrite_no_file: the lookup, the script, its query
+```
+
+**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
+version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
+any site.
+
+**MCP:** `path_check` names the no_file rule that took the path, the lookup that came to it, and the script and query it led to.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite).
 
 ## Grav
 

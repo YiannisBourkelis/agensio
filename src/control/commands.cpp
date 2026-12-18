@@ -1079,6 +1079,60 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
     };
     std::string scratch;
     linre::Scratch matching;
+    auto too_long_text = [&](const std::string& rule, const rewrite::Rule& r) {
+        return "414: " + rule + " takes " + path +
+               (path.size() > rewrite::kMaxGroupPath && r.spans != 0
+                    ? ", which is longer than 16,384 bytes, the longest path a rule that places a group is asked to rewrite"
+                    : ", and its result is longer than [server] max_header_size (" + std::to_string(site.rewrite_limit) + " bytes)");
+    };
+    // [[site.rewrite]] when = "no_file" (5.4): asked once a request, where a lookup comes to its fallback
+    // or its not-found answer (`lookup` says which), never by a location that answers 404 whatever
+    // exists; a directory's index routed to another location closes the window unasked. 1: the request
+    // was rewritten and is judged again from the top; 2: `answered` holds the answer; 0: the lookup goes
+    // on to its own last step.
+    bool no_file_open = site.rewrite_no_file && !encoded && !path.starts_with("/.well-known/acme-challenge/") && !path.starts_with("/.well-known/pki-validation/");
+    json::Value answered;
+    auto ask_no_file = [&](const LocationConfig& l, const std::string& lookup) -> int {
+        if (!no_file_open || l.handler == "deny") return 0;
+        no_file_open = false;
+        std::string to_path, to_query;
+        const rewrite::Applied a = rewrite::apply(*site.rewrites, rewrite::When::no_file, path, query, matching, to_path, to_query, site.rewrite_limit);
+        if (a.outcome == rewrite::Outcome::none) {
+            steps.push(path + ": " + lookup + "; no rewrite rule of when = \"no_file\" matches");
+            return 0;
+        }
+        json::Value rj = rewrite_rule_json(*a.rule);
+        rj.set("lookup", lookup);
+        const std::string rule = "rewrite rule " + rule_text(*a.rule);
+        switch (a.outcome) {
+            case rewrite::Outcome::unchanged:
+                rj.set("outcome", "unchanged");
+                v.set("rewrite_no_file", std::move(rj));
+                steps.push(path + ": " + lookup + "; " + rule + " takes the path and leaves it as it is (to = \"unchanged\"): the location goes on as for a path no rule took");
+                return 0;
+            case rewrite::Outcome::too_long:
+                rj.set("outcome", "too_long");
+                v.set("rewrite_no_file", std::move(rj));
+                steps.push(path + ": " + lookup);
+                answered = finish("too_long", 414, too_long_text(rule, *a.rule));
+                return 2;
+            case rewrite::Outcome::not_a_path:
+                rj.set("outcome", "not_a_path");
+                v.set("rewrite_no_file", std::move(rj));
+                steps.push(path + ": " + lookup);
+                answered = finish("not_found", 404, "404: " + rule + " takes " + path + ", and the path it builds from the groups holds a '.' or '..' segment, which is never resolved");
+                return 2;
+            default:
+                rj.set("outcome", "rewritten").set("path", to_path).set("query", to_query);
+                v.set("rewrite_no_file", std::move(rj));
+                steps.push(path + ": " + lookup + "; " + rule + " answers it as " + to_path + (to_query.empty() ? std::string() : "?" + to_query) +
+                           "; refuse, the address rules and the password rules judge the new path too, and no rewrite rule is asked again");
+                path = std::move(to_path);
+                query = std::move(to_query);
+                rewritten = true;
+                return 1;
+        }
+    };
     for (int hop = 0; hop <= StaticHandler::kMaxInternalRedirects; ++hop) {
         if (const RefusePattern* p = refuse::decide(site.refuse, path, scratch)) {
             v.set("refused_by", p->text);
@@ -1160,16 +1214,12 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                         case rewrite::Outcome::unchanged:
                             rj.set("outcome", "unchanged");
                             v.set("rewrite", std::move(rj));
-                            steps.push(path + ": " + rule + " takes the path and leaves it as it is (to = \"unchanged\"): no other rewrite rule is asked");
+                            steps.push(path + ": " + rule + " takes the path and leaves it as it is (to = \"unchanged\"): no other rule of its kind is asked");
                             break;
                         case rewrite::Outcome::too_long:
                             rj.set("outcome", "too_long");
                             v.set("rewrite", std::move(rj));
-                            return finish("too_long", 414,
-                                          "414: " + rule + " takes " + path +
-                                              (path.size() > rewrite::kMaxGroupPath && a.rule->spans != 0
-                                                   ? ", which is longer than 16,384 bytes, the longest path a rule that places a group is asked to rewrite"
-                                                   : ", and its result is longer than [server] max_header_size (" + std::to_string(site.rewrite_limit) + " bytes)"));
+                            return finish("too_long", 414, too_long_text(rule, *a.rule));
                         case rewrite::Outcome::not_a_path:
                             rj.set("outcome", "not_a_path");
                             v.set("rewrite", std::move(rj));
@@ -1235,7 +1285,13 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             }
             const std::string file = fs_of(script);
             v.set("file", file);
-            if (!stat_is(file, false)) return finish("not_found", 404, "404: no script " + file + " for " + describe(loc) + ", answered before the application");
+            if (!stat_is(file, false)) {
+                switch (ask_no_file(loc, "no script " + file + " for " + describe(loc))) {
+                    case 1: continue;
+                    case 2: return answered;
+                }
+                return finish("not_found", 404, "404: no script " + file + " for " + describe(loc) + ", answered before the application");
+            }
             if (rewritten) {  // what the script is told (6.4): the new query, and the target as the client sent it
                 v.set("query_string", query);
                 return finish("runs", 0, "runs " + script + (info.empty() ? "" : " with PATH_INFO " + info) + " (" + describe(loc) + "), with QUERY_STRING \"" + query +
@@ -1267,11 +1323,13 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                 if (&owner != &loc) {
                     steps.push(path + ": its index " + i + " belongs to " + describe(owner) + ", routed there");
                     path = candidate;
+                    no_file_open = false;  // a directory's index meets no rewrite rule
                     return 2;
                 }
                 if (!site.access.empty() && access::rule_for(site, candidate) != access::rule_for(site, path)) {
                     steps.push(path + ": another access rule decides its index " + i + ", so it is routed as a request for " + candidate);
                     path = candidate;
+                    no_file_open = false;
                     return 2;
                 }
                 file = fs_of(candidate);
@@ -1291,6 +1349,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                 }
                 if (r == 2) continue;
                 if (stat_is(fs_of(path), true)) return finish("forbidden", 403, "403: a directory without an index file");
+                switch (ask_no_file(loc, "no directory " + fs_of(path))) {
+                    case 1: continue;
+                    case 2: return answered;
+                }
                 return finish("not_found", 404, "404: no such directory");
             }
             file = fs_of(path);
@@ -1302,6 +1364,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             if (stat_is(file, true)) {
                 if (slash_form()) continue;
                 return directory_redirect();
+            }
+            switch (ask_no_file(loc, "no file " + file)) {
+                case 1: continue;
+                case 2: return answered;
             }
             return finish("not_found", 404, "404: no file " + file);
         }
@@ -1329,18 +1395,35 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                     }
                     break;
                 case TryStep::Kind::status:
-                    return finish(step.status == 404 ? "not_found" : "status", step.status,
-                                  std::to_string(step.status) + (loc.handler == "deny" ? ": " + describe(loc) + " answers 404 whatever exists"
-                                                                                       : ": try_files of " + describe(loc) + " ends in =" + std::to_string(step.status)));
+                    switch (ask_no_file(loc, "try_files of " + describe(loc) + " found no file or directory, before its =" + std::to_string(step.status))) {
+                        case 1: next = true; break;
+                        case 2: return answered;
+                        default:
+                            return finish(step.status == 404 ? "not_found" : "status", step.status,
+                                          std::to_string(step.status) + (loc.handler == "deny" ? ": " + describe(loc) + " answers 404 whatever exists"
+                                                                                               : ": try_files of " + describe(loc) + " ends in =" + std::to_string(step.status)));
+                    }
+                    break;
                 case TryStep::Kind::fallback:
-                    steps.push(path + ": no file or directory, so try_files sends it to " + step.target);
-                    path = step.target;
-                    next = true;
+                    switch (ask_no_file(loc, "try_files of " + describe(loc) + " found no file or directory, before its fallback " + step.target)) {
+                        case 1: next = true; break;
+                        case 2: return answered;
+                        default:
+                            steps.push(path + ": no file or directory, so try_files sends it to " + step.target);
+                            path = step.target;
+                            next = true;
+                    }
                     break;
             }
             if (next) break;
         }
-        if (!next) return finish("not_found", 404, "404: try_files of " + describe(loc) + " found nothing");
+        if (!next) {
+            switch (ask_no_file(loc, "try_files of " + describe(loc) + " found nothing")) {
+                case 1: continue;
+                case 2: return answered;
+            }
+            return finish("not_found", 404, "404: try_files of " + describe(loc) + " found nothing");
+        }
     }
     return finish("error", 500, "500: more than " + std::to_string(StaticHandler::kMaxInternalRedirects) + " internal redirects");
 }

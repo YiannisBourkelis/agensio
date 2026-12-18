@@ -454,6 +454,28 @@ void StaticHandler::redirect_slash(Stream& s, WorkerState& ws) {
 // where the append threw (the memory-safety review of 2026-11-19, M19).
 void fs_path_of(const LocationConfig& loc, WorkerState& ws) { script_split::file_of(loc, ws.path, ws.fs_path); }
 
+rewrite::Outcome take_rewrite(const Stream& s, WorkerState& ws, rewrite::When when) {
+    const auto& site = *static_cast<const SiteConfig*>(ws.site);
+    const std::string_view query = ws.rewritten ? std::string_view(ws.query) : redirect::query_of(s.request.target);
+    const rewrite::Applied a = rewrite::apply(*site.rewrites, when, ws.path, query, ws.rewrite_scratch, ws.path_spare, ws.query_spare, site.rewrite_limit);
+    if (a.outcome != rewrite::Outcome::rewritten) return a.outcome;
+#ifdef _WIN32
+    if (!windows_path_ok(ws.path_spare)) return rewrite::Outcome::not_a_path;
+#endif
+    if (!ws.rewritten) ws.asked_path.swap(ws.path);  // the normalised path asked for, kept for the slash redirect and the log
+    ws.path.swap(ws.path_spare);                     // the result; the spare now holds a text nobody reads
+    ws.query.swap(ws.query_spare);
+    ws.rewritten = true;
+    return a.outcome;
+}
+
+rewrite::Outcome ask_no_file(const Stream& s, WorkerState& ws) {
+    ws.no_file = false;  // once a request: the result, and a fallback after it, never ask again
+    const rewrite::Outcome o = take_rewrite(s, ws, rewrite::When::no_file);
+    ws.rule_hop = o == rewrite::Outcome::rewritten;
+    return o;
+}
+
 // The index file of the directory ws.path (which ends with '/'): `found` with it open and
 // ws.fs_path at it, `responded` when there is none (ws.fs_path at the directory), or
 // `redirect` when the index belongs to another location. That last case is nginx's
@@ -498,6 +520,7 @@ StaticHandler::Lookup StaticHandler::index_lookup(const LocationConfig& loc, Wor
             (!site->access.empty() && access::rule_for(*site, ws.path) != access::rule_for(*site, std::string_view(ws.path).substr(0, path_len))) ||
             (!site->auth.empty() && access::auth_rule_for(*site, ws.path) != access::auth_rule_for(*site, std::string_view(ws.path).substr(0, path_len)))) {
             f.close();
+            ws.no_file = false;       // a directory's index meets no rewrite rule (docs/design-rewrite.md 6.1)
             return Lookup::redirect;  // ws.path is now the index path; the caller routes it again
         }
         ws.path.resize(path_len);
@@ -523,31 +546,28 @@ static bool slash_form(WorkerState& ws) {
 // for a directory, and is 404 otherwise.
 StaticHandler::Lookup StaticHandler::plain_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws, File& f,
                                                   FileInfo& fi) {
-    const bool keep_alive = s.request.keep_alive;
     if (ws.path.back() == '/') {
         const Lookup r = index_lookup(loc, ws, f, fi);
         if (r != Lookup::responded) return r;
         FileInfo dir;
-        const bool exists = stat_path(ws.fs_path.c_str(), dir) && dir.is_directory;
-        error(s, exists ? 403 : 404, keep_alive);
-        return Lookup::responded;
+        if (stat_path(ws.fs_path.c_str(), dir) && dir.is_directory) {  // the location's own answer, never a fallback (5.4)
+            error(s, 403, s.request.keep_alive);
+            return Lookup::responded;
+        }
+        return not_found(s, loc, ws, nullptr);
     }
     fs_path_of(loc, ws);
     f = File::open(ws.fs_path.c_str());
-    if (!f.is_open() || !f.info(fi)) {
-        error(s, 404, keep_alive);
-        return Lookup::responded;
+    if (f.is_open() && f.info(fi)) {
+        if (fi.is_regular) return Lookup::found;
+        if (fi.is_directory) {
+            if (slash_form(ws)) return Lookup::redirect;
+            redirect_slash(s, ws);
+            return Lookup::responded;
+        }
     }
-    if (fi.is_directory) {
-        if (slash_form(ws)) return Lookup::redirect;
-        redirect_slash(s, ws);
-        return Lookup::responded;
-    }
-    if (!fi.is_regular) {
-        error(s, 404, keep_alive);
-        return Lookup::responded;
-    }
-    return Lookup::found;
+    f.close();
+    return not_found(s, loc, ws, nullptr);  // nothing there, nothing the server can open, no regular file
 }
 
 // try_files (nginx semantics, minus variables other than $uri): the first element that
@@ -556,7 +576,6 @@ StaticHandler::Lookup StaticHandler::plain_lookup(Stream& s, const LocationConfi
 // and a path is an internal redirect the caller routes again. Nothing matched is 404.
 StaticHandler::Lookup StaticHandler::try_files_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws,
                                                       File& f, FileInfo& fi) {
-    const bool keep_alive = s.request.keep_alive;
     const bool dir_uri = ws.path.back() == '/';
     for (const TryStep& step : loc.try_files) {
         switch (step.kind) {
@@ -583,14 +602,30 @@ StaticHandler::Lookup StaticHandler::try_files_lookup(Stream& s, const LocationC
                 break;
             }
             case TryStep::Kind::status:
-                error(s, step.status, keep_alive);
-                return Lookup::responded;
-            case TryStep::Kind::fallback:
-                ws.path = step.target;
-                return Lookup::redirect;
+            case TryStep::Kind::fallback: return not_found(s, loc, ws, &step);  // the last step (parse_try_files)
         }
     }
-    error(s, 404, keep_alive);
+    return not_found(s, loc, ws, nullptr);
+}
+
+// The lookup found nothing to answer with (docs/design-rewrite.md 5.4): the no_file rules are asked
+// here, once a request, before the location's fallback or its 404, whatever brought the lookup here;
+// never by a location that answers 404 whatever exists. A rule's result goes back to the caller as a
+// hop (ws.rule_hop), which the dispatcher judges and routes as a request for it.
+StaticHandler::Lookup StaticHandler::not_found(Stream& s, const LocationConfig& loc, WorkerState& ws, const TryStep* last) {
+    const bool keep_alive = s.request.keep_alive;
+    if (ws.no_file && loc.handler != "deny") switch (ask_no_file(s, ws)) {
+            case rewrite::Outcome::rewritten: return Lookup::redirect;
+            case rewrite::Outcome::too_long: error(s, 414, keep_alive); return Lookup::responded;
+            case rewrite::Outcome::not_a_path: error(s, 404, keep_alive); return Lookup::responded;
+            case rewrite::Outcome::none:
+            case rewrite::Outcome::unchanged: break;  // as a path no rule took: the location's own last step
+        }
+    if (last && last->kind == TryStep::Kind::fallback) {
+        ws.path = last->target;
+        return Lookup::redirect;
+    }
+    error(s, last ? last->status : 404, keep_alive);
     return Lookup::responded;
 }
 

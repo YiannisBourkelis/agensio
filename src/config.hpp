@@ -343,12 +343,14 @@ struct SiteConfig {
     // at load (core/rewrite.hpp), held through a pointer, so the copies of the configuration the
     // server holds share one set; never changed afterwards, and asked by each worker with its own
     // scratch. rewrite_always: the set has rules asked before a location is chosen (when =
-    // "always"), the one flag a request tests. rewrite_limit: [server] max_header_size, which bounds
+    // "always"); rewrite_no_file: rules asked where a lookup comes to its fallback or its 404 (when =
+    // "no_file"). rewrite_limit: [server] max_header_size, which bounds
     // what a rule may build (414 past it). rewrite_notes: what -t, the error log and health say
     // about the rules (a pattern that takes every path, a prefix rule a pattern answers before).
     std::vector<rewrite::Spec> rewrite_specs;
     std::shared_ptr<const rewrite::RuleSet> rewrites;
     bool rewrite_always = false;
+    bool rewrite_no_file = false;
     std::size_t rewrite_limit = 16 * 1024;
     std::vector<std::pair<std::string, std::string>> rewrite_notes;  // code, text
     // [[site.response_headers]] (alpha.89, docs/headers.md 2, core/response_rules.hpp): the rules as

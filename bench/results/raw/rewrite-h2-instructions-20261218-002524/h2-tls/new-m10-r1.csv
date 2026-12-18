@@ -1,0 +1,5 @@
+# started on Fri Dec 18 00:25:14 2026
+
+38646098366,,instructions:u,4019021344,100.00,3.20,insn per cycle
+12073490709,,cycles:u,4019021344,100.00,,
+286095139,,L1-icache-load-misses,4019021344,100.00,,

@@ -51,6 +51,11 @@ public:
     // try_files fallback routed to (ws.path is the new target). `hops` bounds the chain.
     const LocationConfig* serve_static(Stream& s, const LocationConfig& loc, WorkerState& ws, int& hops);
 
+    // A when = "no_file" rule's result (ws.rule_hop, set by a lookup: the static handler's, or a
+    // script's that found no script): judged as a request for it and routed to its own location, which
+    // is returned as route() returns one. nullptr when s.response is the answer. A hop of the chain.
+    const LocationConfig* rule_hop(Stream& s, WorkerState& ws, int& hops);
+
     // Once a second from the worker's flush timer: the counts of access lines held back in a
     // second that is over (refusals, report-mode clients past the per-second cap) are written.
     void access_log_tick(WorkerState& ws, std::time_t now);
@@ -87,6 +92,11 @@ private:
     AuthOutcome judge(Stream& s, const SiteConfig& site, WorkerState& ws, bool preflight);
     // [[site.rewrite]], when = "always": the rules asked once; a result is swapped in and judged.
     AuthOutcome rewrite(Stream& s, const SiteConfig& site, WorkerState& ws);
+    // The location chosen for ws.path, entered: what route() and a rule's hop check before its
+    // handler runs. nullptr when s.response is the answer. Inlined: it is route()'s tail on every
+    // request, and as a call of its own it cost the one-stream HTTP/2 row 7 % of its user cycles
+    // (instruction-cache misses; +13 instructions). Defined in dispatch.cpp, its only caller.
+    [[gnu::always_inline]] inline const LocationConfig* enter(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws);
 
     StaticHandler& static_;
     FcgiHandler& fcgi_;

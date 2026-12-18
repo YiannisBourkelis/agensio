@@ -50,8 +50,18 @@ bool resolve_script(const LocationConfig& loc, WorkerState& ws, std::string& pat
 std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& loc,
                                                    WorkerState& ws, UpstreamPool& pool, std::function<void()> done) {
     std::string path_info;
+    const std::size_t routed = ws.path.size();
     if (!resolve_script(loc, ws, path_info)) {
-        upstream_error(s, 404);
+        int status = 404;
+        if (ws.no_file) {  // [[site.rewrite]] when = "no_file" (docs/design-rewrite.md 5.4): given the whole path as routed
+            ws.path.resize(routed);  // without the index a directory's path was given
+            switch (ask_no_file(s, ws)) {
+                case rewrite::Outcome::rewritten: return nullptr;  // ws.rule_hop: the connection routes the result; `done` is not called
+                case rewrite::Outcome::too_long: status = 414; break;
+                default: break;
+            }
+        }
+        upstream_error(s, status);
         s.response.upstream = "cgi:no_script";
         done();
         return nullptr;

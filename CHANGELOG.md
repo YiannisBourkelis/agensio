@@ -2,6 +2,70 @@
 
 ## 0.1.0-alpha.159 (unreleased)
 
+- **Rewrite rules: `when = "no_file"`, a rule asked only where the site has nothing at the path.**
+  It is the place of most `.htaccess` rules, those under `RewriteCond %{REQUEST_FILENAME} !-f`,
+  and of nginx's `try_files $uri @rewrite`: a file a script makes the first time it is asked for
+  (Magento's `/static/`, thumbnails), a network's sub-site addresses (WordPress multisite). Step 3 of
+  `docs/design-rewrite.md`; a configuration that named it was refused until now.
+
+  The rule is asked once, at the exits the location's own lookup already has: before the last
+  step of `try_files` (its fallback or its status) or at the end of a list without one; at the 404
+  of a location without `try_files`; in a PHP or CGI location where the script is not a file, with
+  the whole path as routed (`/blog/x.php/a`). Whatever brought the lookup there is the same:
+  nothing at the path, something that is no regular file, a directory without an index where
+  `"$uri/"` is listed, a file the server cannot open. No reason is read and no filesystem call is
+  added. It is never asked where the location answers or a rule refuses: a file that is served, a
+  directory's index, the slash redirect, the `403` of a directory without an index, a refused
+  path, an application's own not-found page, a proxied or a `deny` location.
+
+  It is asked with the path that was looked up and the query as it is then, so after an `always`
+  rule it starts from what that rule built: `/en/chair?page=2`, by `^/en/(.*)$` to
+  `/catalog/$1?lang=en` and, no file being there, by `^/catalog/(.*)$` to `/index.php?item=$1`,
+  runs the script with `item=chair&lang=en&page=2`. A request is rewritten at most twice, once by
+  each kind, and a result is never matched by its own kind again. A match passes `refuse`, the
+  address rules and the password rules and goes to its own location, like an `always` rule's
+  result; a path no rule takes, or one an `"unchanged"` rule takes, goes on to the fallback or the
+  404 as before.
+
+  `agensio -t`, the error log and health note a `no_file` rule a redirect rule answers first
+  (`rewrite_behind_redirect`: it is asked only where an `always` rule leads to its paths), a rule
+  a catch-all pattern of its kind before it leaves unasked (`rewrite_never_asked`), and `no_file`
+  rules on a site where every location proxies or denies (`rewrite_no_lookup`). `path_check`
+  answers `rewrite_no_file`, the rule with the `lookup` that came to it ("no file
+  /srv/shop/static/a.css", "try_files of location / found no file or directory, before its
+  fallback /index.php"), and `-t --explain` prints `when`. `docs/configuration.md` 14d has the
+  table of exits, and the cookbook a recipe, "Files a script makes the first time they are asked
+  for".
+
+  What it costs (one worker, base the commit before, `bench/results/ab-20261218-005617.md` and the
+  counts beside it): nothing where no rule is asked. A site with `no_file` rules alone serving a
+  file is 12 instructions a request above the same file on a site without rules (the A/B row
+  1.000), and Magento's two rules serving the file the `always` rule leads to 41 fewer than that
+  rule alone (0.984); the same system calls, no allocation. A file a script makes is answered for
+  the price of the lookup that found nothing, one `openat`, about 1 us beside the same script asked
+  directly (1.084). A WordPress sub-site's address of a script that is there checks the script
+  twice, one `newfstatat` and one allocation more. A site without rules: the cached page 4,572
+  instructions before and 4,564 after, the HTTP/2 rows 10 to 13 fewer, a missing file 19 more (its
+  404 now passes the step), a proxied request 41 more of 17,700 with fewer cycles. The A/B's rows
+  read 0.97 to 1.033, but for the proxy rows (1.014 to 1.066) and the PHP rows (1.04, the site
+  without rules as much as the one with them), which swung while other programs used the machine;
+  the counts above are what changed. The HTTP/3 rows read 0.988 to 1.011
+  (`ab-20261218-011414.md`). The first build of the step
+  had made the end of the routing a call of its own, which moved the hot code: the HTTP/2 rows read
+  1.10 to 1.14 and the one-stream h2c row counted 7 % more cycles. It is inlined
+  (`rewrite-h2-instructions-20261218-002524.md`, `rewrite-instructions-20261218-004508.md`,
+  `rewrite-calls-20261218-004932.md`).
+
+  Tests: `test_rewrite_no_file`, every exit through the handler and through `path_check`, and 23
+  rows of `tests/rewrite.sh`, run by the integration suite: the twelve cases of a file, a
+  directory with and without an index and nothing under each form of `try_files`, a FIFO, a file
+  the server cannot open, a missing CGI script and a PHP one beside a script that is there with
+  path info, an `"unchanged"` rule of each kind, a rule asked once, the queries of both kinds
+  joined and dropped, a directory reached through both kinds, a rule a redirect covers, the
+  protections and a password on the result, `OPTIONS`, the length bounds at the step, a POST
+  routed past another request, `path_check`. On the commit before, the server refuses the
+  configuration and those rows fail.
+
 - **Rewrite rules: `[[site.rewrite]]` answers a path as another path of the same site.** The
   visitor keeps the address they asked for and nothing tells them of the path behind it; a redirect
   sends them to the new address, a rewrite hides it. This is the part of `docs/design-rewrite.md`
@@ -11,9 +75,8 @@
   placed as `$1`, `${12}` or `${name}` and an optional query. PrestaShop's image addresses and its
   webservice are written this way, and so is an address kept while its files moved
   (`docs/configuration.md` 14d, two recipes in the cookbook). Rules asked only where no file
-  answers (`when = "no_file"`, the place of most `.htaccess` rules) are the next step: a
-  configuration that names it is refused until then, and a managed site has no field for rules
-  yet, so `site_update` cannot set them.
+  answers (`when = "no_file"`, the place of most `.htaccess` rules) are the entry above. A managed
+  site has no field for rules yet, so `site_update` cannot set them.
 
   A rule is asked once and its result is never matched again: `/a` to `/b` and `/b` to `/c`
   answers `/a` by the file `/b`. A loop cannot be written, so there is nothing like `last`,

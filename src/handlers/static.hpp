@@ -166,6 +166,9 @@ private:
     Lookup plain_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi);
     Lookup try_files_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi);
     Lookup index_lookup(const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi);
+    // Where a lookup found nothing to answer with: the no_file rules first, then `last` (try_files'
+    // fallback or status step), else 404.
+    Lookup not_found(Stream& s, const LocationConfig& loc, WorkerState& ws, const TryStep* last);
 
     void serve_entry(Stream& s, EntryPtr e);  // takes ownership of the ref; picks a twin by Accept-Encoding
     // loc.add_headers, or loc.hashed_headers for a name with a content hash (`path` is the
@@ -197,5 +200,19 @@ void make_etag(std::int64_t mtime, std::uint64_t size, std::string& out);
 // The filesystem path for ws.path under the location: root + path, or with `alias` the
 // alias directory in place of the location prefix (nginx semantics). Result in ws.fs_path.
 void fs_path_of(const LocationConfig& loc, WorkerState& ws);
+
+// [[site.rewrite]] (docs/design-rewrite.md 6.1 to 6.3): the site's rules of one kind asked once, with
+// ws.path and the query as it is at this step (the one sent, or what an always rule built). A rule
+// that takes the path writes its result into the worker's spare strings, which nothing reads, and the
+// result takes its place by a swap once it is whole: ws.path the path the request is answered by,
+// ws.query its query, ws.asked_path the path the client asked for. The target in the request never
+// changes (the access log, REQUEST_URI, the redirect to a directory's slash form). Only `rewritten`
+// changes ws; the caller judges the result and routes it. A result the Windows path rules refuse is
+// `not_a_path`, 404 as a '..' segment.
+rewrite::Outcome take_rewrite(const Stream& s, WorkerState& ws, rewrite::When when);
+// The rules of when = "no_file" (5.4), asked by a lookup that came to its fallback or its 404 while the
+// window is open (ws.no_file, opened by the routing of the request): closes it, and marks the hop
+// (ws.rule_hop) when a rule rewrote the request. The lookups call it, and nothing else does.
+rewrite::Outcome ask_no_file(const Stream& s, WorkerState& ws);
 
 }  // namespace agensio

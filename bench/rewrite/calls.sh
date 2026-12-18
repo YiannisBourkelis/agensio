@@ -11,8 +11,8 @@
 #
 # usage, from the repository's root, in the image of bench/rewrite/Dockerfile:
 #   bench/rewrite/calls.sh [-b BINARY] [-B BASE_BINARY]
-#   -B  a binary of the commit before the rules: the rows of a site without rules are measured with
-#       it too, so the file says what a site that has none pays for the code being there
+#   -B  a binary of an earlier commit: the rows of a site without rules are measured with it too,
+#       so the file says what a site that has none pays for the code added since
 set -uo pipefail
 export LC_ALL=C
 BIN=build/agensio; BASE=""; ARGS="$*"
@@ -25,6 +25,11 @@ OUT=$ROOT/bench/results/rewrite-calls-$STAMP.md
 yes 'agensio rewrite benchmark: one kilobyte of a page.' | head -c 1024 > "$T/www/sub/index.html"
 yes 'agensio rewrite benchmark: one kilobyte of an image.' | head -c 1024 > "$T/www/img/p/2/2-small_default.jpg"
 printf '<?php\necho "url=", $_GET["url"] ?? "-", "\\n";\n' > "$T/www/webservice/dispatcher.php"
+# when = "no_file" (step 3): Magento's static file and the script that makes one, WordPress's admin script.
+mkdir -p "$T/www/static" "$T/www/wp-admin"
+yes 'agensio rewrite benchmark: one kilobyte of a stylesheet.' | head -c 1024 > "$T/www/static/a.css"
+printf '<?php\necho "made ", $_GET["resource"] ?? "-", "\\n";\n' > "$T/www/static.php"
+printf '<?php\necho "admin\\n";\n' > "$T/www/wp-admin/index.php"
 # php-fpm, for the script rows (skipped where it is not installed): two children, a connection a request.
 PHPFPM=$(command -v php-fpm8.4 || command -v php-fpm8.3 || command -v php-fpm || true); FPM_PID=""; PHP=no
 if [ -n "$PHPFPM" ]; then
@@ -42,6 +47,18 @@ for variant in plain rules; do
   $TOOL config agensio "$T" $PORT 1 "$variant" | sed 's/^workers = 1$/workers = 1\nmax_requests_per_connection = 1000000/' > "$T/run/$variant.toml"
   # The script's location last: a `[[site.location]]` table belongs to the site above it, whatever stands between.
   [ $PHP = yes ] && printf '\n[[site.location]]\npath = ".php"\nmatch = "suffix"\nhandler = "fastcgi"\nfastcgi = { socket = "unix:%s/php/fpm.sock" }\n' "$T" >> "$T/run/$variant.toml"
+  "$BIN" -t -c "$T/run/$variant.toml" > "$T/run/$variant.check" 2>&1 || { echo "the $variant configuration does not load:"; head -n 3 "$T/run/$variant.check"; rmdir "$RAW"; exit 1; }
+done
+
+# Magento's two rules (an always rule into /static/, a no_file rule to its script) and WordPress
+# multisite's two no_file rules alone (docs/design-rewrite.md 10), on the site without rules.
+rw() {  # from, to, [no_file]
+  printf '\n[[site.rewrite]]\nmatch = "regex"\nfrom = '\''%s'\''\nto = "%s"\n' "$1" "$2"
+  [ -z "${3:-}" ] || printf 'when = "no_file"\n'
+}
+{ cat "$T/run/plain.toml"; rw '^/static/version\d*/(.*)$' '/static/$1'; rw '^/static/(.*)$' '/static.php?resource=$1' nf; } > "$T/run/magento.toml"
+{ cat "$T/run/plain.toml"; rw '^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$' '/$1' nf; rw '^/[_0-9a-zA-Z-]+/(.*\.php)$' '/$1' nf; } > "$T/run/multisite.toml"
+for variant in magento multisite; do
   "$BIN" -t -c "$T/run/$variant.toml" > "$T/run/$variant.check" 2>&1 || { echo "the $variant configuration does not load:"; head -n 3 "$T/run/$variant.check"; rmdir "$RAW"; exit 1; }
 done
 
@@ -81,6 +98,16 @@ if [ $PHP = yes ]; then
   # differ by the rule alone (the script's longer answer is an allocation of its own in both).
   case_row "no rules, the script with a query of 28 bytes"            plain "/webservice/dispatcher.php?url=products/12/combinations"
   case_row "ten patterns, an address rewritten to the script with that query" rules /api/products/12/combinations
+fi
+case_row "Magento's rules, the file the always rule leads to is there (the no_file rule not asked)" magento /static/version1702/a.css
+case_row "Magento's rules, a file that is not there and no rule takes (the no_file rules asked)"    magento /missing.html
+case_row "WordPress multisite's no_file rules alone, a cached file"                                 multisite /sub/index.html
+if [ $PHP = yes ]; then
+  case_row "no rules, Magento's script with the query its rule writes"                              plain "/static.php?resource=b.css"
+  case_row "Magento's rules, a file that is not there: the no_file rule gives it to the script"    magento /static/version1702/b.css
+  case_row "no rules, a script that is there"                                                       plain /wp-admin/index.php
+  case_row "WordPress multisite's no_file rules alone, a script that is there (no rule asked)"      multisite /wp-admin/index.php
+  case_row "WordPress multisite's no_file rules alone, a sub-site's address of that script"         multisite /site2/wp-admin/index.php
 else
   echo "the script rows are skipped: php-fpm is not installed"
 fi
@@ -99,7 +126,7 @@ fi
   echo "- Command: \`bench/rewrite/calls.sh $ARGS\` (in agensio-devbox:rewrite); one worker, one kept HTTP/1.1 connection, access log off"
   echo "- Each figure: a run of 1,100 requests less a run of 100, over 1,000; raw \`strace -c\` tables and counts in \`bench/results/raw/rewrite-calls-$STAMP/\`"
   [ $PHP = yes ] && echo "- The script rows: $("$PHPFPM" -v | head -n 1), two children on a unix socket, a connection a request (\`keep_conn\` off, the default); only agensio is traced and counted"
-  [ -n "$BASE" ] && echo "- \"The commit before\": $("$BASE" --version 2>/dev/null | head -n 1) at \`${BASE#"$ROOT"/}\`, which has no rewrite rules"
+  [ -n "$BASE" ] && echo "- \"The commit before\": $("$BASE" --version 2>/dev/null | head -n 1) at \`${BASE#"$ROOT"/}\`, asked only on a site without rules"
   echo
   echo "| the site and the request | system calls a request | allocations a request |"
   echo "|---|---|---|"

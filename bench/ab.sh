@@ -57,6 +57,18 @@
 #             written). A base without the table gets the same site without rules and is asked for
 #             the file's own path, /img/p/2/2-small_default.jpg: the same bytes on both sides, so
 #             the rows measure the rules. core/rewrite.hpp and the dispatcher's rewrite step.
+#             "rw-404:/missing.html:64" (the same site, a path no rule takes and no file answers:
+#             always rules alone, the 404 where a no_file rule would be asked). when = "no_file"
+#             (design 9, step 3): "nf-found:/static/version1702/a.css:64" (127.0.0.1:8081,
+#             Magento's two rules, the file the always rule leads to is there: both kinds, the
+#             no_file rule not asked), "nf-made:/static/version1702/b.css:64" (the same, the file
+#             missing: the no_file rule runs static.php; a base without the kind is asked for
+#             /static.php?resource=b.css), "nf-none:/missing.html:64" and "nf-none-php:/index.php:64"
+#             (127.0.0.1:8082, no rules), "nf-alone:/sub/index.html:64" and
+#             "nf-wp:/wp-admin/index.php:64" (127.0.0.1:8083, WordPress multisite's two no_file
+#             rules alone, a cached file and a script that is there; a base gets the site without
+#             rules). The PHP rows through a php-fpm pool of the script's own, skipped without
+#             php-fpm; a base without the kind gets Magento's always rule alone.
 #             With -P also "proxy-hdr:/json:64" (127.0.0.1:8091, the benchmark
 #             upstream behind a site with set, default and remove rules: the upstream loop's half)
 #             and "proxy-cache:/json:64" (127.0.0.1:8089, the same site with a success-only
@@ -261,6 +273,36 @@ out += rule("^/c/([\\w.-]+)/.+\\.(jpe?g|png|webp|avif)$", "/img/c/$1.$2")
 out += rule("^/api(?:/(.*))?$", "/webservice/dispatcher.php?url=$1")
 sys.stdout.write(out)
 RW_RULES
+  # when = "no_file" (docs/design-rewrite.md 9, step 3), each row its own: on 8081 Magento's two rules
+  # (an always rule into /static/, a no_file rule to the script that makes a file), asked for a file
+  # that is there and for one the script makes; on 8082 a site without rules, a missing file and a
+  # PHP script; on 8083 WordPress multisite's two no_file rules alone, a cached file and a script that
+  # is there. A base without the kind gets Magento's always rule alone and 8083 without rules, and is
+  # asked for the script by its own path. PHP through a php-fpm pool of this script's own (rows
+  # skipped without php-fpm); its CPU is not the server's and is not counted.
+  NFW="$BENCH/tmp/ab-nf-www"
+  mkdir -p "$NFW/static" "$NFW/sub" "$NFW/wp-admin" "$BENCH/tmp/ab-php"
+  cp -p "$BENCH/www/index.html" "$NFW/static/a.css"; cp -p "$BENCH/www/sub/index.html" "$NFW/sub/index.html"
+  printf '<?php echo "made ", $_GET["resource"] ?? "", "\\n";\n' > "$NFW/static.php"
+  printf '<?php echo "index\\n";\n' > "$NFW/index.php"; printf '<?php echo "admin\\n";\n' > "$NFW/wp-admin/index.php"
+  PHPFPM=$(command -v php-fpm8.4 || command -v php-fpm8.3 || command -v php-fpm || true); NF_PHP=""
+  [ -n "$PHPFPM" ] && NF_PHP="php = { socket = \"unix:$BENCH/tmp/ab-php/fpm.sock\" }"
+  nf_site() {  # port, rules
+    printf '\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%s"]\nroot = "%s"\n%s\n' "$1" "$NFW" "$NF_PHP"
+    [ -z "$NF_PHP" ] || printf '\n[[site.location]]\npath = ".php"\nmatch = "suffix"\nhandler = "fastcgi"\n'
+    printf '%s\n' "$2"
+  }
+  nf_rule() {  # from, to, [no_file]
+    printf '\n[[site.rewrite]]\nmatch = "regex"\nfrom = '\''%s'\''\nto = "%s"\n' "$1" "$2"
+    [ -z "${3:-}" ] || printf 'when = "no_file"\n'
+  }
+  magento_always=$(nf_rule '^/static/version\d*/(.*)$' '/static/$1')
+  magento_file=$(nf_rule '^/static/(.*)$' '/static.php?resource=$1' nf)
+  multisite=$(nf_rule '^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$' '/$1' nf)$(nf_rule '^/[_0-9a-zA-Z-]+/(.*\.php)$' '/$1' nf)
+  { nf_site 8081 "$magento_always$magento_file"; nf_site 8082 ""; nf_site 8083 "$multisite"; } > "$BENCH/tmp/ab-nf-rules.toml"
+  { nf_site 8081 "$magento_always"; nf_site 8082 ""; nf_site 8083 ""; } > "$BENCH/tmp/ab-nf-base.toml"
+  SPECS+=("nf-found:/static/version1702/a.css:64" "nf-alone:/sub/index.html:64" "nf-none:/missing.html:64" "rw-404:/missing.html:64")
+  [ -n "$NF_PHP" ] && SPECS+=("nf-made:/static/version1702/b.css:64" "nf-wp:/wp-admin/index.php:64" "nf-none-php:/index.php:64")
   # A TLS site on 8449 that sends HSTS on the 1 KB answer: the site's hsts key (0.1.0-alpha.75 on),
   # or for a base before it the / location's add_headers, the same field on that answer; each
   # side gets the form its binary loads (start below).
@@ -398,10 +440,20 @@ if [ $PROXY = 1 ]; then
   "$ROOT/build/agensio_upstream" -p 9100 -w 1 >>"$RAW/upstream.log" 2>&1 &
   UP_PID=$!
 fi
+# The no_file rows' php-fpm (-A): eight children, so the pool is never what a row waits for.
+FPM_PID=""
+if [ $ACCESS = 1 ] && [ -n "${NF_PHP:-}" ]; then
+  FPM_DIR="$BENCH/tmp/ab-php"; rm -f "$FPM_DIR/fpm.sock"
+  printf '[global]\npid = %s/fpm.pid\nerror_log = %s/fpm.log\ndaemonize = no\n[ab]\nlisten = %s/fpm.sock\npm = static\npm.max_children = 8\n' "$FPM_DIR" "$FPM_DIR" "$FPM_DIR" > "$FPM_DIR/fpm.conf"
+  "$PHPFPM" -n -y "$FPM_DIR/fpm.conf" -F -p "$FPM_DIR" >>"$RAW/php-fpm.log" 2>&1 &
+  FPM_PID=$!
+  for _ in $(seq 1 50); do [ -S "$FPM_DIR/fpm.sock" ] && break; sleep 0.1; done
+  [ -S "$FPM_DIR/fpm.sock" ] || { echo "php-fpm did not start"; cat "$RAW/php-fpm.log"; kill "$FPM_PID" 2>/dev/null; exit 1; }
+fi
 
-PID=""; SIDE_PROXY=0; SIDE_H2=0; SIDE_H3=0
+PID=""; SIDE_PROXY=0; SIDE_H2=0; SIDE_H3=0; SIDE_NF=0
 start() {  # binary
-  for port in 8080 8443 8085 8087 8486 8088 8091 8092 8093 8094 8095 8449 8098 8099; do
+  for port in 8080 8443 8081 8082 8083 8085 8086 8087 8486 8088 8091 8092 8093 8094 8095 8449 8098 8099; do
     nc -z 127.0.0.1 "$port" 2>/dev/null && { echo "port $port is busy; stop the running server first"; exit 1; }
   done
   local cfg="$BENCH/tmp/ab-agensio.toml"
@@ -429,6 +481,11 @@ start() {  # binary
     for f in ab-rw-rules.toml ab-rw-none.toml; do  # the rewrite site in the form this side loads
       cat "$cfg" "$BENCH/tmp/$f" > "$BENCH/tmp/ab-side-rw.toml"
       if "$1" -t -c "$BENCH/tmp/ab-side-rw.toml" >/dev/null 2>&1; then cfg="$BENCH/tmp/ab-side-rw.toml"; [ $f = ab-rw-rules.toml ] && SIDE_RW=1; echo "  (rewrite rows: ${f#ab-rw-})"; break; fi
+    done
+    SIDE_NF=0
+    for f in ab-nf-rules.toml ab-nf-base.toml; do  # the no_file sites in the form this side loads
+      cat "$cfg" "$BENCH/tmp/$f" > "$BENCH/tmp/ab-side-nf.toml"
+      if "$1" -t -c "$BENCH/tmp/ab-side-nf.toml" >/dev/null 2>&1; then cfg="$BENCH/tmp/ab-side-nf.toml"; SIDE_NF=1; [ $f = ab-nf-rules.toml ] && SIDE_NF=2; echo "  (no_file rows: ${f#ab-nf-})"; break; fi
     done
     cat "$cfg" "$BENCH/tmp/ab-baseline.toml" > "$BENCH/tmp/ab-side-base.toml" && cfg="$BENCH/tmp/ab-side-base.toml"  # every side loads it
     local hdr="ab-hdr-rules.toml ab-hdr-plain.toml ab-hdr-loc.toml ab-hdr-none.toml"
@@ -474,7 +531,7 @@ start() {  # binary
   fi
 }
 stop() { [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true; PID=""; sleep 0.3; }
-trap 'stop; [ -n "$UP_PID" ] && kill "$UP_PID" 2>/dev/null; true' EXIT
+trap 'stop; [ -n "$UP_PID" ] && kill "$UP_PID" 2>/dev/null; [ -n "$FPM_PID" ] && kill "$FPM_PID" 2>/dev/null; true' EXIT
 cpu_seconds() {  # user + system CPU of the server process
   if [ -d /proc ]; then
     awk -v tck="$(getconf CLK_TCK)" '{ printf "%.3f", ($14+$15)/tck }' "/proc/$PID/stat"
@@ -505,6 +562,11 @@ measure() {  # side round -> appends "side round spec cpu_us rps" lines to $RAW/
       exact) url="http://127.0.0.1:8088$path" ;;
       rw-miss) url="http://127.0.0.1:8086$path" ;;
       rw-hit) if [ $SIDE_RW = 1 ]; then url="http://127.0.0.1:8086$path"; else url="http://127.0.0.1:8086/img/p/2/2-small_default.jpg"; fi ;;
+      rw-404) url="http://127.0.0.1:8086$path" ;;
+      nf-found) [ $SIDE_NF -gt 0 ] || continue; url="http://127.0.0.1:8081$path" ;;
+      nf-made) [ $SIDE_NF -gt 0 ] || continue; if [ $SIDE_NF = 2 ]; then url="http://127.0.0.1:8081$path"; else url="http://127.0.0.1:8081/static.php?resource=b.css"; fi ;;
+      nf-none|nf-none-php) [ $SIDE_NF -gt 0 ] || continue; url="http://127.0.0.1:8082$path" ;;
+      nf-alone|nf-wp) [ $SIDE_NF -gt 0 ] || continue; url="http://127.0.0.1:8083$path" ;;
       proxy-hdr) [ $SIDE_PROXY = 1 ] || continue; url="http://127.0.0.1:8091$path" ;;
       proxy-cache) [ $SIDE_PROXY = 1 ] || continue; url="http://127.0.0.1:8089$path" ;;
       auth) url="http://127.0.0.1:8096$path" ;;

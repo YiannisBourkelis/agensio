@@ -3446,23 +3446,26 @@ to    = "/webservice/dispatcher.php?url=$1"
 | `from` | the path the rule takes, as `match` reads it | required |
 | `match` | `"prefix"` (whole segments), `"exact"`, `"regex"` | `"prefix"` |
 | `to` | a path of this site with an optional `?query`, or `"unchanged"` | required |
-| `when` | `"always"`: asked for every request | `"always"`, the only value in this version |
+| `when` | `"always"`: asked for every request, before a location is chosen; `"no_file"`: asked where the location finds no file or script (below) | `"always"` |
 | `remainder` | `"keep"` or `"drop"` (prefix rules): the rest of the path after `to` | `"keep"` |
 | `query` | `"keep"` or `"drop"`: the request's query after the query `to` writes | `"keep"` |
 
 `match`, `remainder` and `query` mean what they mean in `[[site.redirect]]`. There is no `status`
 and no `cache`, since a rewrite never answers the visitor, and there are no flags.
 
-- **A rule is asked once, and its result is never matched again.** With `/a` to `/b` and `/b` to
-  `/c`, `/a` is answered by the file `/b` and `/b` by the file `/c`. Rules copied from nginx or an
-  `.htaccess` file that rely on a second pass are written as one rule each. A loop cannot be
-  written, so there is nothing like `last`, `break`, `[L]` or `[END]` to stop one.
-- **Which rule decides:** an exact rule for the path; else the first pattern that matches, in the
-  order written; else the longest prefix. Exact and prefix rules go by what they name, never by
-  their place in the file; patterns cannot be ranked that way, so theirs is the file's order. A
-  pattern is asked before a prefix rule, so beside `from = "/static"` the rule
-  `^/static/v\d+/(.*)$` answers the paths it takes. Two rules of one `match` with the same `from`
-  are refused.
+- **Each kind is asked once, and a result is never matched by its own kind again.** With `/a` to
+  `/b` and `/b` to `/c`, `/a` is answered by the file `/b` and `/b` by the file `/c`. Rules copied
+  from nginx or an `.htaccess` file that rely on a second pass are written as one rule each. A
+  request is rewritten at most twice, once by an `always` rule and then, where no file answers what
+  it built, once by a `no_file` rule (below). A loop cannot be written, so there is nothing like
+  `last`, `break`, `[L]` or `[END]` to stop one.
+- **Which rule decides**, among the rules of one `when`: an exact rule for the path; else the first
+  pattern that matches, in the order written; else the longest prefix. Exact and prefix rules go
+  by what they name, never by their place in the file; patterns cannot be ranked that way, so
+  theirs is the file's order. A pattern is asked before a prefix rule, so beside
+  `from = "/static"` the rule `^/static/v\d+/(.*)$` answers the paths it takes. Two rules of one
+  `match` with the same `from` and `when` are refused. An `always` rule and a `no_file` rule never
+  compete: where the request is decides which kind is asked.
 - **A pattern describes the whole path, from its first `/` to its end.** `^/old/.*$` is "every
   path below `/old/`". A pattern that could match in the middle of a path is refused at load
   (`^/a|/b$` reads as "starts with `/a`, or ends with `/b`": write `^(?:/a|/b)$`), and so is one
@@ -3528,6 +3531,61 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
   a directory (`from = "/docs/"`, `to = "/manual"`) is answered by the directory's index, no
   redirect.
 
+**`when = "no_file"`** is the place of most `.htaccess` rules under `RewriteCond %{REQUEST_FILENAME}
+!-f` and of nginx's `try_files $uri @rewrite`: a rule asked only where the site has nothing at the
+path. Magento's static files, made by a script the first time they are asked for:
+
+```toml
+[[site.rewrite]]
+match = "regex"
+from  = '^/static/version\d*/(.*)$'
+to    = "/static/$1"
+
+[[site.rewrite]]
+match = "regex"
+when  = "no_file"
+from  = '^/static/(.*)$'
+to    = "/static.php?resource=$1"
+```
+
+`/static/version1702/a.css` is answered as `/static/a.css` by the first rule; where that file is
+there it is served, and where it is not the second rule is asked with `/static/a.css` and the
+script makes it. A `no_file` rule is asked once, at the exits the location's own lookup has:
+
+| the location | a `no_file` rule is asked |
+|---|---|
+| files, with `try_files` | before the last step (the fallback path, or the status), once no step before it answered; at the end of a list that has no such step |
+| files, without `try_files` | at its 404 |
+| PHP, CGI | where the script, after the path info is split off, is not a file; the rule is given the whole path as routed (`/blog/x.php/a`) |
+| a proxied location, a `handler = "deny"` location | never |
+
+- **Whatever brought the lookup there:** nothing at the path, something that is no regular file, a
+  directory without an index where `"$uri/"` is listed, a file the server cannot open. A
+  location that lists `"$uri"` alone finds nothing at a directory, so the rule is asked there.
+  No reason is read and no filesystem call is added: the rule stands where the fallback stands.
+- **Not asked where the location answers or a rule refuses:** a file that is served, a
+  directory's index, the redirect to the slash form, the `403` of a directory without an index in
+  a location without `try_files`, a path refused by name or ending, a method the location does not
+  serve (`405`), an application's own not-found page. Nor for a `try_files` fallback's target or a
+  directory's index routed to another location: nothing else meets the rules.
+- **The path and the query as they are at that step:** the path that was looked up (the address
+  asked for, or what an `always` rule built) and its query. With `^/en/(.*)$` to
+  `/catalog/$1?lang=en` (`always`) and `^/catalog/(.*)$` to `/index.php?item=$1` (`no_file`),
+  `/en/chair?page=2` is answered as `/index.php?item=chair&lang=en&page=2`; had the first rule said
+  `query = "drop"`, `page=2` would be gone for good.
+- **A match** passes `refuse`, the address rules and the password rules and goes to the new path's
+  location, as an `always` rule's result does; no rule is asked again, so a result that is not
+  there either gets its location's own answer (its fallback, or `404`). A path no rule takes, or
+  one a `"unchanged"` rule takes, falls back as before: an exception does not promise a `404` where
+  the location falls back to `/index.php`.
+- **A redirect rule** that names a path answers it first, so a `no_file` rule there is asked only
+  where an `always` rule leads to the path; `agensio -t` notes it (`rewrite_behind_redirect`).
+
+It differs from Apache's `!-f` with `!-d` and nginx's `!-e` in two corners, both the lookup's own
+answers of long standing: a directory without an index where `"$uri/"` is listed, and a file the
+server cannot read, ask the rule where those servers answer `403`. Design section 5.4 has the
+table and why.
+
 What each handler is told after a rewrite:
 
 | | value |
@@ -3568,9 +3626,9 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   a `.` or `..` segment, `%2F`, `%5C` or a control character, a bare `$`, `\1`, `$0`, `$1` before a
   digit, a group the pattern lacks, a final `?`; `remainder` on a rule that is not a prefix rule,
   `query` or `remainder` beside `"unchanged"`, query parameters in `from`; `status` or `cache`
-  (they are `[[site.redirect]]`'s); the same `from` twice; an exact or prefix rule no request can
-  reach, because `refuse` covers its whole `from` or a redirect rule answers every path it names
-  first.
+  (they are `[[site.redirect]]`'s); the same `from` twice in one `when`; an exact or prefix rule no
+  request can reach, because `refuse` covers its whole `from`, or, for an `always` rule, a
+  redirect rule answers every path it names first.
 - **Noted** by `agensio -t`, the error log and health: a rule whose fixed result the site's own
   rules answer `404` (`rewrite_result_refused`); a pattern that takes every path of the site, in
   the words that fit its result (`rewrite_takes_every_path`, and `rewrite_one_answer` when every
@@ -3578,7 +3636,11 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   pattern that takes its paths first (`rewrite_behind_pattern`); a rule over the certificate
   validation paths (`rewrite_skips_validation`); a pattern that repeats something that can match
   nothing, as `(a*)*` does, which engines read differently (`rewrite_empty_repeat`); the 414 of
-  long paths above (`rewrite_long_path`).
+  long paths above (`rewrite_long_path`). Of the `no_file` rules: one a redirect rule covers
+  (`rewrite_behind_redirect`), a rule a catch-all pattern of its kind before it leaves unasked
+  (`rewrite_never_asked`; the catch-all itself, the usual form of a `no_file` rule, says nothing),
+  and `no_file` rules on a site where no location looks for a file or a script, every location
+  proxied or `deny` (`rewrite_no_lookup`).
 - **In the logs:** the access log shows the request as sent. A refusal by an address rule, a
   failed password and an application's failure name both paths in the error log: `... (a rewrite
   rule's answer for /team)`.
@@ -3592,19 +3654,22 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   58 KB where no other site writes them (ten patterns of the first example's kind), and 25 KB where
   all but one are another site's too. Each site is charged its patterns' whole size against its
   256 KB, whoever shares them. Measured in `bench/results/`, see the design's section 9: a path
-  no rule takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us.
+  no rule takes costs 0.04 us on a site with ten patterns, an image one rewrites 0.16 us. A
+  `no_file` rule costs nothing where it is not asked (a file that is found, a script that is
+  there) and adds no filesystem call where it is: a file its script makes is answered for the
+  price of the lookup that found nothing, about 1 us beside the script asked directly.
 
 `path_check` (`agensio ctl path-check NAME PATH`, MCP `path_check`) answers "which rule took the
 request?": it names the rule by its `from` and `match`, says whether it changed the path or left
 it, gives the path and the query the handler is given (`rewrite`, `query_string`, a proxied
 application's `upstream_target`), and where the answer is the redirect to the slash form it
-follows that one step and says what answers the request that follows (`after_redirect`).
-`agensio -t --explain` prints the rules as the tables above.
+follows that one step and says what answers the request that follows (`after_redirect`). A
+`no_file` rule that was asked is `rewrite_no_file`, with the lookup that came to it (`lookup`:
+"no file /srv/shop/static/a.css", "try_files of location / found no file or directory, before its
+fallback /index.php") beside `rewrite`, the `always` rule. `agensio -t --explain` prints the rules
+as the tables above.
 
-`when = "no_file"` (a rule asked only where no file answers, the place of most `.htaccess` rules
-under `RewriteCond ... !-f`) and rules on a managed site (`site_update`) come with later steps of
-the design; a configuration that names `"no_file"` is refused, and until then a front controller
-is `try_files`, as before.
+Rules on a managed site (`site_update`) come with a later step of the design.
 
 ## 15. Control socket
 
