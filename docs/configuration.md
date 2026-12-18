@@ -3478,6 +3478,12 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
   alternation and `(?i)`. It is matched in linear time whatever the pattern and the path, so no
   pattern can stall a worker. What cannot be matched that way is refused with the construct and
   its place: back-references, look-ahead and look-behind, `\b`.
+- **The path is matched byte by byte**, as nginx and Apache httpd match it by default. `.` is one
+  byte, and a character beyond ASCII is its UTF-8 bytes: `é` in a pattern matches the path's `é`
+  (sent as `%C3%A9`), but `^/u/.$` does not, and `\w`, `\d` and `[a-z]` are ASCII. `(?i)` folds
+  `A-Z` and `a-z` only, so `(?i)^/ΚΑΤΗΓΟΡΙΑ/` does not match `/κατηγορια/`: write both spellings,
+  `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/`. A class that holds such a character (`[é]`) and `\p{...}` are
+  refused, with `(?:é|è)` to write instead.
 - **`to` is a path of this site**, written as a URL is written (a space is `%20`). A scheme, a host
   or a fragment is refused: sending a visitor elsewhere is `[[site.redirect]]`, fetching from
   elsewhere is a proxy location. A pattern rule places its groups with `$1` to `$9`, `${12}` for a
