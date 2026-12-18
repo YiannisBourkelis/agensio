@@ -24,7 +24,9 @@
   `rules.front_controller` must be one of its entry points; Magento's `/media/` reaches `get.php` by
   a third rule; a network below `/network/` also needs its own front controller, a location of the
   site's root additions. A network made before WordPress 3.5, whose uploads go through
-  `wp-includes/ms-files.php`, is not served: the preset never runs a script below `wp-includes/`.
+  `wp-includes/ms-files.php`, adds a third rule and an exact location for that one script: the
+  preset runs no other script below `wp-includes/`, and an exact location naming one file is the
+  site's own decision.
   Found on the way and fixed in the entries below: DokuWiki's editor posting to a nice address (405,
   now asks the `no_file` rules) and a CGI script that answers without reading its body (502).
 

@@ -1024,9 +1024,13 @@ sub-site); `/shop2/wp-admin/post.php`; `/shop2/wp-login.php` and a login posted 
 index; a page of a sub-site that is no file; the network below `/network/`. Found there: the network
 below `/network/` needs, beside the prefixed rules, its own front controller, a location of the site's
 root additions (`try_files` ending in `/network/index.php`), since the preset's is `/index.php`. Not
-asked: the legacy `files/` address. Its script is below `wp-includes/`, a directory the `wordpress`
-preset shields, where no `.php` runs and a location written below it keeps the shield's refusals, so
-the rule's result is a 404; the recipe says such a network is not served.
+asked there: the legacy `files/` address, whose script is below `wp-includes/`, a directory the
+`wordpress` preset shields. A prefix location written below a shield keeps its refusals, but an
+exact location naming one file is the site's own decision (`apply_preset`), so the recipe adds one
+for `/wp-includes/ms-files.php` with the rule above; checked against the release build on
+2026-12-18 with a stand-in script under php-fpm (the root site's and a sub-site's address, the
+visitor's query dropped, the script asked directly, another script below `wp-includes/` still 404),
+and the location by a unit test.
 
 **DokuWiki** (the first live test: no database, and groups placed in a query). Its template maps
 the root and `index.php` to `doku.php` itself; `index.php` would redirect there.

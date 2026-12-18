@@ -147,8 +147,23 @@ try_files = ["$uri", "$uri/", "/network/index.php?$query_string"]
 ```
 
 A network made before WordPress 3.5 also serves its uploads through `wp-includes/ms-files.php`
-(`/files/...`), a script below `wp-includes/`, which the preset never runs: such a network is
-not served by these rules.
+(`/files/2020/01/photo.jpg`, `/shop2/files/...`). The preset runs no script below `wp-includes/`,
+but an exact location naming that one script is the site's own decision, and a third rule sends
+the addresses there. As in WordPress's `.htaccess` of that time, it comes before any file test
+(`when` left at `always`) and drops the request's own query (no `QSA`):
+
+```toml
+[[site.rewrite]]               # /files/..., /shop2/files/...
+match = "regex"
+from = '^/(?:[_0-9a-zA-Z-]+/)?files/(.+)$'
+to = "/wp-includes/ms-files.php?file=$1"
+query = "drop"
+
+[[site.location]]              # this one script below wp-includes/ runs; any other there is still 404
+path = "/wp-includes/ms-files.php"
+match = "exact"
+handler = "fastcgi"
+```
 
 **Check it.**
 
@@ -161,7 +176,8 @@ agensio ctl path-check example.com /shop2/wp-includes/js/jquery/jquery.min.js
 **On a managed site.** The rules are given in a file; the change waits for a person's code from
 an authenticator app ([approvals.md](../approvals.md)). WP-CLI, run as the site's account, makes
 the network (`wp core multisite-install`) and its sites (`wp site create --slug=shop2`). The
-`/network/` location goes into the site's root additions file
+`/network/` location, and for a network before 3.5 the `ms-files.php` location (its rule goes in
+the rules file with the others), go into the site's root additions file
 (`sites.d/example.com.root.toml`, root's; see [Add headers to a preset's directory without losing
 its shield](#add-headers-to-a-presets-directory-without-losing-its-shield)).
 

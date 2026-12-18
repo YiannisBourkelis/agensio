@@ -3266,6 +3266,17 @@ static void test_presets() {
     CHECK(up.deny_suffixes.size() == 34 && up.add_headers.size() == 1 && up.origin == "preset:wordpress");  // 13 PHP spellings, 21 of kSourceBackups
     CHECK(Router::location(w, "/wp-includes/js/x.js").final);
     CHECK(Router::location(w, "/wp-admin/").path == "/");
+    // A network made before WordPress 3.5 (docs/examples/php.md): an exact location naming
+    // wp-includes/ms-files.php runs that one script; every other script below the shield stays refused.
+    write("wpms.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
+                       "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                       "[[site.location]]\npath = \"/wp-includes/ms-files.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n");
+    Config mscfg = load_config(dir / "wpms.toml");
+    const LocationConfig& ms = Router::location(mscfg.sites[0], "/wp-includes/ms-files.php");
+    CHECK(ms.exact && ms.kind == HandlerKind::fastcgi);
+    const LocationConfig& inc = Router::location(mscfg.sites[0], "/wp-includes/other.php");
+    CHECK(inc.path == "/wp-includes/" && inc.final && inc.kind == HandlerKind::static_ &&
+          std::find(inc.deny_suffixes.begin(), inc.deny_suffixes.end(), ".php") != inc.deny_suffixes.end());
     CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
     CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
