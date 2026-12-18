@@ -4494,6 +4494,7 @@ static void test_site_binary() {
     tr.sites_root = "/var/www";
     tr.dry_run = true;
     if (!root && status) {
+#ifdef AGENSIO_HAS_TLS
         json::Value d = tasks::execute(tr);
         std::string env;
         for (const auto& e : d["env"].items()) env += std::string(e.str()) + "\n";
@@ -4505,7 +4506,6 @@ static void test_site_binary() {
         tr.dry_run = false;
         json::Value r = tasks::execute(tr);
         CHECK(!r["ok"].boolean() && r["binary_unapproved"].boolean() && !r["ran"].boolean() && r.get("error").find("never approved by a person") != std::string::npos);
-#ifdef AGENSIO_HAS_TLS
         tr.approved_sha256 = std::string(64, 'b');
         r = tasks::execute(tr);
         CHECK(r["binary_unapproved"].boolean() && r.get("error").find("not the one a person approved") != std::string::npos);
@@ -4519,6 +4519,13 @@ static void test_site_binary() {
         fs::permissions(dir / "app" / "bin" / "shop", fs::perms::owner_all);
         r = tasks::execute(tr);
         CHECK(r["binary_unapproved"].boolean() && !r["ran"].boolean() && r["binary"].get("sha256") != sha);
+#else
+        // A build without OpenSSL hashes nothing, so it runs no binary (tasks.cpp): refused, dry run or not.
+        for (const bool dry : {true, false}) {
+            tr.dry_run = dry;
+            const json::Value r = tasks::execute(tr);
+            CHECK(!r["ok"].boolean() && r.get("error").find("a build without OpenSSL runs none") != std::string::npos);
+        }
 #endif
         tr.ctx.entry.clear();
         CHECK(tasks::execute(tr).get("error").find("names no entry") != std::string::npos);
