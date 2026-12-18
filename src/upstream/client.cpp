@@ -860,7 +860,7 @@ void UpstreamRequest::send_head() {
     conn_->async_write(asio::buffer(out_), immediate(pool_.context(), [self](const asio::error_code& ec, std::size_t) {
         if (self->phase_ != Phase::sending) return;
         if (ec) {
-            if (self->try_retry(ec)) return;
+            if (self->try_retry(ec) || self->body_refused(ec)) return;
             self->fail(UpstreamFailure::closed_early, ec);
             return;
         }
@@ -892,7 +892,7 @@ void UpstreamRequest::send_body_next() {
                           [self, last](const asio::error_code& ec, std::size_t) {
                               if (self->phase_ != Phase::sending_body) return;
                               if (ec) {
-                                  self->fail(UpstreamFailure::closed_early, ec);
+                                  if (!self->body_refused(ec)) self->fail(UpstreamFailure::closed_early, ec);
                                   return;
                               }
                               if (last) self->body_sent();
@@ -917,7 +917,7 @@ void UpstreamRequest::send_body_next() {
                           [self, last](const asio::error_code& wec, std::size_t) {
                               if (self->phase_ != Phase::sending_body) return;
                               if (wec) {
-                                  self->fail(UpstreamFailure::closed_early, wec);
+                                  if (!self->body_refused(wec)) self->fail(UpstreamFailure::closed_early, wec);
                                   return;
                               }
                               if (last) self->body_sent();
@@ -929,6 +929,18 @@ void UpstreamRequest::send_body_next() {
 void UpstreamRequest::connected() {
     phase_ = Phase::sending;
     send_head();
+}
+
+// A CGI script that exits with its body unread (RFC 3875 4.2) refuses the write still out: a broken
+// pipe, or the reset a unix socket closed with bytes unread gives. Its output waits in the socket, so
+// the body ends there and the answer is read; the client's unread rest is drained by its connection,
+// as for any handler that answers without reading. Apache's mod_cgi ("silly script stopped reading")
+// and lighttpd do the same. In 0.1.0-alpha.159 and before, a body larger than the socket holds was a
+// 502 there, logged as a script that printed no header block.
+bool UpstreamRequest::body_refused(const std::error_code& ec) {
+    if (!body_optional() || (ec != asio::error::broken_pipe && ec != asio::error::connection_reset)) return false;
+    body_sent();
+    return true;
 }
 
 void UpstreamRequest::body_sent() {

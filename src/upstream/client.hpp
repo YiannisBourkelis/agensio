@@ -359,12 +359,16 @@ protected:
     // EOF from the upstream while receiving: true when that legitimately ended the
     // response (HTTP close-delimited bodies); false means closed_early.
     virtual bool on_eof() { return false; }
-    // A reset read as the end of the output, as EOF is: a CGI script's, which may exit with its body
-    // unread (RFC 3875 4.2), and a unix socket closed with bytes unread resets its peer.
-    virtual bool reset_is_eof() const noexcept { return false; }
+    // The peer may end with its request body unread: a CGI script (RFC 3875 4.2). Its input and output
+    // are one unix socket, which, closed with bytes unread, resets its peer: a reset is then the end of
+    // its output, as EOF is, and a write it refuses the end of the body, its output read as usual.
+    virtual bool body_optional() const noexcept { return false; }
     bool output_ended(const std::error_code& ec) const noexcept {
-        return ec == asio::error::eof || (ec == asio::error::connection_reset && reset_is_eof());
+        return ec == asio::error::eof || (ec == asio::error::connection_reset && body_optional());
     }
+    // A write of the request body the peer refused, where it may leave the body unread: the body ends
+    // there and the answer is read. False when that is not the case: the exchange has failed.
+    bool body_refused(const std::error_code& ec);
     // Whether the connection may serve another exchange after this one.
     virtual bool keep_alive_ok() const noexcept { return true; }
     // The answer's body length as its head declares it: its Content-Length, when that is a number

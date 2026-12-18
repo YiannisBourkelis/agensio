@@ -435,10 +435,10 @@ path = "/cgi-queue/"
 alias = "{root}/tests/cgi"
 cgi = {{ max_connections = 1, queue_depth = 1, queue_wait = 1, head_max = "1KB" }}
 
-[[site.location]]                       # streamed, one process and no queue: a slot not given back is the next request's 503
+[[site.location]]                       # streamed both ways, one process and no queue: a slot not given back is the next request's 503
 path = "/cgi-stream/"
 alias = "{root}/tests/cgi"
-cgi = {{ buffering = false, max_connections = 1, queue_depth = 0 }}
+cgi = {{ buffering = false, request_buffering = false, max_connections = 1, queue_depth = 0 }}
 
 [[site.location]]                       # E9: one slot, no queue (its own origin: pool limits are per upstream)
 path = "/abort/"
@@ -4193,6 +4193,12 @@ except OSError:
   # buffered answer was a 502, a streamed one cut before its end (curl's exit 18).
   check "cgi: a POST to a script that answers without reading its body: its answer whole, buffered and streamed" "answered unread 0|answered unread 0" \
     "$(curl -sS -d x $P/cgi-bin/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(curl -sS -d x $P/cgi-stream/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")"
+  # A body larger than the socket pair holds (300 KB): the server's write meets the exited script, a broken pipe,
+  # which in 0.1.0-alpha.159 and before was a 502 logged as "exited without printing a header block". The body
+  # ends there and the output is read, as Apache's mod_cgi and lighttpd do. /cgi-bin/ sends it from memory and a
+  # temp file, /cgi-stream/ from the client as it arrives.
+  check "cgi: the same with a body larger than the socket holds, buffered and streamed: its answer, no error line" "answered unread 0|answered unread 0|0" \
+    "$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-bin/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-stream/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(grep -c 'noread.cgi closed_early' bench/tmp/error.log)"
   check "cgi: 3 MB output spilled and intact" "3000000" "$(curl -sS $P/cgi-bin/big.cgi | wc -c | tr -d ' ')"
   check "cgi: Status from the script" "404" "$(code $P/cgi-bin/status.cgi)"
   check "cgi: the script's own Content-Length holds: shorter is a 502, longer is cut to it (0.1.0-alpha.149)" "502 xxxxx yes" \

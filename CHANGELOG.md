@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-alpha.160 (unreleased)
+
+- **CGI: a script that answers without reading a large request body is answered, not a 502.** The
+  fix of alpha.159 below held while the body fitted in the socket the server shares with the script,
+  about 200 KB. A larger one could not all be written before the script exited, and the write still
+  out met a broken pipe: the server answered 502 and logged "the script exited without printing a
+  header block", which was not true, since the script had printed one. Now a write the script
+  refuses ends the body there and the script's output is read and sent, as Apache's mod_cgi ("silly
+  script stopped reading") and lighttpd do; the client's unread rest is drained as for any handler
+  that answers without reading it. A CGI upload handler that refuses an upload over its limit with
+  its own 403 or 413 is shown that answer. Reported by the test VPS (alpha.159, F1): bodies of
+  256 KB and more, on HTTP/1.1, HTTP/2 and HTTP/3. One row of the integration suite, which fails on
+  the code before, a body of 300 KB sent from memory, from a temp file and from the client as it
+  arrives (`/cgi-stream/` now streams the request body too).
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

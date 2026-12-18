@@ -554,8 +554,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   CGI (D5, `src/upstream/cgi_client.*`, `src/handlers/cgi.*`): the
   exchange's connect step forks the script with a socketpair as stdin/stdout, so the
   shared exchange code does the rest; processes capped and reaped per worker pool. A reset after
-  its output is its end, as EOF (`reset_is_eof`: a script may exit with its body unread, RFC 3875
-  4.2, and a unix socket closed with bytes unread resets its peer; a 502 until alpha.159).
+  its output is its end, as EOF (`body_optional`: a script may exit with its body unread, RFC 3875
+  4.2, and a unix socket closed with bytes unread resets its peer; a 502 until alpha.159), and a write
+  of the body it refuses (a broken pipe, the body larger than the socket holds) ends the body and its
+  output is read, as Apache's mod_cgi and lighttpd do (`body_refused`; a 502 until alpha.160).
 - **Presets** (C3): `app = "laravel" | "drupal" | "wordpress" | "grav" | "php" | "static"` (and the
   application-server presets `proxy`, `rails`, `redmine`, `django`, `wagtail`, `node`, and `laravel-rust` and
   `laravel-go`, `binary_app`: the application a binary of the site's own, `/build/` from `public/build/`,
