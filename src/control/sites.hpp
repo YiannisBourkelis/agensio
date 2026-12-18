@@ -75,6 +75,11 @@ struct SiteSpec {
     // match, to, status, remainder, query, cache), the list sent whole; judged by the loader's own
     // parse and checks (load_redirect_rules) and rendered as tables of the managed file.
     json::Value redirects;
+    // Rewrite rules (docs/design-rewrite.md 8, step 4): [[site.rewrite]] rules as objects (from, match,
+    // to, when, remainder, query), every value a text, the list sent whole; compiled by the loader's own
+    // parse (load_rewrite_rules), judged with the site's other rules by the reload, rendered as tables
+    // of the managed file in the order given. Every change waits for a person's approval (decision 5).
+    json::Value rewrites;
     // Response headers (docs/headers.md 6, alpha.94): [[site.response_headers]] rules as objects (path,
     // match, when, endings, set, default, remove), the list sent whole; judged by the loader's own
     // parse and checks (load_response_header_rules) and rendered as tables of the managed file.

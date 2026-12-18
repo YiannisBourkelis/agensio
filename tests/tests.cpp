@@ -8489,6 +8489,44 @@ static void test_control_sites() {
         CHECK(json::parse(R"({"redirects":[]})", body, err));
         (void)apply_request(body, cfg, rd, re);
         CHECK(re.empty() && rd.redirects.items().empty() && render_site(rd, "x").find("[[site.redirect]]") == std::string::npos);
+        // rewrites (docs/design-rewrite.md 8, step 4): judged by the loader's own parse, rendered as the file's tables in the
+        // order given, every value a text; [] clears; the checks that need the whole site wait for the reload.
+        CHECK(json::parse(R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","to":"/index.php?id=$1"},{"from":"/downloads","to":"/files","when":"no_file"}]})", body, err));
+        (void)apply_request(body, cfg, rd, re);
+        CHECK(re.empty() && rd.rewrites.items().size() == 2);
+        const std::string rw = render_site(rd, "x");
+        const auto first_rw = rw.find("\n[[site.rewrite]]\nfrom = \"^/p/(\\\\d+)$\"\nmatch = \"regex\"\nto = \"/index.php?id=$1\"\n");
+        const auto second_rw = rw.find("\n[[site.rewrite]]\nfrom = \"/downloads\"\nto = \"/files\"\nwhen = \"no_file\"\n");
+        CHECK(first_rw != std::string::npos && second_rw != std::string::npos && first_rw < second_rw);
+        SiteSpec back_rw;
+        CHECK(SiteSpec::from_json(rd.to_json(), back_rw) && back_rw.rewrites.dump() == rd.rewrites.dump());
+        for (const char* bad : {R"({"rewrites":[{"from":"/a","to":"/b","color":"red"}]})", R"({"rewrites":[{"from":"/a","to":"/b","when":2}]})",
+                                R"({"rewrites":[{"from":"^/(a$","match":"regex","to":"/b"}]})", R"({"rewrites":{"from":"/a","to":"/b"}})",
+                                R"({"rewrites":["/a /b"]})"}) {
+            re.clear();
+            SiteSpec kept = rd;
+            CHECK(json::parse(bad, body, err));
+            (void)apply_request(body, cfg, kept, re);
+            CHECK(!re.empty() && kept.rewrites.dump() == rd.rewrites.dump());
+        }
+        CHECK(re.find("rewrites must be a list of rules") != std::string::npos || re.find("each rewrite rule is an object") != std::string::npos);
+        re.clear();
+        CHECK(json::parse(R"({"rewrites":[{"from":"/a","to":"/b","color":"red"}]})", body, err));
+        (void)apply_request(body, cfg, rd, re);
+        CHECK(re.find("color") != std::string::npos);
+        re.clear();
+        CHECK(json::parse(R"({"rewrites":[{"from":"/a","to":"/b","when":2}]})", body, err));
+        (void)apply_request(body, cfg, rd, re);
+        CHECK(re.find("rewrite field 'when' must be a text") != std::string::npos);
+        re.clear();
+        CHECK(json::parse(R"({"rewrites":null})", body, err));
+        (void)apply_request(body, cfg, rd, re);
+        CHECK(re.empty() && rd.rewrites.items().empty() && render_site(rd, "x").find("[[site.rewrite]]") == std::string::npos);
+        // A control character in a pattern is written escaped, so the file loads back to the same text.
+        SiteSpec ctl_char = rd;
+        CHECK(json::parse(R"({"rewrites":[{"from":"^/a\u0001b$","match":"regex","to":"/c"}]})", body, err));
+        (void)apply_request(body, cfg, ctl_char, re);
+        CHECK(re.empty() && render_site(ctl_char, "x").find("from = \"^/a\\u0001b$\"") != std::string::npos);
         // hsts: "none" given is a decided no, rendered so health stops suggesting it (alpha.84, .104)
         SiteSpec no_hsts = rd;
         no_hsts.hsts.clear();
@@ -8737,6 +8775,17 @@ static void test_control_sites() {
         CHECK(loaded.sites.size() == 1 && loaded.sites[0].http_redirect && loaded.sites[0].listen_default && loaded.sites[0].listen == loaded.listen_tls &&
               loaded.sites[0].http_listen == loaded.listen_plain && loaded.sites[0].tls &&  // the server's addresses (1c)
               loaded.sites[0].tls->automatic && loaded.sites[0].app == "laravel");  // one block for both schemes (alpha.76)
+        // Rewrite rules load back as given, a control character of a pattern included (written escaped).
+        {
+            SiteSpec rw = ok;
+            std::string e2;
+            CHECK(json::parse(R"([{"from":"^/a\u0001b$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
+            CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(rw, "x"), err));
+            const Config rl = load_config(dir / "agensio.toml");
+            CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a\x01" "b$" &&
+                  rl.sites[0].rewrite_specs[1].to == "/new" && rl.sites[0].rewrites && rl.sites[0].rewrite_always);
+            CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
+        }
         // Per-site settings (F10): the allowlist, the ceilings, the refusals, the rendering.
         {
             json::Value out, given;
@@ -12648,6 +12697,23 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301}]})", ctx).empty());  // as it is
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://www.a.test/x","status":301},{"from":"/p","to":"/q","status":301}]})", ctx).empty());
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx).find("redirects /new to another host: https://evil.example/x") != std::string::npos);
+    // Rewrite rules (docs/design-rewrite.md, decision 5): any change waits, the same list or none where there was none is free.
+    const std::string rewrites_reason =
+        "changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and sees no sign of it | ";
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"}]})", ctx) == rewrites_reason);
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[]})", ctx).empty() && reasons("/v1/sites/a.test", "", R"({"rewrites":null})", ctx).empty());
+    {
+        control::SiteSpec rw = cur;
+        CHECK(json::parse(R"J([{"from": "/a", "to": "/b"}])J", rw.rewrites, err));
+        control::ApprovalContext rctx = ctx;
+        rctx.current = &rw;
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"}]})", rctx).empty());
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/c"}]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"},{"from":"/x","to":"/y"}]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":null})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":"1y"})", rctx).empty());  // not given: unchanged
+    }
     // The protections: narrowing or adding is free, removing or widening waits.
     CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", ctx).empty());
     CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]},{"path":"/x/","allow":["10.0.0.2"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]},{"path":"/more/"}]}})", ctx).empty());
@@ -12716,6 +12782,8 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://203.0.113.5:8080"})", cctx).find("off this host") != std::string::npos);
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://n.test/x","status":301}]})", cctx).empty());
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://other.example/","status":301}]})", cctx).find("another host") != std::string::npos);
+    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","rewrites":[{"from":"/a","to":"/b"}]})", cctx).find("its rewrite rules") != std::string::npos);
+    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","rewrites":[]})", cctx).empty());
     CHECK(control::url_host("https://User:pw@Example.COM:8443/p?q") == "example.com" && control::url_host("http://[::1]:3000/") == "::1" && control::url_host("unix:/x").empty());
     CHECK(control::upstream_off_host("http://localhost:3000") == false && control::upstream_off_host("http://[::1]:3000") == false && control::upstream_off_host("https://app.example:443"));
 }

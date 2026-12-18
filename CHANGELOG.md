@@ -2,6 +2,35 @@
 
 ## 0.1.0-alpha.159 (unreleased)
 
+- **Rewrite rules on a managed site: `rewrites` in `site_create` and `site_update`.** Step 4 of
+  `docs/design-rewrite.md`: the rules of the two entries below, set through the control plane, so
+  an agent can translate an application's `.htaccess` or nginx rules for a managed site without a
+  root additions file. The list is sent whole, in its order, each rule an object with the keys of
+  `[[site.rewrite]]` and every value a text (`from`, `to`, `match`, `when`, `remainder`, `query`),
+  judged by the loader's own parse and written as the file's tables; what needs the whole site (a
+  rule a `refuse` pattern or a redirect covers) is judged by the reload, which refuses the change
+  and leaves the site as it was. `[]` or `null` clears it.
+
+  Every change to the rules waits for a person's code, a new site's rules included
+  (`docs/approvals.md`): a rule decides which file or script answers an address, and nothing the
+  visitor sees shows it. Sending the same list again, or none to a site without rules, does not
+  wait. Before that, `path_check` with proposed rules (`rewrites`, through MCP, or `agensio ctl
+  path-check NAME PATH --rewrite ...`) answers as if they applied and changes nothing, so the agent
+  checks a list before it asks for the code. `site_show` lists the rules in force with the load's
+  `rewrite_notes`, and a change's answer carries the notes of the reloaded site.
+
+  `agensio ctl site-update NAME --rewrite "/downloads /files" --rewrite-exact "FROM TO"
+  --rewrite-regex 'PATTERN TO'` (the target the last word; these rules are asked for every request),
+  `--rewrites-file F.json` for a list with `when = "no_file"` or the other keys, `--no-rewrites`.
+  The MCP description of the field says when a rewrite is the answer and when a redirect is, how
+  the forms of `.htaccess` and nginx translate (`RewriteCond !-f` and `try_files $uri @rewrite` are
+  `when = "no_file"`, a rule without `QSA` or nginx's trailing `?` is `query = "drop"`), and that a
+  result is never matched again.
+
+  A managed site file writes a control character of a text as a TOML escape (`\u0001`), so a
+  pattern that holds one loads back as given. Nothing on the request path changed, so no benchmark
+  was run.
+
 - **Rewrite rules: `when = "no_file"`, a rule asked only where the site has nothing at the path.**
   It is the place of most `.htaccess` rules, those under `RewriteCond %{REQUEST_FILENAME} !-f`,
   and of nginx's `try_files $uri @rewrite`: a file a script makes the first time it is asked for
@@ -76,7 +105,7 @@
   webservice are written this way, and so is an address kept while its files moved
   (`docs/configuration.md` 14d, two recipes in the cookbook). Rules asked only where no file
   answers (`when = "no_file"`, the place of most `.htaccess` rules) are the entry above. A managed
-  site has no field for rules yet, so `site_update` cannot set them.
+  site sets them through `site_update`'s `rewrites`, the first entry of this release.
 
   A rule is asked once and its result is never matched again: `/a` to `/b` and `/b` to `/c`
   answers `/a` by the file `/b`. A loop cannot be written, so there is nothing like `last`,

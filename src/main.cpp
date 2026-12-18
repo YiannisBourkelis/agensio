@@ -99,6 +99,8 @@ void usage(std::ostream& out = std::cout) {
                  "                      site-update NAME --access-log-exclude /api/notices/ ... [--access-log-keep-days N]\n"
                  "                           (paths kept out of the logs, days the rotated lines stay; --no-access-log-exclude)\n"
                  "                      site-update NAME --redirect \"/blog /news 301\" --gone /old ... (path redirects)\n"
+                 "                      site-update NAME --rewrite \"/downloads /files\" --rewrite-regex 'PATTERN TO' ...\n"
+                 "                           [--rewrite-exact \"FROM TO\"] [--rewrites-file F.json] (rewrite rules; --no-rewrites)\n"
                  "                      site-update NAME --response-header \"/ set X-Frame-Options=SAMEORIGIN\" ...\n"
                  "                           [--response-header-remove \"/ X-Powered-By\"] [--response-headers-file F.json]\n"
                  "                           (the site's response header rules, the list replaced; --no-response-headers)\n"
@@ -711,6 +713,20 @@ int main(int argc, char** argv) {
                              "                    --redirects-file F adds a JSON list ([{\"from\", \"to\", \"status\", \"match\", \"remainder\",\n"
                              "                    \"query\", \"cache\"}], a migration's list); given together they replace the site's rules;\n"
                              "                    --no-redirects clears them. With path-check they are a preview: nothing changes\n"
+                             "        --rewrite \"FROM TO\", --rewrite-exact \"FROM TO\", --rewrite-regex \"PATTERN TO\" (site-create,\n"
+                             "                    site-update and path-check, repeatable): rewrite rules, the path answered as another\n"
+                             "                    path of the site while the visitor keeps the address (a redirect sends them to it).\n"
+                             "                    FROM and everything below it (whole segments), FROM alone, or the whole path a\n"
+                             "                    pattern describes from its first '/', its groups placed in TO as $1, ${12}, ${name};\n"
+                             "                    TO is the last word: a path with an optional query, or unchanged (a rule that\n"
+                             "                    keeps its paths from the rules after it). The first pattern that matches decides,\n"
+                             "                    after an exact rule and before the longest prefix; a result is never matched again.\n"
+                             "                    These are asked for every request (when = \"always\"); --rewrites-file F adds a JSON\n"
+                             "                    list ([{\"from\", \"to\", \"match\", \"when\", \"remainder\", \"query\"}], every value a\n"
+                             "                    text) for when = \"no_file\" (asked only where no file or script answers) and the other\n"
+                             "                    keys. Given together they replace the site's rules, in the order given; --no-rewrites\n"
+                             "                    clears them. A change waits for a person's approval. With path-check they are a\n"
+                             "                    preview: nothing changes\n"
                              "        --response-header \"PATH set|default NAME=VALUE\", --response-header-remove \"PATH NAME\"\n"
                              "                    (site-create and site-update, repeatable): the site's response header rules on every\n"
                              "                    answer of PATH and below it; the most specific rule naming a field decides; set replaces\n"
@@ -1070,6 +1086,40 @@ int main(int argc, char** argv) {
                     for (const auto& r : given.items()) list.push(r);
                     body.set("redirects", list);
                 } else if (b == "--no-redirects") body.set("redirects", agensio::json::Value::array());
+                else if (b == "--rewrite" || b == "--rewrite-exact" || b == "--rewrite-regex") {
+                    // Rewrite rules (docs/configuration.md 14d): "FROM TO", TO the last word (a pattern may
+                    // hold a space, a path rarely does); when and the other keys: --rewrites-file.
+                    std::string v; value(v);
+                    std::size_t to_at = v.rfind(' '), from_end = to_at;
+                    while (from_end != std::string::npos && from_end > 0 && v[from_end - 1] == ' ') --from_end;
+                    if (to_at == std::string::npos || from_end == 0 || to_at + 1 == v.size()) {
+                        std::cerr << "ctl: " << b << " needs \"FROM TO\" (for example: "
+                                  << (b == "--rewrite-regex" ? "'^/product/(\\d+)$ /index.php?id=$1'" : b == "--rewrite-exact" ? "\"/team /about/people.html\"" : "\"/downloads /files\"")
+                                  << ")\n";
+                        return 2;
+                    }
+                    agensio::json::Value rule = agensio::json::Value::object().set("from", v.substr(0, from_end));
+                    if (b != "--rewrite") rule.set("match", b == "--rewrite-exact" ? "exact" : "regex");
+                    rule.set("to", v.substr(to_at + 1));
+                    agensio::json::Value list = body["rewrites"].is_array() ? body["rewrites"] : agensio::json::Value::array();
+                    list.push(rule);
+                    body.set("rewrites", list);
+                } else if (b == "--rewrites-file") {  // a JSON list of rules: when = "no_file", remainder, query
+                    std::string v; value(v);
+                    std::ifstream in(v);
+                    std::stringstream text;
+                    text << in.rdbuf();
+                    agensio::json::Value given;
+                    std::string why;
+                    if (!in || !agensio::json::parse(text.str(), given, why) || !given.is_array()) {
+                        std::cerr << "ctl: --rewrites-file " << v << " is not a readable JSON list of rules ([{\"from\": \"^/p/(\\\\d+)$\", \"match\": \"regex\", \"to\": \"/index.php?id=$1\", \"when\": \"no_file\"}])"
+                                  << (why.empty() ? "" : ": " + why) << "\n";
+                        return 2;
+                    }
+                    agensio::json::Value list = body["rewrites"].is_array() ? body["rewrites"] : agensio::json::Value::array();
+                    for (const auto& r : given.items()) list.push(r);
+                    body.set("rewrites", list);
+                } else if (b == "--no-rewrites") body.set("rewrites", agensio::json::Value::array());
                 else if (b == "--response-header" || b == "--response-header-remove") {
                     // Response headers (docs/headers.md 6): "PATH set NAME=VALUE" or "PATH default NAME=VALUE"
                     // (the value may hold spaces and '='), and with -remove "PATH NAME"; a prefix rule on every
@@ -1322,6 +1372,14 @@ int main(int argc, char** argv) {
                         else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); r += h; }
                     }
                     path += "&redirects=" + r;
+                }
+                if (body["rewrites"].is_array()) {  // proposed rewrite rules: a preview, nothing changes
+                    std::string r;
+                    for (const char c : body["rewrites"].dump()) {
+                        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == ':') r.push_back(c);
+                        else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); r += h; }
+                    }
+                    path += "&rewrites=" + r;
                 }
             }
             else if (command == "validate") path = "/v1/config/validate";

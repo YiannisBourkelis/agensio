@@ -3669,7 +3669,20 @@ follows that one step and says what answers the request that follows (`after_red
 fallback /index.php") beside `rewrite`, the `always` rule. `agensio -t --explain` prints the rules
 as the tables above.
 
-Rules on a managed site (`site_update`) come with a later step of the design.
+**On a managed site** (the design's step 4) the rules are `site_update`'s and `site_create`'s
+`rewrites`, the list sent whole, in its order, every value a text as in the file, judged by the same
+parse as a site file's (what needs the whole site, a rule a `refuse` pattern or a redirect covers,
+is judged by the reload, which refuses the change and leaves the site as it was) and written as the
+file's `[[site.rewrite]]` tables. `agensio ctl site-update NAME --rewrite "/downloads /files"
+--rewrite-exact "/team /about/people.html" --rewrite-regex '^/product/(\d+)$ /index.php?id=$1'` (the
+target the last word; these rules are asked for every request), `--rewrites-file rules.json` for a
+list with `when = "no_file"`, `remainder` or `query`, `--no-rewrites` to clear. Every change to the
+rules, a new site's included, waits for a person's approval ([approvals.md](approvals.md)): a rule
+decides which file or script answers an address, and nothing the visitor sees shows it. With
+proposed rules (`--rewrite ...` on `path-check`, MCP `path_check` `rewrites`) `path_check` answers as
+if they applied and changes nothing, so a list is checked before it waits for approval;
+`site_show` lists the rules in force and what the load noted (`rewrite_notes`), and the answer of a
+change carries the notes of the reloaded site.
 
 ## 15. Control socket
 

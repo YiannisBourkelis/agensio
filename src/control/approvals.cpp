@@ -674,6 +674,19 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
                 out.push_back("deletes the site's rotated access-log lines older than " + std::to_string(days) + (days == 1 ? " day" : " days") + " (" +
                               (was ? std::to_string(was) + " until now" : std::string("logrotate's 14 until now")) + "): nothing brings them back");
         }
+        // Rewrite rules (docs/design-rewrite.md 8, decision 5): every change, as a changed front controller,
+        // since it decides which file or script answers an address, and unlike a redirect the visitor sees
+        // no sign of it. A list given as the site has it now, or none on a new site, is free.
+        bool rewrites_given = false;
+        for (const auto& [k, v] : body.members()) rewrites_given = rewrites_given || k == "rewrites";
+        if (rewrites_given) {
+            const json::Value& r = body["rewrites"];
+            const bool none = r.is_null() || (r.is_array() && r.items().empty());
+            const bool had = cur && !cur->rewrites.items().empty();
+            if (none ? update && had : create || !cur || r.dump() != cur->rewrites.dump())
+                out.push_back("changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and "
+                              "sees no sign of it");
+        }
         for (const auto& rule : body["redirects"].items()) {
             const std::string to(rule.get("to"));
             const std::string host = url_host(to);

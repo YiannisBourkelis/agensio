@@ -892,7 +892,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `proxy-cache`, the latter with a `Cache-Control` set: the read before the loop).
 - **Rewrite rules** (2026-12-17, `docs/design-rewrite.md` steps 2 and 3, `docs/configuration.md` 14d):
   `[[site.rewrite]]` (`from`, `to`, `match`, `when`, `remainder`, `query`), a path of the site answered as another
-  path of it, the visitor keeping the address. A managed site has no field for rules until step 4.
+  path of it, the visitor keeping the address. On a managed site (step 4) the field `rewrites`
+  (`SiteSpec::rewrites`, judged by `load_rewrite_rules`, rendered as tables; ctl `--rewrite`,
+  `--rewrite-exact`, `--rewrite-regex`, `--rewrites-file`, `--no-rewrites`; `path_check`'s preview),
+  every change waiting for approval.
   `parse_rewrites` and `check_rewrites` in `config.cpp`: a site's rules compiled once at load (`rewrite::build`,
   `SiteConfig::rewrites`, a shared pointer; `rewrite_always`, `rewrite_no_file` say which kinds it has), an exact
   or prefix rule that `refuse` covers whole refused, an `always` one a redirect rule covers whole refused, the

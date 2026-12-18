@@ -858,6 +858,12 @@ bool loopback_listen(std::string_view listen);
 // by the loader's own parse and checks against `site`, whose rules they replace (alpha.83): "" when
 // they load, else the loader's reason. The notes land in site.redirect_notes.
 std::string load_redirect_rules(const json::Value& rules, SiteConfig& site);
+// [[site.rewrite]] rules sent as JSON objects (site_update's rewrites, path_check's preview;
+// docs/design-rewrite.md 8), every value a text, compiled by the loader's own parse into `site`, whose
+// rules they replace: "" when they load, else the loader's reason. With `check`, the load's checks
+// against the site's other rules and locations too (a copy of a running site), the notes landing in
+// site.rewrite_notes; without, the rules alone (a site_update's request, judged whole by the reload).
+std::string load_rewrite_rules(const json::Value& rules, SiteConfig& site, std::size_t max_header_size, bool check);
 // [[site.response_headers]] (docs/headers.md 2.2): the site's rules (response_headers.rules)
 // resolved per field into its nodes; throws as a load does on a combination browsers refuse.
 void build_response_headers(SiteConfig& site, const std::string& where);

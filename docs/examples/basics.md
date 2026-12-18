@@ -482,11 +482,21 @@ agensio ctl path-check example.com /photos/2024/harbour.jpg    # the rule, the p
 agensio ctl path-check example.com /downloads                  # the redirect to /downloads/, and what answers that
 ```
 
-**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
-version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
-any site.
+**On a managed site.** The flags give the target as the last word; given together they replace
+the site's rules, in the order given. A change to the rules waits for a person's code from an
+authenticator app ([approvals.md](../approvals.md)), so check the list with `path-check` first: with
+proposed rules it is a preview that changes nothing.
 
-**MCP:** `path_check` names the rule that took a path and what it became.
+```sh
+agensio ctl path-check example.com /photos/2024/harbour.jpg --rewrite-regex '^/photos/(\d{4})/([\w-]+)\.jpg$ /media/$1/full/$2.jpg'   # the preview first
+agensio ctl site-update example.com --rewrite "/downloads /archive" --rewrite-exact "/about /pages/about.html" --rewrite-regex '^/photos/(\d{4})/([\w-]+)\.jpg$ /media/$1/full/$2.jpg' --yes --reason "the old addresses kept"
+agensio ctl site-update example.com --no-rewrites --yes --reason "the rules are no longer needed"
+```
+
+**MCP:** `site_update` with `rewrites` = `[{"from": "/downloads", "to": "/archive"}, {"from":
+"/about", "match": "exact", "to": "/pages/about.html"}, ...]` (the list whole, in its order, every
+value a text, `[]` clears it); `path_check` with `rewrites` to preview and to name the rule that
+took a path and what it became; `site_show` lists them.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
 [design-rewrite.md](../design-rewrite.md).

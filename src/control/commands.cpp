@@ -498,6 +498,7 @@ json::Value site_summary(const SiteConfig& s, std::time_t now, const TlsFacts* t
     v.set("http", http_mode(s)).set("http_listen", strings(s.http_listen));  // what plain HTTP gets, and where (docs/redirects.md 2)
     v.set("redirects", static_cast<double>(s.redirects.rules.size()));  // [[site.redirect]] rules (docs/redirects.md 5)
     if (s.redirects_all) v.set("redirects_all", true);  // a rule from "/" answers every request
+    v.set("rewrites", static_cast<double>(s.rewrite_specs.size()));  // [[site.rewrite]] rules (docs/configuration.md 14d)
     v.set("catch_all", is_catch_all(s));
     if (s.carried) v.set("last_good_version", true);  // its file was set aside on reload (design section 26)
     v.set("access_log", s.access_log);
@@ -505,8 +506,6 @@ json::Value site_summary(const SiteConfig& s, std::time_t now, const TlsFacts* t
     return v;
 }
 
-// A [[site.redirect]] rule as site_show and path_check give it (docs/redirects.md 5): as written,
-// with the lifetime it sends.
 // A rewrite rule as the site's file writes it ([[site.rewrite]], docs/configuration.md 14d): named
 // by its from, its match and its kind, never by a number an index or a sort could change.
 json::Value rewrite_rule_json(const rewrite::Rule& r) {
@@ -517,6 +516,8 @@ json::Value rewrite_rule_json(const rewrite::Rule& r) {
     return j;
 }
 
+// A [[site.redirect]] rule as site_show and path_check give it (docs/redirects.md 5): as written,
+// with the lifetime it sends.
 json::Value redirect_rule_json(const RedirectRule& r) {
     json::Value j = json::Value::object().set("from", r.text).set("match", r.exact ? "exact" : "prefix").set("status", r.status);
     if (r.status != 410) j.set("to", r.to);
@@ -690,6 +691,12 @@ json::Value redirect_notes_json(const SiteConfig& s) {
 json::Value header_notes_json(const SiteConfig& s) {
     json::Value notes = json::Value::array();
     for (const auto& [code, text] : s.header_notes) notes.push(json::Value::object().set("code", code).set("text", text));
+    return notes;
+}
+
+json::Value rewrite_notes_json(const SiteConfig& s) {
+    json::Value notes = json::Value::array();
+    for (const auto& [code, text] : s.rewrite_notes) notes.push(json::Value::object().set("code", code).set("text", text));
     return notes;
 }
 
@@ -1562,6 +1569,14 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         for (const auto& r : s.redirects.rules) list.push(redirect_rule_json(r));
         v.set("redirects", std::move(list));
         if (!s.redirect_notes.empty()) v.set("redirect_notes", redirect_notes_json(s));
+    }
+    // Rewrite rules (docs/configuration.md 14d): the rules in force in the order written, which decides
+    // between patterns, and what the load noted about them.
+    if (s.rewrites) {
+        json::Value list = json::Value::array();
+        for (const auto& r : s.rewrites->rules) list.push(rewrite_rule_json(r));
+        v.set("rewrites", std::move(list));
+        if (!s.rewrite_notes.empty()) v.set("rewrite_notes", rewrite_notes_json(s));
     }
     // Response headers (docs/headers.md 2, 4, 6): the rules written, in the form site_update takes,
     // whether the preset's baseline is on, and what the load noted.

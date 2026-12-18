@@ -1,9 +1,9 @@
 # Design: `[[site.rewrite]]`, a path answered as another path of the site
 
-Status: designed and decided; steps 0 to 3 of section 13 are built: the engine with what the server
+Status: designed and decided; steps 0 to 4 of section 13 are built: the engine with what the server
 asks of a compiled pattern and the rules as a library (2026-12-17, steps 0 and 1), `when = "always"`
-on the request path (2026-12-17, step 2) and `when = "no_file"` (2026-12-18, step 3). Managed sites
-(step 4) and the applications (step 5) wait for the owner. The owner decided the
+on the request path (2026-12-17, step 2), `when = "no_file"` (2026-12-18, step 3) and managed sites
+(2026-12-18, step 4). The applications (step 5) wait for the owner. The owner decided the
 names on 2026-12-16 (the table
 is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]`;
 `reports/URL rewrite setting names.md` is the research under that choice), then every question of
@@ -1190,9 +1190,8 @@ Each its own commit, with tests that fail on the code before it.
      (section 9, "Reloads"): the reload's figures asked for it.
 
    Left for the steps that own them: `path_check` names a rule by its `from`, `match` and `when`
-   and has no `source` yet (every rule is the site's own until presets carry rules, step 5), and
-   it takes no proposed rules as a preview (step 4, with the managed field). A note is not yet
-   part of a `site_update` answer, for the same reason.
+   and has no `source` yet (every rule is the site's own until presets carry rules, step 5). Its
+   preview of proposed rules and the notes in a `site_update` answer came with step 4.
 
    What the measurements found beyond section 9's figures: a docroot written just before a
    benchmark is served uncached for its first two seconds (`file_settled`), which read as a 6.6 us
@@ -1235,8 +1234,34 @@ Each its own commit, with tests that fail on the code before it.
    - `path_check` still opens the file it describes, so a file the server cannot read is shown
      as served where the worker asks the rule (as for every request before this step; not
      changed).
-4. **Managed sites**: the `rewrites` field, the `ctl` flags, the preview, the approval, the MCP
-   texts, `site_show`, the security page's row.
+4. **Done, 2026-12-18.** **Managed sites**: the `rewrites` field, the `ctl` flags, the preview, the
+   approval, the MCP texts, `site_show`, the security page's row.
+
+   As built: `SiteSpec::rewrites` holds the list as given (JSON objects, every value a text).
+   `apply_request` judges it with `load_rewrite_rules` in `config.cpp` (the objects made a TOML
+   array and handed to `parse_rewrites`, the loader's own parse, with the server's
+   `max_header_size`); the checks that need the whole site (`check_rewrites`: a rule `refuse` or a
+   redirect covers, the notes) run in the reload, which refuses and undoes the change as for any
+   field. `render_site` writes `[[site.rewrite]]` tables in the order given, the six key names from
+   its own list and every value through `toml_string`, which now escapes control characters as
+   `\uXXXX` (a pattern may hold one). The approval gate (`approval_reasons`) stores any change to
+   the list, compared by its JSON with the managed spec's, a new site's rules included; the same list
+   again, or `[]` and `null` on a site without rules, does not wait. `path_check` takes `rewrites`
+   (the query parameter, MCP's argument, `ctl path-check --rewrite ...`) and loads them on a copy of
+   the site with the checks, answering `preview` and the copy's `rewrite_notes`; `site_show` lists
+   the rules (each as `path_check` names one) and `rewrite_notes`, the site summary counts them, and
+   the answer of a change carries the reloaded site's notes beside `redirect_notes`. ctl:
+   `--rewrite`, `--rewrite-exact`, `--rewrite-regex` ("FROM TO", the target the last word, a run of
+   spaces before it allowed), `--rewrites-file`, `--no-rewrites`. The MCP guidance of the list above
+   is the `rewrites` argument's description, which `site_create` and `site_update` share
+   (`rewrite_rules_schema` in `mcp.cpp`: the keys as an object's properties, `match` and `when`,
+   `remainder` and `query` as their values); the two tools' descriptions say that rewrite rules wait
+   for approval and when a rewrite is the answer rather than a redirect. Tests: `test_control_sites`
+   (accepted rules in order, the refusals leaving the list as it was, `null` clearing, a control
+   character loaded back from the file), `test_pending_changes` (what waits), four integration rows
+   (a raw change answered 202 with the reason and the tables in the preview, approved and served;
+   the ctl flags and `path-check`; the preview through ctl and MCP and `site_show`; the notes in an
+   answer and `--no-rewrites`). Nothing on the request path changed, so no A/B was run.
 5. **The applications**: a live test for each of section 10, DokuWiki first, then PrestaShop,
    WordPress multisite and Magento, each at a named release; then their recipes.
    `docs/design-v1.md` rows F5, A7 and A8 and its question 3, and `docs/redirects.md` 5.4 and

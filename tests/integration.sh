@@ -2230,6 +2230,39 @@ check "a change's answer carries the load's redirect notes: a chain made by site
   "$(cpost /v1/sites/rm.wild.test '{"redirects":[{"from":"/c1","match":"exact","to":"/c2","status":301},{"from":"/c2","match":"exact","to":"/c3","status":301}],"confirm":true,"reason":"rd"}') $(notes) $(cpost /v1/sites "{\"domain\":\"rn.wild.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8477\",\"redirects\":[{\"from\":\"/a\",\"match\":\"exact\",\"to\":\"/b\",\"status\":301},{\"from\":\"/b\",\"match\":\"exact\",\"to\":\"/c\",\"status\":301}],\"confirm\":true,\"reason\":\"rd\"}") $(notes) $(cpost /v1/sites/rm.wild.test '{"redirects":[{"from":"/c1","match":"exact","to":"/c3","status":301}],"confirm":true,"reason":"rd"}') $(notes)"
 cpost /v1/sites/rn.wild.test/delete '{"confirm":true,"reason":"rd"}' > /dev/null
 cpost /v1/sites/rm.wild.test/delete '{"confirm":true,"reason":"rd"}' > /dev/null
+# Rewrite rules on a managed site (docs/design-rewrite.md 8, step 4): any change waits for a person's
+# approval, the reason saying what the rules do; approved, they are the file's tables and a path answers
+# with another file while the address stays; the ctl flags replace the list; path-check names the rule
+# and previews proposed ones through ctl and MCP; site_show lists them; a change's answer carries notes.
+RW_CREATE="{\"domain\":\"rw.wild.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8477\",\"rewrites\":[{\"from\":\"/page\",\"match\":\"exact\",\"to\":\"/app.html\"},{\"from\":\"/docs\",\"to\":\"/sub\"}],\"confirm\":true,\"reason\":\"rw\"}"
+rw_same() { curl -sS -H 'Host: rw.wild.test' "http://127.0.0.1:8477$1" -o bench/tmp/rw-body && cmp -s bench/tmp/rw-body "bench/www$2" && echo yes || echo no; }
+check "rewrite rules on a managed site wait for approval: the reason says what they do, the preview holds the tables; approved, a path answers with another file, the address kept" \
+  "202 yes yes 201 yes yes yes 404" \
+  "$(curl -sS -o bench/tmp/rw-pending.json -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "$RW_CREATE" http://control/v1/sites) $(python3 -c 'import json; d=json.load(open("bench/tmp/rw-pending.json")); print("yes" if d.get("pending") and "its rewrite rules" in " ".join(d.get("needs_approval", [])) else d)') $(python3 -c 'import json; d=json.load(open("bench/tmp/rw-pending.json")); print("yes" if "[[site.rewrite]]" in d.get("preview", "") else "no")') $(python3 tests/approve-code.py $CS bench/tmp/agensio-test.toml "$BIN" "$(python3 -c 'import json; print(json.load(open("bench/tmp/rw-pending.json"))["id"])')" | python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["status"])') $(grep -c '^\[\[site.rewrite\]\]' bench/tmp/sites.d/rw.wild.test.toml | sed 's/^2$/yes/') $(rw_same /page /app.html) $(rw_same /docs/ /sub/index.html) $(code -H 'Host: rw.wild.test' http://127.0.0.1:8477/pagex)"
+ctl site-update rw.wild.test --rewrite-exact "/page /index.html" --rewrite-regex '^/p/(\d+)$ /app.html?id=$1' --yes --reason rw --socket $CS > /dev/null 2>&1
+check "rewrites through ctl: the flags replace the list; path-check names the rule and the path that answers" \
+  "yes yes 404 /app.html id=12" \
+  "$(rw_same /page /index.html) $(rw_same /p/12 /app.html) $(code -H 'Host: rw.wild.test' http://127.0.0.1:8477/docs/) $(ctl path-check rw.wild.test /p/12 --socket $CS 2>/dev/null | python3 -c 'import json,sys; t=sys.stdin.read(); d=json.loads(t[t.index("{"):]); print(d["rewrite"]["path"], d["rewrite"]["query"])')"
+check "a preview of proposed rewrite rules through ctl and MCP: path-check answers as if they applied, the site is unchanged; site_show lists the rules in force" \
+  "/style.css True 404 /index.html True 2" \
+  "$(ctl path-check rw.wild.test /look --rewrite-exact '/look /style.css' --socket $CS 2>/dev/null | python3 -c 'import json,sys; t=sys.stdin.read(); d=json.loads(t[t.index("{"):]); print(d.get("rewrite", {}).get("path"), d.get("preview"))') $(code -H 'Host: rw.wild.test' http://127.0.0.1:8477/look) $(python3 - "$BIN" "$CS" <<'PYT'
+import json, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "mcp", "--socket", sys.argv[2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def rpc(i, method, params):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
+    return json.loads(p.stdout.readline())
+r = rpc(1, "tools/call", {"name": "path_check", "arguments": {"name": "rw.wild.test", "path": "/summer", "rewrites": [{"from": "/summer", "match": "exact", "to": "/index.html"}]}})["result"]
+d = r.get("structuredContent") or {}
+s = rpc(2, "tools/call", {"name": "site_show", "arguments": {"name": "rw.wild.test"}})["result"].get("structuredContent") or {}
+print(d.get("rewrite", {}).get("path"), d.get("preview"), len(s.get("rewrites", [])))
+p.stdin.close(); p.wait()
+PYT
+)"
+rw_notes() { python3 -c 'import json; d=json.load(open("bench/tmp/ctl-reply.json")); print(" ".join(sorted({n["code"] for n in d.get("rewrite_notes", [])})) or "none")'; }
+check "a change's answer carries the load's rewrite notes, none when there is nothing to note; --no-rewrites clears the rules" \
+  "200 rewrite_one_answer 200 none 404 no" \
+  "$(cpost /v1/sites/rw.wild.test '{"rewrites":[{"from":"^/.*$","match":"regex","to":"/index.html"}],"confirm":true,"reason":"rw"}') $(rw_notes) $(cpost /v1/sites/rw.wild.test '{"rewrites":[{"from":"/page","match":"exact","to":"/index.html"}],"confirm":true,"reason":"rw"}') $(rw_notes) $(ctl site-update rw.wild.test --no-rewrites --yes --reason rw --socket $CS > /dev/null 2>&1; code -H 'Host: rw.wild.test' http://127.0.0.1:8477/page) $(grep -q '^\[\[site.rewrite\]\]' bench/tmp/sites.d/rw.wild.test.toml && echo yes || echo no)"
+cpost /v1/sites/rw.wild.test/delete '{"confirm":true,"reason":"rw"}' > /dev/null
 # [[site.redirect]] (docs/redirects.md 5, alpha.82): the design's examples over HTTPS (relative
 # Locations), the order against refuse and the access rules, case and encoded separators, and over
 # plain HTTP scheme, host and rule in one hop; a domain that moved; the load refusals and notes.

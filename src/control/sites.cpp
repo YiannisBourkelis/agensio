@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -50,6 +51,14 @@ std::vector<std::string> string_list(const json::Value& v) {
 std::string toml_string(std::string_view s) {
     std::string out = "\"";
     for (char c : s) {
+        // A control character as TOML's escape (a basic string holds none raw), so a text the fields
+        // take whole, a rewrite rule's pattern, reads back as given.
+        if (const auto u = static_cast<unsigned char>(c); u < 0x20 || u == 0x7f) {
+            char esc[8];
+            std::snprintf(esc, sizeof esc, "\\u%04X", u);
+            out += esc;
+            continue;
+        }
         if (c == '"' || c == '\\') out.push_back('\\');
         out.push_back(c);
     }
@@ -101,6 +110,7 @@ json::Value SiteSpec::to_json() const {
     if (settings.is_object() && !settings.members().empty()) v.set("settings", settings);
     if (rules.is_object() && !rules.members().empty()) v.set("rules", rules);
     if (!redirects.items().empty()) v.set("redirects", redirects);
+    if (!rewrites.items().empty()) v.set("rewrites", rewrites);
     if (!response_headers.items().empty()) v.set("response_headers", response_headers);
     if (response_headers_baseline) v.set("response_headers_baseline", *response_headers_baseline);
     if (!response_headers_offer_declined.empty()) v.set("response_headers_offer_declined", strings(response_headers_offer_declined));
@@ -165,6 +175,7 @@ bool SiteSpec::from_json(const json::Value& v, SiteSpec& out) {
     if (v["settings"].is_object()) out.settings = v["settings"];
     if (v["rules"].is_object()) out.rules = v["rules"];
     if (v["redirects"].is_array()) out.redirects = v["redirects"];
+    if (v["rewrites"].is_array()) out.rewrites = v["rewrites"];
     if (v["response_headers"].is_array()) out.response_headers = v["response_headers"];
     if (v["response_headers_baseline"].type() == json::Value::Type::boolean) out.response_headers_baseline = v["response_headers_baseline"].boolean();
     out.response_headers_offer_declined = string_list(v["response_headers_offer_declined"]);
@@ -881,7 +892,7 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
 const std::vector<std::string_view>& site_request_fields() {
     static const std::vector<std::string_view> fields = {
         "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "scheduler", "user",
-        "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "response_headers",
+        "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "rewrites", "response_headers",
         "response_headers_baseline", "response_headers_offer_declined", "response_compression", "login_paths", "stream_paths", "public_archives", "mime_types", "trusted_proxies",
         "access_log_exclude_paths", "access_log_keep_days", "listen_plain", "listen_tls", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
     return fields;
@@ -1243,6 +1254,22 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
                 return needs;
             }
             spec.redirects = given;
+        }
+    }
+    // Rewrite rules (docs/design-rewrite.md 8): the whole list ([] or null clears it), compiled by the
+    // loader's own parse; the reload judges them with the site's refuse patterns, redirect rules and
+    // locations, and undoes a refused change.
+    if (given(body, "rewrites")) {  // null included: clears them, as []
+        const json::Value& rules = body["rewrites"];
+        if (rules.is_null() || (rules.is_array() && rules.items().empty())) {
+            spec.rewrites = json::Value();
+        } else {
+            SiteConfig probe;
+            if (const std::string why = load_rewrite_rules(rules, probe, cfg.max_header_size, false); !why.empty()) {
+                error = why;
+                return needs;
+            }
+            spec.rewrites = rules;
         }
     }
     // The preset's response headers baseline (docs/headers.md 4): false turns it off, true or null
@@ -1940,6 +1967,14 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
         out += "\n[[site.redirect]]\n";
         for (const auto& [k, v] : r.members())
             out += k + " = " + (v.is_string() ? toml_string(v.str()) : std::to_string(static_cast<long long>(v.num()))) + "\n";
+    }
+    // Rewrite rules as the site file's own tables, in the order given (it decides between patterns), each
+    // key the reference's by name and in its order, each value a text (load_rewrite_rules refused anything
+    // else; the names are written from this list, never from the spec, so no text becomes a key).
+    for (const auto& r : spec.rewrites.items()) {
+        out += "\n[[site.rewrite]]\n";
+        for (const char* k : {"from", "match", "to", "when", "remainder", "query"})
+            if (r[k].is_string()) out += std::string(k) + " = " + toml_string(r[k].str()) + "\n";
     }
     // Response headers as the site file's own tables, in the reference's key order; load_response_header_rules
     // refused any other key and every value it could not hold (a line break, a $, a field the server owns),

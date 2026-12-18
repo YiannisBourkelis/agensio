@@ -377,10 +377,14 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
         // Proposed path redirects (docs/redirects.md 8, alpha.83): the answer as if they replaced the
         // site's own, checked as the loader would; nothing changes.
         // Proposed [[site.response_headers]] likewise (docs/headers.md 7, alpha.92), alone or with them.
+        // Proposed [[site.rewrite]] rules likewise (docs/design-rewrite.md 8), compiled and judged with the
+        // site's other rules and locations, after any proposed redirects (a redirect rule answers first).
         const std::string proposed = control::query_value(req.target, "redirects");
         const std::string proposed_headers = control::query_value(req.target, "response_headers");
+        const std::string proposed_rewrites = control::query_value(req.target, "rewrites");
         SiteConfig preview;
-        if (!proposed.empty() || !proposed_headers.empty()) preview = *site;
+        const bool previewing = !proposed.empty() || !proposed_headers.empty() || !proposed_rewrites.empty();
+        if (previewing) preview = *site;
         auto load = [&](const std::string& text, const char* what, auto&& loader) {
             json::Value rules;
             std::string perr;
@@ -398,12 +402,15 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
         if (!proposed_headers.empty() &&
             !load(proposed_headers, "response_headers", [](const json::Value& r, SiteConfig& p) { return load_response_header_rules(r, p); }))
             return false;
-        const bool previewing = !proposed.empty() || !proposed_headers.empty();
+        if (!proposed_rewrites.empty() &&
+            !load(proposed_rewrites, "rewrites", [&cfg](const json::Value& r, SiteConfig& p) { return load_rewrite_rules(r, p, cfg.max_header_size, true); }))
+            return false;
         json::Value v = control::path_check(cfg, previewing ? preview : *site, control::query_value(req.target, "path"), error);
         if (previewing && error.empty()) {
             v.set("preview", true);
             if (!preview.redirect_notes.empty()) v.set("redirect_notes", control::redirect_notes_json(preview));
             if (!preview.header_notes.empty()) v.set("response_header_notes", control::header_notes_json(preview));
+            if (!preview.rewrite_notes.empty()) v.set("rewrite_notes", control::rewrite_notes_json(preview));
         }
         if (!error.empty()) reply(s, 400, json::Value::object().set("error", error));
         else reply(s, 200, v);
@@ -613,6 +620,10 @@ void add_redirect_notes(json::Value& answer, const Config& running, std::string_
     // own, X-XSS-Protection turned on.
     if (const SiteConfig* site = control::find_site(running, domain); site && !site->header_notes.empty())
         answer.set("response_header_notes", control::header_notes_json(*site));
+    // Its rewrite rules likewise (docs/design-rewrite.md 8): a rule that takes every path, one a pattern
+    // answers first, one never asked, a result the site refuses.
+    if (const SiteConfig* site = control::find_site(running, domain); site && !site->rewrite_notes.empty())
+        answer.set("rewrite_notes", control::rewrite_notes_json(*site));
 }
 
 json::Value problems_json(const std::vector<control::Problem>& problems) {

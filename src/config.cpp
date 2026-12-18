@@ -6752,6 +6752,37 @@ std::string load_redirect_rules(const json::Value& rules, SiteConfig& site) {
     return "";
 }
 
+// [[site.rewrite]] rules sent as JSON (docs/design-rewrite.md 8): the loader's own parse and checks (config.hpp).
+std::string load_rewrite_rules(const json::Value& rules, SiteConfig& site, std::size_t max_header_size, bool check) {
+    static constexpr std::string_view kExample = "{\"from\": \"^/product/(\\\\d+)$\", \"match\": \"regex\", \"to\": \"/index.php?id=$1\"}";
+    if (!rules.is_array()) return "rewrites must be a list of rules: [" + std::string(kExample) + "] ([] for none)";
+    // The rules as the TOML tables a site file holds, so the loader's own parse and checks judge them.
+    toml::array arr;
+    for (const auto& r : rules.items()) {
+        if (!r.is_object()) return "each rewrite rule is an object: " + std::string(kExample);
+        toml::table t;
+        for (const auto& [k, v] : r.members()) {
+            if (!v.is_string()) return "rewrite field '" + k + "' must be a text, as every value of [[site.rewrite]] is";
+            t.insert(k, std::string(v.str()));
+        }
+        arr.push_back(std::move(t));
+    }
+    site.rewrite_specs.clear();
+    site.rewrites.reset();
+    site.rewrite_always = site.rewrite_no_file = false;
+    site.rewrite_notes.clear();
+    if (arr.empty()) return "";
+    Config scratch;  // a load of its own: nothing compiled is shared with the running configuration
+    scratch.max_header_size = max_header_size;
+    try {
+        parse_rewrites(arr, site, scratch, "rewrites");
+        if (check) check_rewrites(site, scratch, "rewrites");
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "";
+}
+
 // A site's own response_compression sent as JSON (site_update, docs/design-compression.md 9): the
 // loader's own parse of the same fields as a table, over the main file's (config.hpp).
 std::string load_site_compression(const json::Value& own, const CompressionConfig& server, SiteConfig& site) {

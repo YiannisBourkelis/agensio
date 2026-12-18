@@ -339,11 +339,18 @@ agensio ctl path-check shop.example.com /api/orders/7          # the rule, the s
 agensio ctl path-check shop.example.com /manual/img/logo.png   # the "unchanged" rule took it: the file
 ```
 
-**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
-version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
-any site.
+**On a managed site.** The list in a file, in its order, every value a text as in the tables
+above, replaces the site's rules; the change waits for a person's code from an authenticator app
+([approvals.md](../approvals.md)), so preview a rule with `path-check` first.
 
-**MCP:** `path_check` names the rule that took a path, the script and the query it is given.
+```sh
+agensio ctl path-check shop.example.com /api/orders/7 --rewrite-regex '^/api(?:/(.*))?$ /webservice.php?route=$1'   # the preview first
+agensio ctl site-update shop.example.com --rewrites-file shop-rewrites.json --yes --reason "the shop's clean addresses"   # [{"match": "regex", "from": "^/product/...", "to": "/product.php?id=$1"}, ...]
+```
+
+**MCP:** `site_update` with `rewrites` = the four rules as objects, `[{"match": "regex", "from":
+"^/product/(\\d+)(?:/[\\w-]*)?$", "to": "/product.php?id=$1"}, ...]`; `path_check` with `rewrites`
+to preview, and to name the rule that took a path, the script and the query it is given.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
 [Plain PHP](../configuration.md#2-plain-php-app--php).
@@ -398,11 +405,18 @@ agensio -t -c /etc/agensio/agensio.toml
 agensio ctl path-check photos.example.com /thumbs/2024/beach-640.jpg   # rewrite_no_file: the lookup, the script, its query
 ```
 
-**On a managed site.** Not yet: rewrite rules are written in a site file of your own in this
-version (a managed site's `rewrites` come with a later step of the design). `path-check` reads
-any site.
+**On a managed site.** A `no_file` rule is given in a file (the ctl flags make rules asked for
+every request); the change waits for a person's code from an authenticator app
+([approvals.md](../approvals.md)).
 
-**MCP:** `path_check` names the no_file rule that took the path, the lookup that came to it, and the script and query it led to.
+```sh
+agensio ctl site-update photos.example.com --rewrites-file thumbs.json --yes --reason "thumbnails made on first request"   # [{"match": "regex", "when": "no_file", "from": ..., "to": ...}]
+```
+
+**MCP:** `site_update` with `rewrites` = `[{"match": "regex", "when": "no_file", "from":
+"^/thumbs/(.+)-(\\d+)\\.(jpe?g|png|webp)$", "to": "/thumb.php?src=$1.$3&width=$2"}]`; `path_check` names the
+`no_file` rule that took the path, the lookup that came to it, and the script and query it led to,
+and with `rewrites` previews a list before it is applied.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite).
 
