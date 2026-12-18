@@ -1,0 +1,17 @@
+    11.51%  [.] __memcmp_evex_movbe
+     7.39%  [.] __memmove_avx512_unaligned_erms
+     7.15%  [.] std::__shared_count<(__gnu_cxx::_Lock_policy)2>::__shared_count(std::__shared_count<(__gnu_cxx::_Lock_policy)2> const&)
+     5.53%  [.] agensio::h3::Http3Connection::pump(agensio::h3::H3Stream&)
+     4.23%  [.] agensio::quic::QuicConnection<agensio::h3::Http3Connection>::process_frames(agensio::quic::Space, unsigned char const*, unsigned long, std::chrono::time_point<std::chrono::_V2::steady_clock, std::chrono::duration<long, std::ratio<1l, 1000000000l> > >)
+     4.09%  [.] agensio::http::finish_request(agensio::http::RequestSeen&, agensio::Request&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, std::basic_string_view<char, std::char_traits<char> >, bool&, unsigned long&)
+     3.98%  [.] agensio::qpack::Decoder::decode(std::basic_string_view<char, std::char_traits<char> >, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, unsigned long, bool (*)(void*, std::basic_string_view<char, std::char_traits<char> >, std::basic_string_view<char, std::char_traits<char> >, agensio::codec::Origin), void*, unsigned long&)
+     3.69%  [.] agensio::quic::QuicConnection<agensio::h3::Http3Connection>::incoming_stream(unsigned long, std::chrono::time_point<std::chrono::_V2::steady_clock, std::chrono::duration<long, std::ratio<1l, 1000000000l> > >)
+     3.17%  [.] agensio::Response::reset()
+     2.45%  [.] std::__detail::_Node_iterator<std::pair<agensio::CacheKey const, std::shared_ptr<agensio::CacheEntry> >, false, false> std::_Hashtable<agensio::CacheKey, std::pair<agensio::CacheKey const, std::shared_ptr<agensio::CacheEntry> >, std::allocator<std::pair<agensio::CacheKey const, std::shared_ptr<agensio::CacheEntry> > >, std::__detail::_Select1st, agensio::CacheKeyEq, agensio::CacheKeyHash, std::__detail::_Mod_range_hashing, std::__detail::_Default_ranged_hash, std::__detail::_Prime_rehash_policy, std::__detail::_Hashtable_traits<false, false, true> >::_M_find_tr<agensio::CacheKeyView, void, void>(agensio::CacheKeyView const&)
+     2.30%  [.] agensio::qpack::Encoder::reference(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, unsigned long)
+     1.94%  [.] agensio::quic::read_varint(unsigned char const*&, unsigned char const*, unsigned long&)
+     1.60%  [.] agensio::quic::QuicConnection<agensio::h3::Http3Connection>::on_stream_frame(agensio::quic::Frame const&, std::chrono::time_point<std::chrono::_V2::steady_clock, std::chrono::duration<long, std::ratio<1l, 1000000000l> > >)
+     1.52%  [.] std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::append(char const*, unsigned long)
+     1.51%  [.] agensio::codec::append_integer(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, unsigned long, unsigned int, unsigned char)
+
+

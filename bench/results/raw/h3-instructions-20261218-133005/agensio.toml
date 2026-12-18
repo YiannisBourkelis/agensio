@@ -1,0 +1,31 @@
+# agensio template for the benchmark. bench/run.sh substitutes 1 and writes the
+# result to bench/tmp/agensio.toml (paths there are absolute).
+[server]
+workers = 1
+idle_timeout = 65
+max_requests_per_connection = 1000000   # parity with nginx keepalive_requests in bench/nginx.conf
+reuse_port = "auto"
+tcp_nodelay = true
+sendfile = true
+protocols = ["h2c", "h2", "h1", "h3"]   # HTTP/2 through ALPN on 8443, prior knowledge on 8080 (h2load, bench/h2/run.sh); , "h3" = , "h3" for bench/h3/run.sh and ab.sh -3
+
+[log]
+access = "off"   # off in the benchmark (nginx and Caddy bench configs log nothing either); ACCESS_LOG=path to measure
+
+[cache]
+max_file_size = "4MB"
+max_size = "256MB"
+sendfile_min_size = "48KB"
+
+[[site]]
+server_name = ["localhost", "127.0.0.1"]
+listen = ["127.0.0.1:8080"]
+root = "/home/yiannis/projects/agensio/bench/www"
+default = true
+
+[[site]]
+server_name = ["localhost", "127.0.0.1"]
+listen = ["127.0.0.1:8443"]
+default = true   # the benchmark clients send no SNI for an IP address: this site takes every name
+root = "/home/yiannis/projects/agensio/bench/www"
+tls = { cert = "/home/yiannis/projects/agensio/bench/certs/cert.pem", key = "/home/yiannis/projects/agensio/bench/certs/key.pem" }

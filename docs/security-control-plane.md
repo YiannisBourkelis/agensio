@@ -222,6 +222,67 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-18, the release check of 0.1.0-alpha.159, before the tag, on ebd52ecb and the two commits it led
+to (the series since alpha.158: `lib/linre` compiled into the server and `[[site.rewrite]]`, steps 0 to 5 of
+`docs/design-rewrite.md`, a managed site's `rewrites` among them; a CGI script's reset after its output taken
+as its end). Two findings, both fixed before the tag, neither in the server: the unit test of a Laravel Rust
+or Go binary's task had failed four checks in the build without OpenSSL since alpha.153, expecting a TLS
+build's answers where that build refuses to run any binary (the test now expects the refusal); and step 5's
+documents said a WordPress network made before 3.5 is not served, which an exact location for
+`wp-includes/ms-files.php` disproves (the recipe, the design notes and the changelog corrected, a unit test).
+The release build: unit, integration (910: the cookbook's 664, the rewrite suite, isolation,
+`shared-pool.sh`, `proxy-streaming.sh`, `h3-attacks.py` and the rest inside it), reload (33), pools (29),
+control (33), auth (58, in `agensio-devbox:php`) and Pebble (21) pass; the builds without OpenSSL, without
+libxcrypt, without libbrotli and without libzstd link and pass their unit tests (the first once the test was
+fixed). The sanitizer build (`build-asan`, GCC 14): unit, integration (910), reload (33) and Pebble (21)
+clean, with `log_path` set and no report written; `scripts/asan-root-check.sh`, the nine root suites (pools
+29, provision 69, tasks 155, control 33, install 31, trash 28, files 29, site-user 30, protection 33), clean;
+`scripts/tsan-check.sh` (unit, integration, reload under ThreadSanitizer, the compiled rule lists shared by
+the workers and kept across reloads), nothing reported. The release workflow's jobs
+(`scripts/release-check.sh -j 8`, 241 s): packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 9,
+Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 95 compiler warnings on Arch.
+`scripts/fuzz-all.sh -t 300`, every target (twenty-eight, `fuzz_linre` and `fuzz_rewrite` among them,
+twenty-four at once, one process each): 0.68 G runs, no finding. The A/B against alpha.158 in the devbox:
+`bench/ab.sh v0.1.0-alpha.158 -2 -P -A -C -r 3` (`ab-20261218-104952.md`) 0.953 to 1.041 but `rw-hit`, 1.075,
+the rule's own work (a base without rules is asked the image's own address), and the static rows `https /`,
+`https /style.css` and `http /style.css` at 1.034 to 1.040, which read 0.997 to 1.008 in the next two runs;
+`-3 -r 3` (`ab-20261218-111311.md`) the HTTP/3 rows 1.009, 1.054, 1.085 and 0.986, and with six rounds
+(`ab-20261218-111854.md`) 1.005, 1.021, 1.064 and 1.003. Counted (`h3-instructions-20261218-133005.md`):
+the same user and kernel instructions a request on both sides, and on the 64-stream row 2.4 times the
+instruction-cache misses (24 to 58 a request) and 4 to 6 % more cycles, in `Dispatcher::route` (grown with
+the rewrite step), the QPACK decoder and a `shared_ptr` copy: the code's layout, open at the tag.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 13.91 M | 680 | clean |
+| fuzz_auth_users | 18.53 M | 497 | clean |
+| fuzz_chunked | 128.44 M | 63 | clean |
+| fuzz_compressed_body | 0.62 M | 606 | clean |
+| fuzz_cron_lines | 9.29 M | 120 | clean |
+| fuzz_dotenv | 1.27 M | 2361 | clean |
+| fuzz_fcgi | 61.43 M | 96 | clean |
+| fuzz_fields | 4.77 M | 591 | clean |
+| fuzz_h2_bodies | 0.04 M | 9818 | clean |
+| fuzz_h2_conn | 0.68 M | 12416 | clean |
+| fuzz_hpack | 2.48 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.37 M | 466 | clean |
+| fuzz_http_head | 61.80 M | 152 | clean |
+| fuzz_json | 6.06 M | 556 | clean |
+| fuzz_linre | 0.08 M | 2537 | clean |
+| fuzz_log_line | 4.74 M | 774 | clean |
+| fuzz_parser | 41.24 M | 281 | clean |
+| fuzz_path | 8.78 M | 236 | clean |
+| fuzz_php_constraint | 11.95 M | 759 | clean |
+| fuzz_qpack | 5.59 M | 646 | clean |
+| fuzz_quic_conn | 0.40 M | 1872 | clean |
+| fuzz_quic_packet | 24.94 M | 217 | clean |
+| fuzz_redirect | 4.87 M | 1240 | clean |
+| fuzz_refuse | 3.17 M | 874 | clean |
+| fuzz_response_headers | 1.01 M | 3380 | clean |
+| fuzz_rewrite | 0.16 M | 3614 | clean |
+| fuzz_sql_scan | 5.41 M | 159 | clean |
+| fuzz_transport_params | 267.42 M | 211 | clean |
+
 2026-12-01, the release check of 0.1.0-alpha.151, before the tag, on 5e6f5d36 and the fix it led to (the
 series since alpha.150: the memory-safety review's M1 to M5, M10, M16, M20, M21, N1 and N2, with the three
 defects found beside M21 and the TLS step found beside M20; every streamed answer of a connection read,
