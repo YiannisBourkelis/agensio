@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.159 (unreleased)
+## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of
   `docs/design-rewrite.md`: the rules of its section 10, translated from each application's own
