@@ -926,7 +926,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   or its 404 (`StaticHandler::not_found`: `try_files` before its last step or at the end of its list, a lookup
   without `try_files` at its 404; the FastCGI and CGI handlers where the script is not a file, given the whole
   path as routed), never at a found file, an index, a slash redirect, a directory's 403, a `deny` or a proxied
-  location, with the path and the query as they are then (what an `always` rule built): `WorkerState::no_file` is
+  location, with the path and the query as they are then (what an `always` rule built); a POST, PUT, PATCH or DELETE
+  where a location of files lists no fallback is let through by `Dispatcher::check_method` on a site with such rules
+  and asks them where nothing is at the path, a file or directory there and a path no rule takes 405 as before (the
+  owner's decision of 2026-12-18, DokuWiki's editor; `StaticHandler::rules_alone`, in `handlers/static_methods.cpp`
+  because beside `serve_location` its body changed what was inlined there: the same instructions, the h2 rows 9 to
+  13 % more cycles): `WorkerState::no_file` is
   open from the routing until they are asked (`ask_no_file` over `take_rewrite` in `handlers/static.hpp`, which
   the `always` step shares), a directory's index routed to another location closes it; a match sets
   `WorkerState::rule_hop`, and `Dispatcher::rule_hop` judges the result and enters its location

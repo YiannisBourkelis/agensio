@@ -45,7 +45,11 @@
   `"$uri/"` is listed, a file the server cannot open. No reason is read and no filesystem call is
   added. It is never asked where the location answers or a rule refuses: a file that is served, a
   directory's index, the slash redirect, the `403` of a directory without an index, a refused
-  path, an application's own not-found page, a proxied or a `deny` location.
+  path, an application's own not-found page, a proxied or a `deny` location. A method a location
+  of files does not serve, a POST where no fallback is listed, was `405` before the location
+  looked; on a site with `no_file` rules it now asks them where nothing is at the path, so a form
+  posted to a page's nice address reaches its script (DokuWiki's editor posts to `/page?do=edit`).
+  A file or a directory there, and a path no rule takes, are `405` as before.
 
   It is asked with the path that was looked up and the query as it is then, so after an `always`
   rule it starts from what that rule built: `/en/chair?page=2`, by `^/en/(.*)$` to

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -169,6 +170,9 @@ private:
     // Where a lookup found nothing to answer with: the no_file rules first, then `last` (try_files'
     // fallback or status step), else 404.
     Lookup not_found(Stream& s, const LocationConfig& loc, WorkerState& ws, const TryStep* last);
+    // A method the location does not serve on a site with no_file rules (static_methods.cpp): kept
+    // out of the GET path's code, compiled apart and cold; nothing for the requests it does not decide.
+    [[gnu::cold]] std::optional<Outcome> rules_alone(Stream& s, const LocationConfig& loc, WorkerState& ws);
 
     void serve_entry(Stream& s, EntryPtr e);  // takes ownership of the ref; picks a twin by Accept-Encoding
     // loc.add_headers, or loc.hashed_headers for a name with a content hash (`path` is the

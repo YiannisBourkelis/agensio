@@ -14431,7 +14431,7 @@ static void test_rewrite_no_file() {
            "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:9\" }\n" +
                rule("^/en/(.*)$", "/catalog/$1?lang=en", "regex", "always") + rule("^/de/(.*)$", "/shopcat/$1?lang=de", "regex", "always") +
                "query = \"drop\"\n" + rule("^/fr/(.*)$", "/shopcat/$1?lang=fr", "regex", "always") + rule("^/j/x(.)(.)$", "/y/$1$2/z") +
-               rule("^/u/keep/.*$", "unchanged") + rule("^/doc/(.*)$", "/f.html?doc=$1") + rule("^/shop2/(.*\\.php)$", "/$1") +
+               rule("^/u/keep/.*$", "unchanged") + rule("^/s/keep$", "unchanged") + rule("^/doc/(.*)$", "/f.html?doc=$1") + rule("^/shop2/(.*\\.php)$", "/$1") +
                rule("^/catalog/(manual/?)$", "/documents/$1") + rule("^/shopcat/(.*)$", "/index.php?item=$1") + rule("^/(.*)$", "/made/$1");
     const Config cfg = load_config(dir / "n.toml");
     const SiteConfig& site = cfg.sites[0];
@@ -14503,6 +14503,18 @@ static void test_rewrite_no_file() {
     CHECK_EQ(run("/ix/"), std::string("hop:/ix/index.htm"));
     // A method the location does not serve, rescued by its fallback: the rule comes first there too.
     CHECK_EQ(run("/u/n", true, Method::post), std::string("rule:/made/u/n"));
+    // One without a fallback, which Dispatcher::check_method lets through for the rules alone: nothing at
+    // the path asks them; a file or a directory there, a deny location, a path no rule takes and a closed
+    // window are 405, as such a request was answered before.
+    CHECK_EQ(run("/n", true, Method::post), std::string("rule:/made/n"));
+    CHECK_EQ(run("/t/n", true, Method::put), std::string("rule:/made/t/n"));
+    CHECK_EQ(run("/s/n", true, Method::del), std::string("rule:/made/s/n"));
+    CHECK_EQ(run("/pipe", true, Method::post), std::string("rule:/made/pipe"));
+    CHECK_EQ(run("/f.html", true, Method::post), std::string("405 open"));
+    CHECK_EQ(run("/e", true, Method::post), std::string("405 open"));
+    CHECK_EQ(run("/z/f.html", true, Method::post), std::string("405 open"));
+    CHECK_EQ(run("/s/keep", true, Method::patch), std::string("405"));
+    CHECK_EQ(run("/n", false, Method::post), std::string("405"));
     // The query: the request's own behind the rule's, or what an always rule made of it (6.1).
     CHECK_EQ(run("/doc/x?y=1"), std::string("rule:/f.html?doc=x&y=1"));
     ws.now = std::time(nullptr);

@@ -307,7 +307,9 @@ fallback it stands before. So no reason is read and no filesystem call is added.
 It is not asked where the location answers, or where a rule of the site refuses: a file that is
 served, a directory's index, the redirect to the slash form, the 403 of a directory without an
 index (a location without `try_files`), a path refused by name or ending. A 404 that is a rule's
-answer is not an absence. Neither is an application's own: a front controller that sends a
+answer is not an absence. A method the location does not serve (a form posted to a page's address
+where no fallback is listed) asks the rules where nothing is at the path, and a file or a directory
+there is `405`, as is a path no rule takes. Neither is an application's own: a front controller that sends a
 not-found page has answered, and no rule is asked after it.
 
 **Whether a directory counts is what the location's `try_files` says**, as it is for the front
@@ -1222,8 +1224,17 @@ Each its own commit, with tests that fail on the code before it.
    Decided while building, each the reading of this design that changes least; the owner may
    decide any of them otherwise:
 
-   - A method a static location does not serve (a POST where no fallback is listed) is answered
-     `405` before the lookup, as before, and no rule is asked: the location answered.
+   - A method a static location does not serve (a POST where no fallback is listed) was answered
+     `405` before the lookup, and no rule was asked. The owner decided otherwise the same day, after
+     DokuWiki's editor posted its form to the page's own address (`/newpage?do=edit`, step 5): on a
+     site with `no_file` rules `Dispatcher::check_method` lets POST, PUT, PATCH and DELETE through
+     to a static location without a fallback, and the static handler looks at the path
+     (`StaticHandler::rules_alone`). A file or a directory there is `405`, nothing there asks the
+     rules, and a path no rule takes is `405`: what such a request got before, but where a rule
+     takes it. A GET pays nothing, nor a site without `no_file` rules. The function is compiled in
+     a file of its own, `handlers/static_methods.cpp`: written in `static.cpp`, inline or as a
+     function, it changed what the compiler inlined into `serve_location`, and the h2load rows read
+     the same instructions a request with 9 to 13 % more cycles and twice the L1 instruction misses.
    - A rule's result that is past the bound is `414` at a script exit too, and a result with a `.`
      or `..` segment `404`, as at the static exits.
    - The notes: a `no_file` rule a redirect covers is noted, not refused, since an `always` rule

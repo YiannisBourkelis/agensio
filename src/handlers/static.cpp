@@ -649,9 +649,11 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         return Outcome::done;
     }
     // A method this handler does not serve (POST to a Laravel route): only try_files can
-    // rescue it by redirecting to an application location, or a directory's index another location
-    // owns (POST / runs /index.php: Dispatcher::check_method); a real file means 405.
+    // rescue it by redirecting to an application location, a directory's index another location
+    // owns (POST / runs /index.php: Dispatcher::check_method), or a no_file rule; a real file means 405.
     if (!ws.method_allowed) {
+        if (ws.no_file)  // out of the GET path's code
+            if (const auto r = rules_alone(s, loc, ws)) return *r;
         File f;
         FileInfo fi;
         if (loc.try_files.empty()) {  // only a directory's index form gets here (check_method)

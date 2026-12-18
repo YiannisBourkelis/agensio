@@ -777,7 +777,9 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
     bool has_fallback = false;
     for (const TryStep& step : loc.try_files)
         if (step.kind == TryStep::Kind::fallback) has_fallback = true;
-    if (loc.kind == HandlerKind::static_ && application_method && has_fallback) return true;
+    // Where none is listed, a no_file rule of the site may take a path nothing is at (docs/design-rewrite.md
+    // 5.4): the static handler looks, and answers 405 as before where something is there or no rule takes it.
+    if (loc.kind == HandlerKind::static_ && application_method && (has_fallback || ws.no_file)) return true;
     // A directory's index form (a path ending in '/'): its index may be another location's, a script
     // (POST / on app = "php" without try_files runs /index.php, as nginx's index and Apache's mod_dir do;
     // the alpha.129 report, S4: it was a 405, so a form posted to a directory never reached it). The

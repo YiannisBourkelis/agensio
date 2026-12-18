@@ -221,6 +221,7 @@ set(AGENSIO_CORE_SOURCES
   $<$<BOOL:${AGENSIO_HAS_QUIC}>:src/quic/crypto.cpp>
   $<$<BOOL:${AGENSIO_HAS_QUIC}>:src/quic/tls.cpp>
   src/handlers/static.cpp
+  src/handlers/static_methods.cpp
   src/handlers/fastcgi.cpp
   src/handlers/proxy.cpp
   src/handlers/cgi.cpp
