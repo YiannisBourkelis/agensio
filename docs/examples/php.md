@@ -86,6 +86,100 @@ agensio ctl site-install blog.example.com --yes --reason "WordPress from wordpre
 **Reference:** [WordPress](../configuration.md#4-wordpress-app--wordpress),
 [Hosting: one user per site](../configuration.md#11-hosting-one-user-per-site).
 
+## A WordPress network in subdirectories
+
+**When:** a WordPress multisite network whose sites are subdirectories of one name
+(`example.com/shop2/`): the two rules of the `.htaccess` WordPress gives a network made with
+WordPress 3.5 or later. A network in subdomains needs no rule.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+user = "agensio"
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/example.com.toml
+[[site]]
+server_name = ["example.com"]
+root = "/var/www/example.com/web"
+app = "wordpress"
+user = "net"
+tls = "auto"
+
+[[site.rewrite]]               # /shop2/wp-admin/, /shop2/wp-includes/js/..., /shop2/wp-content/...
+match = "regex"
+when = "no_file"
+from = '^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$'
+to = "/$1"
+
+[[site.rewrite]]               # /shop2/wp-login.php, /shop2/wp-admin/post.php, /shop2/wp-cron.php
+match = "regex"
+when = "no_file"
+from = '^/[_0-9a-zA-Z-]+/(.*\.php)$'
+to = "/$1"
+```
+
+**What it does.** A sub-site's address with no file behind it drops its first segment before
+`wp-admin`, `wp-content`, `wp-includes` and any `.php`: `/shop2/wp-admin/` runs
+`wp-admin/index.php`, `/shop2/wp-login.php` runs `wp-login.php`, `/shop2/wp-includes/js/jquery/jquery.min.js`
+is that file. WordPress reads the sub-site from `REQUEST_URI`, which stays as the visitor sent it,
+so the dashboard, the login and its form are `shop2`'s. Every other address (`/shop2/`, a
+sub-site's pages) reaches `/index.php` through the preset's `try_files`, as for one site.
+`/shop2/wp-admin` without its slash is the server's own redirect to `/shop2/wp-admin/`. Easy to
+get wrong: both rules are `no_file`, so the main site's own `/wp-admin/` and every file there is
+served as before and never asked. A directory named as a sub-site is no stop here, as it is in
+WordPress's `.htaccess`: without an index it goes to the rules and to `/index.php`, so the
+sub-site's home answers. Each sub-site's login address is what the access log shows: name
+them in `login_paths` for the login jail ([fail2ban.md](../fail2ban.md)).
+
+A network installed below a directory (`/network/`) carries it in each `from` and each `to`
+(`'^/network/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$'` to `"/network/$1"`), and its
+own front controller in a location, since the preset's is `/index.php`:
+
+```toml
+[[site.location]]
+path = "/network/"
+try_files = ["$uri", "$uri/", "/network/index.php?$query_string"]
+```
+
+A network made before WordPress 3.5 also serves its uploads through `wp-includes/ms-files.php`
+(`/files/...`), a script below `wp-includes/`, which the preset never runs: such a network is
+not served by these rules.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+agensio ctl path-check example.com /shop2/wp-admin/post.php    # rewrite_no_file: /wp-admin/post.php runs
+agensio ctl path-check example.com /shop2/wp-includes/js/jquery/jquery.min.js
+```
+
+**On a managed site.** The rules are given in a file; the change waits for a person's code from
+an authenticator app ([approvals.md](../approvals.md)). WP-CLI, run as the site's account, makes
+the network (`wp core multisite-install`) and its sites (`wp site create --slug=shop2`). The
+`/network/` location goes into the site's root additions file
+(`sites.d/example.com.root.toml`, root's; see [Add headers to a preset's directory without losing
+its shield](#add-headers-to-a-presets-directory-without-losing-its-shield)).
+
+```sh
+agensio ctl site-create --domain example.com --https auto --user net --app wordpress --root /var/www/example.com/web --yes --reason "the network"
+agensio ctl site-install example.com --yes --reason "WordPress from wordpress.org"
+agensio ctl site-update example.com --rewrites-file multisite-rewrites.json --yes --reason "the network's subdirectories"   # the two rules above as objects
+```
+
+**MCP:** `site_create`, `site_install`, then `site_update` with `rewrites` = the two rules as
+objects (`[{"match": "regex", "when": "no_file", "from":
+"^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$", "to": "/$1"}, {"match": "regex", "when":
+"no_file", "from": "^/[_0-9a-zA-Z-]+/(.*\\.php)$", "to": "/$1"}]`); `path_check` with `rewrites`
+previews them.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[WordPress](../configuration.md#4-wordpress-app--wordpress).
+
 ## Laravel
 
 **When:** a Laravel or Statamic application, deployed as its project directory (`artisan`,
@@ -419,6 +513,377 @@ agensio ctl site-update photos.example.com --rewrites-file thumbs.json --yes --r
 and with `rewrites` previews a list before it is applied.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite).
+
+## DokuWiki
+
+**When:** a DokuWiki wiki with its nice addresses (`/wiki:syntax` rather than
+`/doku.php?id=wiki:syntax`): the rules of its own `.htaccess.dist`, the files it denies by name and
+the directories whose `.htaccess` files deny them.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/wiki.example.com.toml
+[[site]]
+server_name = ["wiki.example.com"]
+root = "/var/www/wiki.example.com/web"   # the DokuWiki directory itself: doku.php, conf/, data/, lib/
+app = "php"
+user = "wiki"
+tls = "auto"
+refuse = ["/bin/", "/conf/", "/data/", "/inc/", "/vendor/", "/README", "/VERSION", "/COPYING"]
+
+[[site.rewrite]]               # the start page
+match = "exact"
+from = "/"
+to = "/doku.php"
+
+[[site.rewrite]]
+match = "exact"
+from = "/index.php"
+to = "/doku.php"
+
+[[site.rewrite]]               # /_media/wiki:logo.png, resized with ?w=
+match = "regex"
+from = '^/_media/(.*)$'
+to = "/lib/exe/fetch.php?media=$1"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/_detail/(.*)$'
+to = "/lib/exe/detail.php?media=$1"
+
+[[site.rewrite]]               # /_export/raw/wiki:syntax
+match = "regex"
+from = '^/_export/([^/]+)/(.*)$'
+to = "/doku.php?do=export_$1&id=$2"
+
+[[site.rewrite]]               # any other address no file answers is a page
+match = "regex"
+when = "no_file"
+from = '^/(.*)$'
+to = "/doku.php?id=$1"
+```
+
+**What it does.** `/wiki:syntax` runs `doku.php` with `id=wiki%3Asyntax`, which PHP reads as
+`wiki:syntax`; the page's editor posts its form to the same address (`/wiki:syntax?do=edit`), which
+reaches `doku.php` the same way. `/` is the start page at once, with no redirect. The images,
+stylesheets and scripts under `lib/` are files and are served as such, and `lib/exe/css.php` and
+`js.php` run. `conf/` (the users' password hashes), `data/` (the pages, the media, the attic) and
+the other private paths answer `404` whatever they hold, and no rule is asked for them. DokuWiki
+writes the nice addresses only once it is told to: `$conf['userewrite'] = 1;` in `conf/local.php`,
+or Admin, Configuration Settings, "Use nice URLs", `.htaccess`. Easy to get wrong: the last rule is
+`no_file`; asked for every request it would take every stylesheet and image to `doku.php`. DokuWiki
+writes namespaces with a colon; with `$conf['useslash'] = 1` it writes `/wiki/syntax`, which the
+same rule gives it as `id=wiki/syntax`. Its installer, `install.php`, is deleted once the wiki is
+set up, as DokuWiki's own page says.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+agensio ctl path-check wiki.example.com /wiki:syntax              # rewrite_no_file: /doku.php, id=wiki%3Asyntax
+agensio ctl path-check wiki.example.com /_media/wiki:logo.png     # the always rule: lib/exe/fetch.php
+agensio ctl path-check wiki.example.com /conf/users.auth.php      # 404, whatever exists
+```
+
+**On a managed site.** `site-install` fills the empty site from DokuWiki's archive, pinned by its
+checksum; its facts name the directories the archive's `.htaccess` files deny, which become
+`private` paths with the files `.htaccess.dist` denies by name. The rules are given in a file; the
+change waits for a person's code from an authenticator app ([approvals.md](../approvals.md)).
+
+```sh
+agensio ctl site-create --domain wiki.example.com --https auto --user wiki --app php --root /var/www/wiki.example.com/web --yes --reason "the team's wiki"
+agensio ctl site-install wiki.example.com --url https://download.dokuwiki.org/src/dokuwiki/dokuwiki-2026-07-14d.tgz --sha256 7fcbffd115f53155525f243e591b492198df47c7244fc67a47cbe767e4a608b1 --yes --reason "DokuWiki 2026-07-14d"
+agensio ctl site-update wiki.example.com --private /bin/ --private /conf/ --private /data/ --private /inc/ --private /vendor/ --private /README --private /VERSION --private /COPYING --rewrites-file dokuwiki-rewrites.json --yes --reason "DokuWiki's own rules"   # the six rules above as objects
+```
+
+**MCP:** `site_create`, `site_install` with `url` and `sha256`, then `site_update` with
+`rules.private` and `rewrites` = the six rules as objects (`[{"match": "exact", "from": "/", "to":
+"/doku.php"}, ..., {"match": "regex", "when": "no_file", "from": "^/(.*)$", "to":
+"/doku.php?id=$1"}]`); `path_check` with `rewrites` previews them, and `site_file_write` sets
+`conf/local.php`.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[Plain PHP](../configuration.md#2-plain-php-app--php).
+
+## PrestaShop
+
+**When:** a PrestaShop 9 shop with friendly addresses: the rules of PrestaShop's own nginx page
+(its product and category images under their names, the webservice at `/api`, everything else to
+`index.php`), the source directories that page denies and the endings it refuses.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/shop.example.com.toml
+[[site]]
+server_name = ["shop.example.com"]
+root = "/var/www/shop.example.com/web"   # the shop itself: index.php, img/, modules/, the admin folder
+app = "php"
+user = "shop"
+tls = "auto"
+max_body_size = "16MB"                   # product images and imports; PrestaShop's page says 16M
+refuse = ["/app/", "/bin/", "/cache/", "/classes/", "/config/", "/controllers/", "/docs/", "/localization/",
+          "/override/", "/src/", "/tests/", "/tools/", "/translations/", "/var/", "/vendor/",
+          "/modules/**/vendor/", "*.tpl", "*.twig", "*.sass", "*.yml",
+          "/img/**/*.php", "/upload/**/*.php"]   # a script uploaded there never runs
+
+[[site.rewrite]]               # /2-home_default/mug.jpg is img/p/2/2-home_default.jpg
+match = "regex"
+from = '^/((\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$1.$3"
+
+[[site.rewrite]]               # one rule a digit more, to product 99,999,999
+match = "regex"
+from = '^/((\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$1.$4"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$1.$5"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$1.$6"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$1.$7"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$1.$8"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$8/$1.$9"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$8/$9/$1.${10}"
+
+[[site.rewrite]]               # /c/3-category_default/clothes.jpg is img/c/3-category_default.jpg
+match = "regex"
+from = '^/c/([\w.-]+)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/c/$1.$2"
+
+[[site.rewrite]]               # the webservice; /apiculture stays a page of the shop
+match = "regex"
+from = '^/api(?:/(.*))?$'
+to = "/webservice/dispatcher.php?url=$1"
+
+[[site.rewrite]]               # the administration's own front controller: name its folder
+from = "/admin4f7k2x9q/"
+when = "no_file"
+to = "/admin4f7k2x9q/index.php"
+remainder = "drop"
+
+[[site.rewrite]]               # every other address no file answers: the shop's
+from = "/"
+when = "no_file"
+to = "/index.php"
+remainder = "drop"
+```
+
+**What it does.** A product image is asked for under the product's words
+(`/2-home_default/mug-the-best-is-yet-to-come.jpg`) and served as the file
+`img/p/2/2-home_default.jpg`; any words do, the stem decides. `/api/products` runs
+`webservice/dispatcher.php` with `url=products`, and its own `401` asks for the key. A product's
+or a category's friendly address (`/1-1-hummingbird-printed-t-shirt.html`) is no file, so the last
+rule runs `index.php`, which reads the address from `REQUEST_URI` as the visitor sent it. Files are
+served as files: the themes' stylesheets, the modules' scripts, `img/`. The source directories, the
+templates and the theme's `.yml` answer `404`, and a `.php` put below `img/` or `upload/` is never
+run. Easy to get wrong: the two last rules are `no_file`; asked for every request they would send
+every image and stylesheet to `index.php`. The installer renames the administration's folder to a
+name of its own and removes `install/`; that name goes into the rule above it. The installer page's
+sandbox rule (`/install/sandbox/`) is for the installer alone and is left out. With several
+languages PrestaShop writes `/en/...` itself; no rule is needed for it.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+agensio ctl path-check shop.example.com /2-home_default/mug.jpg      # rewrite: /img/p/2/2-home_default.jpg
+agensio ctl path-check shop.example.com /1-1-hummingbird-printed-t-shirt.html   # rewrite_no_file: /index.php
+agensio ctl path-check shop.example.com /app/config/parameters.php  # 404, whatever exists
+```
+
+**On a managed site.** PrestaShop's release is one archive holding the shop's archive and its own
+unpacker; `site-install` puts both in the empty site, and the unpacker runs when its page is opened
+(`https://shop.example.com/`): it unpacks the shop in place and removes itself. The installer page
+follows, or its command-line form as the site's account (`php install/index_cli.php`). The
+directories become `private` paths, the patterns `refuse` ones; the rules are given in a file
+(the twelve above as objects), and the change waits for a person's code from an authenticator app
+([approvals.md](../approvals.md)). `rules.front_controller` is not used: it must be one of
+`rules.entry_points`, and PrestaShop runs more scripts than such a list should name (its
+administration, its modules, the webservice); the `no_file` rules run no script the site would not.
+
+```sh
+agensio ctl site-create --domain shop.example.com --https auto --user shop --app php --root /var/www/shop.example.com/web --set max_body_size=16MB --yes --reason "the shop"
+agensio ctl site-install shop.example.com --url https://api.prestashop-project.org/assets/prestashop-classic/9.2.2-7.0/prestashop.zip --sha256 05bc1506ff79b280ee25c4f30e995521354d865042054ebb64235b916fc9ba6b --yes --reason "PrestaShop 9.2.2"
+agensio ctl site-update shop.example.com --private /app/ --private /bin/ --private /cache/ --private /classes/ --private /config/ --private /controllers/ --private /docs/ --private /localization/ --private /override/ --private /src/ --private /tests/ --private /tools/ --private /translations/ --private /var/ --private /vendor/ --refuse '/modules/**/vendor/' --refuse '*.tpl' --refuse '*.twig' --refuse '*.sass' --refuse '*.yml' --refuse '/img/**/*.php' --refuse '/upload/**/*.php' --rewrites-file prestashop-rewrites.json --yes --reason "PrestaShop's own rules"
+```
+
+**MCP:** `site_create`, `site_install` with `url` and `sha256`, then `site_update` with
+`rules.private`, `rules.refuse` and `rewrites` = the twelve rules as objects (`[{"match": "regex",
+"from": "^/((\\d)(?:-[\\w-]*)?)/.+\\.(jpe?g|png|webp|avif)$", "to": "/img/p/$2/$1.$3"}, ..., {"from":
+"/", "when": "no_file", "to": "/index.php", "remainder": "drop"}]`); `path_check` with `rewrites`
+previews them.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[Refused paths](../configuration.md#6b-refused-paths-refuse),
+[Plain PHP](../configuration.md#2-plain-php-app--php).
+
+## Magento
+
+**When:** a Magento Open Source 2.4 shop: its `nginx.conf.sample` as a site, served from `pub/`,
+the seven scripts that file runs, its private media directories, and its static files made by
+`static.php` the first time a page asks for them.
+
+```toml
+# /etc/agensio/agensio.toml: the main file, root's (once per host)
+include = ["sites.d/*.toml"]
+
+[server]
+acme = { email = "admin@example.com" }
+```
+
+```toml
+# /etc/agensio/sites.d/store.example.com.toml
+[[site]]
+server_name = ["store.example.com"]
+root = "/var/www/store.example.com/magento"   # the project: app/, bin/, vendor/, pub/
+served_dir = "pub"                            # only pub/ has addresses
+app = "php"
+user = "store"
+tls = "auto"
+try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # the shop's pages and its administration
+php = { memory_limit = "756M" }               # what nginx.conf.sample gives PHP
+refuse = ["/media/customer/", "/media/downloadable/", "/media/import/", "/media/custom_options/",
+          "/media/theme_customization/**/*.xml", "/errors/**/*.xml", "*.phtml"]
+
+[[site.location]]            # the scripts nginx.conf.sample runs, and only these
+path = "/index.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/get.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/static.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/errors/report.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/errors/404.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/errors/503.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = "/health_check.php"
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]            # any other .php is 404, never run
+path = ".php"
+match = "suffix"
+handler = "deny"
+
+[[site.rewrite]]               # /static/version1797568621/frontend/... is /static/frontend/...
+match = "regex"
+from = '^/static/version\d*/(.*)$'
+to = "/static/$1"
+
+[[site.rewrite]]               # a static file not made yet: static.php makes it
+match = "regex"
+when = "no_file"
+from = '^/static/(.*)$'
+to = "/static.php?resource=$1"
+
+[[site.rewrite]]               # a media file that is not there: get.php (database storage, resizes)
+from = "/media/"
+when = "no_file"
+to = "/get.php"
+remainder = "drop"
+```
+
+**What it does.** The project stays the site's directory (PHP may read `app/` and `vendor/`) and
+only `pub/` has addresses, so `app/etc/env.php` and `setup/` have none. A page names its
+stylesheets under a version segment (`/static/version1797568621/frontend/Magento/luma/en_US/css/styles-m.css`);
+the first rule drops it, and where the file is not made yet the second runs `static.php`
+with `resource=frontend/Magento/luma/en_US/css/styles-m.css`, which in developer mode makes the
+file; from then on the file answers, under any version. A media file that is not there runs
+`get.php`, which reads the address from `REQUEST_URI`. The shop's pages and `/admin` reach
+`index.php`; the seven scripts run and any other `.php` is `404`. Easy to get wrong: the
+`/static/` rules are two, an `always` one for the version and a `no_file` one for the script; one
+`no_file` rule from the versioned address would run `static.php` for every file on every request.
+In production mode the static files are made once by `bin/magento setup:static-content:deploy`,
+and the second rule is then asked only for a file that is missing. The cache fields of
+`nginx.conf.sample` (a year for `/static/`, `no-store` for archives) are
+[response headers](../headers.md), not rules.
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml
+agensio ctl path-check store.example.com /static/version1/frontend/Magento/luma/en_US/css/styles-m.css   # rewrite, then the file or static.php
+agensio ctl path-check store.example.com /media/catalog/product/none.jpg    # rewrite_no_file: /get.php
+agensio ctl path-check store.example.com /media/customer/a.txt              # 404
+```
+
+**On a managed site.** The site is created with its served directory; `site-install` fills the
+project from Magento's tag on GitHub, pinned by its checksum, Composer installs its dependencies
+as the site's account, and `bin/magento setup:install` follows. The scripts are the site's
+`entry_points` with `index.php` its front controller, the rest `private` and `refuse` paths; the
+rules are given in a file, and the change waits for a person's code from an authenticator app
+([approvals.md](../approvals.md)). A managed pool's `memory_limit` is held to `[control]
+site_limits` (512M by default).
+
+```sh
+agensio ctl site-create --domain store.example.com --https auto --user store --app php --root /var/www/store.example.com/magento --served-dir pub --set memory_limit=512M --yes --reason "the store"
+agensio ctl site-install store.example.com --url https://github.com/magento/magento2/archive/refs/tags/2.4.9.tar.gz --sha256 d0d6538a27ab4c5cbe547827c417ba88b1dce0713730d23c3a58063ae540a6da --yes --reason "Magento 2.4.9"
+agensio ctl site-update store.example.com --entry-point /index.php --entry-point /get.php --entry-point /static.php --entry-point /errors/report.php --entry-point /errors/404.php --entry-point /errors/503.php --entry-point /health_check.php --front-controller /index.php --private /media/customer/ --private /media/downloadable/ --private /media/import/ --private /media/custom_options/ --refuse '/media/theme_customization/**/*.xml' --refuse '/errors/**/*.xml' --refuse '*.phtml' --rewrites-file magento-rewrites.json --yes --reason "Magento's own rules"   # the three rules above as objects
+```
+
+**MCP:** `site_create` with `served_dir`, `site_install` with `url` and `sha256`, then
+`site_update` with `rules` = `{"entry_points": [...the seven...], "front_controller": "/index.php",
+"private": [...], "refuse": [...]}` and `rewrites` = the three rules as objects; `path_check` with
+`rewrites` previews them.
+
+**Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
+[Plain PHP](../configuration.md#2-plain-php-app--php) (`served_dir`),
+[Refused paths](../configuration.md#6b-refused-paths-refuse).
 
 ## Grav
 

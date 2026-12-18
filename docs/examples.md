@@ -75,11 +75,15 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 [examples/php.md](examples/php.md)
 
 - [WordPress on its own account](examples/php.md#wordpress-on-its-own-account): `user` and the php-fpm pool agensio generates, what the preset runs and refuses, `agensio pools` and the php-fpm reload.
+- [A WordPress network in subdirectories](examples/php.md#a-wordpress-network-in-subdirectories): the two `no_file` rules of a multisite network's `.htaccess`, a sub-site's admin, login and assets, and a network installed below `/network/`.
 - [Laravel](examples/php.md#laravel): the project as `root` with `public/` served, only `/index.php` runs, and the project's secrets kept private.
 - [Drupal](examples/php.md#drupal): the PHP that Drupal's own `.htaccess` lets run, `sites/default/files`, and `site-install` plus `site-copy` for `settings.php`.
 - [Old addresses with /index.php/ in them](examples/php.md#old-addresses-with-indexphp-in-them): one rule from `/index.php/` to `/`, so old links move to the clean addresses while `/index.php` itself, which forms post to, runs as before.
 - [Clean addresses for scripts that read the query](examples/php.md#clean-addresses-for-scripts-that-read-the-query): pattern rules that run a script with their groups in its query, an `"unchanged"` exception, and what the script is told.
 - [Files a script makes the first time they are asked for](examples/php.md#files-a-script-makes-the-first-time-they-are-asked-for): a `when = "no_file"` rule, the place of `.htaccess` rules under `!-f`: the file once it is there, the script before.
+- [DokuWiki](examples/php.md#dokuwiki): its nice addresses from its `.htaccess.dist`, five `always` rules and a `no_file` catch-all, its private directories, and an editor that posts to the page's address.
+- [PrestaShop](examples/php.md#prestashop): its nginx page as rules: product images by their stem in eight pattern rules, category images, the webservice at `/api`, two `no_file` front controllers, the source directories and refused endings.
+- [Magento](examples/php.md#magento): `nginx.conf.sample` as a site served from `pub/`, its seven entry points, the static files' version segment and `static.php` for a file not made yet, `get.php` for media.
 - [Grav](examples/php.md#grav): only `index.php` runs, Grav's private directories, and why the preset must be the application's.
 - [A PHP application without a preset, from its own rules](examples/php.md#a-php-application-without-a-preset-from-its-own-rules): `app = "php"` narrowed to Kanboard's entry points, front controller, cached assets and `refuse` patterns, or the same as `rules`.
 - [A PHP application with a public/ directory](examples/php.md#a-php-application-with-a-public-directory): `served_dir` serves `public/` while `root` stays the project, which PHP may read and `site-install` fills; its one entry point, so an uploaded `.php` never runs.

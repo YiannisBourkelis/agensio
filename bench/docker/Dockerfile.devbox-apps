@@ -1,0 +1,12 @@
+# The PHP devbox (agensio-devbox:php, tests/kanboard-install.sh's) plus what the shop and network
+# applications of docs/design-rewrite.md section 10 need for their live tests: MariaDB (each test
+# starts its own server inside its container), PHP's MySQL drivers and the extensions PrestaShop and
+# Magento require (intl, bcmath, soap), Composer for Magento's dependencies and unzip for
+# PrestaShop's release. WP-CLI is fetched by tests/wordpress-multisite.sh itself, pinned by its
+# checksum. Nothing here is linked into agensio.
+#   docker build -t agensio-devbox:apps -f bench/docker/Dockerfile.devbox-apps bench/docker
+FROM agensio-devbox:php
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends mariadb-server mariadb-client \
+      php8.4-mysql php8.4-intl php8.4-bcmath php8.4-soap composer unzip && rm -rf /var/lib/apt/lists/*
+USER dev

@@ -1,9 +1,11 @@
 # Design: `[[site.rewrite]]`, a path answered as another path of the site
 
-Status: designed and decided; steps 0 to 4 of section 13 are built: the engine with what the server
+Status: designed and decided; steps 0 to 5 of section 13 are built: the engine with what the server
 asks of a compiled pattern and the rules as a library (2026-12-17, steps 0 and 1), `when = "always"`
-on the request path (2026-12-17, step 2), `when = "no_file"` (2026-12-18, step 3) and managed sites
-(2026-12-18, step 4). The applications (step 5) wait for the owner. The owner decided the
+on the request path (2026-12-17, step 2), `when = "no_file"` (2026-12-18, step 3), managed sites
+(2026-12-18, step 4) and the applications of section 10, each held by a live test at a named release
+and given its recipe (2026-12-18, step 5). Step 6, patterns in `[[site.redirect]]`, is not built. The
+owner decided the
 names on 2026-12-16 (the table
 is `[[site.rewrite]]` and its keys are `from` and `to`, as in `[[site.redirect]]`;
 `reports/URL rewrite setting names.md` is the research under that choice), then every question of
@@ -892,8 +894,9 @@ Written from each application's published file, read 2026-12-16 and 2026-12-17: 
 nginx page and the `.htaccess` its `Tools::generateHtaccess` writes (the develop branch), Magento
 2.4.8's `nginx.conf.sample`, the multisite `.htaccess` of WordPress's administration handbook and
 the generator behind it (`wp-admin/includes/network.php`, trunk), DokuWiki's `.htaccess.dist` and
-`index.php` (master). None is a recipe until a test with the real application, at a named
-release, holds it (the way `tests/kanboard-install.sh` holds Kanboard's rules).
+`index.php` (master). None was a recipe until a test with the real application, at a named
+release, held it (the way `tests/kanboard-install.sh` holds Kanboard's rules); step 5 wrote those
+tests and the recipes (`docs/examples/php.md`), and what they changed is below each application.
 
 **PrestaShop.** Its nginx file has one image rule for each count of digits, one to eight (the
 `.htaccess` it writes: one to seven). The group around the whole stem is the `.htaccess` form; the
@@ -931,6 +934,16 @@ to    = "/webservice/dispatcher.php?url=$1"
 The nginx file's own webservice rule is `^/api/?(.*)$`, which also takes `/apiculture`; the
 `.htaccess` form ends the segment.
 
+Found by the test (`tests/prestashop-install.sh`, PrestaShop 9.2.2 with its demo shop, 19 rows): two
+rules more, `no_file` prefix rules for the front controllers, `/` to `/index.php` and the renamed
+administration's folder to its own `index.php`, both with `remainder = "drop"`. The `php` preset has
+no fallback, and a managed site's `rules.front_controller` must be one of `rules.entry_points`, a list
+PrestaShop's modules and administration would make long; the two rules run no script the site would
+not. The installer renames the administration's folder and removes `install/` itself, so the rule
+names the folder after the install. The release is an archive holding the shop's archive and an
+unpacker, `index.php`, which the test runs over HTTP as a browser does (a POST a batch of 500
+files).
+
 **Magento** (the version segment is in no file's name; a file not generated yet is made by a
 script):
 
@@ -953,6 +966,12 @@ three times for the same. Its test is `!-f`, so there every directory below `/st
 the script; here one without an index does as well (5.4) and one with an index answers itself.
 No such address is a stylesheet either way. These two rules are the rewriting of that file, not
 the whole of it (its cache fields are `[[site.response_headers]]`).
+
+Found by the test (`tests/magento-install.sh`, Magento 2.4.9 in developer mode, 17 rows): a third
+rule, the file's `/media/` location with `get.php` as its fallback, written as a `no_file` prefix rule
+(`from = "/media/"`, `to = "/get.php"`, `remainder = "drop"`); `get.php` reads the address from
+`REQUEST_URI`. The seven scripts the file runs are the managed site's `rules.entry_points`, with
+`index.php` the front controller.
 
 **WordPress multisite**: a network in subdirectories, made with WordPress 3.5 or later, installed
 at the site's root. Its `.htaccess` says: "if a file or a directory is there, stop; else drop the
@@ -998,11 +1017,16 @@ to    = "/wp-includes/ms-files.php?file=$1"
 query = "drop"
 ```
 
-The live test asks: `/wp-admin` and `/wp-admin/`; `/shop2/wp-admin` and `/shop2/wp-admin/` (the
-redirect keeps the sub-site); `/shop2/wp-admin/post.php`; `/shop2/wp-login.php`; an asset below
-`/shop2/wp-content/` and one below `/shop2/wp-includes/`; a directory named as a sub-site, without
-an index; a page of a sub-site that is no file; the network below `/network/`; a legacy `files/`
-address with a query.
+The live test (`tests/wordpress-multisite.sh`, WordPress 7.2 and WP-CLI 3.0.1, 27 rows) asks:
+`/wp-admin` and `/wp-admin/`; `/shop2/wp-admin` and `/shop2/wp-admin/` (the redirect keeps the
+sub-site); `/shop2/wp-admin/post.php`; `/shop2/wp-login.php` and a login posted to it; an asset below
+`/shop2/wp-content/` and one below `/shop2/wp-includes/`; a directory named as a sub-site, without an
+index; a page of a sub-site that is no file; the network below `/network/`. Found there: the network
+below `/network/` needs, beside the prefixed rules, its own front controller, a location of the site's
+root additions (`try_files` ending in `/network/index.php`), since the preset's is `/index.php`. Not
+asked: the legacy `files/` address. Its script is below `wp-includes/`, a directory the `wordpress`
+preset shields, where no `.php` runs and a location written below it keeps the shield's refusals, so
+the rule's result is a 404; the recipe says such a network is not served.
 
 **DokuWiki** (the first live test: no database, and groups placed in a query). Its template maps
 the root and `index.php` to `doku.php` itself; `index.php` would redirect there.
@@ -1273,10 +1297,24 @@ Each its own commit, with tests that fail on the code before it.
    (a raw change answered 202 with the reason and the tables in the preview, approved and served;
    the ctl flags and `path-check`; the preview through ctl and MCP and `site_show`; the notes in an
    answer and `--no-rewrites`). Nothing on the request path changed, so no A/B was run.
-5. **The applications**: a live test for each of section 10, DokuWiki first, then PrestaShop,
-   WordPress multisite and Magento, each at a named release; then their recipes.
+5. **Done, 2026-12-18.** **The applications**: a live test for each of section 10, DokuWiki first,
+   then PrestaShop, WordPress multisite and Magento, each at a named release; then their recipes.
    `docs/design-v1.md` rows F5, A7 and A8 and its question 3, and `docs/redirects.md` 5.4 and
-   12.4, are rewritten to what was built.
+   12.4, are rewritten to what was built. The tests, as root in a devbox, each starting its own
+   server and doing everything through the control plane (the install pinned by its checksum, the
+   rules with one approval, `path_check`, health): `tests/dokuwiki-install.sh` (2026-07-14d, in
+   `agensio-devbox:php`, 23 rows), `tests/wordpress-multisite.sh` (WordPress 7.2, 27 rows),
+   `tests/prestashop-install.sh` (9.2.2, 19 rows) and `tests/magento-install.sh` (2.4.9, 17 rows), the
+   last three in `agensio-devbox:apps` (`bench/docker/Dockerfile.devbox-apps`: the PHP image with
+   MariaDB 11.8, Composer and the extensions the shops need). The recipes are in
+   `docs/examples/php.md`. What the tests found: DokuWiki's editor posts to a page's nice address,
+   which a location of files without a fallback answered 405 (the owner's decision of 2026-12-18:
+   the `no_file` rules are asked for such a POST, step 3); its save, a POST to a CGI-like script that
+   answered without reading the body, showed a bug of the CGI client (a unix socket closed with
+   bytes unread resets its peer, which the client took as a failure, a 502: fixed, a reset after a
+   CGI script's output is its end); PrestaShop's and Magento's rules of section 10 needed the
+   front controllers and `get.php` as `no_file` rules, and WordPress's network below a directory its
+   own location (section 10).
 6. **`[[site.redirect]]` takes `match = "regex"`** with the same groups in `to` (decision 7).
 
 The ThreadSanitizer run is worth offering with step 2: the compiled sets are shared by every

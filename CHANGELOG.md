@@ -2,6 +2,32 @@
 
 ## 0.1.0-alpha.159 (unreleased)
 
+- **Rewrite rules held by four real applications, each with its recipe.** Step 5 of
+  `docs/design-rewrite.md`: the rules of its section 10, translated from each application's own
+  nginx or Apache file, run against the application at a named release, everything through the
+  control plane (the release installed by its checksum, the rules set with one approval,
+  `path_check`, health). `tests/dokuwiki-install.sh` (DokuWiki 2026-07-14d, 23 rows: every form of
+  nice address the wiki writes, what it reads compared with the script asked directly, a page saved
+  through its own form), `tests/wordpress-multisite.sh` (WordPress 7.2, 27 rows: a network in
+  subdirectories at the root and one below `/network/`, a sub-site's login, dashboard and assets),
+  `tests/prestashop-install.sh` (PrestaShop 9.2.2 with its demo shop, 19 rows: product and category
+  images under any words, the webservice, the renamed administration, the source refused) and
+  `tests/magento-install.sh` (Magento 2.4.9, 17 rows: a static file made by `static.php` on its first
+  request, then served under any version, media through `get.php`, the seven entry points). The last
+  three need MariaDB and run in the new image `agensio-devbox:apps`
+  (`bench/docker/Dockerfile.devbox-apps`).
+
+  The cookbook (`docs/examples/php.md`) gains PrestaShop, Magento and "A WordPress network in
+  subdirectories" beside DokuWiki, each in TOML and on a managed site. What the tests changed in the
+  rules: PrestaShop's front controllers (the shop's `index.php` and the administration's) are
+  `no_file` prefix rules, since the `php` preset has no fallback and a managed site's
+  `rules.front_controller` must be one of its entry points; Magento's `/media/` reaches `get.php` by
+  a third rule; a network below `/network/` also needs its own front controller, a location of the
+  site's root additions. A network made before WordPress 3.5, whose uploads go through
+  `wp-includes/ms-files.php`, is not served: the preset never runs a script below `wp-includes/`.
+  Found on the way and fixed in the entries below: DokuWiki's editor posting to a nice address (405,
+  now asks the `no_file` rules) and a CGI script that answers without reading its body (502).
+
 - **Rewrite rules on a managed site: `rewrites` in `site_create` and `site_update`.** Step 4 of
   `docs/design-rewrite.md`: the rules of the two entries below, set through the control plane, so
   an agent can translate an application's `.htaccess` or nginx rules for a managed site without a

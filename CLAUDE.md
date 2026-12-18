@@ -178,6 +178,7 @@ bench/run.sh                               # 5 s per case; -d 15s for publishabl
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
 build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre); --rewrite: the rewrite rules' tables alone
 lib/linre/tests/diff.sh BUILD_DIR          # lib/linre against RE2 on every core, in agensio-devbox:regex (bench/docker/Dockerfile.devbox-regex)
+docker build -t agensio-devbox:apps -f bench/docker/Dockerfile.devbox-apps bench/docker   # for tests/wordpress-multisite.sh, prestashop-install.sh, magento-install.sh (MariaDB, Composer)
 bench/rewrite/run.sh                       # rewrite rules beside nginx (with and without pcre_jit), Apache, lighttpd and Caddy, in agensio-devbox:rewrite (bench/rewrite/Dockerfile); under five minutes
 bench/rewrite/reload.sh                    # a reload of 2,000 sites with rules and without: its time, the longest wait of a request meanwhile, memory
 bench/rewrite/calls.sh -B BASE_BINARY      # system calls and allocations a request with rules and without, beside a binary of the commit before
@@ -960,6 +961,16 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   call of its own (`Dispatcher::enter`) moved the hot code, the HTTP/2 rows 1.10 to 1.14 and 7 % more cycles on
   the one-stream h2c row with 13 instructions more; it is `[[gnu::always_inline]]` and the hop's branches
   `[[unlikely]]`. A new function on `route`'s path is counted under h2load before it counts as free.
+  The applications (step 5, 2026-12-18): section 10's rules against the real application at a named
+  release, through the control plane alone, each test starting its own server as root in a devbox:
+  `tests/dokuwiki-install.sh` (`agensio-devbox:php`), `tests/wordpress-multisite.sh`,
+  `tests/prestashop-install.sh` and `tests/magento-install.sh` (`agensio-devbox:apps`,
+  `bench/docker/Dockerfile.devbox-apps`: the PHP image plus MariaDB, Composer and the shops'
+  extensions; the tests start MariaDB themselves); not run by the integration suite (downloads of up to
+  1 GB, Magento ten minutes). Their recipes are in `docs/examples/php.md`. PrestaShop's front
+  controllers are `no_file` prefix rules (`rules.front_controller` must be an entry point), Magento's
+  `/media/` reaches `get.php` by a third, and a network below `/network/` needs a root additions
+  location for its front controller.
 - **Automatic certificates** (H3, `src/services/acme.*`, `services/json.hpp`): `tls = "auto"`
   plus `[server] acme = { email }`; ACME v2 with HTTP-01 against any RFC 8555 CA, JWS ES256
   and CSRs through OpenSSL. Placeholder certificate at start, order at once, challenge
