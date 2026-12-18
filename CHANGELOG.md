@@ -229,6 +229,18 @@
   `test_proxy`, three rows of the integration suite; A/B `ab-20261216-200722.md` (the baseline, HEAD
   against itself) and `ab-20261216-205347.md`.
 
+- **CGI: a script that answers without reading its request body is answered, not a 502.** RFC 3875
+  4.2 lets a script leave its body unread. The script's input and output are one unix socket pair,
+  and a unix socket closed with bytes it never read resets its peer: once the script had exited,
+  the server read its whole output and then a reset in place of the end of file, and answered 502
+  `closed_early` ("the script exited in the middle of its output"), or, from a location with
+  `buffering = false`, sent the answer and cut it before its end. A form posted to a script that
+  does not look at it, or a POST that a rewrite rule leads to a script that ignores the body, met
+  it whenever the body reached the script before it exited. A reset after the output is now its
+  end, as the end of file is; a script that exits without a head is still a 502. Found by the
+  rewrite suite's row for a POST through a `no_file` rule. One row of the integration suite, which
+  fails on the code before (`502` buffered, curl's exit 18 streamed).
+
 ## 0.1.0-alpha.158 (2026-12-07)
 
 - **HTTP/2: requests a browser sends when the connection reaches its request cap are moved to a new

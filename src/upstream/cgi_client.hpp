@@ -39,6 +39,7 @@ private:
     bool decode() override;
     HeadStatus parse_head(std::string_view in, int& status, Headers& headers, std::size_t& length) override;
     bool on_eof() override;
+    bool reset_is_eof() const noexcept override { return true; }
     bool keep_alive_ok() const noexcept override { return false; }
     void on_end(bool ok) override;  // reap or kill the child
     const char* kind() const noexcept override { return "cgi"; }

@@ -988,7 +988,7 @@ void UpstreamRequest::read_more() {
         if (self->phase_ != Phase::receiving) return;
         if (ec) {
             if (self->try_retry(ec)) return;
-            if (ec == asio::error::eof && self->on_eof()) return;
+            if (self->output_ended(ec) && self->on_eof()) return;
             self->fail(UpstreamFailure::closed_early, ec);
             return;
         }
@@ -1020,7 +1020,7 @@ void UpstreamRequest::read_direct(std::size_t left) {
             return;
         }
         if (ec) {
-            if (ec == asio::error::eof && self->on_eof()) return;
+            if (self->output_ended(ec) && self->on_eof()) return;
             self->fail(UpstreamFailure::closed_early, ec);
             return;
         }

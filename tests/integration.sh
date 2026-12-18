@@ -4188,6 +4188,11 @@ except OSError:
   check "cgi: directory index" "index cgi" "$(curl -sS $P/cgi-bin/)"
   check "cgi: a location without an index of its own runs index.cgi, not the site's index.html" "index cgi" "$(curl -sS $P/cgi-noindex/)"
   check "cgi: POST body on stdin, echoed" "same" "$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-bin/echo.cgi | cmp -s - bench/tmp/proxy-blob && echo same)"
+  # RFC 3875 4.2: a script is not obliged to read its body. One that exits with the body unread resets the
+  # socket it shares with the server, which until 0.1.0-alpha.159 read the reset as an output cut short: a
+  # buffered answer was a 502, a streamed one cut before its end (curl's exit 18).
+  check "cgi: a POST to a script that answers without reading its body: its answer whole, buffered and streamed" "answered unread 0|answered unread 0" \
+    "$(curl -sS -d x $P/cgi-bin/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(curl -sS -d x $P/cgi-stream/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")"
   check "cgi: 3 MB output spilled and intact" "3000000" "$(curl -sS $P/cgi-bin/big.cgi | wc -c | tr -d ' ')"
   check "cgi: Status from the script" "404" "$(code $P/cgi-bin/status.cgi)"
   check "cgi: the script's own Content-Length holds: shorter is a 502, longer is cut to it (0.1.0-alpha.149)" "502 xxxxx yes" \

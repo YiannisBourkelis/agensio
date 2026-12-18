@@ -342,9 +342,9 @@ check "a POST to a missing path of a static location with a fallback, both kinds
   "$(between '/post-in?page=2' | { o=$(cat); echo "$(echo "$o" | val script) $(echo "$o" | val query) $(echo "$o" | val body) $(echo "$o" | val uri)"; })"
 check "the same to a proxied application: its own target" "POST /base/post?source=catalog&lang=en&page=2 hello" \
   "$(between '/post-app?page=2' | { o=$(cat); echo "$(echo "$o" | val method) $(echo "$o" | val target) $(echo "$o" | val body)"; })"
-check "POST, PUT, PATCH, DELETE where no try_files has a fallback: nothing at the path asks the rule; a file, a directory and a path no rule takes are 405 as before" \
+check "POST, PUT, PATCH, DELETE where no try_files has a fallback: nothing at the path asks the rule (a body the script never reads); a file, a directory and a path no rule takes are 405 as before" \
   "rule:nf=p/n|rule:nf=p/m|405 GET, HEAD, OPTIONS|405|405|405" \
-  "$(nfa -X POST "$M/nf/p/n")|$(nfa -X DELETE "$M/nf/p/m")|$(curl -sk --max-time 10 -d x -o /dev/null -w '%{http_code} %header{allow}' "$M/nf/p/f.txt")|$(nfa -X PUT -d x "$M/nf/p/e")|$(nfa -X PATCH "$M/nf/p/d")|$(nfa -d x "$M/zz-none")"
+  "$(nfa -d x "$M/nf/p/n")|$(nfa -X DELETE "$M/nf/p/m")|$(curl -sk --max-time 10 -d x -o /dev/null -w '%{http_code} %header{allow}' "$M/nf/p/f.txt")|$(nfa -X PUT -d x "$M/nf/p/e")|$(nfa -X PATCH "$M/nf/p/d")|$(nfa -d x "$M/zz-none")"
 check "-t notes the no_file rule a redirect covers (once for each of the two sites that hold it)" "2" "$("$BIN" -t -c "$T/agensio.toml" 2>&1 | grep -c '(exact, no_file) is not asked for the paths it names')"
 
 # --- every protocol decides alike ---------------------------------------------------------------------------------------------
