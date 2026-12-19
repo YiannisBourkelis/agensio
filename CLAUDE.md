@@ -946,7 +946,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `upstream_target`, the decision `too_long`, behind a slash redirect `after_redirect`, and for a `no_file` rule
   `rewrite_no_file` with the `lookup` that came to it; `-t --explain` prints the rules. Tests:
   `test_rewrite_config`, `test_rewrite_no_file` (every exit of 5.4 against the handler and `path_check`),
-  `tests/rewrite.sh` (81 rows, run by the integration suite: what each handler is told, the protections on both
+  `tests/rewrite.sh` (83 rows, run by the integration suite: what each handler is told, the protections on both
   paths, the limits, every protocol, a reload, the twelve-row table of the no_file exits). Gate: `bench/ab.sh
   <ref> -A` (rows `rw-miss`, `rw-hit`), `bench/rewrite/run.sh`, `reload.sh`, `calls.sh` and `instructions.sh` (the
   count that tells work from a row's swing: use it when an A/B row moves by a few percent). Measured

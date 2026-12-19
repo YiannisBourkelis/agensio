@@ -46,9 +46,9 @@ printf("script=%s\nfile=%s\nurl=%s\nquery=%s\nbody=%s\nuri=%s\n", $_SERVER['SCRI
        $_GET['url'] ?? '-', $_SERVER['QUERY_STRING'], file_get_contents('php://input'), $_SERVER['REQUEST_URI']);
 PHP
 # when = "no_file" (design 5.4): a file, a directory with an index and one without, under no try_files
-# (the site's own "/"), ["$uri", fallback] (/nf/u/) and ["$uri", "$uri/", fallback] (/nf/ud/). The rule
-# that takes them answers with rule.cgi, which shows what it was given.
-for d in p u ud; do
+# (the site's own "/"), ["$uri", fallback] (/nf/u/), ["$uri", "$uri/", fallback] (/nf/ud/) and ["$uri",
+# "$uri/"] (/nf/us/). The rule that takes them answers with rule.cgi, which shows what it was given.
+for d in p u ud us; do
   mkdir -p "$W/nf/$d/d" "$W/nf/$d/e"; printf '%s file\n' "$d" > "$W/nf/$d/f.txt"; printf '%s index\n' "$d" > "$W/nf/$d/d/index.html"
 done
 mkdir -p "$W/nf/cgi" "$W/stage" "$W/documents/manual"
@@ -148,6 +148,7 @@ def shop(port, tls):
     s += '\n[[site.location]]\npath = "/nf/cgi/"\nhandler = "cgi"\n'
     s += '\n[[site.location]]\npath = "/nf/u/"\ntry_files = ["$uri", "/nf-fallback.txt"]\n'
     s += '\n[[site.location]]\npath = "/nf/ud/"\ntry_files = ["$uri", "$uri/", "/nf-fallback.txt"]\n'
+    s += '\n[[site.location]]\npath = "/nf/us/"\ntry_files = ["$uri", "$uri/"]\n'
     s += '\n[[site.location]]\npath = "/stage/"\ntry_files = ["$uri", "/nf-fallback.txt"]\n'
     if php:
         s += '\n[[site.location]]\npath = ".php"\nmatch = "suffix"\nhandler = "fastcgi"\n'
@@ -345,6 +346,11 @@ check "the same to a proxied application: its own target" "POST /base/post?sourc
 check "POST, PUT, PATCH, DELETE where no try_files has a fallback: nothing at the path asks the rule (a body the script never reads); a file, a directory and a path no rule takes are 405 as before" \
   "rule:nf=p/n|rule:nf=p/m|405 GET, HEAD, OPTIONS|405|405|405" \
   "$(nfa -d x "$M/nf/p/n")|$(nfa -X DELETE "$M/nf/p/m")|$(curl -sk --max-time 10 -d x -o /dev/null -w '%{http_code} %header{allow}' "$M/nf/p/f.txt")|$(nfa -X PUT -d x "$M/nf/p/e")|$(nfa -X PATCH "$M/nf/p/d")|$(nfa -d x "$M/zz-none")"
+# A directory's address with its slash is looked up as for a GET whatever the method, so that a form posted
+# to a directory reaches its index (alpha.129): where try_files finds nothing there the rule is asked as for
+# a GET. With an index, or without the slash, the location does not serve the method (the alpha.159 report, F2).
+check "a POST to a directory's address with its slash, try_files without a fallback: a directory without an index asks the rule as a GET does; a static index, or no slash, is 405" \
+  "rule:nf=us/e/|rule:nf=us/e/|405|405" "$(nfa "$M/nf/us/e/")|$(nfa -d x "$M/nf/us/e/")|$(nfa -d x "$M/nf/us/d/")|$(nfa -d x "$M/nf/us/e")"
 check "-t notes the no_file rule a redirect covers (once for each of the two sites that hold it)" "2" "$("$BIN" -t -c "$T/agensio.toml" 2>&1 | grep -c '(exact, no_file) is not asked for the paths it names')"
 
 # --- every protocol decides alike ---------------------------------------------------------------------------------------------

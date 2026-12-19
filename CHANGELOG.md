@@ -21,6 +21,17 @@
   is written before the output is read. Apache's mod_cgi has the same limit. Such a script reads its
   body first, or runs behind a proxy location.
 
+- **Documentation: a POST to a directory's address asks the `no_file` rules as a GET does.** The
+  alpha.159 entry below says a method a location of files does not serve asks the rules only where
+  nothing is at the path, and that a directory there is `405`. A directory's address with its slash
+  (`/lib/`) is looked up as for a GET whatever the method, since alpha.129 lets a form posted to a
+  directory reach its index: where `try_files` finds nothing there (no index where `"$uri/"` is
+  listed, or `"$uri"` alone), the `no_file` rules are asked and a path no rule takes is `404`, the
+  answers a GET gets. Without the slash, with a static index, or in a location without `try_files`,
+  it is `405`, as written. `docs/configuration.md` 14d says so now; the code is unchanged. Reported by
+  the test VPS (alpha.159, F2: DokuWiki's `POST /lib/`, and `POST /noindex/` on a static site
+  with `try_files = ["$uri", "$uri/"]`).
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -3583,8 +3583,13 @@ script makes it. A `no_file` rule is asked once, at the exits the location's own
   a location without `try_files`, a path refused by name or ending, an application's own not-found
   page. A method a location of files does not serve (a form posted to a page's address, where no
   fallback is listed) asks the rule where nothing is at the path; a file or a directory there, and a
-  path no rule takes, are `405`. Nor for a `try_files` fallback's target or a
-  directory's index routed to another location: nothing else meets the rules.
+  path no rule takes, are `405`. A directory's address with its slash (`/lib/`) is the exception:
+  whatever the method it is looked up as for a GET, so that a form posted to a directory reaches its
+  index (section 2), and where `try_files` finds nothing there (a directory without an index where
+  `"$uri/"` is listed, or `"$uri"` alone) the rule is asked as for a GET, and a path no rule takes
+  gets the GET's `404`. A static index there, or a location without `try_files`, is `405`. Nor for a
+  `try_files` fallback's target or a directory's index routed to another location: nothing else
+  meets the rules.
 - **The path and the query as they are at that step:** the path that was looked up (the address
   asked for, or what an `always` rule built) and its query. With `^/en/(.*)$` to
   `/catalog/$1?lang=en` (`always`) and `^/catalog/(.*)$` to `/index.php?item=$1` (`no_file`),
