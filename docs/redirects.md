@@ -30,7 +30,9 @@ Every request meets them in this order, and each step is skipped when it does no
    here can break a certificate's issue or renewal, whoever obtains it. Only its files: a regular
    file under the root, else `404`, nothing run and no fallback, so no application answers plain
    HTTP there (alpha.77, the alpha.76 report: the first build sent those requests through the
-   site's locations, into a front controller or a proxied application).
+   site's locations, into a front controller or a proxied application). A site of a proxied preset
+   (`proxy`, `rails`, `django`, `node` and the rest of that family) serves no file there: its root is
+   the project's directory, which nothing serves, so everything but agensio's own tokens is `404`.
 2. **Scheme**: over plain HTTP, `http` decides (redirect, serve, or no listener at all).
 3. **Host**: a name of the site that is not `canonical` is redirected to it.
 4. **Path**: the `[[site.redirect]]` rules, after the site's `refuse` patterns (a refused path is

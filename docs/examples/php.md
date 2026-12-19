@@ -1606,8 +1606,9 @@ same name replacing the preset's, and everything else stays: `final`, the refuse
 7-day `Cache-Control`.
 
 What is easy to get wrong: add one more key, a `try_files` say, and the location replaces the
-preset's instead. The shield is gone with it: the `.php` suffix location reaches
-`wp-content/uploads/` again, and an uploaded script runs. `-t` does not warn about it;
+preset's instead. The shield is gone with it, for the directory and for every location written
+below it ([the next recipe](#take-over-a-directory-a-preset-shields)): the `.php` suffix location
+reaches `wp-content/uploads/` again, and an uploaded script runs. `-t` does not warn about it;
 `--explain` shows it, since a joined location keeps `final = true` and the preset's
 `deny_suffixes`. A location at a path the preset does not use is added next to the preset's,
 under the usual order.
@@ -1640,3 +1641,67 @@ this block and never writes the file itself.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
 [Control socket](../configuration.md#15-control-socket) (root additions).
+
+## Take over a directory a preset shields
+
+**When:** one directory below a preset's shield must serve files the shield refuses: a Grav
+theme whose script fetches its search index, `user/themes/docs/data/search.json`, where Grav's
+`user/` refuses every `.json`.
+
+```toml
+# /etc/agensio/sites.d/docs.example.com.toml
+[[site]]
+server_name = ["docs.example.com"]
+root = "/var/www/docs.example.com/web"
+app = "grav"
+user = "docs"
+tls = { cert = "/etc/ssl/docs.example.com/fullchain.pem", key = "/etc/ssl/docs.example.com/privkey.pem" }
+
+[[site.location]]                # the site's own user/: Grav's refusals, as -t --explain prints the preset's
+path = "/user/"
+final = true
+try_files = ["$uri", "=404"]
+deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
+                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ".db-wal", ".db-shm", ".db-journal",
+                 ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
+                 ".txt", ".md", ".json", ".yaml", ".yml", ".pl", ".py", ".cgi", ".twig", ".sh", ".bat"]
+
+[[site.location]]                # below the site's own user/: taken as written, its JSON and nothing else
+path = "/user/themes/docs/data/"
+final = true
+try_files = ["$uri", "=404"]
+allow_suffixes = [".json"]
+```
+
+**What it does.** A location the site writes below a preset's shield keeps that shield's
+refusals, so a location at `/user/themes/docs/data/` alone would still answer 404 for its
+`.json`: no location can open what the preset's `user/` refuses while that `user/` is the
+preset's. A location at the shield's own path replaces it, and with it the subtree: the
+locations below are taken as written. So the site writes its own `user/`, with the preset's list
+copied from `agensio -t --explain`, and the one directory below it serves its `.json` files and
+nothing else. What the preset keeps deeper stays: `user/accounts/` answers avatar images alone,
+`user/data/` public media alone, `user/config/` and `user/env/` nothing.
+
+What is easy to get wrong: the site's own `user/` with a shorter list. It decides for the whole
+of `user/` now, so a list without `.md` and `.yaml` serves every page's markdown and every
+plugin's configuration. Before 0.1.0-alpha.160 the preset's refusals reached below the site's own
+`user/` all the same, and the `.json` stayed 404.
+
+**Check it.**
+
+```sh
+agensio ctl path-check docs.example.com /user/themes/docs/data/search.json   # the file
+agensio ctl path-check docs.example.com /user/themes/docs/data/notes.md      # 404: only .json there
+agensio ctl path-check docs.example.com /user/pages/01.home/default.md       # 404: the site's own user/ refuses it
+agensio ctl path-check docs.example.com /user/accounts/admin.yaml            # 404: user/accounts/ is still the preset's
+```
+
+**On a managed site.** Both locations go into the site's root additions file, root's, as in the
+recipe above (`[[location]]` tables after `site = "docs.example.com"`); `agensio ctl site
+docs.example.com` lists what it added.
+
+**MCP:** `presets_list` gives what the preset refuses in each directory; `site_show` names the
+root additions file, and `path_check` asks the four paths above.
+
+**Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
+[Grav](../configuration.md#4d-grav-app--grav).

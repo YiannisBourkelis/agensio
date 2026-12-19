@@ -1,6 +1,7 @@
 # Design: what the presets do, written as keys
 
-Status: proposed 2026-12-19, nothing built; the questions of section 9 are the owner's. It follows
+Status: proposed 2026-12-19; the owner accepted section 9's proposals the same day. Built: step 0
+(section 8) and step 1 (section 3); steps 2 to 4 follow. It follows
 the owner's rule of 2026-12-07: a preset may only expand into configuration a person could write
 by hand in a site file and override. An audit of the presets against it (2026-12-19, every finding
 checked in the code) found five behaviours that break it on the request path and two minor ones.
@@ -61,6 +62,13 @@ No new key: the override is the one the documentation already promises. Behaviou
 for a site that replaced a shield or a never-answered directory and wrote a location below it.
 Managed `rules` are not among them once section 8's fix renders each cached directory with its
 refusals written out.
+
+**Built 2026-12-19** (step 1): `preset_at` in `apply_preset` asks whether the location at a shield's
+or a never-answered directory's path is the preset's before the loop gives its refusals or refuses
+the load; the load error names writing one's own location there as the other way. The site_update
+tool's text on root additions and the `presets_list` note say what a block at such a path
+replaces; the cookbook recipe "Take over a directory a preset shields" (Grav's `user/`, a theme's
+`.json`) shows it.
 
 ## 4. `scripts_only_directly_in` (item 2)
 
@@ -146,7 +154,7 @@ with `/`, a file name (no trailing `/`), no wildcard, no control character, at m
 - **Item 7, documentation only.** `configuration.md` 14 already says a proxied preset answers 404 to
   everything under the validation paths (its root is a project directory, which nothing serves);
   the order list at the top of `docs/redirects.md` says "else the site's files there" without the
-  exception. Corrected with the first step. No key: a site written by hand with a document root
+  exception. Corrected with step 1. No key: a site written by hand with a document root
   of its own serves the files there, which is what the list describes.
 - **Item 6, left as it is unless the owner asks (question 4).** `login_paths` adds to the preset's
   paths and nothing removes one. `docs/fail2ban.md` names the cost: a WordPress mobile application
@@ -196,6 +204,8 @@ shields too).
 
 ## 9. Questions for the owner
 
+Answered 2026-12-19: every proposal below accepted as written.
+
 1. The three key names: `scripts_only_directly_in` (the name `site_show` prints),
    `add_headers_hashed` and `protected_names`.
 2. A managed site and `protected_names`: none now (a managed site keeps its preset's list and root
@@ -217,7 +227,7 @@ keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit,
    Grav site cache `/user/` and `/assets/`, the rendered file loaded and asked by `path_check` for
    the four requests of its table (404 after), and a WordPress cache on `/wp-content/uploads/`
    unchanged.
-1. Section 3, with the `docs/redirects.md` correction. Tests: a Grav site with its own `/user/`
+1. Section 3, with the `docs/redirects.md` correction (built 2026-12-19). Tests: a Grav site with its own `/user/`
    location and a location below it that serves `.md`; a Grav site with its own `/logs/` and a
    location below it, which loads.
 2. Section 4. Tests: a site on `app = "php"` with the two locations above routes as the Drupal

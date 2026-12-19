@@ -3393,6 +3393,58 @@ static void test_presets() {
         refused_why = e.what();
     }
     CHECK(refused_why.find("/logs/archive/") != std::string::npos && refused_why.find("never answers") != std::string::npos);
+    // The location in force decides (docs/design-preset-keys.md 3, 2026-12-19): the nearest shield above
+    // a location gives it its refusals only while the location at the shield's path is the preset's. A
+    // site that wrote its own location there took that subtree, as documented ("replaces it entirely"):
+    // a location below it is taken as written, unless a deeper shield the site left in place lies
+    // between (user/accounts/ below user/). The same for a directory the preset never answers: a
+    // location below it loads once the site wrote its own there, and is refused while the preset's
+    // stands (user/config/ below the site's own user/). Before, the preset's table decided, so the
+    // site's user/ still imposed the preset's refusals on user/pages/ below it.
+    auto load_or_why = [&](const char* name, std::string& why) -> std::optional<Config> {
+        try {
+            return load_config(dir / name);
+        } catch (const std::exception& e) {
+            why = e.what();
+            return std::nullopt;
+        }
+    };
+    write("grav4.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
+                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                        "[[site.location]]\npath = \"/user/\"\nfinal = true\ndeny_suffixes = [\".php\", \".yaml\"]\n"
+                        "[[site.location]]\npath = \"/user/pages/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n"
+                        "[[site.location]]\npath = \"/user/accounts/avatars/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n");
+    std::string why4;
+    const std::optional<Config> g4cfg = load_or_why("grav4.toml", why4);
+    CHECK(g4cfg && why4.empty());
+    if (g4cfg) {
+        const SiteConfig& g4 = g4cfg->sites[0];
+        const LocationConfig& g4pages = Router::location(g4, "/user/pages/01.home/default.md");
+        CHECK(g4pages.path == "/user/pages/" && !refuses(g4pages, ".md") && !refuses(g4pages, ".yaml") && !refuses(g4pages, ".twig") &&
+              refuses(g4pages, ".php") && g4pages.allow_suffixes.empty());
+        const LocationConfig& g4user = Router::location(g4, "/user/themes/t/README.md");
+        CHECK(g4user.path == "/user/" && g4user.origin.empty() && !refuses(g4user, ".md") && refuses(g4user, ".yaml"));  // as written, as before
+        const LocationConfig& g4av = Router::location(g4, "/user/accounts/avatars/admin.png");  // user/accounts/ is still the preset's
+        CHECK(g4av.path == "/user/accounts/avatars/" && g4av.allow_suffixes == gacc.allow_suffixes && refuses(g4av, ".yaml") && refuses(g4av, ".md"));
+        CHECK(Router::location(g4, "/user/accounts/admin.yaml").path == "/user/accounts/" && Router::location(g4, "/user/config/system.yaml").handler == "deny");
+    }
+    write("grav5.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
+                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                        "[[site.location]]\npath = \"/logs/\"\nfinal = true\ndeny_suffixes = [\".log\"]\n"
+                        "[[site.location]]\npath = \"/logs/public/\"\nfinal = true\n");
+    std::string why5;
+    const std::optional<Config> g5cfg = load_or_why("grav5.toml", why5);
+    CHECK(g5cfg && why5.empty());
+    if (g5cfg) {
+        const LocationConfig& g5pub = Router::location(g5cfg->sites[0], "/logs/public/status.html");
+        CHECK(g5pub.path == "/logs/public/" && g5pub.handler == "static" && Router::location(g5cfg->sites[0], "/backup/x.zip").handler == "deny");
+    }
+    write("grav6.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
+                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                        "[[site.location]]\npath = \"/user/\"\nfinal = true\n"
+                        "[[site.location]]\npath = \"/user/config/themes/\"\n");
+    std::string why6;
+    CHECK(!load_or_why("grav6.toml", why6) && why6.find("/user/config/themes/") != std::string::npos && why6.find("never answers") != std::string::npos);
     // The drupal preset on the same files, the report's shape: the .zip is served, the .log is not.
     write("gravmis.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"drupal\"\n"
                           "php = { socket = \"unix:/run/php/fpm.sock\" }\n");

@@ -95,6 +95,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Send PHP's output as it is produced](examples/php.md#send-phps-output-as-it-is-produced): `buffering = false` and what it costs in PHP children.
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
 - [Add headers to a preset's directory without losing its shield](examples/php.md#add-headers-to-a-presets-directory-without-losing-its-shield): an `add_headers`-only location joins the preset's; one more key replaces it. Root additions on a managed site.
+- [Take over a directory a preset shields](examples/php.md#take-over-a-directory-a-preset-shields): the site's own location at the shield's path, so one below it serves what the shield refused (Grav's `user/`, a theme's `.json`).
 
 ## Applications behind the proxy
 

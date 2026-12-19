@@ -1366,7 +1366,13 @@ A preset never overrides what the site writes itself:
   `logs/`, `cache/`) is refused at load. Before, the longest prefix won with only what it wrote: a
   managed site's cache rule on Grav's `user/themes/` served the themes' `blueprints.yaml`,
   `README.md` and twig templates with a week's public lifetime (the alpha.119 report). An exact
-  location naming one file stays the site's own decision.
+  location naming one file stays the site's own decision. Both rules hold only while the preset's
+  own location stands at the shield's or the directory's path: a site that wrote its own location
+  there (the first rule of this list) took that subtree, so a location below it is taken as
+  written, unless a deeper shield the site left in place lies between (Grav's `user/accounts/`
+  below `user/`), and a location below a never-answered directory loads once the site wrote its own
+  location at that directory. Before 2026-12-19 the preset's table decided, so the preset's
+  refusals still reached below a location the site had written to replace them.
 - A `[[site.location]]` that sets nothing but `path` (a prefix) and `add_headers` joins
   the location the preset, or the implicit `/`, makes at that path: its fields are added,
   a field of the same name replacing the preset's value, and everything else of the

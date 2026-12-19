@@ -2,6 +2,27 @@
 
 ## 0.1.0-alpha.160 (unreleased)
 
+- **A location the site writes over a preset's directory takes what lies below it.** The
+  documentation says a `[[site.location]]` with the path of a preset's location replaces it
+  entirely. For a directory a preset shields (`wp-content/uploads/`, Drupal's `sites/default/files/`,
+  Grav's `user/`) that held for the location itself and not below it: a location the site wrote
+  further down still got the preset's shield's refusals, so with its own `/user/` a Grav site could
+  not serve its pages' markdown from a `/user/pages/` location it wrote. And a location below a
+  directory the preset never answers (Grav's `logs/`, WordPress's `wp-admin/includes/`) failed the
+  load even after the site had written its own location at that directory. Now both hold only while
+  the preset's own location stands at that path: once the site has written its own, the subtree is
+  the site's, and a location below it is taken as written, unless a deeper shield the site left in
+  place lies between (Grav's `user/accounts/` below `user/` keeps its avatar-images-only rule). A
+  site that replaced nothing is unchanged, the alpha.119 case included: a location below the
+  preset's `user/` still keeps its refusals. The load error for a location below a never-answered
+  directory now says writing your own location there is the other way. A managed site is not
+  affected: its rules write the preset's refusals out themselves (the fix below). Step 1 of
+  `docs/design-preset-keys.md`; the unit test, which fails on the code before, loads a Grav site
+  with its own `/user/` and `/logs/`.
+
+  Corrected in `docs/redirects.md`: certificate validation over plain HTTP serves no file of a
+  proxied preset's site (its root is a project directory), as `docs/configuration.md` 14 said.
+
 - **A managed site's cache rule refuses what the preset refuses there.** `rules.cache` (`--cache`)
   writes a cached directory as a location of its own, which replaces whatever the preset has at that
   path, and that location refused the PHP spellings and the shared backup list alone, whatever the

@@ -1416,18 +1416,28 @@ void apply_preset(SiteConfig& site, const std::string& where) {
     // report: a cache rule on Grav's user/themes/, rendered final with the PHP endings and the backups,
     // won as the longest prefix and served the themes' blueprints.yaml, README.md and twig templates
     // with a week's public lifetime). One below a directory the preset never answers is refused: nothing
-    // there is meant to be served, cached or not. A location at the shield's own path replaces it, as
-    // documented (a managed site's cache rule there writes the shield's refusals out itself,
-    // preset_refusals_at), an exact location naming one file is the site's own decision, and another
-    // handler's location (fastcgi, proxy) or a denying one is left as written.
+    // there is meant to be served, cached or not. Both only while the preset's own location stands at
+    // that path (docs/design-preset-keys.md 3, 2026-12-19): a location the site wrote at the shield's or
+    // the directory's path replaces it, as documented, and the subtree is the site's, so one below it
+    // is taken as written unless a deeper shield the site left in place lies between (Grav's
+    // user/accounts/ below user/). A managed site's cache rule at a shield writes the shield's refusals
+    // out itself (preset_refusals_at), an exact location naming one file is the site's own decision,
+    // and another handler's location (fastcgi, proxy) or a denying one is left as written.
+    const std::string preset_origin = "preset:" + site.app;
+    auto preset_at = [&](std::string_view path) {
+        for (const auto& l : site.locations)
+            if (l.path == path && !l.exact && !l.suffix) return l.origin == preset_origin;
+        return false;
+    };
     for (auto& loc : site.locations) {
         if (loc.exact || loc.suffix || loc.kind != HandlerKind::static_ || loc.handler == "deny" || loc.origin.starts_with("preset:")) continue;
         for (const char* dir : preset.never_dirs)
-            if (loc.path.size() > std::strlen(dir) && loc.path.starts_with(dir))
+            if (loc.path.size() > std::strlen(dir) && loc.path.starts_with(dir) && preset_at(dir))
                 fail(where + ": the location " + loc.path + " lies below " + dir + ", which the " + site.app +
-                     " preset never answers (logs, caches, backups): nothing there is served; remove the location or the preset");
+                     " preset never answers (logs, caches, backups): nothing there is served; remove the location, write your own at " +
+                     dir + ", or remove the preset");
         const Shield* owner = nearest_shield(preset, loc.path, false);
-        if (!owner) continue;
+        if (!owner || !preset_at(owner->path)) continue;
         PresetRefusals r = refusals_of(preset, owner);
         for (const auto& e : r.deny)
             if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);
@@ -6238,7 +6248,7 @@ json::Value preset_catalog() {
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers: that one adds its fields to the preset's location (a field of the same name replacing the preset's value). A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers: that one adds its fields to the preset's location (a field of the same name replacing the preset's value). A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

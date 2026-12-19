@@ -713,8 +713,9 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
                 if (p == pr || (pr.back() == '/' && p.starts_with(pr))) return "rules: the cached directory " + p + " lies under the private path " + pr;
             // Below a directory the preset never answers (Grav's logs/, cache/, backup/) nothing is served,
             // cached or not: refused here with the reason, where the loader would refuse the rendered
-            // location (2026-11-02). Below a shield (Grav's user/, wp-content/uploads/) the directory is
-            // taken: the loader keeps the shield's refusals on it.
+            // location while the preset's stands there (2026-11-02). At or below a shield (Grav's user/,
+            // wp-content/uploads/) the directory is taken: the renderer writes the shield's refusals into
+            // it (preset_refusals_at), whatever a root addition wrote at the shield's path.
             for (const std::string& d : preset_never_dirs(spec.app))
                 if (p == d || p.starts_with(d))
                     return "rules.cache: the directory " + p + " lies under " + d + ", which the " + spec.app +
