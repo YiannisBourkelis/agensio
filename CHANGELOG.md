@@ -15,6 +15,12 @@
   the code before, a body of 300 KB sent from memory, from a temp file and from the client as it
   arrives (`/cgi-stream/` now streams the request body too).
 
+  Not changed, and documented now (`docs/configuration.md` 13): a script that writes its output
+  while it still reads its body, as an echo service does, stops once the two together pass what the
+  socket holds, a few hundred kilobytes, and is answered `504` after `send_timeout`, since the body
+  is written before the output is read. Apache's mod_cgi has the same limit. Such a script reads its
+  body first, or runs behind a proxy location.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -2826,6 +2826,15 @@ the script writes it, for an event stream or a long report (section 20). A pool'
 of them, and before 0.1.0-alpha.142 they loaded and did nothing. Every other descriptor of the
 server is closed in the child. Not a fast path: a process per request is what CGI is.
 
+The body is written to the script before its output is read, as Apache's mod_cgi does, through one
+socket that holds a few hundred kilobytes (about 200 KB each way on Linux). A script that reads its
+whole body before it writes, or answers without reading it (RFC 3875 4.2; since 0.1.0-alpha.160 at
+any size), is answered whatever the sizes. A script that writes its output while it still reads its
+body, as an echo service does, stops once the two together pass what the socket holds: neither side
+takes the other's bytes, and the answer is `504` after `send_timeout`. Such a script reads its body
+first, or runs as an application of its own behind a proxy location (section 12), whose exchange
+does not depend on the order.
+
 ## 14. TLS
 
 The administrator's guide to certificates, automatic and your own, renewal, what health says and
