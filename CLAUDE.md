@@ -1140,8 +1140,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   PHP and static sites, nothing under a private path, counts and path syntax bounded, `/`
   refused) and `render_site` turns into ordinary locations marked `# rules:` (`handler =
   "deny"` is the one new site-file value: 404 whatever exists; a denying `.php` suffix
-  location when entry points are named; the cached directory `final` with every PHP ending
-  and source backup in `deny_suffixes`, `"~"` now accepted there), so a rule only ever
+  location when entry points are named; the cached directory `final` with what the preset
+  refuses there written out, `preset_refusals_at`: the PHP endings, the preset's own list and
+  at or below a shield the shield's endings and serves-only list, 2026-12-19, before which a
+  cached Drupal `/themes/` served `.theme` and `.yml` files; `"~"` and a name in any directory,
+  `"/composer.json"`, accepted in `deny_suffixes`), so a rule only ever
   narrows the site and the request path is unchanged; kept rules are re-checked on every
   later change, so an `app` they no longer fit is refused until `rules: {}`. The php preset
   refuses `.sqlite`, `.sqlite3`, `.db` (`kSourceBackups`, so every PHP preset) and

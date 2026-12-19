@@ -354,7 +354,7 @@ section of `docs/configuration.md` that explains the key.
 | `handler` | enum: static \| fastcgi \| proxy \| cgi \| deny | static (fastcgi with php, proxy with upstream) | What answers here; deny answers 404 whatever exists. | reload | site file | 6 |
 | `methods` | list | what the handler implements | Narrow the methods accepted (others get 405 with Allow). | reload | site file | 6 |
 | `final` | bool | false | A prefix location that wins over suffix matches below it (nginx ^~): nothing PHP-like runs under it. | reload | site file | 6 |
-| `deny_suffixes` | list | [] | Endings answered 404 here whatever exists (matched without regard to case or trailing dots). | reload | site file | 6 |
+| `deny_suffixes` | list | [] | Endings answered 404 here whatever exists (matched without regard to case or trailing dots); "~" is an editor's name~ backup, and "/composer.json" (a / then a name) a file of that name in any directory below. | reload | site file | 6 |
 | `allow_suffixes` | list | [] | When set, only request paths ending with one of these are served here (matched like deny_suffixes); every other path, a directory or a bare name included, is 404 whatever exists. For a directory whose public media sits beside private data (Grav's user/data). | reload | site file | 6 |
 | `add_headers` | table | {} | Response headers added to this location's successful answers (Cache-Control for assets). Strict-Transport-Security is refused here: it is the site's hsts key. | reload | site file | 6 |
 | `priority` | bool | false | This location's upstream requests draw on priority_reserve. | reload | site file | 7 |

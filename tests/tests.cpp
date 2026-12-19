@@ -3281,6 +3281,19 @@ static void test_presets() {
                                    "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
     CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                   "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [\"php\"]\n"));
+    // A file name in any directory below the location ("/composer.json"), the form Drupal's preset
+    // refuses its manifests in, written by hand too (2026-12-19): one name, no directory in it.
+    for (const char* bad : {"\"/\"", "\"/a/b.json\"", "\"/*.json\"", "\"/a\\tb\""})
+        CHECK(rejects("baddenyname.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
+                                                      "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [") + bad + "]\n"));
+    write("denyname.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
+                           "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [\".php\", \"/composer.json\"]\n");
+    {
+        const Config dcfg = load_config(dir / "denyname.toml");
+        const LocationConfig& u = Router::location(dcfg.sites[0], "/u/x/composer.json");
+        CHECK(u.path == "/u/" && refused_by_name(u, "/u/x/composer.json") && refused_by_name(u, "/u/Composer.JSON") && !refused_by_name(u, "/u/x/mycomposer.json") &&
+              !refused_by_name(u, "/u/x/composer.json.txt"));
+    }
     CHECK(rejects("badallow.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \"/u/\"\nallow_suffixes = [\"png\"]\n"));
     write("allow.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
@@ -9273,6 +9286,49 @@ static void test_control_sites() {
                 for (const auto& l : shown["locations"].items()) std::printf("  %s %s from=%s\n", std::string(l.get("path")).c_str(), std::string(l.get("match")).c_str(), std::string(l.get("from")).c_str());
             }
             CHECK(rule_locations(ok).empty());
+            // A cached directory refuses what the preset refuses there, written out in the managed file
+            // (docs/design-preset-keys.md 8, 2026-12-19): it refused the PHP endings and the shared
+            // backups whatever the preset, so on Drupal a cached /themes/ served x.theme (PHP source) and
+            // x.info.yml, and at a shield's own path the shield's endings were gone (Grav's /user/ served
+            // page markdown and theme blueprints), each with the rule's public lifetime.
+            {
+                auto cached = [&](const char* app, const char* name, const char* rules_json) {
+                    SiteSpec cs = ok;
+                    cs.domain = std::string(name) + ".test";
+                    cs.app = app;
+                    cs.php_socket = "unix:/run/php/fpm.sock";
+                    cs.https = "none";
+                    cs.root = (dir / name).string();
+                    std::filesystem::create_directories(dir / name);
+                    CHECK(apply(rules_json, cs).empty());
+                    const std::filesystem::path f = dir / (std::string(name) + ".toml");
+                    std::ofstream(f) << render_site(cs, "x");
+                    return load_config(f);
+                };
+                // Answered 404 by name where the router sends the path: the static handler's own test.
+                auto refused = [](const SiteConfig& s, const char* path) { return refused_by_name(Router::location(s, path), path); };
+                const Config dc = cached("drupal", "dr", R"({"rules":{"cache":[{"path":"/themes/","max_age":604800}]}})");
+                const SiteConfig& ds = dc.sites[0];
+                CHECK(Router::location(ds, "/themes/custom/x/x.theme").path == "/themes/" && refused(ds, "/themes/custom/x/x.theme") &&
+                      refused(ds, "/themes/custom/x/x.info.yml") && refused(ds, "/themes/custom/x/templates/page.html.twig") &&
+                      refused(ds, "/themes/custom/x/package.json") && refused(ds, "/themes/custom/x/x.php") && refused(ds, "/themes/custom/x/x.bak") &&
+                      !refused(ds, "/themes/custom/x/style.css") && !refused(ds, "/themes/custom/x/logo.svg") && !refused(ds, "/themes/custom/x/xpackage.json"));
+                const Config gc = cached("grav", "gv",
+                                         R"({"rules":{"cache":[{"path":"/user/","max_age":604800},{"path":"/assets/","max_age":604800},{"path":"/user/accounts/","max_age":60}]}})");
+                const SiteConfig& gs = gc.sites[0];
+                CHECK(Router::location(gs, "/user/pages/01.home/default.md").path == "/user/" && refused(gs, "/user/pages/01.home/default.md") &&
+                      refused(gs, "/user/themes/t/blueprints.yaml") && refused(gs, "/user/plugins/p/p.json") && !refused(gs, "/user/themes/t/css/a.css") &&
+                      !refused(gs, "/user/pages/01.home/pic.jpg"));
+                CHECK(Router::location(gs, "/assets/run.sh").path == "/assets/" && refused(gs, "/assets/run.sh") && refused(gs, "/assets/x.py") && !refused(gs, "/assets/app.js"));
+                CHECK(Router::location(gs, "/user/accounts/admin.yaml").path == "/user/accounts/" && refused(gs, "/user/accounts/admin.yaml") &&
+                      refused(gs, "/user/accounts/notes") && !refused(gs, "/user/accounts/avatar.png"));
+                // A preset whose shield adds nothing of its own: the same refusals as before.
+                const Config wc = cached("wordpress", "wpc", R"({"rules":{"cache":[{"path":"/wp-content/uploads/","max_age":604800}]}})");
+                const SiteConfig& ws = wc.sites[0];
+                CHECK(Router::location(ws, "/wp-content/uploads/a.jpg").path == "/wp-content/uploads/" && refused(ws, "/wp-content/uploads/x.php") &&
+                      refused(ws, "/wp-content/uploads/x.phtml") && refused(ws, "/wp-content/uploads/dump.sql") && !refused(ws, "/wp-content/uploads/a.jpg") &&
+                      !refused(ws, "/wp-content/uploads/doc.txt"));
+            }
             // Root additions (2026-10-02, design section 20): root's [[location]] tables beside a
             // managed site's file, merged as hand-written locations; every refused file shape.
             {

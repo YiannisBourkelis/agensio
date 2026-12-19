@@ -321,6 +321,24 @@ agensio ctl site-copy magazine.example.com --from sites/default/default.settings
 
 **MCP:** `site_create`, `site_install`, then `site_copy` with `from` and `to`.
 
+A theme's files cached for a week, on a managed site:
+
+```sh
+agensio ctl site-update magazine.example.com --cache /themes/=604800 --yes --reason "theme assets for a week"
+agensio ctl path-check magazine.example.com /themes/custom/news/css/style.css      # the file, public for a week
+agensio ctl path-check magazine.example.com /themes/custom/news/news.theme         # 404: PHP source
+agensio ctl path-check magazine.example.com /themes/custom/news/news.info.yml      # 404
+```
+
+The location the rule writes refuses what Drupal refuses there, written out in the site file
+(`--explain` lists it): every PHP spelling, `.module`, `.theme`, `.install`, `.yml`, `.twig`,
+the backups and dumps, and `"/composer.json"`, `"/package.json"` and the other manifests in any
+directory below, the form `deny_suffixes` takes for a file name. Before 2026-12-19 it carried
+only the PHP spellings and the backups, so a theme's `.theme` and `.info.yml` were served with
+the week's lifetime; a site with such a rule gets the whole list at its next `site-update`.
+MCP: `site_update` with `rules` `{"cache": [{"path": "/themes/", "max_age": 604800}]}`, the
+site's other rules sent with it.
+
 **Reference:** [Drupal](../configuration.md#4c-drupal-app--drupal),
 [Control socket](../configuration.md#15-control-socket) (`site-install`, `site-copy`, root additions).
 

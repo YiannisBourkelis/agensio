@@ -699,10 +699,16 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     if (loc.final && (loc.exact || loc.suffix)) fail(where + ": 'final' applies to prefix locations only");
     if (t.contains("deny_suffixes")) {
         loc.deny_suffixes = string_list(t["deny_suffixes"], (where + ".deny_suffixes").c_str());
-        for (const auto& d : loc.deny_suffixes)
+        for (const auto& d : loc.deny_suffixes) {
             // "~" alone is the one ending without a dot: an editor's backup (name~), refused by every
-            // PHP preset and by the cache rule of a managed site (2026-10-01).
-            if (d != "~" && (d.size() < 2 || d[0] != '.')) fail(where + ".deny_suffixes: entries are endings such as \".php\" (or \"~\")");
+            // PHP preset and by the cache rule of a managed site (2026-10-01). "/composer.json" is a file
+            // of that name in any directory below, the form Drupal's preset refuses its manifests in,
+            // which a managed site's cache rule writes out too (2026-12-19).
+            const bool name = d.size() >= 2 && d[0] == '/' && d.find_first_of("/*", 1) == std::string::npos &&
+                              std::none_of(d.begin(), d.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; });
+            if (d != "~" && !name && (d.size() < 2 || d[0] != '.'))
+                fail(where + ".deny_suffixes: entries are endings such as \".php\" (or \"~\"), or a file name in any directory below, such as \"/composer.json\"");
+        }
     }
     // The inverse: a directory that serves its media and nothing else (Grav's user/data).
     if (t.contains("allow_suffixes")) {
@@ -1136,6 +1142,34 @@ const PhpPreset* php_preset(const std::string& app) {
     return nullptr;
 }
 
+// The shield a path lies in, the longest shield directory it starts with: strictly below it (a location
+// the loader gives the shield's refusals; one at the shield's own path replaces it), or at or below it
+// with `at` (a directory a managed site's rule caches).
+const Shield* nearest_shield(const PhpPreset& p, std::string_view path, bool at) {
+    const Shield* owner = nullptr;
+    for (const Shield& sh : p.shields) {
+        const std::size_t n = std::strlen(sh.path);
+        if ((path.size() > n || (at && path.size() == n)) && path.starts_with(sh.path) && (!owner || n > std::strlen(owner->path))) owner = &sh;
+    }
+    return owner;
+}
+
+// What a preset's site refuses by name in a directory it serves from disk: the PHP spellings and the
+// preset's own refused endings (its root's list), and under a shield that shield's endings and the
+// endings it serves alone. One answer for the loader's shields and a managed site's cache rule.
+PresetRefusals refusals_of(const PhpPreset& p, const Shield* sh) {
+    PresetRefusals r;
+    auto add = [&](const std::string& e) {
+        if (std::find(r.deny.begin(), r.deny.end(), e) == r.deny.end()) r.deny.push_back(e);
+    };
+    for (const auto& e : kPhpSuffixes) add(e);
+    for (const auto& e : p.refuse) add(e);
+    if (sh && sh->extra)
+        for (const auto& e : *sh->extra) add(e);
+    if (sh && sh->allow) r.allow = *sh->allow;
+    return r;
+}
+
 std::string preset_names() {
     std::string out;
     for (const auto& p : kPhpPresets) out += std::string(out.empty() ? "" : ", ") + "\"" + p.name + "\"";
@@ -1338,14 +1372,11 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         site.locations.push_back(std::move(root));
     }
     // Shielded directories: files served (and cached when asked), nothing PHP-like ever runs.
-    std::vector<std::string> shield_deny = kPhpSuffixes;
-    shield_deny.insert(shield_deny.end(), preset.refuse.begin(), preset.refuse.end());
     for (const Shield& sh : preset.shields) {
         if (has(sh.path, false, false)) continue;
-        std::vector<std::string> deny = shield_deny;
-        if (sh.extra) deny.insert(deny.end(), sh.extra->begin(), sh.extra->end());
-        LocationConfig loc = static_location(sh.path, false, true, std::move(deny));
-        if (sh.allow) loc.allow_suffixes = *sh.allow;  // media alone below it (Grav's user/accounts, user/data)
+        PresetRefusals r = refusals_of(preset, &sh);
+        LocationConfig loc = static_location(sh.path, false, true, std::move(r.deny));
+        loc.allow_suffixes = std::move(r.allow);  // media alone below it (Grav's user/accounts, user/data)
         // A shield that falls back: the file when it exists (fast, static), else the front
         // controller with the query string, which is what generates it (Drupal's image
         // styles with their itok, aggregated css/js after a cache rebuild; 2026-09-20: a
@@ -1386,26 +1417,21 @@ void apply_preset(SiteConfig& site, const std::string& where) {
     // won as the longest prefix and served the themes' blueprints.yaml, README.md and twig templates
     // with a week's public lifetime). One below a directory the preset never answers is refused: nothing
     // there is meant to be served, cached or not. A location at the shield's own path replaces it, as
-    // documented, an exact location naming one file is the site's own decision, and another handler's
-    // location (fastcgi, proxy) or a denying one is left as written.
+    // documented (a managed site's cache rule there writes the shield's refusals out itself,
+    // preset_refusals_at), an exact location naming one file is the site's own decision, and another
+    // handler's location (fastcgi, proxy) or a denying one is left as written.
     for (auto& loc : site.locations) {
         if (loc.exact || loc.suffix || loc.kind != HandlerKind::static_ || loc.handler == "deny" || loc.origin.starts_with("preset:")) continue;
         for (const char* dir : preset.never_dirs)
             if (loc.path.size() > std::strlen(dir) && loc.path.starts_with(dir))
                 fail(where + ": the location " + loc.path + " lies below " + dir + ", which the " + site.app +
                      " preset never answers (logs, caches, backups): nothing there is served; remove the location or the preset");
-        const Shield* owner = nullptr;
-        for (const Shield& sh : preset.shields)
-            if (loc.path.size() > std::strlen(sh.path) && loc.path.starts_with(sh.path) && (!owner || std::strlen(sh.path) > std::strlen(owner->path)))
-                owner = &sh;
+        const Shield* owner = nearest_shield(preset, loc.path, false);
         if (!owner) continue;
-        auto add = [&](const std::string& e) {
+        PresetRefusals r = refusals_of(preset, owner);
+        for (const auto& e : r.deny)
             if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);
-        };
-        for (const auto& e : shield_deny) add(e);
-        if (owner->extra)
-            for (const auto& e : *owner->extra) add(e);
-        if (owner->allow && loc.allow_suffixes.empty()) loc.allow_suffixes = *owner->allow;
+        if (loc.allow_suffixes.empty()) loc.allow_suffixes = std::move(r.allow);
     }
     // The same names in every backup spelling (wp-config.php.bak, wp-config.txt,
     // .wp-config.php.swp; 2026-09-20: served with the database password in them): every
@@ -3735,6 +3761,14 @@ std::vector<std::string> preset_never_dirs(std::string_view app) {
     if (const PhpPreset* p = php_preset(std::string(app)))
         for (const char* d : p->never_dirs) out.emplace_back(d);
     return out;
+}
+PresetRefusals preset_refusals_at(std::string_view app, std::string_view dir) {
+    if (const PhpPreset* p = php_preset(std::string(app))) return refusals_of(*p, nearest_shield(*p, dir, true));
+    PresetRefusals r;
+    r.deny = kPhpSuffixes;
+    for (const auto& e : kSourceBackups)
+        if (std::find(r.deny.begin(), r.deny.end(), e) == r.deny.end()) r.deny.push_back(e);
+    return r;
 }
 
 std::string runtime_dir(const ControlConfig& control, std::string_view runtime) {

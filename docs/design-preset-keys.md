@@ -181,14 +181,18 @@ Two causes:
   `/images/`, `/assets/` being the MCP description's own example of a cached directory) and its
   serves-only list (`/user/accounts/`, `/user/data/`) are gone.
 
-**Proposed fix**, a bug fix in its own commit before the steps, test first: `render_site` writes
+**Fixed 2026-12-19** (step 0), a bug fix in its own commit before the steps, test first: `render_site` writes
 into a cached directory's location what the preset refuses at that place, spelled out: the PHP
 spellings and the preset's own refused endings (what its root carries), and when the directory is a
 shield or lies below one, the nearest shield's endings and serves-only list. One function in
 `config.cpp` answers "what does this preset refuse at this path" for both the renderer and the
 loader, so the lists are never kept twice. A managed file states everything it does, as the
 owner's rule asks, and section 3 does not touch it. A site whose file holds such a rule is
-rendered again at its next change; the test VPS gets the `site_update` line per site.
+rendered again at its next change (a `site_update` with no fields does it); the test VPS gets the
+line per site. Writing Drupal's list out needed one form the parser refused: `deny_suffixes` now
+takes `"/composer.json"`, a file of that name in any directory below, which the preset used
+internally and a site file could not say (`preset_refusals_at` in `config.cpp`, used by the loader's
+shields too).
 
 ## 9. Questions for the owner
 
@@ -209,7 +213,7 @@ One commit each, test first (a test that fails on the code before, then the chan
 reference row, `docs/keys.md`, `docs/configuration.md` (sections 4b to 4e, 5 and the location
 keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit, as CLAUDE.md asks.
 
-0. Section 8's fix. Tests: `check_rules` and `render_site` on a Drupal site cache `/themes/` and a
+0. Section 8's fix (built 2026-12-19). Tests: `check_rules` and `render_site` on a Drupal site cache `/themes/` and a
    Grav site cache `/user/` and `/assets/`, the rendered file loaded and asked by `path_check` for
    the four requests of its table (404 after), and a WordPress cache on `/wp-content/uploads/`
    unchanged.

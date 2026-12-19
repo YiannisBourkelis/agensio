@@ -1027,6 +1027,17 @@ const std::vector<const char*>& preset_refused_paths(std::string_view app);
 // The directories a PHP preset never answers (Grav's logs/, cache/, backup/; empty for any other
 // app): a location or a rules.cache directory below one is refused (apply_preset, control's check_rules).
 std::vector<std::string> preset_never_dirs(std::string_view app);
+// What a site of this app refuses by name in a directory it serves from disk (`dir`, ending in '/'),
+// as the preset's own locations do there: the PHP spellings and the preset's refused endings (Drupal's
+// .module, .theme, .yml, /composer.json ...), and at or below a directory it shields that shield's
+// endings, with `allow` the endings it serves alone (Grav's user/accounts/). Any other app: the PHP
+// spellings and the shared list. What a managed site's cache rule writes out (control/sites.cpp), so
+// the location replacing the preset's carries no less (2026-12-19).
+struct PresetRefusals {
+    std::vector<std::string> deny;   // deny_suffixes
+    std::vector<std::string> allow;  // allow_suffixes, empty for none
+};
+PresetRefusals preset_refusals_at(std::string_view app, std::string_view dir);
 // What each `app` value does, for `agensio ctl presets` and the MCP tool: served root,
 // which .php runs, front controller, refused suffixes, shielded directories, files never served.
 json::Value preset_catalog();

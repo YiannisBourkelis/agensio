@@ -1430,7 +1430,7 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `final` | prefix only: nginx `^~` |
-| `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot |
+| `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below, as Drupal's preset refuses its manifests |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
 | `add_headers` | response fields added on 200 and 304, e.g. `{ "Cache-Control" = "..." }` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
@@ -3864,11 +3864,18 @@ with path info too (`/install.php/x`, section 6). `entry_points`
 (`/index.php/old/link`); every other `.php` anywhere under
 the root is 404, never served as source (the preset's `.php` suffix location is replaced
 by a denying one). `cache` (PHP and static sites) names directories served straight from
-disk with `Cache-Control: public, max-age=N` (0 to a year), where nothing runs and no
-source backup is served (`deny_suffixes` = the PHP endings plus `.inc`, `.bak`, `~`,
-`.log`, `.sql`, `.sqlite`, `.sqlite3`, `.db` and their journals, section 4's one list; below a directory the preset shields, Grav's
-`user/` or `wp-content/uploads/`, the shield's own refusals stay too, and a directory the preset
-never answers, Grav's `logs/` or `cache/`, is refused: 0.1.0-alpha.120, section 4). `immutable: true` (0.1.0-alpha.101) adds
+disk with `Cache-Control: public, max-age=N` (0 to a year), where nothing runs and nothing the
+preset refuses there is served: the rendered location's `deny_suffixes` are the PHP endings and
+the preset's own list (section 4's: `.inc`, `.bak`, `~`, `.log`, `.sql`, `.sqlite`, `.sqlite3`,
+`.db` and their journals; Drupal's adds `.module`, `.theme`, `.install`, `.yml`, `.twig`,
+`/composer.json` and the rest of its `.htaccess` list), and at or below a directory the preset
+shields, Grav's `user/` or `wp-content/uploads/`, the shield's own endings too, with its
+serves-only endings as `allow_suffixes` (Grav's `user/accounts/`). Before 2026-12-19 it carried
+the shared list alone, whatever the preset: a cached `/themes/` on Drupal served a theme's
+`.theme` (PHP source) and `.info.yml` files, and a cached `/user/` on Grav its pages' markdown,
+with the rule's public lifetime; a site that has such a rule gets the new list when its file is
+written again (any `site_update`). A directory the preset never answers, Grav's `logs/` or
+`cache/`, is refused (0.1.0-alpha.120, section 4). `immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox
 and Safari honour over HTTPS (Chrome no longer revalidates on a reload anyway). It is for a
 directory whose file names change with their content (a build's `app.3f9a1c.js`), since a file

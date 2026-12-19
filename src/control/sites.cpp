@@ -1845,11 +1845,13 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
                     s += "\n[[site.location]]   # rules: no other PHP runs\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";
                     break;
                 case RuleLocation::Kind::cache: {
-                    std::vector<std::string> deny = php_suffixes();
-                    for (const auto& b : source_backup_suffixes())
-                        if (std::find(deny.begin(), deny.end(), b) == deny.end()) deny.push_back(b);
-                    s += "\n[[site.location]]   # rules: cached, nothing runs here\npath = " + toml_string(rl.path) + "\nfinal = true\ndeny_suffixes = " + toml_list(deny) +
-                         "\nadd_headers = { \"Cache-Control\" = \"public, max-age=" + std::to_string(rl.max_age) + (rl.immutable ? ", immutable" : "") + "\" }\n";
+                    // It replaces whatever the preset has at that path, so it refuses what the preset
+                    // refuses there, written out (2026-12-19: on Drupal a cached /themes/ served x.theme,
+                    // at Grav's /user/ the shield's own endings were gone).
+                    const PresetRefusals r = preset_refusals_at(spec.app, rl.path);
+                    s += "\n[[site.location]]   # rules: cached, nothing runs here\npath = " + toml_string(rl.path) + "\nfinal = true\ndeny_suffixes = " + toml_list(r.deny) +
+                         (r.allow.empty() ? std::string() : "\nallow_suffixes = " + toml_list(r.allow)) + "\nadd_headers = { \"Cache-Control\" = \"public, max-age=" +
+                         std::to_string(rl.max_age) + (rl.immutable ? ", immutable" : "") + "\" }\n";
                     break;
                 }
             }

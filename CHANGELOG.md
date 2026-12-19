@@ -2,6 +2,28 @@
 
 ## 0.1.0-alpha.160 (unreleased)
 
+- **A managed site's cache rule refuses what the preset refuses there.** `rules.cache` (`--cache`)
+  writes a cached directory as a location of its own, which replaces whatever the preset has at that
+  path, and that location refused the PHP spellings and the shared backup list alone, whatever the
+  preset. So it served, with the rule's public lifetime, what the preset answers 404: on Drupal
+  anywhere, its own source endings (a cached `/themes/` sent a theme's `.theme`, PHP source, and its
+  `.info.yml`; `.module`, `.install`, `.twig` likewise), and at a directory a preset shields, that
+  shield's endings and its serves-only list (a cached `/user/` on Grav sent its pages' markdown and
+  its themes' blueprints, a cached `/assets/` its scripts, a cached `/user/accounts/` the accounts'
+  yaml). A rule only narrows a site, so this was a bug. Now the rule writes into the site file what
+  the preset refuses at that directory: the PHP spellings, the preset's own list, and at or below a
+  shield that shield's endings, with its serves-only endings as `allow_suffixes`
+  (`preset_refusals_at`, which the loader's shields read too). A site that has such a rule keeps the
+  old list until its file is written again: any `site-update` of it, with no fields at all, does it.
+  Found while writing `docs/design-preset-keys.md` (section 8), checked on a running server; the
+  unit test renders the rule on Drupal, on Grav's `/user/`, `/assets/` and `/user/accounts/` and on
+  WordPress's uploads, loads the file and asks the router and the static handler, and fails on the
+  code before.
+
+  For it, `deny_suffixes` takes a file name in any directory below as well as an ending:
+  `"/composer.json"`, a `/` then a name without `/` or `*`. Drupal's preset refused its manifests
+  that way already; a site file could not say it.
+
 - **CGI: a script that answers without reading a large request body is answered, not a 502.** The
   fix of alpha.159 below held while the body fitted in the socket the server shares with the script,
   about 200 KB. A larger one could not all be written before the script exited, and the write still
