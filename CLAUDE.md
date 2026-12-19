@@ -22,7 +22,10 @@ three minutes, nothing on GitHub; `packages` on Ubuntu 22.04 with GCC 12 and Ope
 oldest a release meets: alpha.147's did not build there, a library member assumed from GCC 12 that
 only GCC 14 has, and its APT repository was not updated; `debian13`; `fedora` installing the `.rpm`;
 and `arch`, `scripts/arch-check.sh`, the newest: the tag of alpha.144 met OpenSSL 4.1 there), and
-`bench/ab.sh` against the previous tag, never beside the check's builds. Not in that list, and
+`bench/ab.sh` against the previous tag, never beside the check's builds, and after its `-3` run
+`bench/layout.sh` on the same base (the code-layout check, 2026-12-19: HTTP/3 and h2c counted with the
+server pinned alone on a core; a row above 1.03 of the base's cycles with the same instructions is the
+code's layout, named in the release check for the owner, as alpha.159's 64-stream row was). Not in that list, and
 never added to `release-check.sh` or `release.sh` (the owner's decisions of 2026-12-02 and 2026-12-03: the
 alpha tags are frequent), two checks run by hand. `scripts/tsan-check.sh`: the unit tests and the
 integration and reload suites against the ThreadSanitizer build, about ten minutes.
@@ -183,6 +186,7 @@ bench/rewrite/run.sh                       # rewrite rules beside nginx (with an
 bench/rewrite/reload.sh                    # a reload of 2,000 sites with rules and without: its time, the longest wait of a request meanwhile, memory
 bench/rewrite/calls.sh -B BASE_BINARY      # system calls and allocations a request with rules and without, beside a binary of the commit before
 bench/rewrite/instructions.sh BASE_BINARY  # instructions, cycles and L1i misses a request for both binaries (perf stat; root in agensio-devbox-perf, after bench/ab.sh <base> -A -P)
+bench/layout.sh BASE_BINARY [-n NEW]       # the code-layout check before a tag: HTTP/3 and h2c, cycles, L1i misses and front-end stalls, server pinned (root in agensio-devbox-perf, after bench/ab.sh <base> -3)
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \
   -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && cmake --build build-fuzz
 build-fuzz/fuzz_parser corpus -max_len=4096 -max_total_time=60   # and fuzz_path
@@ -1782,7 +1786,7 @@ request touches about 35 KB of code beside a 32 KB L1 instruction cache, so wher
 those rows by up to 7 % with the same instructions (alpha.159's 64-stream row, back at alpha.158's cycles
 with the changes after it, none written for it). To tell a layout from a cost, count cycles, the misses and
 `de_no_dispatch_per_slot.no_ops_from_frontend` with the server alone on a core, its SMT sibling idle and
-the load on other cores (`raw/h3-layout-20261219/pinned.sh`), the binaries alternated in one session:
+the load on other cores (`bench/layout.sh`, before every tag), the binaries alternated in one session:
 unpinned, one binary's rounds swing 9 %, and its misses moved from 27.6 to 34.7 between two sessions. GCC
 without a profile keeps an `[[unlikely]]` block, or one calling a `[[gnu::cold]]` function, inside its
 function, so neither shrinks the footprint, and `[[gnu::hot]]` grouping raised the misses: only a

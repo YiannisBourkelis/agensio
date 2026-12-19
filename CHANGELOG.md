@@ -110,6 +110,16 @@
   1.008, 0.994, 0.961 at 64 streams and 1.016; against alpha.159 (`ab-20261218-230720.md`) 1.004,
   0.974, 0.957 and 0.999.
 
+- **Benchmarks: the code-layout check before every tag.** `bench/layout.sh BASE_BINARY [-n NEW]`
+  counts the HTTP/3 rows at ten and sixty-four streams and the ten-stream h2c row with the server
+  alone on a core, its SMT sibling idle and the load on other cores, the two binaries alternated:
+  instructions, cycles, L1 instruction-cache misses and, on AMD, the dispatch slots the front end
+  left empty, per request. A row above 1.03 of the base's cycles with the same instructions is named
+  as the code's layout; the release check names it for the owner. It runs as root in the perf
+  devbox after `bench/ab.sh <base> -3`, whose configuration it uses, in about two minutes. First
+  run, alpha.159 against this tree (`bench/results/layout-20261219-005848.md`): cycles 0.930 at ten
+  streams, 0.890 at sixty-four and 0.987 on h2c, with the same instructions.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of
