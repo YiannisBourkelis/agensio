@@ -1,0 +1,229 @@
+# Design: what the presets do, written as keys
+
+Status: proposed 2026-12-19, nothing built; the questions of section 9 are the owner's. It follows
+the owner's rule of 2026-12-07: a preset may only expand into configuration a person could write
+by hand in a site file and override. An audit of the presets against it (2026-12-19, every finding
+checked in the code) found five behaviours that break it on the request path and two minor ones.
+This note proposes, for each, the general key or rule that makes it ordinary configuration.
+
+## 1. What the audit found
+
+| # | What a preset does | Presets | Where | A key for it? | Can a person undo it? |
+|---|---|---|---|---|---|
+| 1 | Backups of the names it never serves are 404 (`wp-config.php~`, `.bak`, `.txt`, `.wp-config.php.swp`, `#wp-config.php#`) | php, drupal, wordpress, grav | `LocationConfig::protects`, filled from `PhpPreset::never` (`config.cpp`, end of `apply_preset`); `backup_of_protected` (`handlers/static.hpp`) | none | no: every location that serves files gets it, hand-written ones too, so WordPress's `/readme.html` or Grav's `/README.md` cannot be served by a location the site writes |
+| 2 | A `.php` runs only directly in `/` or `/core/` | drupal | `LocationConfig::script_dir`, `Router::script_in` | none (configuration.md 4c says so) | yes: a `.php` suffix location the site writes replaces both |
+| 3 | A static file whose name carries its content's hash gets a year and `immutable`, any other five minutes | django, wagtail | `LocationConfig::hashed_headers`, `content_hashed` (`handlers/static.cpp`) | none | yes: a `/static/` location the site writes replaces it |
+| 4 | A prefix location below a shielded directory keeps the shield's refusals | wordpress, drupal, grav, laravel | the loop after `never` in `apply_preset` | yes, as `deny_suffixes` and `allow_suffixes` | no: it holds even after the site wrote its own location at the shield's path |
+| 5 | A prefix location below a directory the preset never answers fails the load | wordpress, grav | the same loop | it refuses configuration | no: the same |
+| 6 | The preset's login paths are counted by the fail2ban jail | wordpress, drupal, laravel, grav, redmine, django, wagtail | `preset_login_paths` | `login_paths` adds to them | no: nothing removes one |
+| 7 | Certificate validation over plain HTTP serves no file of a proxied preset's root | the proxy family | `finalize_site` (`SiteConfig::validation`) | none | no |
+
+Checked and in line with the rule: WordPress's openings under an admin rule (an access rule with
+`allow = ["any"]` or a password rule with `open = true` writes each), the presets' refused endings,
+shields, never-answered names and directories as locations (each replaced by a location at its
+path), front controllers, the security baseline (`response_headers_baseline`), and `rules`, which
+render ordinary locations.
+
+## 2. What the RFCs say
+
+- **A refusal is a 404.** RFC 9110 15.5.5: 404 says the origin server "did not find a current
+  representation for the target resource or is not willing to disclose that one exists". What
+  items 1, 4 and 5 refuse is answered 404 today and stays so; nothing here changes a status.
+- **`immutable` holds only for a representation that cannot change.** RFC 8246 2: the extension
+  "indicates that the origin server will not update the representation of that resource during
+  the freshness lifetime of the response", and clients "SHOULD NOT issue a conditional request
+  during the response's freshness lifetime". A name that carries its content's hash meets that; a
+  name that does not would pin an old file in browsers for the lifetime (the report of
+  2026-09-28: every file of a Django site was pinned for a year). The lifetime itself is
+  `max-age` (RFC 9111 5.2.2.1). Item 3's key keeps that distinction and leaves the values to
+  whoever writes them.
+
+## 3. Follow the location in force (items 4 and 5)
+
+Today the loop that gives a prefix location the refusals of the shield above it, and the check that
+refuses one below a never-answered directory, look at the preset's table, not at the locations in
+force. A site that wrote its own location at a shield's path (documented: "a location with the
+same path and match as a preset location replaces it entirely") still has the preset's shield
+imposed on every location below it.
+
+**Proposal:** the nearest shield above a location decides, and only while its location is the
+preset's own. Once the site writes a location at a shield's path, that shield's subtree is the
+site's: a location below it is taken as written, unless a deeper shield the site left in place lies
+between (Grav's `/user/accounts/` below `/user/`). A location below a never-answered directory
+(WordPress's `/wp-admin/includes/`, Grav's `/logs/`) still fails the load while the preset's
+location stands there, and loads once the site wrote its own. Nothing changes where the preset's
+location stands, so the alpha.119 report's case (a cache rule on Grav's `user/themes/`, below the
+preset's `/user/`) keeps the shield's refusals. A location that only adds response fields joins the
+preset's location (section 5 of configuration.md) and replaces nothing, so it changes nothing here
+either.
+
+No new key: the override is the one the documentation already promises. Behaviour changes only
+for a site that replaced a shield or a never-answered directory and wrote a location below it.
+Managed `rules` are not among them once section 8's fix renders each cached directory with its
+refusals written out.
+
+## 4. `scripts_only_directly_in` (item 2)
+
+A key of a suffix location: the script the suffix names must lie directly in this directory, `/`
+for the root. It is the field `script_dir` given a name, the name `site_show` already prints for
+it:
+
+```toml
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+scripts_only_directly_in = "/"
+
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+scripts_only_directly_in = "/core/"
+```
+
+- Only on `match = "suffix"` locations; a directory path that starts and ends with `/`, no
+  wildcard. Two suffix locations of one ending differ by it, so the duplicate check compares it
+  too; two with the same value stay a duplicate. The first in the order written whose ending and
+  directory match takes the request, as the router does now.
+- A `.php` no such location takes goes to the prefix locations as any other path. The PHP presets'
+  root refuses every PHP spelling, so there it is a 404; a site without a preset that uses the key
+  refuses `.php` on its `/` itself (`deny_suffixes`), as it must today with any narrowed suffix.
+- The Drupal preset expands into these two locations, and `-t --explain` prints the key instead of
+  its comment today. Any application whose server rules allow scripts only in some directories
+  can write it on `app = "php"` (its official configuration translated, as `rules` are).
+- The router is unchanged: `script_in` already reads the field.
+
+## 5. `add_headers_hashed` (item 3)
+
+A key of a static location beside `add_headers`: the response fields for a file whose name carries
+its content's hash, a final segment `name.HASH.ext` with `HASH` 8 to 64 lowercase hex digits
+(`base.85e6f9d19e42.css`), what Django's `ManifestStaticFilesStorage`, Vite and webpack write. Each
+field replaces `add_headers`' field of the same name; the others are kept.
+
+```toml
+[[site.location]]
+path = "/static/"
+add_headers = { "Cache-Control" = "public, max-age=300" }
+add_headers_hashed = { "Cache-Control" = "public, max-age=31536000, immutable" }
+```
+
+- The Django and Wagtail presets expand into it. Today's field replaces the whole list; field by
+  field is what a reader of the two keys expects, and for the presets' one field the answer is the
+  same.
+- The merged list is built at load into the field that exists, so a request still picks one list
+  with one test of the name: no cost on the request path.
+- A location that only adds response fields at that path adds them to both lists, as today.
+
+## 6. `protected_names` (item 1)
+
+A key of the site: the names it never serves, each a path (`/wp-config.php`,
+`/sites/default/settings.php`, `/README.md`). For each name:
+
+- an exact location answering 404, as the preset's `never` list gives today, unless the site
+  wrote a location at that exact path;
+- every location of the site that serves files refuses, in the name's directory and in any case,
+  the name itself and its backup spellings: `name.bak` and any other ending after the name or its
+  stem, `name~`, `name-old`, `name_x`, `.name.swp`, `#name#` (today's `backup_of_protected`,
+  unchanged).
+
+The second rule covers the name itself, so a location written at the name does not serve it
+either (question 3): a site that wants to serve one takes it out of the list.
+
+The PHP presets fill it from their `never` list when the site writes none; a written list is the
+whole list (the preset's names are its default, as with `index`), and `[]` protects nothing. So a
+WordPress site that publishes its `readme.html` writes the list without it; a site on `app = "php"`
+protects its application's configuration file as the presets do. Checked at load: a path starting
+with `/`, a file name (no trailing `/`), no wildcard, no control character, at most 64 names.
+
+- `presets_list`'s `never_served` is each PHP preset's default for the key, and its note names the
+  key instead of "nothing to configure".
+- `path_check` names the key and the name when it refuses a path for it.
+- The request path is unchanged: the field `protects` is filled from the key in force.
+
+## 7. Minor items
+
+- **Item 7, documentation only.** `configuration.md` 14 already says a proxied preset answers 404 to
+  everything under the validation paths (its root is a project directory, which nothing serves);
+  the order list at the top of `docs/redirects.md` says "else the site's files there" without the
+  exception. Corrected with the first step. No key: a site written by hand with a document root
+  of its own serves the files there, which is what the list describes.
+- **Item 6, left as it is unless the owner asks (question 4).** `login_paths` adds to the preset's
+  paths and nothing removes one. `docs/fail2ban.md` names the cost: a WordPress mobile application
+  without Jetpack posts to `/xmlrpc.php` more than ten times in ten minutes and is banned for an
+  hour. It is off the request path and never refuses a request.
+
+## 8. Found while writing this: a managed cache rule widens a site
+
+A managed site's `rules` only ever narrow it (configuration.md 5 and 15 say so). `rules.cache`
+does not always: `render_site` (`control/sites.cpp`) writes each cached directory as a final prefix
+location whose
+`deny_suffixes` are the PHP spellings and the generic backup endings (`kSourceBackups`), the same
+for every preset. That location wins as the longest prefix, so what the preset refuses there beyond
+that list is served, with the rule's public lifetime. Checked on a running server (build of
+2026-12-19), the preset alone against the preset plus the location as `render_site` writes it:
+
+| Site | Cached directory | Request | Preset alone | With the rule |
+|---|---|---|---|---|
+| drupal | `/themes/` | `/themes/custom/x/x.theme` (PHP source) | 404 | 200, `public, max-age=604800` |
+| drupal | `/themes/` | `/themes/custom/x/x.info.yml` | 404 | 200, the same |
+| grav | `/user/` | `/user/pages/01.home/default.md` | 404 | 200, the same |
+| grav | `/user/` | `/user/themes/t/blueprints.yaml` | 404 | 200, the same |
+
+Two causes:
+
+- **Drupal, anywhere.** Its root refuses Drupal's own source endings (`.module`, `.theme`,
+  `.install`, `.engine`, `.profile`, `.yml`, `.twig` and the rest of its `.htaccess` FilesMatch,
+  `kDrupalSource`); a cached directory refuses only the generic list.
+- **At a shield's own path, every preset.** The location replaces the preset's shield (same path),
+  and alpha.120's rule gives a shield's refusals only to locations strictly below it, so the
+  shield's own endings (Grav's `/user/`, `/system/`, `/vendor/`; the scripts of `/assets/` and
+  `/images/`, `/assets/` being the MCP description's own example of a cached directory) and its
+  serves-only list (`/user/accounts/`, `/user/data/`) are gone.
+
+**Proposed fix**, a bug fix in its own commit before the steps, test first: `render_site` writes
+into a cached directory's location what the preset refuses at that place, spelled out: the PHP
+spellings and the preset's own refused endings (what its root carries), and when the directory is a
+shield or lies below one, the nearest shield's endings and serves-only list. One function in
+`config.cpp` answers "what does this preset refuse at this path" for both the renderer and the
+loader, so the lists are never kept twice. A managed file states everything it does, as the
+owner's rule asks, and section 3 does not touch it. A site whose file holds such a rule is
+rendered again at its next change; the test VPS gets the `site_update` line per site.
+
+## 9. Questions for the owner
+
+1. The three key names: `scripts_only_directly_in` (the name `site_show` prints),
+   `add_headers_hashed` and `protected_names`.
+2. A managed site and `protected_names`: none now (a managed site keeps its preset's list and root
+   writes nothing about it), or a field of `site_update` whose removal of a name waits for approval
+   like any protection removed. Proposed: none now.
+3. An exact location the site writes at a protected name: today it answers 404 all the same,
+   since the backup rule covers the name itself. Proposed: kept, with a load note
+   (`protected_name_location`) that the location never answers, so `-t` says why.
+4. `login_paths`: kept as an addition (proposed), or made the site's whole list with the preset's
+   paths as its default, which a site file that adds to them today would have to write out.
+
+## 10. Steps
+
+One commit each, test first (a test that fails on the code before, then the change), with the
+reference row, `docs/keys.md`, `docs/configuration.md` (sections 4b to 4e, 5 and the location
+keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit, as CLAUDE.md asks.
+
+0. Section 8's fix. Tests: `check_rules` and `render_site` on a Drupal site cache `/themes/` and a
+   Grav site cache `/user/` and `/assets/`, the rendered file loaded and asked by `path_check` for
+   the four requests of its table (404 after), and a WordPress cache on `/wp-content/uploads/`
+   unchanged.
+1. Section 3, with the `docs/redirects.md` correction. Tests: a Grav site with its own `/user/`
+   location and a location below it that serves `.md`; a Grav site with its own `/logs/` and a
+   location below it, which loads.
+2. Section 4. Tests: a site on `app = "php"` with the two locations above routes as the Drupal
+   preset does (`/core/install.php` runs, `/core/modules/x/y.php` is 404), and the Drupal preset's
+   `--explain` prints the key.
+3. Section 5. Tests: the key on a hand-written location, a hashed name and a plain one, field by
+   field; the Django preset's answers unchanged.
+4. Section 6. Tests: WordPress with a written list that leaves out `/readme.html` serves it;
+   `[]` protects nothing; `app = "php"` with a list refuses `config.php.bak`; the presets'
+   defaults unchanged (the integration suite's planted spellings).
+
+None changes what a request costs: the fields the request path reads exist today and only how they
+are filled changes. The A/B gate `bench/ab.sh <ref> -A` runs after step 4 all the same.
