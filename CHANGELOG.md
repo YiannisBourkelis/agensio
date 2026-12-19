@@ -44,6 +44,19 @@
   written at the start, in a group, through `Options::case_insensitive`, and what stays taken) and
   `test_rewrite_rules`, which fail on the code before.
 
+- **Rewrite rules: the pattern syntax where administrators and agents read it.** `docs/configuration.md`
+  14d named three refused constructs and sent the reader to `lib/linre/README.md` for the rest, a
+  file the packages do not install. It lists the syntax now: what is taken (groups, named groups,
+  classes, the POSIX names, escapes, anchors, repeats and their lazy forms, the flags `i` and `s`),
+  what is refused (back-references, look-ahead and look-behind, recursion, conditions, atomic groups,
+  possessive repeats, `\b`, `\p{...}`, `\Q...\E`, `\Z`, comments, the flags `m`, `U` and `x`), how a
+  rule copied from elsewhere writes the two most common of those (a negative look-ahead is a pattern
+  with `to = "unchanged"` written before it; `\b` at a segment's end is `(?:/|$)`), and the limits
+  (1,024 bytes, 32 groups, 64 pattern rules and 256 KB of them a site). The agent reads the same
+  in `site_update`'s `rewrites` field before it writes a rule, where it learnt the refused ones
+  only from a refusal; `agensio ctl --help` points to the section. A refusal still names the
+  construct and its place.
+
 - **Rewrite rules: a pattern that matches no request path is refused.** A path holding a control
   character, a byte below 0x20 or 0x7F (`%0A`, `%01`), is answered `400` before any rule is asked,
   so a pattern every match of which holds one (`^/a\nb$`, `^/c\x01(.*)$`) could never be met, and

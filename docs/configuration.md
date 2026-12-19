@@ -3486,11 +3486,32 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
   asked, so the rule would never be. A control character beside other ways loads
   (`^/a(?:\n|b)$`). Patterns are matched against the decoded, normalised path, case-sensitive
   unless they say `(?i)`, never against the query.
-- **The pattern syntax** is that of `lib/linre` (its `README.md`, "The syntax"): what Perl, PCRE
-  and RE2 share of groups, classes (`\d`, `\w`, `[a-z]`), repeats (`*`, `+`, `?`, `{2,5}`),
-  alternation and `(?i)`. It is matched in linear time whatever the pattern and the path, so no
-  pattern can stall a worker. What cannot be matched that way is refused with the construct and
-  its place: back-references, look-ahead and look-behind, `\b`.
+- **The pattern syntax** is what Perl, PCRE and RE2 share, less what cannot be matched in linear
+  time (the engine is `lib/linre`, compiled into the server). Taken:
+
+  | | |
+  |---|---|
+  | literals | any byte; a `\` before a punctuation character takes it as written (`\.`, `\?`, `\/`) |
+  | any byte | `.`, one byte, not a line feed unless `(?s)` |
+  | classes | `[abc]`, `[a-z]`, `[^/]`, `\d \D \w \W \s \S`, `[[:alpha:]]` and the other POSIX names |
+  | escapes | `\n \r \t \f \v \a`, `\xHH`, `\x{HH}` |
+  | anchors | `^` and `\A` (the path's start), `$` and `\z` (its end) |
+  | groups | `(...)`, `(?:...)`, `(?<name>...)`, `(?P<name>...)` |
+  | alternation | `a\|b` |
+  | repeats | `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each lazy with a `?` after it |
+  | flags | `(?i)`, `(?s)`, `(?i:...)`, `(?-i)` |
+
+  Refused, with the construct and its place named: back-references (`\1`, `(?P=name)`), look-ahead
+  and look-behind (`(?=`, `(?!`, `(?<=`, `(?<!`), recursion and calls, conditions, atomic groups and
+  possessive repeats (`(?>...)`, `a*+`), `\b` and `\B`, `\p{...}`, `\Q...\E`, `\Z`, comments, the
+  flags `m`, `U` and `x`, a repeat directly after a repeat (`a**`) and a repeat of an anchor. What a
+  rule copied from elsewhere did with them is written another way: a negative look-ahead
+  (`^/(?!admin/)(.*)$`) is a pattern rule for the paths it kept out, with `to = "unchanged"`,
+  written before it; `\b` at the end of a segment is `(?:/|$)`. A pattern holds at most 1,024 bytes,
+  32 capturing groups and 32 levels of groups, a count in `{n,m}` at most 1,000; a site holds at
+  most 64 pattern rules and 256 KB of compiled patterns (the error names the rule that passes it).
+  A pattern is matched in linear time whatever the pattern and the path, so no pattern can stall a
+  worker.
 - **The path is matched byte by byte**, as nginx and Apache httpd match it by default. `.` is one
   byte, and a character beyond ASCII is its UTF-8 bytes: `é` in a pattern matches the path's `é`
   (sent as `%C3%A9`), but `^/u/.$` does not, and `\w`, `\d` and `[a-z]` are ASCII. `(?i)` folds

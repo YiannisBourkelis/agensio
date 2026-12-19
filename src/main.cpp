@@ -721,6 +721,7 @@ int main(int argc, char** argv) {
                              "                    TO is the last word: a path with an optional query, or unchanged (a rule that\n"
                              "                    keeps its paths from the rules after it). The first pattern that matches decides,\n"
                              "                    after an exact rule and before the longest prefix; a result is never matched again.\n"
+                             "                    A pattern's syntax, what it refuses and its limits: docs/configuration.md 14d.\n"
                              "                    These are asked for every request (when = \"always\"); --rewrites-file F adds a JSON\n"
                              "                    list ([{\"from\", \"to\", \"match\", \"when\", \"remainder\", \"query\"}], every value a\n"
                              "                    text) for when = \"no_file\" (asked only where no file or script answers) and the other\n"
