@@ -13681,6 +13681,9 @@ static void test_rewrite_rules() {
         CHECK(has(err(re(R"(\.php$)", "/x")), "whole path"));
     }
     CHECK(has(err(re(R"(^/(a)\1$)", "/x")), "back-references") && has(err(re(R"(^/(?=a)a$)", "/x")), "look-ahead"));
+    // (?i) folds ASCII letters only: a character beyond ASCII where it is on is refused, with the form
+    // that writes each spelling (the alpha.159 report, F3).
+    CHECK(has(err(re("(?i)^/\xce\x9a\xce\x91/(.*)$", "/x")), "(?-i:") && err(re("(?i)^/a(?-i:\xce\x9a|\xce\xba)$", "/x")).empty());
     CHECK(has(err(re(R"(^/a(b$)", "/x")), "byte "));  // where in the pattern
     CHECK(has(err(re(R"(^/(?:a|b)*a(?:a|b){15}$)", "/x")), "match table"));  // decision 11
     CHECK(has(err(re(std::string(1100, 'a'), "/x")), "longer than"));

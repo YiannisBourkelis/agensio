@@ -110,7 +110,7 @@ What Perl, PCRE and RE2 share, less what cannot be matched in linear time:
 Refused, each with its reason: back-references (`\1`, `(?P=name)`), look-ahead and look-behind,
 recursion and calls, conditions, atomic groups and possessive repeats, `\b` and `\B`, `\p{...}`,
 `\Q...\E`, `\Z`, comments, the flags `m`, `U` and `x`, a repeat directly after a repeat (`a**`), a
-repeat of an anchor.
+repeat of an anchor, and a character beyond ASCII inside `[...]` or where `(?i)` is on (below).
 
 ### Meaning
 
@@ -124,7 +124,10 @@ repeat of an anchor.
 - **One line.** `^` and `$` are the text's start and end, nothing else. `$` does not match before a
   final line feed (in Perl and PCRE it does, and a path ending in `%0A` then passes a rule meant to
   refuse it).
-- **ASCII case.** `(?i)` folds `A-Z` and `a-z` only.
+- **ASCII case.** `(?i)` folds `A-Z` and `a-z` only. A character beyond ASCII written where `(?i)`
+  is on is refused: it would match only as written, where RE2 and PCRE, told the text is UTF-8, take
+  its other case too. Write each spelling with the flag off around them, `(?i)/a/(?-i:É|é)`; bytes
+  written as escapes (`\xC3\xA9`) are bytes and are taken.
 - `\s` is space, tab, line feed, form feed and carriage return (RE2's set; Perl adds `\v`).
 
 ### Empty repeats

@@ -32,6 +32,18 @@
   the test VPS (alpha.159, F2: DokuWiki's `POST /lib/`, and `POST /noindex/` on a static site
   with `try_files = ["$uri", "$uri/"]`).
 
+- **Rewrite rules: a character beyond ASCII where `(?i)` is on is refused.** A pattern is matched
+  byte by byte and `(?i)` folds the ASCII letters only, so `(?i)^/ΚΑΤΗΓΟΡΙΑ/` loaded and never
+  matched `/κατηγορια/`, where a reader of the rule, and RE2 or PCRE told the text is UTF-8, take
+  the other case too. The pattern is refused now, with the form to write: each spelling with the
+  flag off around them, `(?i)^/shop/(?-i:κατηγορια|ΚΑΤΗΓΟΡΙΑ)/`. Bytes written as escapes
+  (`\xC3\xA9`) are still taken. The refusal is lib/linre's, beside its refusal of such a character
+  inside `[...]`; a configuration that holds one no longer loads, and `agensio -t` names the byte
+  of the pattern. Reported by the test VPS (alpha.159, F3), whose other half, the byte matching
+  undocumented, `docs/configuration.md` 14d says now. Tests: the library's unit tests (the flag
+  written at the start, in a group, through `Options::case_insensitive`, and what stays taken) and
+  `test_rewrite_rules`, which fail on the code before.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

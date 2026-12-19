@@ -3490,9 +3490,11 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
 - **The path is matched byte by byte**, as nginx and Apache httpd match it by default. `.` is one
   byte, and a character beyond ASCII is its UTF-8 bytes: `é` in a pattern matches the path's `é`
   (sent as `%C3%A9`), but `^/u/.$` does not, and `\w`, `\d` and `[a-z]` are ASCII. `(?i)` folds
-  `A-Z` and `a-z` only, so `(?i)^/ΚΑΤΗΓΟΡΙΑ/` does not match `/κατηγορια/`: write both spellings,
-  `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/`. A class that holds such a character (`[é]`) and `\p{...}` are
-  refused, with `(?:é|è)` to write instead.
+  `A-Z` and `a-z` only, so a character beyond ASCII where it is on is refused (since
+  0.1.0-alpha.160; before, `(?i)^/ΚΑΤΗΓΟΡΙΑ/` loaded and did not match `/κατηγορια/`): write both
+  spellings, `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/`, and where `(?i)` is on for the rest, with it off around
+  them, `(?i)^/shop/(?-i:κατηγορια|ΚΑΤΗΓΟΡΙΑ)/`. A class that holds such a character (`[é]`) and
+  `\p{...}` are refused, with `(?:é|è)` to write instead.
 - **`to` is a path of this site**, written as a URL is written (a space is `%20`). A scheme, a host
   or a fragment is refused: sending a visitor elsewhere is `[[site.redirect]]`, fetching from
   elsewhere is a proxy location. A pattern rule places its groups with `$1` to `$9`, `${12}` for a

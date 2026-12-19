@@ -321,6 +321,20 @@ void test_refusals() {
     refused("\\x4", "two hexadecimal");
     refused("[α]", "beyond ASCII");
     refused("[a-α]", "beyond ASCII");
+    // (?i) folds ASCII letters only: a character beyond ASCII where it is on would match only as
+    // written, which no other engine's case-insensitive reading does. Refused with the form to write.
+    refused("(?i)^/ΚΑΤΗΓΟΡΙΑ/", "(?-i:", {});
+    refused("^/a(?i:é)$", "beyond ASCII", {});
+    refused("(?i)a|é", "beyond ASCII", {});
+    {
+        linre::Options folded;
+        folded.case_insensitive = true;
+        refused("^/é$", "beyond ASCII", folded);
+    }
+    expect("(?i)^/a(?-i:é|É)$", "/Aé", "0-4");
+    expect("(?i)^/a(?-i:é|É)$", "/aÉ", "0-4");
+    expect("é(?i)a", "éA", "0-3");
+    expect("(?i)\\xC3\\xA9", "é", "0-2");  // bytes written as escapes are bytes
     // Mistakes.
     refused("(a", "without its ')'");
     refused("a)", "without a '('");

@@ -240,6 +240,12 @@ public:
             } else if (c == '\\') {
                 if (!escape(i)) return false;
             } else {
+                // (?i) folds ASCII letters only, so such a character would match only as written,
+                // where a reader of (?i) expects its other case too; RE2 and PCRE read it as
+                // characters when told the text is UTF-8. Written as escapes (\xC3), bytes are bytes.
+                if (fold_ && static_cast<u8>(c) >= 0x80)
+                    return fail(i, "a character beyond ASCII where (?i) is on: (?i) folds the ASCII letters only and the text is matched byte by "
+                                   "byte, so it would match only as written; write each spelling with (?i) off around them, (?-i:É|é)");
                 push_byte(static_cast<u8>(c));
                 ++i;
             }
