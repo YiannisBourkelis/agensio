@@ -1777,9 +1777,21 @@ the requests (the script is in that file). Its CPU model is not the machine's (g
 vector stores are cheap on the machine), so check the outcome with `perf stat -e instructions:u` and,
 for a small function, a loop calling it under the build's flags.
 
+The HTTP/3 rows and the code's layout (2026-12-19, `bench/results/h3-layout-20261219.md`): an HTTP/3
+request touches about 35 KB of code beside a 32 KB L1 instruction cache, so where the code lies moves
+those rows by up to 7 % with the same instructions (alpha.159's 64-stream row, back at alpha.158's cycles
+with the changes after it, none written for it). To tell a layout from a cost, count cycles, the misses and
+`de_no_dispatch_per_slot.no_ops_from_frontend` with the server alone on a core, its SMT sibling idle and
+the load on other cores (`raw/h3-layout-20261219/pinned.sh`), the binaries alternated in one session:
+unpinned, one binary's rounds swing 9 %, and its misses moved from 27.6 to 34.7 between two sessions. GCC
+without a profile keeps an `[[unlikely]]` block, or one calling a `[[gnu::cold]]` function, inside its
+function, so neither shrinks the footprint, and `[[gnu::hot]]` grouping raised the misses: only a
+profile-chosen layout would hold, a build change not made.
+
 Things measured with no effect (do not retry without new evidence): cache hit-path
 refcount and `last_access` traffic (under 2 %), `SSL_MODE_RELEASE_BUFFERS` (a cost, item 3), streaming
-chunk size, memory-BIO reads.
+chunk size, memory-BIO reads, `[[unlikely]]` on `Dispatcher::route`'s rare outcomes and `[[gnu::hot]]` on
+the HTTP/3 path (more misses, 2026-12-19).
 
 How to profile on macOS: `sample <pid> 5 -file out.txt` while wrk runs, then read the
 "Sort by top of stack" section at the end for self time; `kevent` there is blocked time,

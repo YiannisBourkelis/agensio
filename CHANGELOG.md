@@ -95,6 +95,21 @@
   `tests/auth.sh` and one of the integration suite, the first failing on the code before
   (`auth: 58 passed, 1 failed`), the second shown failing by the same request to that build.
 
+- **Performance: HTTP/3 requests cost what they cost in alpha.158 again.** The release check of
+  alpha.159 left one row open: HTTP/3 at 64 streams a connection, 1.064 of alpha.158's CPU, with the
+  same instructions a request and twice the L1 instruction-cache misses, a matter of where the code
+  lies and not of work. Counted again with the server alone on a core and the load elsewhere
+  (`bench/results/h3-layout-20261219.md`): alpha.159 1.057 of alpha.158's cycles at 64 streams and
+  1.035 at 10, the code before the changes above 1.070 and 1.052, and with them 1.002 and 1.010 to
+  1.031. No line was written for it: the changes above moved the code into a layout the cache holds,
+  and a later change may move it out again. Two changes written for it raised the misses and were
+  not kept: the HTTP/3 path's functions grouped (`[[gnu::hot]]`) and the routing's rare outcomes
+  marked `[[unlikely]]`, which GCC without a profile keeps inside the function. A layout chosen from
+  a profile of the server under load would hold; it changes how every package is built and is not
+  made. A/B against alpha.158 (`bench/ab.sh -3 -r 6`, `ab-20261218-225629.md`): the HTTP/3 rows
+  1.008, 0.994, 0.961 at 64 streams and 1.016; against alpha.159 (`ab-20261218-230720.md`) 1.004,
+  0.974, 0.957 and 0.999.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -1,0 +1,8 @@
+# started on Fri Dec 18 22:27:41 2026
+
+42840209701,,instructions:u,2801742266,83.00,3.33,insn per cycle
+12867021802,,cycles:u,2851373431,84.00,,
+224609571,,L1-icache-load-misses,2805234300,83.00,,
+40527025878,,de_no_dispatch_per_slot.no_ops_from_frontend:u,2774080085,82.00,,
+18821520550,,de_no_dispatch_per_slot.backend_stalls:u,2832315082,83.00,,
+17894671,,branch-misses:u,2806275816,83.00,,
