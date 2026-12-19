@@ -469,6 +469,7 @@ std::string default_pools_run() {
 }
 
 std::vector<std::pair<std::string, std::string>> headers_of(const toml::table* t, const std::string& where);
+std::string toml_text(std::string_view s);
 
 // The proxy's header policy keys of a `proxy = { ... }` table (site defaults or a location).
 void parse_proxy_policy(const toml::table& t, const fs::path& base_dir, UpstreamConfig& out, const std::string& where) {
@@ -621,6 +622,21 @@ std::vector<std::pair<std::string, std::string>> headers_of(const toml::table* t
     return out;
 }
 
+// A location's hashed_names compiled (docs/design-preset-keys.md 5): a pattern of the file's name alone,
+// tied to both ends, so it says what a whole name is, matched through its table as a rewrite rule's is.
+linre::Regex hashed_names_of(const std::string& pattern, const std::string& where) {
+    linre::Regex re;
+    linre::Error err;
+    if (!linre::Regex::compile(pattern, {}, re, err))
+        fail(where + ", at byte " + std::to_string(err.offset) + " of the pattern: " + err.message);
+    if (!re.anchored_start() || !re.anchored_end())
+        fail(where + " must describe the whole name, tied to its start and its end: '^.+\\.[0-9a-f]{12}\\.[^.]+$' takes Django's "
+                     "name.<12 hex>.ext, '^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$' Vite's name-<8 characters>.ext");
+    if (re.table_states() == 0)
+        fail(where + " is a pattern too large for its match table: shorten its counted repeats ('x{n,m}' of something with alternatives)");
+    return re;
+}
+
 // `upstream = "http://host:port"` or a list of them (a group: round-robin per worker,
 // failed members skipped, see max_fails / fail_timeout), on a location or on a site
 // (the `app = "proxy"` preset). A URI part ("http://host:port/" or ".../v1/") replaces
@@ -752,16 +768,49 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     loc.symlinks_deny = symlinks_deny_of(t["symlinks"], site.symlinks_deny, where);
     if (auto ht = t["add_headers"].as_table()) loc.add_headers = headers_of(ht, where + ".add_headers");
     else if (t.contains("add_headers")) fail(where + ": 'add_headers' must be a table");
-    for (const auto& h : loc.add_headers)  // one way to send HSTS (2026-10-13, docs/redirects.md 4)
-        if (Headers::iequals(h.first, "Strict-Transport-Security"))
-            fail(where + ".add_headers: Strict-Transport-Security is the site's hsts key (hsts = \"1y\", or hsts = { max_age = \"2y\", "
-                         "subdomains = true }), which sends it on every HTTPS answer of the site; a location's add_headers reached "
-                         "neither the PHP pages nor the error answers");
+    auto no_hsts = [&](const std::vector<std::pair<std::string, std::string>>& fields, const char* key) {  // one way to send HSTS (2026-10-13, docs/redirects.md 4)
+        for (const auto& h : fields)
+            if (Headers::iequals(h.first, "Strict-Transport-Security"))
+                fail(where + "." + key + ": Strict-Transport-Security is the site's hsts key (hsts = \"1y\", or hsts = { max_age = \"2y\", subdomains = true }), "
+                     "which sends it on every HTTPS answer of the site; a location's add_headers reached neither the PHP pages nor the error answers");
+    };
+    no_hsts(loc.add_headers, "add_headers");
+    // The names that carry their content's hash and the fields they get (docs/design-preset-keys.md 5):
+    // each key is nothing without the other.
+    if (t.contains("hashed_names") != t.contains("add_headers_hashed"))
+        fail(where + ": hashed_names (the pattern of a name that carries its content's hash) and add_headers_hashed (the fields such a "
+                     "name gets) go together; write both or neither");
+    if (t.contains("hashed_names")) {
+        auto pattern = t["hashed_names"].value<std::string>();
+        if (!pattern) fail(where + ".hashed_names must be a string, a pattern of the file's name ('^.+\\.[0-9a-f]{12}\\.[^.]+$' for Django's)");
+        HashedNames hashed;
+        hashed.pattern = hashed_names_of(*pattern, where + ".hashed_names");
+        auto ht = t["add_headers_hashed"].as_table();
+        if (!ht) fail(where + ": 'add_headers_hashed' must be a table");
+        hashed.written = headers_of(ht, where + ".add_headers_hashed");
+        if (hashed.written.empty())
+            fail(where + ".add_headers_hashed names no field: give the fields a name with a content hash gets "
+                         "({ \"Cache-Control\" = \"public, max-age=31536000, immutable\" })");
+        no_hsts(hashed.written, "add_headers_hashed");
+        // A name with no hash in it taken by the pattern would keep its old content in browsers for as long as
+        // these fields say: the names every site has, asked once at load.
+        linre::Scratch scratch;
+        for (const char* name : {"app.css", "app.js", "style.min.css", "index.html", "logo.png", "favicon.ico"})
+            if (hashed.pattern.test(name, scratch)) {
+                site.header_notes.emplace_back("hashed_names_plain",
+                                               "the location " + loc.path + "'s hashed_names " + toml_text(*pattern) + " takes " + name +
+                                                   ", a name with no content hash in it: such a file gets add_headers_hashed's fields, and a browser "
+                                                   "keeps its old content after it changes for as long as they say");
+                break;
+            }
+        loc.hashed = std::make_shared<const HashedNames>(std::move(hashed));
+    }
     {
-        bool only = !loc.add_headers.empty() && match == "prefix";
+        bool only = (!loc.add_headers.empty() || loc.hashed) && match == "prefix";
         for (const auto& [key, value] : t) {
             (void)value;
-            only = only && (key.str() == "path" || key.str() == "add_headers" || key.str() == "match");
+            const std::string_view k = key.str();
+            only = only && (k == "path" || k == "add_headers" || k == "match" || k == "hashed_names" || k == "add_headers_hashed");
         }
         loc.headers_only = only;
     }
@@ -883,6 +932,9 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         fail(where + ": fastcgi = {...} is for a FastCGI location; add handler = \"fastcgi\" (or remove it)");
     if (t.contains("cgi") && loc.kind != HandlerKind::cgi)
         fail(where + ": cgi = {...} is for a CGI location, and handler = \"" + loc.handler + "\" runs another; remove one of them");
+    if (loc.hashed && loc.kind != HandlerKind::static_)
+        fail(where + ": hashed_names applies to a location that serves files from disk, and handler = \"" + loc.handler +
+             "\" answers with an application, whose own Cache-Control is the place for its names (or a [[site.response_headers]] rule)");
     if (loc.kind == HandlerKind::fastcgi) loc.fastcgi.params_prefix = FcgiHandler::prebuild_params(site, loc);
     if (t.contains("methods")) {
         // What the handler serves: an application behind FastCGI, a proxy or CGI may see every method
@@ -1285,17 +1337,24 @@ void apply_preset(SiteConfig& site, const std::string& where) {
                 loc.origin = "preset:" + site.app;
                 site.locations.push_back(std::move(loc));
             };
-            // Wagtail's production settings name every file by its hash (ManifestStaticFilesStorage)
-            // and its admin versions the rest, so a year is safe there; a plain Django project
-            // keeps StaticFilesStorage, whose names do not change with their content.
-            served("/static/", {{"Cache-Control", "public, max-age=300"}});
             // A name that carries its content's hash (collectstatic with ManifestStaticFilesStorage,
-            // Wagtail's default: base.85e6f9d19e42.css) never changes content: a year and
-            // immutable. Any other name is revalidated after five minutes (ETag, 304), so an
-            // upgrade reaches browsers (2026-09-28 report: every file was pinned for a year).
-            for (auto& l : site.locations)
-                if (l.path == "/static/" && l.origin == "preset:" + site.app && l.hashed_headers.empty())
-                    l.hashed_headers = {{"Cache-Control", "public, max-age=31536000, immutable"}};
+            // Wagtail's default: base.85e6f9d19e42.css, twelve hex digits of its MD5) never changes
+            // content: a year and immutable. Any other name is revalidated after five minutes (ETag,
+            // 304), so an upgrade reaches browsers (2026-09-28 report: every file was pinned for a
+            // year); a plain Django project keeps StaticFilesStorage, whose names never change. The
+            // keys a person writes (hashed_names, add_headers_hashed; docs/design-preset-keys.md 5).
+            const bool own_static = has("/static/", false, false);
+            served("/static/", {{"Cache-Control", "public, max-age=300"}});
+            if (!own_static) {
+                static const linre::Regex django_hashed = [] {
+                    linre::Regex re;
+                    linre::Error ignored;
+                    linre::Regex::compile("^.+\\.[0-9a-f]{12}\\.[^.]+$", {}, re, ignored);
+                    return re;
+                }();
+                site.locations.back().hashed = std::make_shared<const HashedNames>(
+                    HashedNames{django_hashed, {{"Cache-Control", "public, max-age=31536000, immutable"}}, {}});
+            }
             // Uploads are the visitors' and the editors' files on the site's own origin: never
             // sniffed into another type, and no script in an uploaded HTML or SVG page runs
             // (script-src 'none'), nor can a form in one post anywhere. Not `sandbox`: a
@@ -3031,10 +3090,12 @@ void note_cache_over_fallback(SiteConfig& site) {
         site.header_notes.emplace_back("header_cache_over_fallback", "the rule for " + r.path + " sends " + *value + ", and a path there that is no file is answered with " +
                                                                          fb->target + " (try_files): browsers and CDNs would keep that page under the asked address for the rule's lifetime; " + fix);
     }
+    linre::Scratch scratch;
     for (const LocationConfig& loc : site.locations) {
-        const std::string* value = lasting(loc.add_headers);
-        const TryStep* fb = value ? shell(loc) : nullptr;
+        const TryStep* fb = shell(loc);
         if (!fb || &Router::location(site, fb->target) != &loc) continue;
+        const std::string* value = lasting(location_fields(loc, fb->target, scratch));  // the fields of the fallback's own name
+        if (!value) continue;
         site.header_notes.emplace_back("header_cache_over_fallback", "the location " + loc.path + " sends " + *value + " (add_headers), and a path there that is no file is answered with " +
                                                                          fb->target + " from the same location (try_files): browsers and CDNs would keep that page under the asked address; " + fix);
     }
@@ -3516,16 +3577,32 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         } else {
             ++it;
         }
-    auto merge_into = [](LocationConfig& into, const LocationConfig& add) {
-        auto merge = [&](std::vector<std::pair<std::string, std::string>>& list) {
-            for (const auto& h : add.add_headers) {
-                auto same = std::find_if(list.begin(), list.end(), [&](const auto& x) { return Headers::iequals(x.first, h.first); });
-                if (same != list.end()) same->second = h.second;  // the hand-written value wins
-                else list.push_back(h);
-            }
-        };
-        merge(into.add_headers);
-        if (!into.hashed_headers.empty()) merge(into.hashed_headers);
+    using Fields = std::vector<std::pair<std::string, std::string>>;
+    auto named = [](const Fields& list, const std::string& name) {
+        return std::find_if(list.begin(), list.end(), [&](const auto& x) { return Headers::iequals(x.first, name); }) - list.begin();
+    };
+    auto set_field = [&](Fields& list, const std::pair<std::string, std::string>& h) {  // the hand-written value wins
+        if (const auto i = named(list, h.first); i < std::ssize(list)) list[i].second = h.second;
+        else list.push_back(h);
+    };
+    auto merge_into = [&](LocationConfig& into, const LocationConfig& add) {
+        // A field written in add_headers holds for every name, a hashed one's too unless add_headers_hashed
+        // names it as well; hashed_names and add_headers_hashed written there take the preset's place.
+        if (add.hashed && into.kind != HandlerKind::static_)
+            fail(where + ": the location " + add.path + " sets hashed_names, which applies to a location that serves files from disk, and the "
+                                                        "location there answers with an application");
+        HashedNames hashed = into.hashed ? *into.hashed : HashedNames{};
+        for (const auto& h : add.add_headers) {
+            set_field(into.add_headers, h);
+            const bool also_hashed = add.hashed && named(add.hashed->written, h.first) < std::ssize(add.hashed->written);
+            if (const auto i = named(hashed.written, h.first); i < std::ssize(hashed.written) && !also_hashed)
+                hashed.written.erase(hashed.written.begin() + i);
+        }
+        if (add.hashed) {
+            hashed.pattern = add.hashed->pattern;
+            for (const auto& h : add.hashed->written) set_field(hashed.written, h);
+        }
+        if (into.hashed || add.hashed) into.hashed = std::make_shared<const HashedNames>(std::move(hashed));
     };
     auto find_at = [&](const std::string& path) -> LocationConfig* {
         for (auto& l : site.locations)
@@ -3550,6 +3627,15 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     if (site.compression.enabled) site.codings = codings_of(site.compression.codings);
     for (const auto& add : for_root)
         if (LocationConfig* into = find_at("/")) merge_into(*into, add);
+    // What a hashed name gets: add_headers with add_headers_hashed's fields in place of theirs, built once
+    // the joins are done, so a request takes one list.
+    for (LocationConfig& loc : site.locations) {
+        if (!loc.hashed) continue;
+        HashedNames hashed = *loc.hashed;
+        hashed.fields = loc.add_headers;
+        for (const auto& h : hashed.written) set_field(hashed.fields, h);
+        loc.hashed = std::make_shared<const HashedNames>(std::move(hashed));
+    }
     if (auto types = merged_mime_types(cfg.mime_types, site.mime_types)) {  // every location serves files with them
         for (auto& loc : site.locations) loc.mime_types = types;
         site.validation.mime_types = types;
@@ -4169,18 +4255,16 @@ void explain_config(const Config& cfg, std::ostream& out) {
             out << "methods = \"" << loc.allow << "\"\n";
             out << "hidden_files = " << (loc.hidden_files ? "true" : "false") << "\nsymlinks = \""
                 << (loc.symlinks_deny ? "deny" : "allow") << "\"\n";
-            if (!loc.add_headers.empty()) {
-                out << "add_headers = {";
-                for (std::size_t i = 0; i < loc.add_headers.size(); ++i)
-                    out << (i ? ", " : " ") << '"' << loc.add_headers[i].first << "\" = \""
-                        << loc.add_headers[i].second << '"';
+            auto fields = [&](const char* key, const std::vector<std::pair<std::string, std::string>>& list) {
+                if (list.empty()) return;
+                out << key << " = {";
+                for (std::size_t i = 0; i < list.size(); ++i) out << (i ? ", " : " ") << '"' << list[i].first << "\" = \"" << list[i].second << '"';
                 out << " }\n";
-            }
-            if (!loc.hashed_headers.empty()) {
-                out << "# for a name with a content hash (name.<hex>.ext) instead:\n# add_headers = {";
-                for (std::size_t i = 0; i < loc.hashed_headers.size(); ++i)
-                    out << (i ? ", " : " ") << '"' << loc.hashed_headers[i].first << "\" = \"" << loc.hashed_headers[i].second << '"';
-                out << " }\n";
+            };
+            fields("add_headers", loc.add_headers);
+            if (loc.hashed) {
+                out << "hashed_names = " << toml_text(loc.hashed->pattern.pattern()) << "\n";
+                fields("add_headers_hashed", loc.hashed->written);
             }
         }
     }
@@ -6218,8 +6302,8 @@ json::Value preset_catalog() {
                       .set("summary", wagtail
                           ? "Wagtail, the Django CMS: the django preset's routing and tasks, with startproject running wagtail start (venv_create, "
                             "pip_install wagtail gunicorn, startproject, then the django tasks); Wagtail's documents are served only through its own view, so /media/documents/ "
-                            "is never answered from disk. /static/ caches a name that carries its content's hash for a year, any other name for five "
-                            "minutes."
+                            "is never answered from disk. /static/ caches a name that carries Django's content hash (name.<12 hex>.ext, the location's "
+                            "hashed_names) for a year, any other name for five minutes."
                           : "Django: /static/ (collectstatic's output) and /media/ (uploads) are served from the project directory, everything else "
                             "goes to the application server (Gunicorn) on the site's upstream. project names the Python package; site_task runs "
                             "the preset's named commands as the site's account in a virtualenv of the site's own (venv_create, pip_install: any "
@@ -6268,7 +6352,7 @@ json::Value preset_catalog() {
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers: that one adds its fields to the preset's location (a field of the same name replacing the preset's value). A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers (with hashed_names and add_headers_hashed): that one adds its fields to the preset's location (a field of the same name replacing the preset's value, for a hashed name too unless add_headers_hashed names it) and its pattern in place of the preset's. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

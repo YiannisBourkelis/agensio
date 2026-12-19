@@ -1,0 +1,5 @@
+2026/12/19 21:10:57 [warn] running as root; set server.user to drop privileges after binding
+agensio 0.1.0-alpha.159 starting with 1 worker(s), SO_REUSEPORT per worker
+  listening on http://127.0.0.1:8090 (h1)  sites: *
+  listening on http://127.0.0.1:8091 (h1)  sites: *
+agensio stopped

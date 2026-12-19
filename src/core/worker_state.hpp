@@ -63,7 +63,7 @@ struct WorkerState {
     std::string asked_path;
     std::string query;
     std::string path_spare, query_spare;
-    linre::Scratch rewrite_scratch;  // the matcher's memory, sized for each site's rules when the worker takes a generation
+    linre::Scratch match_scratch;  // the matcher's memory, sized for each site's patterns (rewrite rules, hashed_names) when the worker takes a generation
     std::string fs_path;  // filesystem path being served
     const void* site = nullptr;  // the SiteConfig chosen for the current request (for the access log)
     bool method_allowed = true;  // the current location accepts the request method (else only a try_files fallback may)

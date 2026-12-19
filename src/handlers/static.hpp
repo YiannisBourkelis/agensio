@@ -22,9 +22,16 @@
 
 namespace agensio {
 
-// Whether the last segment of `path` carries a content hash: name.<8 to 64 lower-case hex>.ext
-// (Django's ManifestStaticFilesStorage: base.85e6f9d19e42.css), a name that changes with its content.
-bool content_hashed(std::string_view path) noexcept;
+// The fields a location adds to a file it serves at `path`: its hashed fields when the last segment of
+// the path is a name its hashed_names takes (a name that carries its content's hash), else add_headers.
+// The pointer test inline, so a location without hashed_names pays it alone and no call; `scratch` is
+// the worker's.
+const std::vector<std::pair<std::string, std::string>>& hashed_fields(const LocationConfig& loc, std::string_view path,
+                                                                       linre::Scratch& scratch) noexcept;  // loc.hashed set
+inline const std::vector<std::pair<std::string, std::string>>& location_fields(const LocationConfig& loc, std::string_view path,
+                                                                                linre::Scratch& scratch) noexcept {
+    return loc.hashed ? hashed_fields(loc, path, scratch) : loc.add_headers;
+}
 
 // Whether a file read on a cache miss is settled enough to be cached (2026-10-22): not modified in
 // the current second or the one before (whole seconds, so one to two seconds after its last write),
@@ -175,9 +182,9 @@ private:
     [[gnu::cold]] std::optional<Outcome> rules_alone(Stream& s, const LocationConfig& loc, WorkerState& ws);
 
     void serve_entry(Stream& s, EntryPtr e);  // takes ownership of the ref; picks a twin by Accept-Encoding
-    // loc.add_headers, or loc.hashed_headers for a name with a content hash (`path` is the
-    // normalised request path; one emptiness test for every location without them).
-    static void add_headers(Stream& s, const LocationConfig& loc, std::string_view path);
+    // The location's fields for the file served at `path` (location_fields), less the cache fields
+    // where the answer is guarded or unsettled.
+    static void add_headers(Stream& s, const LocationConfig& loc, std::string_view path, linre::Scratch& scratch);
     // Metadata and prebuilt header blocks shared by memory, descriptor and twin entries:
     // `coding` names the twin's Content-Encoding, `vary` adds Vary: Accept-Encoding.
     void fill_entry(CacheEntry& e, const FileInfo& fi, std::string_view path, std::string_view content_type,

@@ -457,7 +457,7 @@ void fs_path_of(const LocationConfig& loc, WorkerState& ws) { script_split::file
 rewrite::Outcome take_rewrite(const Stream& s, WorkerState& ws, rewrite::When when) {
     const auto& site = *static_cast<const SiteConfig*>(ws.site);
     const std::string_view query = ws.rewritten ? std::string_view(ws.query) : redirect::query_of(s.request.target);
-    const rewrite::Applied a = rewrite::apply(*site.rewrites, when, ws.path, query, ws.rewrite_scratch, ws.path_spare, ws.query_spare, site.rewrite_limit);
+    const rewrite::Applied a = rewrite::apply(*site.rewrites, when, ws.path, query, ws.match_scratch, ws.path_spare, ws.query_spare, site.rewrite_limit);
     if (a.outcome != rewrite::Outcome::rewritten) return a.outcome;
 #ifdef _WIN32
     if (!windows_path_ok(ws.path_spare)) return rewrite::Outcome::not_a_path;
@@ -712,7 +712,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         EntryPtr ref = fetched ? std::move(fetched) : *local;
         response_fields::served_file(s, raw->file_path);  // endings rules read the file's name (docs/headers.md 2.1)
         serve_entry(s, std::move(ref));
-        add_headers(s, loc, ws.path);
+        add_headers(s, loc, ws.path, ws.match_scratch);
         return Outcome::done;
     }
 
@@ -771,7 +771,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         response_fields::served_file(s, ws.fs_path);
         serve_entry(s, std::move(canonical));
         s.response.unsettled_file = !settled;
-        add_headers(s, loc, ws.path);
+        add_headers(s, loc, ws.path, ws.match_scratch);
         return Outcome::done;
     }
 
@@ -791,7 +791,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
             ws.local.insert(fill_key, canonical);
             response_fields::served_file(s, ws.fs_path);
             serve_entry(s, std::move(canonical));
-            add_headers(s, loc, ws.path);
+            add_headers(s, loc, ws.path, ws.match_scratch);
             return Outcome::done;
         }
         f = std::move(entry->fd);  // store refused it: serve once from the open file
@@ -799,27 +799,13 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
     response_fields::served_file(s, ws.fs_path);
     serve_file(s, std::move(f), fi, type_of(loc, ws));
     s.response.unsettled_file = !settled;
-    add_headers(s, loc, ws.path);
+    add_headers(s, loc, ws.path, ws.match_scratch);
     return Outcome::done;
 }
 
-bool content_hashed(std::string_view path) noexcept {
-    const std::size_t slash = path.rfind('/');
-    const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
-    const std::size_t ext = name.rfind('.');
-    if (ext == std::string_view::npos || ext == 0 || ext + 1 == name.size()) return false;
-    const std::size_t dot = name.rfind('.', ext - 1);
-    if (dot == std::string_view::npos || dot == 0) return false;
-    const std::string_view hash = name.substr(dot + 1, ext - dot - 1);
-    if (hash.size() < 8 || hash.size() > 64) return false;
-    for (char c : hash)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    return true;
-}
-
 // Configured response fields (add_headers) on 200 and 304; the values live in the config.
-void StaticHandler::add_headers(Stream& s, const LocationConfig& loc, std::string_view path) {
-    const auto& fields = !loc.hashed_headers.empty() && content_hashed(path) ? loc.hashed_headers : loc.add_headers;
+void StaticHandler::add_headers(Stream& s, const LocationConfig& loc, std::string_view path, linre::Scratch& scratch) {
+    const auto& fields = location_fields(loc, path, scratch);
     // What a password protects ([[site.auth]]) is never stored by a shared cache: a preset's
     // "public" (uploads, /build/, /static/) becomes "private" there, and a field only shared
     // caches act on (CDN-Cache-Control, Surrogate-Control: core/private_cache.hpp) is dropped.

@@ -780,6 +780,64 @@ above ([response headers](#security-fields-by-path)).
 [Locations](../configuration.md#6-locations-the-reference),
 [HTTPS only](../configuration.md#https-only), [application rules](../configuration.md#15-control-socket) (`rules.cache`).
 
+## A year for hashed names, minutes for the rest of a directory
+
+**When:** a build writes names that carry their content's hash beside names that do not, in one
+directory: Vite's `public/build/assets/app-B-Oa6b95.css` beside `public/build/manifest.json`,
+Django's `collectstatic` keeping `base.css` beside `base.55e7cbb9ba48.css`. A year on the whole
+directory would keep the plain names in browsers after they change; a few minutes on all of it
+asks the server again for files that never change.
+
+```toml
+# /etc/agensio/sites.d/example.com.toml
+[[site]]
+server_name = ["example.com", "www.example.com"]
+root = "/var/www/example.com/web"
+
+[[site.location]]
+path = "/build/"
+add_headers = { "Cache-Control" = "public, max-age=300", "X-Content-Type-Options" = "nosniff" }
+hashed_names = '^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'    # Vite's name-<8 characters>.ext
+add_headers_hashed = { "Cache-Control" = "public, max-age=31536000, immutable" }
+```
+
+**What it does.** `hashed_names` is asked of the file's name alone, the last segment of the path
+(`app-B-Oa6b95.css` for `/build/assets/app-B-Oa6b95.css`), and must describe the whole name, `^`
+to `$`. A name it takes gets `add_headers_hashed`'s fields, each in place of `add_headers`' field of
+its name, the other fields of `add_headers` on both (`nosniff` above); any other name gets
+`add_headers`. A directory's index, a 404 and an application's answer get neither: the keys are
+for a location that serves files, and refused on one that proxies or runs scripts. The pattern
+belongs to the tool that writes the names; write it single-quoted, so its backslashes stay
+([pattern syntax](../configuration.md#14d-rewrite-rules-siterewrite)):
+
+| Build tool | Its names | `hashed_names` |
+|---|---|---|
+| Vite (Laravel, Statamic, most front ends) | `app-B-Oa6b95.css` | `'^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` |
+| Django's ManifestStaticFilesStorage (Wagtail) | `base.55e7cbb9ba48.css` | `'^.+\.[0-9a-f]{12}\.[^.]+$'` |
+| webpack's `[name].[contenthash].js` | `main.4c9a1b7e2f3d5a6b8c0e.js` | `'^.+\.[0-9a-f]{20}\.[^.]+$'` |
+
+A pattern that also takes a name without a hash (`app.css`, `index.html`) is said at `agensio -t`,
+in the error log and in health (`hashed_names_plain`): such a file would keep its old content in
+browsers for a year. The `django` and `wagtail` presets write Django's form on their `/static/`;
+a location at that path with only `add_headers`, `hashed_names` and `add_headers_hashed` joins the
+preset's, its pattern taking the preset's place (a project that builds its assets with Vite).
+
+**Check it.**
+
+```sh
+curl -sI http://example.com/build/assets/app-B-Oa6b95.css | grep -i cache-control   # max-age=31536000, immutable
+curl -sI http://example.com/build/manifest.json | grep -i cache-control              # max-age=300
+agensio ctl path-check example.com /build/assets/app-B-Oa6b95.css                     # location: "hashed_name": true
+```
+
+**On a managed site.** No field writes these keys: `--cache` gives a whole directory one lifetime.
+Root writes the location in the site's root additions file
+([root additions](hosting.md#something-no-field-covers-the-root-additions-file)), `[[location]]` with the
+keys above.
+
+**Reference:** [Locations](../configuration.md#6-locations-the-reference),
+[Django and Wagtail](../configuration.md#4e-django-and-wagtail-app--django-app--wagtail).
+
 ## The security baseline a preset site gets
 
 **When:** you want to know which security fields a site sends without any rule, or a site must send

@@ -15,6 +15,9 @@ printf '<html><body>sub index</body></html>\n' > bench/www/sub/index.html
 printf '<html><body>app shell</body></html>\n' > bench/www/app.html
 
 mkdir -p bench/tmp
+# hashed_names: Django's form, a plain name and a date that is no hash, written an hour ago (file_settled).
+rm -rf bench/tmp/hashed; mkdir -p bench/tmp/hashed
+for n in app.css app.55e7cbb9ba48.css app.20261219.css; do echo 'body{}' > bench/tmp/hashed/$n; done; touch -d '-1 hour' bench/tmp/hashed/*
 rm -f bench/tmp/access.log bench/tmp/access.log.1 bench/tmp/error.log bench/tmp/error.log.1 bench/tmp/error.log.2.gz bench/tmp/loga.log bench/tmp/logb.log
 # php-fpm for the FastCGI checks (skipped when not installed): a pool on a unix socket in bench/tmp.
 PHPFPM=$(command -v php-fpm8.4 || command -v php-fpm8.3 || command -v php-fpm || true)
@@ -130,6 +133,13 @@ try_files = ["$uri", "/sub/index.html"]
 path = "/sub/index.html"
 match = "exact"
 add_headers = {{ "X-Loc" = "exact" }}
+
+[[site.location]]   # names with their content's hash (hashed_names, docs/design-preset-keys.md 5)
+path = "/hashed/"
+alias = "{root}/bench/tmp/hashed"
+add_headers = {{ "Cache-Control" = "public, max-age=300", "X-Hashed-Loc" = "yes" }}
+hashed_names = '^.+\\.[0-9a-f]{{12}}\\.[^.]+$'
+add_headers_hashed = {{ "Cache-Control" = "public, max-age=31536000, immutable" }}
 
 [[site.location]]
 path = "/private/"
@@ -805,6 +815,7 @@ check "location: alias file path" "sub index" "$(curl -sS http://127.0.0.1:8080/
 check "location: fallback is routed again (hits the exact location, its header added)" "sub index exact" "$(curl -sSi http://127.0.0.1:8080/spa/missing | tr -d '\r' | awk '/^X-Loc:/{h=$2} /<body>/{gsub(/<[^>]*>/,""); b=$0} END{print b, h}')"
 check "location: exact match wins over the root prefix" "sub index exact" "$(curl -sSi http://127.0.0.1:8080/sub/index.html | tr -d '\r' | awk '/^X-Loc:/{h=$2} /<body>/{gsub(/<[^>]*>/,""); b=$0} END{print b, h}')"
 check "location: directory index is routed to the location owning it" "exact" "$(curl -sSI http://127.0.0.1:8080/sub/ | tr -d '\r' | awk '/^X-Loc:/{print $2}')"
+check "location: hashed_names: a name with its content's hash gets add_headers_hashed's Cache-Control, the others add_headers', the other fields both" "public, max-age=31536000, immutable yes|public, max-age=300 yes|public, max-age=300 yes" "$(for n in app.55e7cbb9ba48.css app.css app.20261219.css; do curl -sSI http://127.0.0.1:8080/hashed/$n | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{c=$2} tolower($1)=="x-hashed-loc"{x=$2} END{printf "%s %s|", c, x}'; done | sed 's/|$//')"
 check "location: exact does not prefix-match" "404" "$(code http://127.0.0.1:8080/sub/index.htmlx)"
 check "location: root prefix still serves the site" "$IDX" "$(curl -sS http://127.0.0.1:8080/ | sum)"
 check "location: try_files =403" "403" "$(code http://127.0.0.1:8080/private/anything)"
@@ -1573,7 +1584,7 @@ check "rewrite rules: what each handler is told, the protections on both paths, 
 # One broken site file never stops the others (design section 26; tests/isolation.sh, its own server).
 check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
   "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
-check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 271 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
+check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 273 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
 check "secrets: the presets catalogue lists each preset's credential files" "/wp-config.php /sites/default/settings.php" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(p["wordpress"]["secrets"][0], p["drupal"]["secrets"][0])')"
 check "install: uploads-delete removes the file; the list is empty" "0 no 0" "$(ctl uploads-delete wp.tgz --yes --reason done --socket $CS > /dev/null; echo -n "$? "; [ -e bench/tmp/state/uploads/wp.tgz ] && echo -n yes || echo -n no; echo -n " "; ctl uploads --socket $CS | grep -o '"file":' | wc -l | tr -d ' ')"
 check "install: every step is in the audit log" "yes yes yes" "$(grep -q 'uploads/wp.tgz: stored' bench/tmp/audit.log && echo yes) $(grep -q 'sites/inst.test/install (t): installed' bench/tmp/audit.log && echo yes) $(grep -q 'uploads/wp.tgz/delete (done): deleted' bench/tmp/audit.log && echo yes)"

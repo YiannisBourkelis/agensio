@@ -1261,6 +1261,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         steps.push(path + ": " + describe(loc));
         json::Value lj = json::Value::object().set("path", loc.path).set("match", loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix").set("handler", loc.handler);
         if (!loc.script_dir.empty()) lj.set("scripts_only_directly_in", loc.script_dir);
+        if (loc.hashed) {  // whether the name asked for takes add_headers_hashed's fields
+            const std::string_view name = std::string_view(path).substr(path.rfind('/') + 1);
+            lj.set("hashed_names", loc.hashed->pattern.pattern()).set("hashed_name", loc.hashed->pattern.test(name, matching));
+        }
         if (const std::string from = from_of(loc); !from.empty()) lj.set("from", from);
         v.set("location", std::move(lj));
         if (encoded && loc.kind != HandlerKind::proxy && !site.encoded_slashes_allow)
@@ -1546,10 +1550,10 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
             for (const auto& [n, val] : l.add_headers) h.set(n, val);
             loc.set("add_headers", std::move(h));
         }
-        if (!l.hashed_headers.empty()) {
+        if (l.hashed) {
             json::Value h = json::Value::object();
-            for (const auto& [n, val] : l.hashed_headers) h.set(n, val);
-            loc.set("add_headers_hashed_names", std::move(h));
+            for (const auto& [n, val] : l.hashed->written) h.set(n, val);
+            loc.set("hashed_names", l.hashed->pattern.pattern()).set("add_headers_hashed", std::move(h));
         }
         locs.push(std::move(loc));
     }

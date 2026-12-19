@@ -5643,13 +5643,93 @@ static void test_tasks() {
         const LocationConfig& st = Router::location(ws, "/static/css/app.1a2b.css");
         const LocationConfig& me = Router::location(ws, "/media/original_images/x.png");
         CHECK(st.kind == HandlerKind::static_ && st.handler == "static" && st.root == ws.root && st.add_headers.size() == 1 &&
-              st.add_headers[0].second == "public, max-age=300" && st.hashed_headers.size() == 1 &&
-              st.hashed_headers[0].second == "public, max-age=31536000, immutable" && st.origin == "preset:wagtail");
-        // Immutable only for a name that carries its content's hash (alpha.35 report, P3 a).
-        CHECK(content_hashed("/static/css/welcome_page.85e6f9d19e42.css") && content_hashed("/static/x.0123abcd.js") &&
-              !content_hashed("/static/admin/css/base.css") && !content_hashed("/static/jquery.min.js") && !content_hashed("/static/a.0123ABCD.js") &&
-              !content_hashed("/static/a.0123abc.js") && !content_hashed("/static/.0123abcd.js") && !content_hashed("/static/a.0123abcd.") &&
-              !content_hashed("/static/0123abcd.js") && !content_hashed(""));
+              st.add_headers[0].second == "public, max-age=300" && st.hashed && st.hashed->fields.size() == 1 &&
+              st.hashed->fields[0].second == "public, max-age=31536000, immutable" && st.origin == "preset:wagtail");
+        // Immutable only for a name that carries its content's hash (alpha.35 report, P3 a), since 2026-12-19
+        // the preset's hashed_names (docs/design-preset-keys.md 5): Django's own form, name.<12 hex>.ext, so a
+        // date or another tool's hex segment is no hash (before, any 8 to 64 hex digits were).
+        linre::Scratch scratch;
+        auto field = [&](const LocationConfig& l, std::string_view path, std::string_view name) {
+            for (const auto& [n, v] : location_fields(l, path, scratch))
+                if (Headers::iequals(n, name)) return v;
+            return std::string("-");
+        };
+        auto cc = [&](const LocationConfig& l, std::string_view path) { return field(l, path, "Cache-Control"); };
+        const std::string year = "public, max-age=31536000, immutable", brief = "public, max-age=300";
+        CHECK(st.hashed && st.hashed->pattern.pattern() == "^.+\\.[0-9a-f]{12}\\.[^.]+$");
+        CHECK(cc(st, "/static/css/welcome_page.85e6f9d19e42.css") == year && cc(st, "/static/admin/js/jquery.min.55e7cbb9ba48.js") == year &&
+              cc(st, "/static/app.js.85e6f9d19e42.map") == year && cc(st, "/static/admin/css/base.css") == brief && cc(st, "/static/jquery.min.js") == brief &&
+              cc(st, "/static/x.0123abcd.js") == brief && cc(st, "/static/report.20261219.css") == brief && cc(st, "/static/a.85E6F9D19E42.css") == brief &&
+              cc(st, "/static/a.85e6f9d19e4.css") == brief && cc(st, "/static/a.85e6f9d19e42.") == brief && cc(st, "/static/85e6f9d19e42.css") == brief &&
+              cc(st, "/static/") == brief);
+        // A location's own hashed_names and add_headers_hashed: the names a build tool writes with their
+        // content's hash, and the fields those take, each replacing add_headers' field of its name.
+        {
+            auto loaded = [&](const char* name, const std::string& text) -> std::optional<Config> {
+                write(name, text);
+                try {
+                    return load_config(dir / name);
+                } catch (const std::exception& e) {
+                    std::printf("  hashed_names: %s\n", e.what());
+                    return std::nullopt;
+                }
+            };
+            const std::string head = "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\n";
+            const std::string build = "[[site.location]]\npath = \"/build/\"\nadd_headers = { \"Cache-Control\" = \"no-cache\", \"X-Build\" = \"1\" }\n";
+            const std::string vite = "hashed_names = '^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\n";
+            const std::string immutable = "add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n";
+            const auto hc = loaded("hashed.toml", head + build + vite + immutable);
+            CHECK(hc.has_value());
+            if (hc) {
+                // Vite's names: a dash and eight base64url characters, '-' and '_' among them (Statamic's build).
+                const LocationConfig& b = Router::location(hc->sites[0], "/build/assets/x.js");
+                CHECK(b.hashed && b.hashed->pattern.pattern() == "^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$");
+                CHECK(cc(b, "/build/assets/site-B-Oa6b95.css") == year && cc(b, "/build/assets/Edit-BqtxA89X.js") == year &&
+                      cc(b, "/build/assets/view-C_QPQ8jt.js") == year && cc(b, "/build/manifest.json") == "no-cache" &&
+                      cc(b, "/build/assets/app.55e7cbb9ba48.css") == "no-cache");
+                // Field by field: the fields add_headers_hashed does not name stay.
+                CHECK(field(b, "/build/assets/site-B-Oa6b95.css", "X-Build") == "1" && field(b, "/build/manifest.json", "X-Build") == "1");
+                std::ostringstream ex;
+                explain_config(*hc, ex);
+                CHECK(ex.str().find("hashed_names = '^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\n") != npos &&
+                      ex.str().find("add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n") != npos);
+                std::string err;
+                const json::Value pc = control::path_check(*hc, hc->sites[0], "/build/assets/site-B-Oa6b95.css", err);
+                CHECK(pc["location"].get("hashed_names") == "^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$" && pc["location"]["hashed_name"].boolean());
+                CHECK(!control::path_check(*hc, hc->sites[0], "/build/manifest.json", err)["location"]["hashed_name"].boolean());
+            }
+            // One without the other, a pattern not tied to both ends or one linre refuses, a location that
+            // serves no files, and what add_headers refuses.
+            CHECK(refused(head + build + vite, "add_headers_hashed"));
+            CHECK(refused(head + build + immutable, "hashed_names"));
+            CHECK(refused(head + build + "hashed_names = '\\.[0-9a-f]{12}\\.'\n" + immutable, "whole name"));
+            CHECK(refused(head + build + "hashed_names = '^(a)\\1$'\n" + immutable, "hashed_names"));
+            CHECK(refused(head + build + "hashed_names = 12\n" + immutable, "must be a string"));
+            CHECK(refused(head + build + vite + "add_headers_hashed = {}\n", "names no field"));
+            CHECK(refused(head + build + vite + "add_headers_hashed = { \"Strict-Transport-Security\" = \"max-age=60\" }\n", "hsts"));
+            CHECK(refused(head + "[[site.location]]\npath = \"/app/\"\nupstream = \"http://127.0.0.1:3000\"\n" + vite + immutable, "serves files"));
+            // A pattern that takes a name without a hash is said (-t, the error log, health).
+            const auto pc = loaded("plain.toml", head + build + "hashed_names = '^.+\\.css$'\n" + immutable);
+            CHECK(pc && std::any_of(pc->sites[0].header_notes.begin(), pc->sites[0].header_notes.end(),
+                                    [](const auto& n) { return n.first == "hashed_names_plain" && n.second.find("app.css") != std::string::npos; }));
+            CHECK(hc && std::none_of(hc->sites[0].header_notes.begin(), hc->sites[0].header_notes.end(),
+                                     [](const auto& n) { return n.first == "hashed_names_plain"; }));
+            // Written at a preset's path with these keys alone, a location joins the preset's as one with only
+            // add_headers does: its add_headers replace the preset's field for every name (as before), its
+            // hashed_names and add_headers_hashed the preset's own.
+            const std::string dj = "[[site]]\nserver_name = [\"d.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
+                                   "upstream = \"http://127.0.0.1:3009\"\n[[site.location]]\npath = \"/static/\"\n";
+            const auto j1 = loaded("join1.toml", dj + "add_headers = { \"Cache-Control\" = \"no-cache\" }\n");
+            const auto j2 = loaded("join2.toml", dj + vite + "add_headers_hashed = { \"Cache-Control\" = \"max-age=600\" }\n");
+            CHECK(j1 && j2);
+            if (j1 && j2) {
+                const LocationConfig& a = Router::location(j1->sites[0], "/static/x.css");
+                const LocationConfig& c = Router::location(j2->sites[0], "/static/x.css");
+                CHECK(a.origin == "preset:django" && cc(a, "/static/a.85e6f9d19e42.css") == "no-cache" && cc(a, "/static/a.css") == "no-cache");
+                CHECK(c.origin == "preset:django" && c.root == Router::location(j1->sites[0], "/static/x.css").root &&
+                      cc(c, "/static/site-B-Oa6b95.css") == "max-age=600" && cc(c, "/static/a.85e6f9d19e42.css") == brief && cc(c, "/static/a.css") == brief);
+            }
+        }
         // A file still being written is not cached (2026-10-22): modified in this second or the one before, or
         // changed while it was read; an mtime more than a second ahead is no writer at work.
         {
@@ -5685,7 +5765,7 @@ static void test_tasks() {
                          "upstream = \"http://127.0.0.1:3009\"\n");
         const Config dc = load_config(dir / "dj.toml");
         CHECK(Router::location(dc.sites[0], "/static/x.css").add_headers[0].second == "public, max-age=300" &&
-              !Router::location(dc.sites[0], "/static/x.css").hashed_headers.empty() &&
+              Router::location(dc.sites[0], "/static/x.css").hashed != nullptr &&
               Router::location(dc.sites[0], "/media/documents/x.pdf").handler == "static");
         const std::string django_site = "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nupstream = \"http://127.0.0.1:3000\"\n";
         CHECK(refused(django_site, "needs project = \"NAME\""));
@@ -14667,7 +14747,7 @@ static void test_rewrite_no_file() {
     FileCache cache(4 << 20, 256 << 20, 0.2, 64);
     StaticHandler handler(cfg, cache);
     WorkerState ws;
-    rewrite::prepare(*site.rewrites, ws.rewrite_scratch);
+    rewrite::prepare(*site.rewrites, ws.match_scratch);
     // One lookup with the window open (or not): "rule:" and the result when a rule took the path, "hop:"
     // and the path when it goes on to a fallback or another location, else the status; " open" while the
     // window is still open (no rule was asked).

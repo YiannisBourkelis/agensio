@@ -1,0 +1,2 @@
+warning: proxy upstream 127.0.0.1:3009 (* location '/'): Connection refused; nothing is listening there
+configuration /home/yiannis/projects/agensio/bench/results/raw/hashed-instructions-20261219-211259/new.toml is OK (2 site(s))

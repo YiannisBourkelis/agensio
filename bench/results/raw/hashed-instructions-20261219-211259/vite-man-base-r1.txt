@@ -1,0 +1,8 @@
+Running 4s test @ http://127.0.0.1:8091/build/manifest.json
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   182.27us   90.42us   4.10ms   86.64%
+    Req/Sec    88.92k    16.62k  268.08k    95.03%
+  1424668 requests in 4.10s, 1.71GB read
+Requests/sec: 347535.10
+Transfer/sec:    428.21MB

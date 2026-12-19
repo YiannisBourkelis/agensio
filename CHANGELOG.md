@@ -2,6 +2,33 @@
 
 ## 0.1.0-alpha.160 (unreleased)
 
+- **New location keys `hashed_names` and `add_headers_hashed`: a long lifetime for the names a
+  build hashes, a short one for the rest of the directory.** The Django and Wagtail presets gave a
+  year and `immutable` to a `/static/` file whose name carries its content's hash and five minutes
+  to the others, and that test was the presets' alone (any 8 to 64 hex digits between two dots):
+  no key wrote it, so Vite's `/build/` (whose `manifest.json` sits beside its hashed names) or a
+  webpack project could not have it, and `--explain` printed it as a comment. `hashed_names` is now
+  the pattern of such a file's name on a location of files, asked of the name alone and tied to both
+  ends, and `add_headers_hashed` the fields those names get in place of `add_headers`' fields of the
+  same names. The presets write Django's own form, `'^.+\.[0-9a-f]{12}\.[^.]+$'`: twelve hex
+  digits, what `ManifestStaticFilesStorage` writes, so a date or another tool's eight-digit segment
+  in a name (`report.20261219.css`) is no longer taken for a hash and gets five minutes; a project
+  whose build writes other names gives its own pattern in a `/static/` location of these keys alone,
+  which joins the preset's. The keys are refused on a location that proxies or runs scripts, each
+  without the other, and with a pattern not tied to both ends; a pattern that also takes an
+  ordinary name (`app.css`) is a warning at `-t`, in the error log and in health
+  (`hashed_names_plain`). `path_check` says whether the name asked for is hashed there, `site_show`
+  shows the pattern and its fields (`add_headers_hashed_names`, the merged list, is gone), a new
+  cookbook recipe gives Vite's, Django's and webpack's patterns, and the agent texts send a
+  directory that holds both kinds to the root additions file. A request pays one match of the
+  pattern on a location that has one (238 to 271 instructions on a 1 KB file where there was no
+  test; a Django `/static/` 34 to 49 fewer than the old test, 1 to 2 % more cycles), on the worker's
+  matching memory prepared with the rewrite rules', and nothing elsewhere
+  (`bench/results/hashed-instructions-20261219-211259.md`). Step 3 of `docs/design-preset-keys.md`, which corrects its claim
+  that the old test fitted Vite (Vite writes a dash and eight base64url characters); the unit test,
+  which fails on the code before, holds the Django names, the narrower form, Vite's names, the
+  refusals, the note and both joins.
+
 - **New location key `scripts_only_directly_in`: PHP only in the directories an application
   names.** Drupal's preset runs a `.php` only when it lies directly in the web root or in `core/`,
   as Drupal's own `.htaccess` asks, and that rule was the preset's alone: no key wrote it, so a

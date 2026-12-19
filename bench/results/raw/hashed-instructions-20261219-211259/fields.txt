@@ -1,0 +1,8 @@
+base http://127.0.0.1:8090/static/css/app.55e7cbb9ba48.css public, max-age=31536000, immutable
+new http://127.0.0.1:8090/static/css/app.55e7cbb9ba48.css public, max-age=31536000, immutable
+base http://127.0.0.1:8090/static/css/app.css public, max-age=300
+new http://127.0.0.1:8090/static/css/app.css public, max-age=300
+base http://127.0.0.1:8091/build/assets/app-B-Oa6b95.css public, max-age=300
+new http://127.0.0.1:8091/build/assets/app-B-Oa6b95.css public, max-age=31536000, immutable
+base http://127.0.0.1:8091/build/manifest.json public, max-age=300
+new http://127.0.0.1:8091/build/manifest.json public, max-age=300

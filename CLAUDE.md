@@ -1093,8 +1093,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   "django"` and `"wagtail"` (built on it, as redmine on rails) with the site field
   `project` (the Python package, required, `check_project_name`); `/static/` and `/media/`
   served from the project directory (media with nosniff and a script-blocking CSP, Wagtail's
-  `/media/documents/` refused; `/static/` a year and immutable only for a name with a content
-  hash, `LocationConfig::hashed_headers` and `content_hashed`, else five minutes), the rest
+  `/media/documents/` refused; `/static/` a year and immutable only for a name with Django's
+  content hash, the location keys `hashed_names` (a linre pattern of the name alone, tied to both
+  ends, matched on `WorkerState::match_scratch` by `hashed_fields` in `handlers/static_methods.cpp`;
+  `'^.+\.[0-9a-f]{12}\.[^.]+$'` here) and `add_headers_hashed`, one `LocationConfig::hashed`
+  pointer (`HashedNames`: three members in `LocationConfig` moved the request path's code,
+  `bench/results/hashed-instructions-20261219-211259.md`), 2026-12-19, `docs/design-preset-keys.md` 5;
+  else five minutes), the rest
   to Gunicorn; a hand-written location with only `add_headers` joins the preset's at its path
   (`headers_only`: before alpha.36 a managed file's HSTS `/` replaced a proxy preset's `/`); a virtualenv per site,
   `<state_dir>/<account>/venvs/<site>`, made by `venv_create` with root's python3; one

@@ -838,7 +838,8 @@ it. What the build changed from the brief, and why:
   rather than `sandbox`, which a browser's PDF viewer refuses. Static files (after the
   alpha.35 report): a year and `immutable` for a name that carries its content's hash,
   five minutes and `ETag` revalidation for any other, decided per request by the name
-  (`LocationConfig::hashed_headers`, one emptiness test for every other location), not by
+  (`LocationConfig::hashed_headers`, one emptiness test for every other location; since
+  2026-12-19 the keys `hashed_names` and `add_headers_hashed`, one pointer test, `docs/design-preset-keys.md` 5), not by
   forcing `ManifestStaticFilesStorage` on every project, whose strict mode fails
   `collectstatic` on a stylesheet that names a missing file.
 - **The edge's work in `check_deploy`** (after the alpha.35 report): HSTS stays agensio's

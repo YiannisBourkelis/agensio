@@ -1,7 +1,8 @@
 # Design: what the presets do, written as keys
 
 Status: proposed 2026-12-19; the owner accepted section 9's proposals the same day. Built: step 0
-(section 8), step 1 (section 3) and step 2 (section 4); steps 3 and 4 follow. It follows
+(section 8), step 1 (section 3), step 2 (section 4) and step 3 (section 5, as a pattern); step 4
+follows. It follows
 the owner's rule of 2026-12-07: a preset may only expand into configuration a person could write
 by hand in a site file and override. An audit of the presets against it (2026-12-19, every finding
 checked in the code) found five behaviours that break it on the request path and two minor ones.
@@ -13,7 +14,7 @@ This note proposes, for each, the general key or rule that makes it ordinary con
 |---|---|---|---|---|---|
 | 1 | Backups of the names it never serves are 404 (`wp-config.php~`, `.bak`, `.txt`, `.wp-config.php.swp`, `#wp-config.php#`) | php, drupal, wordpress, grav | `LocationConfig::protects`, filled from `PhpPreset::never` (`config.cpp`, end of `apply_preset`); `backup_of_protected` (`handlers/static.hpp`) | none | no: every location that serves files gets it, hand-written ones too, so WordPress's `/readme.html` or Grav's `/README.md` cannot be served by a location the site writes |
 | 2 | A `.php` runs only directly in `/` or `/core/` | drupal | `LocationConfig::script_dir`, `Router::script_in` | none (configuration.md 4c says so) | yes: a `.php` suffix location the site writes replaces both |
-| 3 | A static file whose name carries its content's hash gets a year and `immutable`, any other five minutes | django, wagtail | `LocationConfig::hashed_headers`, `content_hashed` (`handlers/static.cpp`) | none | yes: a `/static/` location the site writes replaces it |
+| 3 | A static file whose name carries its content's hash gets a year and `immutable`, any other five minutes | django, wagtail | `LocationConfig::hashed_headers`, `content_hashed` (`handlers/static.cpp`) | none (since step 3: `hashed_names`, `add_headers_hashed`) | yes: a `/static/` location the site writes replaces it |
 | 4 | A prefix location below a shielded directory keeps the shield's refusals | wordpress, drupal, grav, laravel | the loop after `never` in `apply_preset` | yes, as `deny_suffixes` and `allow_suffixes` | no: it holds even after the site wrote its own location at the shield's path |
 | 5 | A prefix location below a directory the preset never answers fails the load | wordpress, grav | the same loop | it refuses configuration | no: the same |
 | 6 | The preset's login paths are counted by the fail2ban jail | wordpress, drupal, laravel, grav, redmine, django, wagtail | `preset_login_paths` | `login_paths` adds to them | no: nothing removes one |
@@ -139,26 +140,59 @@ locations, directories this key, refused subtrees the shields, `deny_suffixes` a
 one does, a pattern location gets its own design: linre, tied to both ends as rewrite rules are,
 matched against the split script.
 
-## 5. `add_headers_hashed` (item 3)
+## 5. `hashed_names` and `add_headers_hashed` (item 3)
 
-A key of a static location beside `add_headers`: the response fields for a file whose name carries
-its content's hash, a final segment `name.HASH.ext` with `HASH` 8 to 64 lowercase hex digits
-(`base.85e6f9d19e42.css`), what Django's `ManifestStaticFilesStorage`, Vite and webpack write. Each
-field replaces `add_headers`' field of the same name; the others are kept.
+Two keys of a location of files beside `add_headers` (built 2026-12-19): `hashed_names`, the pattern
+of a file name that carries its content's hash, and `add_headers_hashed`, the fields such a name
+gets, each in place of `add_headers`' field of the same name, the others kept.
 
 ```toml
 [[site.location]]
 path = "/static/"
 add_headers = { "Cache-Control" = "public, max-age=300" }
+hashed_names = '^.+\.[0-9a-f]{12}\.[^.]+$'
 add_headers_hashed = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
-- The Django and Wagtail presets expand into it. Today's field replaces the whole list; field by
-  field is what a reader of the two keys expects, and for the presets' one field the answer is the
-  same.
-- The merged list is built at load into the field that exists, so a request still picks one list
-  with one test of the name: no cost on the request path.
-- A location that only adds response fields at that path adds them to both lists, as today.
+The first proposal was `add_headers_hashed` alone, over the presets' own test of the name
+(`name.HASH.ext`, `HASH` 8 to 64 lowercase hex digits), said to fit what Django's
+`ManifestStaticFilesStorage`, Vite and webpack write. It did not fit Vite: Vite writes a dash and
+eight base64url characters (`site-B-Oa6b95.css`, `Edit-BqtxA89X.js`, both in
+`bench/statamic/public/build/`), and the test was a second built-in rule a person could not change,
+which is what the owner's rule forbids. How the servers do it: nginx a regex `location` or a `map
+$uri` (the first regex in order, else the default), Apache `<FilesMatch>` with `Header set`, Caddy a
+`path_regexp` matcher with `header`; WhiteNoise, Django's own static server, checks Django's manifest
+by default and takes a regex for anything else. Each gives the pattern to the person, so agensio does
+too, with the engine its rewrite rules use (linre, linear time, section 14d of the configuration).
+
+- **Asked of the name alone**, the path's last segment, so a pattern says what a hashed name is and
+  not where it lies; tied to both ends (`^...$`), as a rewrite rule is, so it describes the whole
+  name. Refused: each key without the other, a location that proxies or runs scripts (its
+  application sends its own fields), a pattern not tied to both ends, one too large for its match
+  table. A pattern that takes an ordinary name (`app.css`, `index.html`, `favicon.ico`) is the
+  note `hashed_names_plain` (`-t`, the error log, health): such a file would keep its old content in
+  browsers.
+- **The Django and Wagtail presets write Django's own form**, `'^.+\.[0-9a-f]{12}\.[^.]+$'`:
+  `ManifestStaticFilesStorage` writes the first twelve hex digits of the file's MD5
+  (`base.55e7cbb9ba48.css`). Narrower than the old test: a date or another tool's eight digits
+  (`report.20261219.css`) is no hash and gets five minutes, which is the safe side.
+- **Joins**: a location at a preset's path with only `add_headers`, `hashed_names` and
+  `add_headers_hashed` joins the preset's. A field of `add_headers` there replaces the preset's
+  value for every name, a hashed one's too unless `add_headers_hashed` names it as well (what the
+  old code did: it merged into both lists); a pattern takes the preset's place.
+- **The cost**: the merged list is built once the joins are done, so a request picks one list. The
+  three (pattern, fields as written, merged list) are one `HashedNames` behind one pointer of
+  `LocationConfig`, tested inline; the match (`hashed_fields`) is a call in `handlers/static_methods.cpp`,
+  on the worker's matching memory (`WorkerState::match_scratch`, prepared with the rewrite rules', so a
+  match allocates nothing). Measured (`bench/results/hashed-instructions-20261219-211259.md`): a location
+  without the key 8 instructions fewer, its L1i misses the base's; a Django `/static/` 34 to 49
+  instructions fewer than the built-in test, 1 to 2 % more cycles (the matcher's code); a location with
+  the key where there was none 238 to 271 instructions. The first form, three members of
+  `LocationConfig` and the match beside `add_headers`, cost a location without the key half again its L1
+  instruction misses: a larger `LocationConfig` changed what GCC inlined into `Dispatcher::route`.
+- **Where an agent finds it**: `path_check` (`hashed_names`, `hashed_name`), `site_show`, the
+  `rules.cache` text (a directory holding both kinds goes to the root additions file), and a
+  cookbook recipe with Vite's, Django's and webpack's patterns.
 
 ## 6. `protected_names` (item 1)
 
@@ -244,7 +278,7 @@ shields too).
 Answered 2026-12-19: every proposal below accepted as written.
 
 1. The three key names: `scripts_only_directly_in` (the name `site_show` prints),
-   `add_headers_hashed` and `protected_names`.
+   `add_headers_hashed` and `protected_names` (step 3 added `hashed_names` beside the second, section 5).
 2. A managed site and `protected_names`: none now (a managed site keeps its preset's list and root
    writes nothing about it), or a field of `site_update` whose removal of a name waits for approval
    like any protection removed. Proposed: none now.
@@ -270,11 +304,12 @@ keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit,
 2. Section 4 (built 2026-12-19). Tests: a site on `app = "php"` with the two locations above routes as the Drupal
    preset does (`/core/install.php` runs, `/core/modules/x/y.php` is 404), and the Drupal preset's
    `--explain` prints the key.
-3. Section 5. Tests: the key on a hand-written location, a hashed name and a plain one, field by
-   field; the Django preset's answers unchanged.
+3. Section 5 (built 2026-12-19, as a pattern). Tests: the keys on a hand-written location, Vite's
+   names and plain ones, field by field; the Django preset's names, the narrower form; the
+   refusals, the note, both joins, `--explain` and `path_check`.
 4. Section 6. Tests: WordPress with a written list that leaves out `/readme.html` serves it;
    `[]` protects nothing; `app = "php"` with a list refuses `config.php.bak`; the presets'
    defaults unchanged (the integration suite's planted spellings).
 
-None changes what a request costs: the fields the request path reads exist today and only how they
-are filled changes. The A/B gate `bench/ab.sh <ref> -A` runs after step 4 all the same.
+None but step 3 changes what a request costs: the fields the request path reads exist today and
+only how they are filled changes; step 3 matches a pattern where the old test read the name. The A/B gate `bench/ab.sh <ref> -A` runs after step 4 all the same.

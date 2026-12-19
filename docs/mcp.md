@@ -338,7 +338,8 @@ directories (Drupal's are `/` and `/core/`; Apache writes it as a `RewriteRule` 
 location per directory with `scripts_only_directly_in`, for the root additions file below.
 
 When you ask for what no field covers (a header on one path, an alias outside the root, a
-second upstream, CGI, PHP only directly in some directories), the agent does not edit the site's file, which would unmanage it. It
+second upstream, CGI, PHP only directly in some directories, a year only for the names a build
+hashes with `hashed_names`), the agent does not edit the site's file, which would unmanage it. It
 hands you the exact `[[location]]` block for the site's root additions file,
 `sites.d/<domain>.root.toml`, root's alone, with `site = "<domain>"` on its first line, then
 `agensio reload`, and reads the result back with `site_show`. A redirect of one path of a managed

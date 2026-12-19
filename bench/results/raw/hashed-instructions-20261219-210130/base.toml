@@ -1,0 +1,22 @@
+[server]
+workers = 1
+idle_timeout = 65
+max_requests_per_connection = 1000000
+reuse_port = "auto"
+tcp_nodelay = true
+[log]
+access = "off"
+[[site]]
+listen = ["127.0.0.1:8090"]
+default = true
+root = "/home/yiannis/projects/agensio/bench/tmp/hashed-bed"
+app = "django"
+project = "blog"
+upstream = "http://127.0.0.1:3009"
+[[site]]
+listen = ["127.0.0.1:8091"]
+default = true
+root = "/home/yiannis/projects/agensio/bench/tmp/hashed-bed"
+[[site.location]]
+path = "/build/"
+add_headers = { "Cache-Control" = "public, max-age=300" }

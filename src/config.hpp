@@ -95,6 +95,18 @@ struct MimeTypes {
 
 // A [[site.location]] block, fully resolved: every field has the site's value unless the
 // block set its own. The site always ends with an implicit "/" prefix location.
+// A location's names that carry their content's hash, so never change content (hashed_names: a pattern of
+// the file's name alone, tied to both ends; Django's name.<12 hex>.ext, Vite's name-<8 base64url>.ext), and
+// the fields such a name gets, each replacing add_headers' field of its name (add_headers_hashed): a Django
+// site's /static/ caches those for a year, the rest briefly (2026-09-28 report; keys since 2026-12-19,
+// docs/design-preset-keys.md 5). `fields` is add_headers with `written` in place, built once the site's
+// locations are joined: the list a request takes for such a name. Shared and never changed once built.
+struct HashedNames {
+    linre::Regex pattern;
+    std::vector<std::pair<std::string, std::string>> written;
+    std::vector<std::pair<std::string, std::string>> fields;
+};
+
 struct LocationConfig {
     std::string path;  // prefix ("/", "/static/"), the whole path (exact) or an ending (suffix, ".php")
     bool exact = false;
@@ -121,13 +133,12 @@ struct LocationConfig {
     std::string handler = "static";  // "static" or "fastcgi" ("proxy" arrives in phase D)
     HandlerKind kind = HandlerKind::static_;
     std::vector<std::pair<std::string, std::string>> add_headers;  // response fields added on 200/304
-    // Used instead of add_headers for a file whose name carries a content hash
-    // (name.<8-64 hex>.ext: a name that changes with its content), when not empty: a Django
-    // site's /static/ caches those for a year, the rest briefly (2026-09-28 report).
-    std::vector<std::pair<std::string, std::string>> hashed_headers;
-    // Written by hand with nothing but path and add_headers: it adds its fields to the location
-    // a preset (or the implicit "/") makes at the same path instead of replacing it (a managed
-    // site file's HSTS "/" location replaced a proxy preset's "/", 2026-09-28).
+    // The names that carry their content's hash (hashed_names, add_headers_hashed), null for a location
+    // without them: one pointer, so the location a request reads stays the size it was.
+    std::shared_ptr<const HashedNames> hashed;
+    // Written by hand with nothing but path and add_headers (and hashed_names with add_headers_hashed):
+    // it adds its fields to the location a preset (or the implicit "/") makes at the same path instead
+    // of replacing it (a managed site file's HSTS "/" location replaced a proxy preset's "/", 2026-09-28).
     bool headers_only = false;
     std::string origin;  // "" when configured by hand, else the preset that generated it (explain)
     FcgiConfig fastcgi;                        // handler = "fastcgi": upstream and options

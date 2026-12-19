@@ -1040,7 +1040,7 @@ What the preset adds:
 
 | path | answered by |
 |---|---|
-| `/static/` | the file below `<root>/static/`, else 404 (never the application); a name that carries its content's hash (`base.85e6f9d19e42.css`, what `ManifestStaticFilesStorage` writes, Wagtail's production default) gets `Cache-Control: public, max-age=31536000, immutable`, any other name `public, max-age=300`, then revalidation by `ETag`, so an upgrade reaches browsers |
+| `/static/` | the file below `<root>/static/`, else 404 (never the application); a name that carries its content's hash (`base.85e6f9d19e42.css`, twelve hex digits of its MD5, what `ManifestStaticFilesStorage` writes, Wagtail's production default) gets `Cache-Control: public, max-age=31536000, immutable`, any other name `public, max-age=300`, then revalidation by `ETag`, so an upgrade reaches browsers: the location's `hashed_names = '^.+\.[0-9a-f]{12}\.[^.]+$'` and `add_headers_hashed` (section 6), which a `/static/` location of the site's with those keys replaces |
 | `/media/` | the file below `<root>/media/`, else 404; `X-Content-Type-Options: nosniff` and `Content-Security-Policy: script-src 'none'; form-action 'none'; base-uri 'none'`, so an uploaded HTML or SVG page runs no script on the site's origin (no `sandbox`: a browser's PDF viewer refuses a sandboxed document) |
 | `/media/documents/` (wagtail) | 404: Wagtail serves documents through its own view (`/documents/ID/NAME`), which checks a collection's privacy |
 | `/.env` and every path that begins with it (`/.env.local`, `/.env.production`: since 0.1.0-alpha.157, before which they were forwarded), `/.git/`, `/manage.py`, `/requirements.txt`, `/agensio_settings.py`, `/db.sqlite3`, `/Dockerfile`, `/.dockerignore` | 404 at the edge |
@@ -1382,8 +1382,11 @@ A preset never overrides what the site writes itself:
   refusals still reached below a location the site had written to replace them.
 - A `[[site.location]]` that sets nothing but `path` (a prefix) and `add_headers` joins
   the location the preset, or the implicit `/`, makes at that path: its fields are added,
-  a field of the same name replacing the preset's value, and everything else of the
-  preset's location stays. This is how an `add_headers` at `/` reaches every answer
+  a field of the same name replacing the preset's value (for a hashed name too, unless it
+  also writes `add_headers_hashed` for that field), and everything else of the preset's
+  location stays. `hashed_names` with `add_headers_hashed` may be written there too: the
+  pattern takes the preset's place and the fields join the preset's (a Django project whose
+  `/static/` is built by Vite). This is how an `add_headers` at `/` reaches every answer
   the preset's locations give. Before 0.1.0-alpha.36 it replaced the
   preset's location: a proxy preset's site (`proxy`, `rails`, `redmine`, `django`,
   `wagtail`) with `hsts` served its `root` from disk instead of the application, source
@@ -1447,6 +1450,8 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below, as Drupal's preset refuses its manifests |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
 | `add_headers` | response fields added on 200 and 304, e.g. `{ "Cache-Control" = "..." }` |
+| `hashed_names` | a location of files: the pattern of a file name that carries its content's hash, so its content never changes under that name; asked of the name alone, the path's last segment, and tied to both ends (`'^.+\.[0-9a-f]{12}\.[^.]+$'` for Django's `base.55e7cbb9ba48.css`, `'^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` for Vite's `app-B-Oa6b95.css`; the syntax of section 14d, single-quoted so its backslashes stay). Such a name gets `add_headers_hashed`, any other `add_headers`. Goes with `add_headers_hashed`; refused on a location that proxies or runs scripts, whose application sends its own fields; a pattern that takes an ordinary name (`app.css`, `index.html`) is a warning at `-t` (`hashed_names_plain`). One match of the pattern per file served there, nothing for another location (0.1.0-alpha.160; before, the Django preset's own test, any 8 to 64 hex digits) |
+| `add_headers_hashed` | the fields a name `hashed_names` takes gets, each in place of `add_headers`' field of its name, the other fields of `add_headers` kept: `{ "Cache-Control" = "public, max-age=31536000, immutable" }` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
 | `httparena = { dataset }` | with `handler = "httparena"`, in a build made with `-DAGENSIO_HTTPARENA=ON` only: the HttpArena benchmark endpoints answered in-process from the dataset (`bench/httparena/`); a release build refuses the handler |
 

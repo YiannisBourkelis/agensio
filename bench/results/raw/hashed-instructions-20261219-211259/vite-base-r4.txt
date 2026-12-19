@@ -1,0 +1,8 @@
+Running 4s test @ http://127.0.0.1:8091/build/assets/app-B-Oa6b95.css
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   172.21us   83.58us   4.18ms   88.26%
+    Req/Sec    94.10k     9.31k  164.61k    96.30%
+  1516528 requests in 4.10s, 1.81GB read
+Requests/sec: 369933.42
+Transfer/sec:    452.99MB
