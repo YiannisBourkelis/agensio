@@ -120,6 +120,19 @@
   run, alpha.159 against this tree (`bench/results/layout-20261219-005848.md`): cycles 0.930 at ten
   streams, 0.890 at sixty-four and 0.987 on h2c, with the same instructions.
 
+- **Benchmarks: a profile-guided build measured, not adopted.** Whether a layout chosen from a
+  profile would hold the HTTP/3 rows, and what it gives: GCC 14 with `-fprofile-use` from a profile
+  of the A/B gate's own rows, the proxy rows held out, against the plain build of the same commit
+  (`bench/results/pgo-20261219.md`). Counted with the server alone on a core, it takes 0.81 to 0.90
+  of the cycles on HTTP/3 and h2c (the instruction-cache misses at 64 streams 28.0 to 4.9) and 0.78
+  to 0.91 of the user cycles on HTTP/1 and on the proxy rows it never saw, with 5 to 18 % fewer
+  instructions; unpinned, the A/B's medians read mostly 0.85 to 1.00, the rows above within their
+  swing and below 1 counted pinned. The packages are built unchanged: a profile belongs to
+  one compiler and one source, three compilers build them, and the gate would have to build its two
+  sides the same way. The owner keeps plain builds for now; `docs/design-pgo.md` holds what
+  adopting it would take. `bench/ab.sh` compares two given binaries for this, `AB_BASE_BIN` and
+  `AB_NEW_BIN` in its environment, building nothing; without them it is unchanged.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -105,6 +105,9 @@
 #   -t        wrk threads (default 4)
 #   -w        agensio workers (default 1: one core saturated, so CPU us/req is exact)
 #   -u        "proto:path:conns", repeatable; default: the four small rows plus the two streams
+# AB_BASE_BIN and AB_NEW_BIN (environment): two binaries to compare in place of a build of the base
+# ref and build/agensio, for two builds of one source made otherwise (a profile-guided build against
+# a plain one, 2026-12-19); nothing is built, the ref only labels the base, and the results say so.
 # The metric is server CPU microseconds per request (CPU time of the agensio process over
 # wrk's request count). Summary goes to bench/results/ab-<stamp>.md, raw wrk output to
 # bench/results/raw/ab-<stamp>/. Paste the summary table into the commit message.
@@ -149,7 +152,12 @@ if [ $H3 = 1 ]; then
   SPECS+=("h3:/:64:1" "h3:/:64:10" "h3:/:64:64" "h3:/style.css:64:10")
 fi
 for tool in wrk curl nc git cmake; do command -v "$tool" >/dev/null || { echo "missing tool: $tool"; exit 1; }; done
-[ -x "$ROOT/build/agensio" ] || { echo "build the new side first: cmake --build build"; exit 1; }
+# Two builds of one source made otherwise (profile-guided, other compiler flags): AB_BASE_BIN and
+# AB_NEW_BIN name the two binaries; nothing is built and the base ref only labels the base.
+absolute() { [ -x "$1" ] && echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+NEW_BIN="$ROOT/build/agensio"
+[ -n "${AB_NEW_BIN:-}" ] && { NEW_BIN="$(absolute "$AB_NEW_BIN")" || { echo "AB_NEW_BIN: $AB_NEW_BIN is not an executable"; exit 1; }; }
+[ -x "$NEW_BIN" ] || { echo "build the new side first: cmake --build build"; exit 1; }
 [ -f "$BENCH/www/big.bin" ] || "$BENCH/gen-www.sh" >/dev/null
 [ -f "$BENCH/certs/cert.pem" ] || "$BENCH/certs/gen-cert.sh" >/dev/null
 ulimit -n 65536 2>/dev/null || true
@@ -159,6 +167,12 @@ ulimit -n 65536 2>/dev/null || true
 # the results and the worktree's directory, shared by a tag and its commit.
 BASE_SHA="$(git -C "$ROOT" rev-parse --short "$BASE_REF^{commit}")"
 BASE_DIR="$BENCH/tmp/ab/$BASE_SHA"
+BUILD_OPTS=(); BUILD_NOTE=""
+if [ -n "${AB_BASE_BIN:-}" ]; then
+  BASE_BIN="$(absolute "$AB_BASE_BIN")" || { echo "AB_BASE_BIN: $AB_BASE_BIN is not an executable"; exit 1; }
+  BASE_SHA="$BASE_SHA ($AB_BASE_BIN)"
+else
+BASE_BIN="$BASE_DIR/build/agensio"
 if [ ! -d "$BASE_DIR" ]; then
   git -C "$ROOT" worktree add --detach "$BASE_DIR" "$BASE_SHA" >/dev/null
 fi
@@ -167,7 +181,6 @@ fi
 # with -DAGENSIO_HTTPARENA=ON against bases without it put plain 1 KB 2.2 % apart on one source).
 # The tests, the fuzzers and the package suffix change no byte of it; a base built before with other
 # options is configured again.
-BUILD_OPTS=()
 while IFS= read -r line; do
   case "$line" in
     AGENSIO_TESTS:*|AGENSIO_FUZZ:*|AGENSIO_DEB_SUFFIX:*) ;;
@@ -186,14 +199,14 @@ fi
 # An option the base does not declare (a base older than it): what the option builds is then part of
 # the difference measured. cmake keeps such an option as UNINITIALIZED; its own variables are always
 # known (a compiler passed to an existing cache stays UNINITIALIZED too).
-BUILD_NOTE=""
 for opt in "${BUILD_OPTS[@]}"; do
   name="${opt#-D}"; name="${name%%=*}"
   case $name in CMAKE_*) continue ;; esac
   grep -Eq "^$name:(BOOL|STRING|FILEPATH|PATH)=" "$BASE_DIR/build/CMakeCache.txt" || BUILD_NOTE+=" $name"
 done
 [ -n "$BUILD_NOTE" ] && echo "note: the base predates$BUILD_NOTE; what they build is part of the difference measured"
-NEW_SHA="$(git -C "$ROOT" rev-parse --short HEAD)$(git -C "$ROOT" diff --quiet HEAD -- src CMakeLists.txt || echo '+dirty')"
+fi
+NEW_SHA="$(git -C "$ROOT" rev-parse --short HEAD)$(git -C "$ROOT" diff --quiet HEAD -- src CMakeLists.txt || echo '+dirty')${AB_NEW_BIN:+ ($AB_NEW_BIN)}"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="$BENCH/results/ab-$STAMP.md"
@@ -339,7 +352,7 @@ add_headers = { "Strict-Transport-Security" = "max-age=31536000" }
 HSTS_LOC
   # [[site.auth]] on the whole site, a remembered login sent with every request (as a browser
   # does): what a protected page costs. The user file comes from the new binary's passwd.
-  if printf 'secret\n' | "$ROOT/build/agensio" passwd anna > "$BENCH/tmp/ab-users" 2>/dev/null; then
+  if printf 'secret\n' | "$NEW_BIN" passwd anna > "$BENCH/tmp/ab-users" 2>/dev/null; then
     chmod 640 "$BENCH/tmp/ab-users"
     SPECS+=("auth:/:64")
     AUTH_SITE=1
@@ -611,8 +624,8 @@ measure() {  # side round -> appends "side round spec cpu_us rps" lines to $RAW/
 
 : > "$RAW/rows"
 for round in $(seq 1 "$ROUNDS"); do
-  echo "=== round $round: base $BASE_SHA"; start "$BASE_DIR/build/agensio"; measure base "$round"; stop
-  echo "=== round $round: new $NEW_SHA";   start "$ROOT/build/agensio";     measure new  "$round"; stop
+  echo "=== round $round: base $BASE_SHA"; start "$BASE_BIN"; measure base "$round"; stop
+  echo "=== round $round: new $NEW_SHA";   start "$NEW_BIN";  measure new  "$round"; stop
 done
 
 {
@@ -620,7 +633,11 @@ done
   echo
   echo "- machine: $(uname -m), $(sysctl -n machdep.cpu.brand_string 2>/dev/null || grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//'), $(uname -sr)"
   echo "- agensio workers=$WORKERS, wrk threads=$THREADS, duration=$DURATION, rounds=$ROUNDS; CPU us/req = server CPU time / requests"
-  echo "- both sides built with:$(printf ' %s' "${BUILD_OPTS[@]}")${BUILD_NOTE:+ (the base predates$BUILD_NOTE)}"
+  if [ -n "${AB_BASE_BIN:-}${AB_NEW_BIN:-}" ]; then
+    echo "- binaries given (AB_BASE_BIN, AB_NEW_BIN): base \`$BASE_BIN\`, new \`$NEW_BIN\`; how they were built is not read here"
+  else
+    echo "- both sides built with:$(printf ' %s' "${BUILD_OPTS[@]}")${BUILD_NOTE:+ (the base predates$BUILD_NOTE)}"
+  fi
   echo
   echo "| case | base us/req (per round) | new us/req (per round) | new/base |"
   echo "|---|---|---|---|"

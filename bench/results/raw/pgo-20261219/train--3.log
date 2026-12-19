@@ -1,0 +1,43 @@
+=== round 1: base 980848ab (build-pgo/agensio)
+  base r1 http  /           c=64      4.97 us/req  201040.74 req/s
+  base r1 http  /style.css  c=64      9.89 us/req  101132.89 req/s
+  base r1 https /           c=64      5.83 us/req  171686.54 req/s
+  base r1 https /style.css  c=64     24.73 us/req  40428.50 req/s
+  base r1 http  /big.bin    c=16    444.30 us/req  2233.59 req/s
+  base r1 https /big.bin    c=16   2966.10 us/req  337.14 req/s
+  base r1 h3    /           c=64  m=1    13.30 us/req  74431.50 req/s
+  base r1 h3    /           c=64  m=10     4.68 us/req  203905.00 req/s
+  base r1 h3    /           c=64  m=64     4.36 us/req  230720.00 req/s
+  base r1 h3    /style.css  c=64  m=10    21.30 us/req  46945.50 req/s
+=== round 1: new 980848ab (build-pgo/agensio)
+  new  r1 http  /           c=64      4.95 us/req  202137.53 req/s
+  new  r1 http  /style.css  c=64      9.51 us/req  105220.96 req/s
+  new  r1 https /           c=64      5.81 us/req  172020.55 req/s
+  new  r1 https /style.css  c=64     25.54 us/req  39166.51 req/s
+  new  r1 http  /big.bin    c=16    420.08 us/req  2299.91 req/s
+  new  r1 https /big.bin    c=16   4293.48 us/req  183.07 req/s
+  new  r1 h3    /           c=64  m=1    19.53 us/req  35581.00 req/s
+  new  r1 h3    /           c=64  m=10     8.47 us/req  100330.00 req/s
+  new  r1 h3    /           c=64  m=64     6.50 us/req  133130.00 req/s
+  new  r1 h3    /style.css  c=64  m=10    37.65 us/req  25501.00 req/s
+
+# A/B 20261219-010747: base 980848ab (build-pgo/agensio) vs new 980848ab (build-pgo/agensio)
+
+- machine: x86_64, AMD Ryzen 9 9900X 12-Core Processor, Linux 6.12.121+deb13-amd64
+- agensio workers=1, wrk threads=4, duration=2s, rounds=1; CPU us/req = server CPU time / requests
+- binaries given (AB_BASE_BIN, AB_NEW_BIN): base `/home/yiannis/projects/agensio/build-pgo/agensio`, new `/home/yiannis/projects/agensio/build-pgo/agensio`; how they were built is not read here
+
+| case | base us/req (per round) | new us/req (per round) | new/base |
+|---|---|---|---|
+| http / c=64 | 4.97 | 4.95 | 0.996 |
+| http /style.css c=64 | 9.89 | 9.51 | 0.962 |
+| https / c=64 | 5.83 | 5.81 | 0.997 |
+| https /style.css c=64 | 24.73 | 25.54 | 1.033 |
+| http /big.bin c=16 | 444.30 | 420.08 | 0.945 |
+| https /big.bin c=16 | 2966.10 | 4293.48 | 1.448 |
+| h3 / c=64 m=1 | 13.30 | 19.53 | 1.468 |
+| h3 / c=64 m=10 | 4.68 | 8.47 | 1.810 |
+| h3 / c=64 m=64 | 4.36 | 6.50 | 1.491 |
+| h3 /style.css c=64 m=10 | 21.30 | 37.65 | 1.768 |
+
+summary written to /home/yiannis/projects/agensio/bench/results/ab-20261219-010747.md

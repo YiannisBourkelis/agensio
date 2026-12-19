@@ -1219,6 +1219,9 @@ share lifted into `src/http/` first. The RFCs are in `docs/rfc/`.
   site installed into `releases/<name>` beside `shared/`, switched by renaming `current` and a
   reload, with rollback and cleanup; the design and its open questions are `docs/design-releases.md`.
 - kTLS on Linux: sendfile over TLS.
+- **Profile-guided release builds** (deferred by the owner 2026-12-19, plain builds kept): measured at
+  0.78 to 0.91 of the user cycles a request, the HTTP/3 64-stream row 0.81; a profile per compiler, a
+  training script in every release job and the gate built the same way. `docs/design-pgo.md`.
 - Brotli precompression at cache load time. (Built with compression step 2, 2026-10-30: copies
   of cached files made once in memory at quality 11.)
 - Static site presets (Hugo/Astro output), SPA fallback. (`app = "static"` is built and the

@@ -1,0 +1,13 @@
+ 03:45:40 up 5 days,  1:51,  1 user,  load average: 4,46, 5,32, 5,75
+- Counted with `perf stat -e instructions:u,cycles:u,L1-icache-load-misses:u,de_no_dispatch_per_slot.no_ops_from_frontend:u -p <server>` around h2load, divided by h2load's requests; raw in `bench/results/raw/layout-20261219-014540/`
+- The machine's load average (one minute) before the first row and after the last: 4.46 and 7.00, the second with the run's own server and load generator in it
+
+| the row | user instructions a request, base / new | user cycles, base / new (each round) | cycles, new / base | L1 instruction-cache misses, base / new | slots the front end left empty, base / new | |
+|---|---|---|---|---|---|---|
+| HTTP/3, 64 connections, 10 streams | 9126 / 7655 | 2841 / 2459 (3005 / 2841 / 2772; 2616 / 2459 / 2454) | **0.866** | 47.8 / 20.0 | 8854 / 5390 |  |
+| HTTP/3, 64 connections, 64 streams | 7898 / 6483 | 4198 / 3414 (4198 / 4039 / 4243; 3426 / 3241 / 3414) | **0.813** | 28.0 / 4.9 | 7375 / 3115 |  |
+| h2c, 64 connections, 10 streams | 4465 / 4192 | 1240 / 1114 (1247 / 1209 / 1240; 1077 / 1114 / 1171) | **0.898** | 15.0 / 6.2 | 2888 / 2131 |  |
+ 03:47:41 up 5 days,  1:53,  1 user,  load average: 7,00, 5,98, 5,94
+
+summary written to /home/yiannis/projects/agensio/bench/results/ab-20261219-014741.md
+ 03:55:25 up 5 days,  2:01,  1 user,  load average: 5,14, 6,25, 6,29

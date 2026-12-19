@@ -1,0 +1,6 @@
+build/libagensio_core.a, text sections summed over its objects (duplicate template copies included): unlikely 691651 bytes startup 42707 bytes other 8117309 bytes
+build-pgo/libagensio_core.a, text sections summed over its objects (duplicate template copies included): hot 710043 bytes unlikely 650518 bytes startup 41046 bytes other 7796932 bytes
+build/agensio  :
+.text                8005647    222528
+build-pgo/agensio  :
+.text                 8244947     222592

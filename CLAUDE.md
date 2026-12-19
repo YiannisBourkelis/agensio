@@ -1771,7 +1771,8 @@ code. Since then `ab.sh` builds the base with every option of `build/CMakeCache.
 binary (not the tests, the fuzzers or the package suffix), names them in the results' header and says
 when the base is too old to have one. A comparison by hand still needs the two sides' `CMakeCache.txt`
 compared; `perf stat -e instructions,L1-icache-load-misses` tells work (instructions) from layout
-(misses).
+(misses). Two builds of one source made otherwise (a profile-built binary against a plain one) go through
+the gate's rows with `AB_BASE_BIN` and `AB_NEW_BIN`, which name the two binaries; nothing is built then.
 
 Which function costs what, exactly (2026-11-18, `bench/results/perf-cert-lend-20261118.md`): a sampled
 profile put `malloc` at 100 to 233 instructions a request on builds that allocate the same, which read as
@@ -1790,7 +1791,15 @@ the load on other cores (`bench/layout.sh`, before every tag), the binaries alte
 unpinned, one binary's rounds swing 9 %, and its misses moved from 27.6 to 34.7 between two sessions. GCC
 without a profile keeps an `[[unlikely]]` block, or one calling a `[[gnu::cold]]` function, inside its
 function, so neither shrinks the footprint, and `[[gnu::hot]]` grouping raised the misses: only a
-profile-chosen layout would hold, a build change not made.
+profile-chosen layout holds. Measured 2026-12-19 (`bench/results/pgo-20261219.md`): GCC 14's
+`-fprofile-use -fprofile-partial-training` from a profile of the gate's own rows, the proxy rows held out,
+gave 0.81 to 0.90 of the cycles on the HTTP/3 and h2c rows pinned (the L1i misses at 64 streams 28.0 to
+4.9) and 0.78 to 0.91 of the user cycles on HTTP/1 and the untrained proxy rows, with 5 to 18 % fewer
+instructions; unpinned, the A/B's medians mostly 0.85 to 1.00, the rows above within their swing and
+below 1 counted pinned. Not adopted: three compilers build the packages, a profile belongs to
+one compiler and one source, so each release job would build, train and build again, and the gate would
+have to build both sides that way to measure what ships. The owner kept plain builds (2026-12-19); what
+adopting it would take is `docs/design-pgo.md`.
 
 Things measured with no effect (do not retry without new evidence): cache hit-path
 refcount and `last_access` traffic (under 2 %), `SSL_MODE_RELEASE_BUFFERS` (a cost, item 3), streaming
