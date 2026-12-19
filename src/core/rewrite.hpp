@@ -31,6 +31,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -133,6 +134,11 @@ struct Problem {
     std::size_t rule = site;
     std::string message;
 };
+
+// What a request's path may hold after its first '/', once decoded and normalised: every byte but a
+// control character (0x00 to 0x1F and 0x7F, which path.cpp answers 400). The class a pattern rule's
+// load checks ask with (linre::Regex::takes_all, takes_some).
+const std::bitset<256>& path_bytes() noexcept;
 
 // One rule compiled: "" and `rule` filled (`pattern` too for match = "regex"), else why not, with
 // what to write. Everything that can be said of a rule by itself (5.2, 5.3, section 7). A pattern

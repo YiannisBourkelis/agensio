@@ -44,6 +44,18 @@
   written at the start, in a group, through `Options::case_insensitive`, and what stays taken) and
   `test_rewrite_rules`, which fail on the code before.
 
+- **Rewrite rules: a pattern that matches no request path is refused.** A path holding a control
+  character, a byte below 0x20 or 0x7F (`%0A`, `%01`), is answered `400` before any rule is asked,
+  so a pattern every match of which holds one (`^/a\nb$`, `^/c\x01(.*)$`) could never be met, and
+  it loaded without a word. It is refused now, as a pattern no path beginning with `/` matches
+  already was, with the reason. A control character beside other ways still loads
+  (`^/a(?:\n|b)$`). The check is one walk over the pattern's match table at load
+  (`linre::Regex::takes_some`, exact; `rewrite::path_bytes()`, the bytes a path may hold, shared
+  with the notes of `check_rewrites`); a request pays nothing. Reported by the test VPS (alpha.159,
+  F6). Tests: the library's (a table of cases, and every text of a small alphabet against the
+  matcher) and `test_rewrite_rules`, which fails on the code before; two tests that wrote such a
+  pattern to check the TOML escaping write `^/a(?:\x01|b)$` now.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -248,7 +248,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   a byte in the match table and a bit a row kept at compile, exact; "may" without the table) and
   `Regex::takes_all(prefix, rest)` (every text matches that begins with these bytes and goes on with bytes of the
   class `rest`: a walk over the table's rows such texts reach, each asked for a text that ends there; exact, a
-  proof when true, false without the table; it allocates, so for a rule's load only). Built by the root
+  proof when true, false without the table; it allocates, so for a rule's load only), and `Regex::takes_some(prefix,
+  rest)` (some such text matches, the same walk: a pattern only a control character's path would meet is refused
+  with it, alpha.160). Built by the root
   `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
   `linre_unit`), its fuzzer and `build/agensio_bench_regex` (`tests/bench_regex.cpp`: `redirect::match` and
   `refuse::match` beside the same rules as expressions). Held to RE2 by `lib/linre/tests/diff.sh BUILD`, which
@@ -260,7 +262,7 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   library `agensio_rewrite` gone; what a request meets of it is under "Rewrite rules" below): the rules of
   `[[site.rewrite]]`. `rewrite::compile` reads one rule
   (`from` as a path through the redirect table's own code or as a pattern, which must be tied to both ends, have
-  its match table and match some path that begins with `/`; `to` split at its first `?` as written, searched for
+  its match table and match some path that begins with `/` and holds no control character; `to` split at its first `?` as written, searched for
   `$1`, `${12}`, `${name}` as written, then its path's own bytes decoded; every refusal says what to write),
   `rewrite::build` a site's list (two kinds, `always` and `no_file`, each with its exact rules by hash, its
   patterns as one `linre::Set` in the order written and its prefix rules longest first; 1,000 exact and prefix

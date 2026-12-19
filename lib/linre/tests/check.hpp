@@ -4,7 +4,8 @@
 // the table, the backtracker, the Pike machine and the automatic choice must agree on whether the
 // text matches, the three that record groups on every group, and what the pattern says of itself
 // (its shortest match, where its matches begin and end, which bytes a matching text may begin
-// with) must hold of the match found. Any disagreement aborts.
+// with, whether some or every text that begins with some bytes matches) must hold of the match
+// found. Any disagreement aborts.
 //
 // An input whose first byte has its top bit set is a list of patterns instead: a line each, an
 // empty line, then the text. Those that compile are joined into a Set, whose answer must be the
@@ -100,6 +101,10 @@ inline void one(const std::uint8_t* data, std::size_t size) {
             all = now;
             if (now && by_pike != 1) fail("a text does not match though every text that begins as it does matches", pattern, text);
             if (now && re.table_states() == 0) fail("a pattern without its table says what it cannot know", pattern, text);
+            // Some text that begins with these bytes and goes on with any bytes matches exactly when
+            // one may: the walk and the row bits kept at compile answer the same question.
+            if (re.takes_some(text.substr(0, k), any) != re.may_begin_with(text.substr(0, k)))
+                fail("takes_some and may_begin_with disagree where any byte may follow", pattern, text);
         }
     }
     if (re.table_states() == 0 && !may) fail("a pattern without its table says what it cannot know", pattern, text);

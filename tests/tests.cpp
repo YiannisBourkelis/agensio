@@ -8542,9 +8542,9 @@ static void test_control_sites() {
         CHECK(re.empty() && rd.rewrites.items().empty() && render_site(rd, "x").find("[[site.rewrite]]") == std::string::npos);
         // A control character in a pattern is written escaped, so the file loads back to the same text.
         SiteSpec ctl_char = rd;
-        CHECK(json::parse(R"({"rewrites":[{"from":"^/a\u0001b$","match":"regex","to":"/c"}]})", body, err));
+        CHECK(json::parse(R"({"rewrites":[{"from":"^/a(?:\u0001|b)$","match":"regex","to":"/c"}]})", body, err));
         (void)apply_request(body, cfg, ctl_char, re);
-        CHECK(re.empty() && render_site(ctl_char, "x").find("from = \"^/a\\u0001b$\"") != std::string::npos);
+        CHECK(re.empty() && render_site(ctl_char, "x").find("from = \"^/a(?:\\u0001|b)$\"") != std::string::npos);
         // hsts: "none" given is a decided no, rendered so health stops suggesting it (alpha.84, .104)
         SiteSpec no_hsts = rd;
         no_hsts.hsts.clear();
@@ -8797,10 +8797,10 @@ static void test_control_sites() {
         {
             SiteSpec rw = ok;
             std::string e2;
-            CHECK(json::parse(R"([{"from":"^/a\u0001b$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
+            CHECK(json::parse(R"([{"from":"^/a(?:\u0001|b)$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
             CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(rw, "x"), err));
             const Config rl = load_config(dir / "agensio.toml");
-            CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a\x01" "b$" &&
+            CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a(?:\x01|b)$" &&
                   rl.sites[0].rewrite_specs[1].to == "/new" && rl.sites[0].rewrites && rl.sites[0].rewrite_always);
             CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
         }
@@ -13672,6 +13672,14 @@ static void test_rewrite_rules() {
         const std::string why = err(re(no_path, "/x"));
         CHECK(has(why, "begins with '/'") && has(why, ".htaccess"));
     }
+    // Every text it matches holds a control character, which a request's path never does: it is
+    // answered 400 before any rule is asked (the alpha.159 report, F6). One that matches a path too loads.
+    for (std::string_view dead : {"^/c\x01(.*)$", R"(^/a\nb$)", R"(^/[\x00-\x1f]+$)", R"(^/(?:a|b)\x7f$)", R"((?s)^/a.*\x1b$)"}) {
+        const std::string why = err(re(dead, "/x"));
+        if (!has(why, "control character")) std::printf("FAIL a pattern no path matches loads: %.*s: %s\n", static_cast<int>(dead.size()), dead.data(), why.c_str());
+        CHECK(has(why, "control character") && has(why, "400"));
+    }
+    CHECK(err(re(R"(^/a(?:\x01|b)$)", "/x")).empty() && err(re(R"((?s)^/(.*)$)", "/x")).empty() && err(re(R"(^/[^\n]*$)", "/x")).empty());
     {
         const std::string why = err(re(R"(^/a|/b$)", "/x"));  // "starts with /a, or ends with /b"
         CHECK(has(why, "whole path") && has(why, "^(?:/a|/b)$"));

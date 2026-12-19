@@ -2007,9 +2007,10 @@ bool Regex::may_begin_with(std::string_view prefix) const noexcept {
     return ((m.reach[row >> 6] >> (row & 63)) & 1) != 0;
 }
 
-bool Regex::takes_all(std::string_view prefix, const std::bitset<256>& rest) const {
-    if (!impl_ || impl_->table.empty() || prefix.size() > kMaxText) return false;  // not known without the table
-    const Compiled& m = *impl_;
+// The rows of the match table a text that begins with `prefix` and goes on with bytes of `rest` can
+// be in when it ends, each asked whether such a text matches there: whether every one does (`all`), or
+// some one. Row 1 matches whatever follows, row 0 nothing; each row is visited once.
+static bool ends_matching(const Compiled& m, std::string_view prefix, const std::bitset<256>& rest, bool all) {
     const u16* t = m.table.data();
     const u32 stride = m.stride, eot = stride - 1;
     u32 s = m.start;
@@ -2025,16 +2026,15 @@ bool Regex::takes_all(std::string_view prefix, const std::bitset<256>& rest) con
             listed.set(m.cls[b]);
             columns.push_back(m.cls[b]);
         }
-    // Every row such a text can be in when it ends must answer yes there. Row 1 does for every
-    // text that follows; row 0 for none.
     std::vector<u64> seen((std::size_t{m.states} + 63) / 64, 0);
     std::vector<u32> todo{s / stride};
     seen[todo[0] >> 6] |= u64{1} << (todo[0] & 63);
     while (!todo.empty()) {
         const u32 row = todo.back();
         todo.pop_back();
-        if (row == 1) continue;
-        if (row == 0 || t[std::size_t{row} * stride + eot] != stride) return false;
+        const bool yes = row == 1 || (row != 0 && t[std::size_t{row} * stride + eot] == stride);
+        if (yes != all) return yes;  // all: a row that answers no settles it; some: one that answers yes
+        if (row <= 1) continue;      // both lead to themselves
         for (const u32 c : columns) {
             const u32 next = t[std::size_t{row} * stride + c] / stride;
             u64& word = seen[next >> 6];
@@ -2044,7 +2044,18 @@ bool Regex::takes_all(std::string_view prefix, const std::bitset<256>& rest) con
             todo.push_back(next);
         }
     }
-    return true;
+    return all;
+}
+
+bool Regex::takes_all(std::string_view prefix, const std::bitset<256>& rest) const {
+    if (!impl_ || impl_->table.empty() || prefix.size() > kMaxText) return false;  // not known without the table
+    return ends_matching(*impl_, prefix, rest, true);
+}
+
+bool Regex::takes_some(std::string_view prefix, const std::bitset<256>& rest) const {
+    if (!impl_ || prefix.size() > kMaxText) return false;
+    if (impl_->table.empty()) return true;  // not known without the table
+    return ends_matching(*impl_, prefix, rest, false);
 }
 
 void Regex::prepare(Scratch& scratch) const {

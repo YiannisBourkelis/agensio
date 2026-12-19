@@ -927,6 +927,63 @@ void test_every_text() {
         }
     }
 
+    // takes_some: some text that begins with these bytes and goes on with bytes of a class matches.
+    // A path holds no control character: a pattern that needs one matches no path.
+    struct Some {
+        const char* pattern;
+        const char* prefix;
+        bool some;
+    };
+    for (const Some& c : std::initializer_list<Some>{
+             {"^/(.*)$", "/", true},
+             {"^/c\x01(.*)$", "/", false},
+             {"^/c\x01(.*)$", "/c", false},
+             {"^/c\x01(.*)$", "/c\x01", true},  // the prefix is not held to the class
+             {"^/a\\nb$", "/", false},
+             {"^/[\\x00-\\x1f]+$", "/", false},
+             {"^/(?:a|b)\\x7f$", "/", false},
+             {"^/a(?:\\x01|b)$", "/", true},
+             {"^/a(?:\\x01|b)$", "/ab", true},
+             {"^/a(?:\\x01|b)$", "/ac", false},
+             {"(?s)^/(.*)$", "/", true},
+             {"^/[^\\n]*$", "/", true},
+             {"^/a$", "/", true},
+             {"^/a$", "/b", false},
+             {"^a$", "/", false},
+             {"^/(?:a\\x01|b\\x02)(?:x|y)*$", "/", false},  // a loop past the control character changes nothing
+             {"^/a(?:\\x01|x*)*b$", "/", true},
+             {"a^b", "", false},
+             {"", "", true},
+             {"\\x01", "/", false},  // not tied to the start: still needs the byte somewhere
+         }) {
+        const linre::Regex re = compiled(c.pattern);
+        CHECK(re.table_states() != 0);
+        if (re.takes_some(c.prefix, printable) != c.some) {
+            std::printf("FAIL /%s/: %s text that begins with \"%s\" matches, want the other\n", c.pattern, c.some ? "no" : "some", c.prefix);
+            ++g_failed;
+        }
+    }
+    CHECK(compiled("^/c\x01(.*)$").takes_some("/", any) && !compiled("^/c\x01(.*)$").takes_some("/", printable));
+    CHECK(compiled("^/a$").takes_some("/a", std::bitset<256>{}) && !compiled("^/a$").takes_some("/", std::bitset<256>{}));
+    // Held to the matcher, over the texts above: some continuation over the small alphabet matches
+    // exactly when a continuation of up to five bytes does (each pattern here that can match does so
+    // within five bytes).
+    for (const char* pattern : {"^/a$", "^(?:/a|/b)$", "^a/(.*)$", "^/a+b$", "^(?:ab)*/$", "a/b", "b$", "^$", "^a$b|^b$", "^/(?:a|b){2}$", "^.(.*)$",
+                                "^[^/]+/a$", "^/a|/b$", "(?:^|/)ab$", "^(?:a|/a)b?$", "a^b", "^(?:/[ab]+)*$", "^/(a|b/)*a$", "^(?i)/A/B$", "$", "^",
+                                "^/(?:a|\\x01)b$", "^/[^ab]$"}) {
+        const linre::Regex re = compiled(pattern);
+        CHECK(re.table_states() != 0);
+        for (std::size_t p = 0; p < first_of_length[4]; ++p) {  // every text of up to three bytes
+            bool want = false;
+            for (std::size_t w = 0; w < texts.size() && !want; ++w) want = re.test(texts[p] + texts[w], scratch);
+            if (re.takes_some(texts[p], small) != want) {
+                std::printf("FAIL /%s/: %s text that begins with \"%s\" matches, and the matcher says the other\n", pattern, want ? "some" : "no",
+                            texts[p].c_str());
+                ++g_failed;
+            }
+        }
+    }
+
     // Without its table a pattern does not know: it says "may", which says nothing. Where its
     // matches begin and end it knows all the same.
     linre::Options no_table;
@@ -934,6 +991,7 @@ void test_every_text() {
     const linre::Regex blind = compiled("^a$", no_table);
     CHECK(blind.table_states() == 0 && blind.may_begin_with("zzz") && blind.may_begin_with(""));
     CHECK(!compiled("^.*$", no_table).takes_all("", any) && !linre::Regex{}.takes_all("", any));
+    CHECK(compiled("^\x01$", no_table).takes_some("/", printable) && !linre::Regex{}.takes_some("", any));
     CHECK(blind.anchored_start() && blind.anchored_end());
     CHECK(!compiled("a", no_table).anchored_start() && !compiled("a", no_table).anchored_end());
     // A pattern not compiled matches nothing and says nothing.

@@ -151,6 +151,11 @@ public:
     // matches; exact, and a proof when true. A pattern without its table answers false, which
     // says nothing. It allocates (a bit a row): for when a rule is loaded, not for a request.
     bool takes_all(std::string_view prefix, const std::bitset<256>& rest) const;
+    // Whether some text matches that begins with `prefix` and holds after it only bytes of `rest`:
+    // "can this rule match any text there may be?" (a request path holds no control character, so
+    // ^/a\x01$ matches none). The same walk, ended by the first row that answers yes; exact, and a
+    // proof when false. A pattern without its table answers true, which says nothing. It allocates.
+    bool takes_some(std::string_view prefix, const std::bitset<256>& rest) const;
 
     // One matcher alone: 1 a match, 0 none, -1 when that matcher does not apply to this pattern and
     // text (no table was built; the text is too long for the backtracker's memory). For tests.

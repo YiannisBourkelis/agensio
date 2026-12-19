@@ -219,6 +219,9 @@ never answers the client. There are no flags.
   compiled pattern, never of its first character: a pattern is refused only when no text that
   begins with `/` can match it. So `^[/]a$`, `^\x2Fa$`, `^(?:b)?/a$`, `^(?:a|/a)$`, `^.(.*)$` and
   `^.*$` load; `^a/(.*)$`, `^[a-z]+$` and `^$` do not.
+  Nor does a pattern every match of which holds a control character (`^/a\nb$`; since
+  0.1.0-alpha.160, `linre::Regex::takes_some`): a path holding one is answered 400 before routing
+  (`normalize_target`), so no request could reach the rule.
 - A `from` that starts with `^` under `"prefix"` or `"exact"` is refused with the line to add:
   `match = "regex"`.
 

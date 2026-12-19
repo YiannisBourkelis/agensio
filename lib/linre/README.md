@@ -66,10 +66,11 @@ belongs to one thread.
 A rule can be judged when it is loaded, before any text is asked:
 
 ```cpp
-re.anchored_start();      // no match begins after the text's start
-re.anchored_end();        // no match ends before the text's end
-re.may_begin_with("/");   // whether some text that begins with these bytes matches
-re.takes_all("/", bytes); // whether every text that begins with them, and goes on with bytes of that class, matches
+re.anchored_start();       // no match begins after the text's start
+re.anchored_end();         // no match ends before the text's end
+re.may_begin_with("/");    // whether some text that begins with these bytes matches
+re.takes_all("/", bytes);  // whether every text that begins with them, and goes on with bytes of that class, matches
+re.takes_some("/", bytes); // whether some such text matches
 ```
 
 - `anchored_start()` and `anchored_end()` are read off the compiled program, so they see what the
@@ -90,6 +91,11 @@ re.takes_all("/", bytes); // whether every text that begins with them, and goes 
   begins with `/api/` and not everything that begins with `/api` (`/apiculture`). A pattern
   without its table answers false, which says nothing. It allocates a bit a row, so it is for
   when a rule is loaded.
+- `takes_some(prefix, rest)` asks the same rows whether any of them answers yes: whether the
+  pattern matches some text that begins with `prefix` and goes on with bytes of `rest` only.
+  `^/a\nb$` matches no request path, a line feed being a byte no path holds, and `^/a(?:\n|b)$`
+  does. Exact, a proof when false; a pattern without its table answers true, which says nothing.
+  It allocates as `takes_all` does.
 
 ## The syntax
 

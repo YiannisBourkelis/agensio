@@ -84,6 +84,11 @@ std::string compile_pattern(std::string_view text, linre::Regex& pattern, Patter
     if (!pattern.may_begin_with("/"))
         return "from can match no path: every path begins with '/', and no text that begins with '/' matches this pattern. A pattern of an .htaccess "
                "file is written without the leading slash and without its directory: '^products/(.*)$' in /shop/.htaccess is '^/shop/products/(.*)$' here";
+    // A path never holds a control character: the request that sends one, decoded, is answered 400 before
+    // any rule is asked, so a pattern every match of which holds one is a rule no request reaches.
+    if (!pattern.takes_some("/", path_bytes()))
+        return "from can match no path: every text it matches holds a control character (a byte below 0x20 or 0x7F: \\x01, \\n, \\t), and a "
+               "request whose path holds one, as %01 or %0A, is answered 400 before any rule is asked";
     return "";
 }
 
@@ -395,6 +400,16 @@ Applied ask_patterns(const RuleSet& set, const Kind& kind, std::string_view path
 }
 
 }  // namespace
+
+const std::bitset<256>& path_bytes() noexcept {
+    static const std::bitset<256> bytes = [] {
+        std::bitset<256> b;
+        for (std::size_t c = 0x20; c < 256; ++c)
+            if (c != 0x7f) b.set(c);
+        return b;
+    }();
+    return bytes;
+}
 
 std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern, Patterns* known) {
     rule = Rule{};

@@ -3480,8 +3480,12 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
   (`^/a|/b$` reads as "starts with `/a`, or ends with `/b`": write `^(?:/a|/b)$`), and so is one
   that no path beginning with `/` can match: a pattern from an `.htaccess` file is written without
   the leading slash and without the directory the file lies in, so `^products/(.*)$` in
-  `/shop/.htaccess` is `^/shop/products/(.*)$` here. Patterns are matched against the decoded,
-  normalised path, case-sensitive unless they say `(?i)`, never against the query.
+  `/shop/.htaccess` is `^/shop/products/(.*)$` here. Refused too (since 0.1.0-alpha.160) is a
+  pattern every match of which holds a control character, a byte below 0x20 or 0x7F (`^/a\nb$`,
+  `^/c\x01(.*)$`): a request whose path holds one, as `%0A`, is answered `400` before any rule is
+  asked, so the rule would never be. A control character beside other ways loads
+  (`^/a(?:\n|b)$`). Patterns are matched against the decoded, normalised path, case-sensitive
+  unless they say `(?i)`, never against the query.
 - **The pattern syntax** is that of `lib/linre` (its `README.md`, "The syntax"): what Perl, PCRE
   and RE2 share of groups, classes (`\d`, `\w`, `[a-z]`), repeats (`*`, `+`, `?`, `{2,5}`),
   alternation and `(?i)`. It is matched in linear time whatever the pattern and the path, so no
@@ -3646,7 +3650,7 @@ or a prefix rule go on at any length); `agensio -t` notes it.
 
 - **Refused at load**, each with what to write instead: a pattern with a construct the engine
   does not take, one that can match in the middle of a path, one no path beginning with `/` can
-  match; a `to` that is not a path of the site (a scheme, a host, a fragment, `false`), that holds
+  match, one every match of which holds a control character; a `to` that is not a path of the site (a scheme, a host, a fragment, `false`), that holds
   a `.` or `..` segment, `%2F`, `%5C` or a control character, a bare `$`, `\1`, `$0`, `$1` before a
   digit, a group the pattern lacks, a final `?`; `remainder` on a rule that is not a prefix rule,
   `query` or `remainder` beside `"unchanged"`, query parameters in `from`; `status` or `cache`

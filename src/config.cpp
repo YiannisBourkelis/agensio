@@ -2668,10 +2668,7 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
             break;
         }
     }
-    // What a normalised path may hold after its first '/': every byte but a control character (path.cpp).
-    std::bitset<256> path_bytes;
-    for (std::size_t c = 0x20; c < 256; ++c)
-        if (c != 0x7f) path_bytes.set(c);
+    const std::bitset<256>& path_bytes = rewrite::path_bytes();
     linre::Scratch matching;
     // Each kind's patterns and prefix rules, weighed against each other only: the two kinds never compete (5.5).
     for (const When when : {When::always, When::no_file}) {
