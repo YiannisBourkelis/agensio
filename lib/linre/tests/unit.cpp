@@ -984,6 +984,84 @@ void test_every_text() {
         }
     }
 
+    // lead: the bytes every match shares, whether one is those bytes alone, and the bytes a longer
+    // one goes on with; among texts that begin with a prefix and go on with bytes of a class.
+    struct Shared {
+        const char* pattern;
+        const char* prefix;
+        const char* bytes;
+        bool ends;
+        const char* next;  // every byte a longer match goes on with, or "any" for the whole class
+    };
+    for (const Shared& c : std::initializer_list<Shared>{
+             {"^/old/(.*)$", "/", "/old/", true, "any"},
+             {"^/old/(\\d+)$", "/", "/old/", false, "0123456789"},
+             {"^/old(?:/.*)?$", "/", "/old", true, "/"},
+             {"^/old(?:/(.*))?$", "/", "/old", true, "/"},
+             {"^/old/?$", "/", "/old", true, "/"},
+             {"^/old$", "/", "/old", true, ""},
+             {"^/old.*$", "/", "/old", true, "any"},
+             {"^/(?:old|older)/(.*)$", "/", "/old", false, "/e"},
+             {"^/(?:abc|abd)$", "/", "/ab", false, "cd"},
+             {"(?i)^/old/(.*)$", "/", "/", false, "Oo"},
+             {"^/old\\x01(.*)$", "/", "/", false, ""},          // no path matches
+             {"^/old(?:\\x01|/)(.*)$", "/", "/old/", true, "any"},  // the control character is no path's
+             {"^/a+$", "/", "/a", true, "a"},
+             {"^/(?:a|b)/x$", "/", "/", false, "ab"},
+             {"^/[a]/x$", "/", "/a/x", true, ""},
+             {"^/καφές/.*$", "/", "/καφές/", true, "any"},
+             {"^/old/(.*)$", "/old/x", "/old/x", true, "any"},
+             {"^/old/(.*)$", "/new", "/new", false, ""},
+             {"^a$", "/", "/", false, ""},
+             {".*", "/", "/", true, "any"},  // not tied to an end: every text matches
+         }) {
+        const linre::Regex re = compiled(c.pattern);
+        CHECK(re.table_states() != 0);
+        std::bitset<256> next;
+        if (std::string_view(c.next) == "any") next = printable;
+        else
+            for (const char ch : std::string_view(c.next)) next.set(static_cast<unsigned char>(ch));
+        const linre::Regex::Lead lead = re.lead(c.prefix, printable);
+        if (lead.bytes != c.bytes || lead.ends != c.ends || lead.next != next) {
+            std::printf("FAIL /%s/ from \"%s\": lead \"%s\" ends %d, %zu bytes go on; want \"%s\" ends %d, %zu\n", c.pattern, c.prefix, lead.bytes.c_str(),
+                        lead.ends, lead.next.count(), c.bytes, c.ends, next.count());
+            ++g_failed;
+        }
+    }
+    // Held to the matcher over the texts above: the matches of up to five more bytes after each text
+    // of up to three, their longest shared start, whether it matches, and the bytes after it in the
+    // longer ones (each pattern here that matches past five more bytes matches within them too).
+    for (const char* pattern : {"^/a$", "^(?:/a|/b)$", "^a/(.*)$", "^/a+b$", "^(?:ab)*/$", "a/b", "b$", "^$", "^/(?:a|b){2}$", "^.(.*)$", "^[^/]+/a$",
+                                "^/a|/b$", "(?:^|/)ab$", "^(?:a|/a)b?$", "a^b", "^(?:/[ab]+)*$", "^/(a|b/)*a$", "^(?i)/A/B$", "$", "^", "^/ab(?:/.*)?$",
+                                "^/ab/?$", "^/a/(?:a|b)$", "^/(?:a|\\x01)b$"}) {
+        const linre::Regex re = compiled(pattern);
+        CHECK(re.table_states() != 0);
+        for (std::size_t p = 0; p < first_of_length[4]; ++p) {
+            std::vector<std::string> matches;
+            for (const std::string& w : texts)
+                if (re.test(texts[p] + w, scratch)) matches.push_back(texts[p] + w);
+            linre::Regex::Lead want{texts[p], false, {}};
+            if (!matches.empty()) {
+                want.bytes = matches[0];
+                for (const std::string& m : matches) {
+                    std::size_t k = 0;
+                    while (k < want.bytes.size() && k < m.size() && want.bytes[k] == m[k]) ++k;
+                    want.bytes.resize(k);
+                }
+                for (const std::string& m : matches) {
+                    if (m.size() == want.bytes.size()) want.ends = true;
+                    else want.next.set(static_cast<unsigned char>(m[want.bytes.size()]));
+                }
+            }
+            const linre::Regex::Lead lead = re.lead(texts[p], small);
+            if (lead.bytes != want.bytes || lead.ends != want.ends || lead.next != want.next) {
+                std::printf("FAIL /%s/ from \"%s\": lead \"%s\" ends %d, and the matcher says \"%s\" ends %d\n", pattern, texts[p].c_str(), lead.bytes.c_str(),
+                            lead.ends, want.bytes.c_str(), want.ends);
+                ++g_failed;
+            }
+        }
+    }
+
     // Without its table a pattern does not know: it says "may", which says nothing. Where its
     // matches begin and end it knows all the same.
     linre::Options no_table;
@@ -992,6 +1070,8 @@ void test_every_text() {
     CHECK(blind.table_states() == 0 && blind.may_begin_with("zzz") && blind.may_begin_with(""));
     CHECK(!compiled("^.*$", no_table).takes_all("", any) && !linre::Regex{}.takes_all("", any));
     CHECK(compiled("^\x01$", no_table).takes_some("/", printable) && !linre::Regex{}.takes_some("", any));
+    const linre::Regex::Lead unknown = compiled("^/a$", no_table).lead("/", printable), nothing = linre::Regex{}.lead("/", printable);
+    CHECK(unknown.bytes == "/" && unknown.ends && unknown.next == printable && nothing.bytes == "/" && !nothing.ends && nothing.next.none());
     CHECK(blind.anchored_start() && blind.anchored_end());
     CHECK(!compiled("a", no_table).anchored_start() && !compiled("a", no_table).anchored_end());
     // A pattern not compiled matches nothing and says nothing.

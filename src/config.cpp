@@ -2646,6 +2646,19 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
     auto at = [&](const rewrite::Rule& r) { return where + " [[rewrite]] #" + std::to_string(r.index + 1); };
     auto note = [&](const char* code, std::string text) { site.rewrite_notes.emplace_back(code, std::move(text)); };
     std::string scratch;
+    // A redirect rule takes every path it names: the redirect table is asked first. A no_file rule is
+    // still reached where an always rule leads to those paths, which the redirect table is not asked about.
+    auto redirected = [&](const rewrite::Rule& r, auto&& takes_all_of) {
+        for (const RedirectRule& rr : site.redirects.rules) {
+            if (!rr.params.empty() || !takes_all_of(rr)) continue;
+            const std::string redirect = "the [[site.redirect]] rule from = \"" + rr.text + "\"" + (rr.exact ? " (exact)" : "");
+            if (r.when == When::always)
+                fail(at(r) + ": the rule " + described(r) + " can never apply: " + redirect + " answers every path it names first (a redirect comes before a rewrite)");
+            note("rewrite_behind_redirect", "the rule " + described(r) + " is not asked for the paths it names as the client sends them: " + redirect +
+                                                " answers them first; it is asked only where an always rule leads to them");
+            return;
+        }
+    };
     for (const rewrite::Rule& r : set.rules) {
         if (r.match == Match::regex) continue;
         const bool exact = r.match == Match::exact;
@@ -2656,17 +2669,7 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
             if (own && below)
                 fail(at(r) + ": the rule " + described(r) + " can never apply: refuse answers 404 for the paths it names, before any rule is asked");
         }
-        // A redirect rule takes every path it names: the redirect table is asked first. A no_file rule is
-        // still reached where an always rule leads to those paths, which the redirect table is not asked about.
-        for (const RedirectRule& rr : site.redirects.rules) {
-            if (!rr.params.empty() || !(rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from))) continue;
-            const std::string redirect = "the [[site.redirect]] rule from = \"" + rr.text + "\"" + (rr.exact ? " (exact)" : "");
-            if (r.when == When::always)
-                fail(at(r) + ": the rule " + described(r) + " can never apply: " + redirect + " answers every path it names first (a redirect comes before a rewrite)");
-            note("rewrite_behind_redirect", "the rule " + described(r) + " is not asked for the paths it names as the client sends them: " + redirect +
-                                                " answers them first; it is asked only where an always rule leads to them");
-            break;
-        }
+        redirected(r, [&](const RedirectRule& rr) { return rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from); });
     }
     const std::bitset<256>& path_bytes = rewrite::path_bytes();
     linre::Scratch matching;
@@ -2678,6 +2681,17 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
         for (std::size_t p = 0; p < kind.pattern_rule.size(); ++p) {
             const rewrite::Rule& r = set.rules[kind.pattern_rule[p]];
             const linre::Regex& re = kind.patterns[p];
+            // A pattern's paths all a redirect rule's: proved on its match table from what every path it
+            // takes begins with, whether one is that alone, and the bytes the others go on with; asked
+            // only where some rule's path may begin one of its matches, which a covered pattern's must.
+            if (std::ranges::any_of(site.redirects.rules, [&](const RedirectRule& rr) { return re.may_begin_with(rr.from); })) {
+                const linre::Regex::Lead lead = re.lead("/", path_bytes);
+                const bool slash_only = (lead.next & ~std::bitset<256>().set('/')).none();
+                redirected(r, [&](const RedirectRule& rr) {
+                    if (rr.exact) return lead.ends && lead.next.none() && lead.bytes == rr.from;
+                    return redirect::covers(rr, lead.bytes) && (lead.bytes.size() > rr.from.size() || rr.from.back() == '/' || slash_only);
+                });
+            }
             // A pattern that takes every path, in the words that fit its result. Under no_file that is the
             // usual form and says nothing of itself; a rule of its kind it leaves unasked is named.
             if (takes_all && when == When::no_file) note("rewrite_never_asked", "the rule " + described(r) + " is never asked: the rule " + described(*takes_all) +

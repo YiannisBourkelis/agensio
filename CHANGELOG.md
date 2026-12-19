@@ -56,6 +56,22 @@
   matcher) and `test_rewrite_rules`, which fails on the code before; two tests that wrote such a
   pattern to check the TOML escaping write `^/a(?:\x01|b)$` now.
 
+- **Rewrite rules: a pattern every path of which a redirect rule answers first is judged as a prefix
+  rule is.** An exact or prefix rewrite rule under a redirect rule was refused when `always` (the
+  redirect answers first, so it can never apply) and noted when `no_file` (`rewrite_behind_redirect`:
+  it is reached only where an `always` rule leads to its paths). A pattern was asked nothing, so
+  `^/old/(.*)$` beside a redirect from `/old` loaded without a word either way. It is judged the
+  same now: refused when `always`, noted when `no_file`. The proof is read off the compiled pattern
+  (`linre::Regex::lead`: the bytes every path it takes begins with, whether one is those bytes
+  alone, and the bytes the others go on with), so it is exact: a pattern that also takes `/oldies`,
+  `/new/x` or, under `(?i)`, `/OLD/x`, which the redirect does not, loads as before. A configuration
+  holding such an `always` rule no longer loads; `agensio -t` names the rule and the redirect. Asked
+  at load only, and only where a redirect rule's path may begin one of the pattern's matches; a
+  request pays nothing. Reported by the test VPS (alpha.159, F4). Tests: `test_rewrite_config` (a
+  prefix redirect, one ending in `/`, an exact one, one with a query parameter, and the patterns it
+  does not cover), which fails on the code before; the library's (a table of cases, and every text
+  of a small alphabet against the matcher).
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

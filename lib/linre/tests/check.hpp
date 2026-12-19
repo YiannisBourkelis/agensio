@@ -4,8 +4,8 @@
 // the table, the backtracker, the Pike machine and the automatic choice must agree on whether the
 // text matches, the three that record groups on every group, and what the pattern says of itself
 // (its shortest match, where its matches begin and end, which bytes a matching text may begin
-// with, whether some or every text that begins with some bytes matches) must hold of the match
-// found. Any disagreement aborts.
+// with, whether some or every text that begins with some bytes matches, what every match begins
+// with) must hold of the match found. Any disagreement aborts.
 //
 // An input whose first byte has its top bit set is a list of patterns instead: a line each, an
 // empty line, then the text. Those that compile are joined into a Set, whose answer must be the
@@ -106,6 +106,17 @@ inline void one(const std::uint8_t* data, std::size_t size) {
             if (re.takes_some(text.substr(0, k), any) != re.may_begin_with(text.substr(0, k)))
                 fail("takes_some and may_begin_with disagree where any byte may follow", pattern, text);
         }
+        // What every matching text begins with: this one, when it matches, begins with those bytes
+        // and is them alone where one may be, or goes on with a byte a longer one may; a pattern
+        // that matches no text answers the empty bytes, no and none.
+        const linre::Regex::Lead lead = re.lead({}, any);
+        if (by_pike == 1) {
+            if (!text.starts_with(lead.bytes)) fail("a text matches that does not begin with what every match begins with", pattern, text);
+            const bool goes_on = text.size() == lead.bytes.size() ? lead.ends : lead.next.test(static_cast<unsigned char>(text[lead.bytes.size()]));
+            if (!goes_on) fail("a text matches that goes on from what every match begins with as no match may", pattern, text);
+        }
+        if (!re.takes_some({}, any) && (!lead.bytes.empty() || lead.ends || lead.next.any()))
+            fail("a pattern that matches no text says what its matches begin with", pattern, text);
     }
     if (re.table_states() == 0 && !may) fail("a pattern without its table says what it cannot know", pattern, text);
     if (by_pike != 1) return;

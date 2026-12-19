@@ -14155,6 +14155,21 @@ static void test_rewrite_config() {
     CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b", "when = \"no_file\"\n")), "can never apply: refuse answers 404"));
     CHECK_EQ(load("", redirect_old + rw("/old/x", "/b", "when = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
     CHECK_EQ(load("", redirect_old + rw("/old", "/b", "match = \"exact\"\nwhen = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
+    // A pattern every path of which a redirect rule takes, proved on its match table, the same way
+    // (alpha.160, the test VPS's F4); one that takes a path more is the pattern's to answer there.
+    CHECK(has(load("", redirect_old + re("^/old/(.*)$", "/b/$1")), "can never apply: the [[site.redirect]] rule from = \"/old\""));
+    CHECK(has(load("", redirect_old + re("^/old(?:/(.*))?$", "/b/$1")), "answers every path it names first"));
+    CHECK(has(load("", redirect_old + re("^/old/(\\d+)\\.html$", "/b?id=$1")), "can never apply"));
+    CHECK(has(load("", "[[site.redirect]]\nfrom = \"/old/\"\nto = \"/new/\"\nstatus = 301\n" + re("^/old/(.*)$", "/b/$1")), "can never apply"));
+    CHECK_EQ(load("", redirect_old + re("^/old/(.*)$", "/b/$1", "when = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
+    CHECK_EQ(load("", redirect_old + re("^/old(.*)$", "/b/$1")), std::string("ok:"));           // /oldies is not the redirect's
+    CHECK_EQ(load("", redirect_old + re("^/(?:old|new)/(.*)$", "/b/$1")), std::string("ok:"));  // nor /new/x
+    CHECK_EQ(load("", redirect_old + re("(?i)^/old/(.*)$", "/b/$1")), std::string("ok:"));      // nor /OLD/x: a redirect rule is case-sensitive
+    const std::string redirect_exact = "[[site.redirect]]\nfrom = \"/old\"\nmatch = \"exact\"\nto = \"/new\"\nstatus = 301\n";
+    CHECK(has(load("", redirect_exact + re("^/old$", "/b")), "can never apply") && has(load("", redirect_exact + re("^/ol(d)$", "/b$1")), "can never apply"));
+    CHECK_EQ(load("", redirect_exact + re("^/old/?$", "/b")), std::string("ok:"));  // /old/ is still the pattern's
+    CHECK_EQ(load("", "[[site.redirect]]\nfrom = \"/old?p=1\"\nmatch = \"exact\"\nto = \"/new\"\nstatus = 301\n" + re("^/old$", "/b")),
+             std::string("ok:"));  // only with that parameter
 
     // --- noted
     CHECK_EQ(load("", re("^/(.*)$", "/index.php?u=$1")), std::string("ok:rewrite_takes_every_path;"));

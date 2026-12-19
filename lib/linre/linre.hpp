@@ -156,6 +156,19 @@ public:
     // ^/a\x01$ matches none). The same walk, ended by the first row that answers yes; exact, and a
     // proof when false. A pattern without its table answers true, which says nothing. It allocates.
     bool takes_some(std::string_view prefix, const std::bitset<256>& rest) const;
+    // What every text this pattern matches begins with, among those that begin with `prefix` and
+    // hold after it only bytes of `rest`: the bytes they all share, whether one of them is those
+    // bytes alone, and the bytes a longer one goes on with. ^/old/(\d+)$ from "/": "/old/", no, the
+    // ten digits; ^/old(?:/.*)?$: "/old", yes, '/'. A pattern that matches no such text: `prefix`,
+    // no, none. "Do these rules cover every path this one takes?" Exact, read off the match table
+    // (the rows from which a match can still be reached, found once backwards); a pattern without
+    // its table answers `prefix`, yes and `rest`, which says nothing. It allocates.
+    struct Lead {
+        std::string bytes;
+        bool ends = false;
+        std::bitset<256> next;
+    };
+    Lead lead(std::string_view prefix, const std::bitset<256>& rest) const;
 
     // One matcher alone: 1 a match, 0 none, -1 when that matcher does not apply to this pattern and
     // text (no table was built; the text is too long for the backtracker's memory). For tests.

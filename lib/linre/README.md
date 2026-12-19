@@ -71,6 +71,7 @@ re.anchored_end();         // no match ends before the text's end
 re.may_begin_with("/");    // whether some text that begins with these bytes matches
 re.takes_all("/", bytes);  // whether every text that begins with them, and goes on with bytes of that class, matches
 re.takes_some("/", bytes); // whether some such text matches
+re.lead("/", bytes);       // the bytes every such match begins with, and what follows them
 ```
 
 - `anchored_start()` and `anchored_end()` are read off the compiled program, so they see what the
@@ -96,6 +97,15 @@ re.takes_some("/", bytes); // whether some such text matches
   `^/a\nb$` matches no request path, a line feed being a byte no path holds, and `^/a(?:\n|b)$`
   does. Exact, a proof when false; a pattern without its table answers true, which says nothing.
   It allocates as `takes_all` does.
+- `lead(prefix, rest)` answers what the matches among those texts share: `bytes`, what every one
+  begins with (`prefix` and more); `ends`, whether one is `bytes` alone; `next`, the bytes of
+  `rest` a longer one goes on with after them. `^/old/(\d+)$` from `/`: `/old/`, no, the ten
+  digits; `^/old(?:/.*)?$`: `/old`, yes, `/`; a pattern that matches none of them: `prefix`, no,
+  none. "Does this rule take only paths another rule takes?" is answered from them. Exact: the
+  rows from which a match can still be reached are found once, backwards over the columns of
+  `rest`, then the walk goes forwards while no match ends and one byte alone goes on to such a
+  row. A pattern without its table answers `prefix`, yes and `rest`, which says nothing. It
+  allocates (a few words a row and column).
 
 ## The syntax
 

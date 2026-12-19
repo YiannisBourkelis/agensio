@@ -595,13 +595,19 @@ application is sent the target as the client sent it.
 - two rules of one `match` with the same `from` and `when`;
 - an exact or prefix rule no request can reach: `refuse` covers its whole `from` (either kind: a
   refused path is refused where it is asked for and where a rule leads to it); or, for an `always`
-  rule, a redirect rule takes every path it names (the redirect answers first).
+  rule, a redirect rule takes every path it names (the redirect answers first). The last for a
+  pattern too since 0.1.0-alpha.160 (the test VPS's F4 on alpha.159): asked of the compiled
+  pattern, `linre::Regex::lead`, the bytes every path it takes begins with, whether one is those
+  bytes alone and the bytes the others go on with; a prefix redirect from `/old` takes them all
+  when they begin `/old/`, or are `/old` and go on only with `/`; an exact one when the pattern
+  takes that one path alone. Exact, so a pattern that also takes `/oldies` or `/OLD/x` loads.
 
 **Noted** (`-t`, the error log, health, and the answer of the `site_update` that made it, as
 `redirect_notes` are):
 
-- a `no_file` rule whose `from` a redirect rule covers: it is reached only through an `always`
-  rule's result, which the redirect table is not asked about;
+- a `no_file` rule whose `from` a redirect rule covers, or every path of whose pattern one does
+  (as above): it is reached only through an `always` rule's result, which the redirect table is
+  not asked about;
 - a rule whose whole result is fixed (no group, and no remainder kept) and which the site's own
   rules answer 404 (a refused path, a `deny` location): the same walk `path_check` does. It
   judges the rules, never what is on the disk;

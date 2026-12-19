@@ -2007,18 +2007,18 @@ bool Regex::may_begin_with(std::string_view prefix) const noexcept {
     return ((m.reach[row >> 6] >> (row & 63)) & 1) != 0;
 }
 
-// The rows of the match table a text that begins with `prefix` and goes on with bytes of `rest` can
-// be in when it ends, each asked whether such a text matches there: whether every one does (`all`), or
-// some one. Row 1 matches whatever follows, row 0 nothing; each row is visited once.
-static bool ends_matching(const Compiled& m, std::string_view prefix, const std::bitset<256>& rest, bool all) {
-    const u16* t = m.table.data();
-    const u32 stride = m.stride, eot = stride - 1;
+// The row a text that begins with `prefix` is in after it.
+static u32 row_after(const Compiled& m, std::string_view prefix) noexcept {
     u32 s = m.start;
     for (const char ch : prefix) {
-        if (s <= stride) break;  // "no" and "yes" lead to themselves
-        s = t[s + m.cls[static_cast<u8>(ch)]];
+        if (s <= m.stride) break;  // "no" and "yes" lead to themselves
+        s = m.table[s + m.cls[static_cast<u8>(ch)]];
     }
-    // The classes a byte of `rest` falls in: a row is left through these columns alone.
+    return s / m.stride;
+}
+
+// The classes a byte of `rest` falls in: a row is left through these columns alone.
+static std::vector<u32> columns_of(const Compiled& m, const std::bitset<256>& rest) {
     std::vector<u32> columns;
     std::bitset<256> listed;
     for (u32 b = 0; b < 256; ++b)
@@ -2026,13 +2026,29 @@ static bool ends_matching(const Compiled& m, std::string_view prefix, const std:
             listed.set(m.cls[b]);
             columns.push_back(m.cls[b]);
         }
+    return columns;
+}
+
+// Whether a text that ends in this row matches: row 1 whatever follows, row 0 never.
+static bool ends_here(const Compiled& m, u32 row) noexcept {
+    return row == 1 || (row != 0 && m.table[std::size_t{row} * m.stride + m.stride - 1] == m.stride);
+}
+
+// The rows of the match table a text that begins with `prefix` and goes on with bytes of `rest` can
+// be in when it ends, each asked whether such a text matches there: whether every one does (`all`), or
+// some one. Row 1 matches whatever follows, row 0 nothing; each row is visited once.
+static bool ends_matching(const Compiled& m, std::string_view prefix, const std::bitset<256>& rest, bool all) {
+    const u16* t = m.table.data();
+    const u32 stride = m.stride;
+    const std::vector<u32> columns = columns_of(m, rest);
+    const u32 first = row_after(m, prefix);
     std::vector<u64> seen((std::size_t{m.states} + 63) / 64, 0);
-    std::vector<u32> todo{s / stride};
-    seen[todo[0] >> 6] |= u64{1} << (todo[0] & 63);
+    std::vector<u32> todo{first};
+    seen[first >> 6] |= u64{1} << (first & 63);
     while (!todo.empty()) {
         const u32 row = todo.back();
         todo.pop_back();
-        const bool yes = row == 1 || (row != 0 && t[std::size_t{row} * stride + eot] == stride);
+        const bool yes = ends_here(m, row);
         if (yes != all) return yes;  // all: a row that answers no settles it; some: one that answers yes
         if (row <= 1) continue;      // both lead to themselves
         for (const u32 c : columns) {
@@ -2056,6 +2072,60 @@ bool Regex::takes_some(std::string_view prefix, const std::bitset<256>& rest) co
     if (!impl_ || prefix.size() > kMaxText) return false;
     if (impl_->table.empty()) return true;  // not known without the table
     return ends_matching(*impl_, prefix, rest, false);
+}
+
+Regex::Lead Regex::lead(std::string_view prefix, const std::bitset<256>& rest) const {
+    if (!impl_ || prefix.size() > kMaxText) return Lead{std::string(prefix), false, {}};
+    const Compiled& m = *impl_;
+    if (m.table.empty()) return Lead{std::string(prefix), true, rest};  // not known without the table
+    const u16* t = m.table.data();
+    const u32 stride = m.stride;
+    // The rows from which bytes of `rest` still reach a match: the rows that match where the text
+    // ends, and every row that leads to one, found backwards over the columns of `rest`.
+    // The edges into each row are kept together: `first[r]` to `first[r + 1]` of `from`.
+    const std::vector<u32> columns = columns_of(m, rest);
+    std::vector<u32> first(std::size_t{m.states} + 1, 0), from(std::size_t{m.states} * columns.size());
+    for (u32 row = 2; row < m.states; ++row)
+        for (const u32 c : columns) ++first[t[std::size_t{row} * stride + c] / stride + 1];
+    for (u32 row = 0; row < m.states; ++row) first[row + 1] += first[row];
+    std::vector<u32> filled(first.begin(), first.end() - 1);
+    for (u32 row = 2; row < m.states; ++row)
+        for (const u32 c : columns) from[filled[t[std::size_t{row} * stride + c] / stride]++] = row;
+    std::vector<bool> live(m.states);
+    std::vector<u32> todo;
+    for (u32 row = 1; row < m.states; ++row)
+        if (ends_here(m, row)) {
+            live[row] = true;
+            todo.push_back(row);
+        }
+    while (!todo.empty()) {
+        const u32 row = todo.back();
+        todo.pop_back();
+        for (u32 e = first[row]; e < first[row + 1]; ++e)
+            if (!live[from[e]]) {
+                live[from[e]] = true;
+                todo.push_back(from[e]);
+            }
+    }
+    // Then forwards while no match ends and one byte alone goes on to one. A row passed twice would
+    // be a loop no match leaves, which no live row is, so the walk ends; the bound is for certainty.
+    Lead lead{std::string(prefix), false, {}};
+    for (u32 row = row_after(m, prefix);;) {
+        lead.ends = ends_here(m, row);
+        lead.next.reset();
+        u32 byte = 0, to = 0;
+        for (u32 b = 0; b < 256; ++b) {
+            if (!rest[b]) continue;
+            const u32 next = row <= 1 ? row : t[std::size_t{row} * stride + m.cls[b]] / stride;
+            if (!live[next]) continue;
+            lead.next.set(b);
+            byte = b;
+            to = next;
+        }
+        if (lead.ends || lead.next.count() != 1 || lead.bytes.size() >= std::size_t{prefix.size()} + m.states) return lead;
+        lead.bytes.push_back(static_cast<char>(byte));
+        row = to;
+    }
 }
 
 void Regex::prepare(Scratch& scratch) const {

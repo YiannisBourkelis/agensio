@@ -250,7 +250,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   class `rest`: a walk over the table's rows such texts reach, each asked for a text that ends there; exact, a
   proof when true, false without the table; it allocates, so for a rule's load only), and `Regex::takes_some(prefix,
   rest)` (some such text matches, the same walk: a pattern only a control character's path would meet is refused
-  with it, alpha.160). Built by the root
+  with it, alpha.160) and `Regex::lead(prefix, rest)` (the bytes every such match begins with, whether one is
+  those alone and the bytes the others go on with, exact: what a pattern rule under a redirect is judged by,
+  alpha.160). Built by the root
   `CMakeLists.txt` with the server's hardening for its unit tests (`linre_tests`, ctest
   `linre_unit`), its fuzzer and `build/agensio_bench_regex` (`tests/bench_regex.cpp`: `redirect::match` and
   `refuse::match` beside the same rules as expressions). Held to RE2 by `lib/linre/tests/diff.sh BUILD`, which
@@ -905,7 +907,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   every change waiting for approval.
   `parse_rewrites` and `check_rewrites` in `config.cpp`: a site's rules compiled once at load (`rewrite::build`,
   `SiteConfig::rewrites`, a shared pointer; `rewrite_always`, `rewrite_no_file` say which kinds it has), an exact
-  or prefix rule that `refuse` covers whole refused, an `always` one a redirect rule covers whole refused, the
+  or prefix rule that `refuse` covers whole refused, an `always` one a redirect rule covers whole refused (a pattern
+  too, proved by `linre::Regex::lead`, alpha.160), the
   notes `rewrite_takes_every_path`, `rewrite_one_answer`, `rewrite_behind_pattern`, `rewrite_result_refused`,
   `rewrite_skips_validation`, `rewrite_empty_repeat`, `rewrite_long_path`, and of the `no_file` kind
   `rewrite_behind_redirect`, `rewrite_never_asked` and `rewrite_no_lookup`, through `access_notices` (`-t`, the

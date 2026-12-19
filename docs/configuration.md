@@ -3655,8 +3655,10 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   digit, a group the pattern lacks, a final `?`; `remainder` on a rule that is not a prefix rule,
   `query` or `remainder` beside `"unchanged"`, query parameters in `from`; `status` or `cache`
   (they are `[[site.redirect]]`'s); the same `from` twice in one `when`; an exact or prefix rule no
-  request can reach, because `refuse` covers its whole `from`, or, for an `always` rule, a
-  redirect rule answers every path it names first.
+  request can reach, because `refuse` covers its whole `from`; an `always` rule, of any `match`,
+  every path of which a redirect rule answers first (`^/old/(.*)$` beside a redirect from `/old`;
+  for a pattern since 0.1.0-alpha.160, proved on its compiled form: a pattern that also takes
+  `/oldies` or `/OLD/x`, which the redirect does not, loads).
 - **Noted** by `agensio -t`, the error log and health: a rule whose fixed result the site's own
   rules answer `404` (`rewrite_result_refused`); a pattern that takes every path of the site, in
   the words that fit its result (`rewrite_takes_every_path`, and `rewrite_one_answer` when every
@@ -3664,8 +3666,8 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   pattern that takes its paths first (`rewrite_behind_pattern`); a rule over the certificate
   validation paths (`rewrite_skips_validation`); a pattern that repeats something that can match
   nothing, as `(a*)*` does, which engines read differently (`rewrite_empty_repeat`); the 414 of
-  long paths above (`rewrite_long_path`). Of the `no_file` rules: one a redirect rule covers
-  (`rewrite_behind_redirect`), a rule a catch-all pattern of its kind before it leaves unasked
+  long paths above (`rewrite_long_path`). Of the `no_file` rules: one a redirect rule covers, a
+  pattern too (`rewrite_behind_redirect`), a rule a catch-all pattern of its kind before it leaves unasked
   (`rewrite_never_asked`; the catch-all itself, the usual form of a `no_file` rule, says nothing),
   and `no_file` rules on a site where no location looks for a file or a script, every location
   proxied or `deny` (`rewrite_no_lookup`).
