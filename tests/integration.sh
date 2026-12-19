@@ -1982,6 +1982,8 @@ check "access: behind a trusted proxy the forwarded client decides" "200 403" "$
 check "access: a rule on a directory's index file holds when the directory is asked for: refused outside it, served inside it" "403 200 403" "$(ah $A/) $(ah -H 'X-Forwarded-For: 203.0.113.5' $A/) $(ah $A/index.html)"
 check "access: report mode serves and logs the refusal it would have made" "404 yes" "$(sleep 1.1; ah $A/report/x) $(sleep 1.2; grep -q 'access would refuse: .*rule /report' bench/tmp/error.log && echo yes)"
 check "access: a refusal is logged with the rule and the address tested" "yes" "$(grep -q 'access refused: .*access.test.*rule /admin.*127\.0\.0\.1' bench/tmp/error.log && echo yes)"
+check "access: a refusal on the path the request was led to (a directory's index) names the address asked for too" "yes" \
+  "$(sleep 1.1; ah $A/ > /dev/null; sleep 1.2; grep -q 'access refused: site access.test rule /index.html (exact) .* GET /index.html (the answer for /)$' bench/tmp/error.log && echo yes)"
 check "access: HTTP/2 refuses the same way" "403 200" "$(command curl -sS --http2-prior-knowledge -o /dev/null -w '%{http_code}' -H 'Host: access.test' $A/admin/) $(command curl -sS --http2-prior-knowledge -o /dev/null -w '%{http_code}' -H 'Host: access.test' $A/sub/)"
 check "access: a TLS site refuses the same way" "403 200" "$(command curl -sSk -o /dev/null -w '%{http_code}' https://127.0.0.1:8103/admin/) $(command curl -sSk -o /dev/null -w '%{http_code}' https://127.0.0.1:8103/)"
 if [ $H3 = 1 ]; then

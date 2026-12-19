@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8083/wp-admin/index.php
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   834.23us  172.93us   5.48ms   88.38%
+    Req/Sec    19.32k     2.11k   22.65k    58.82%
+  392007 requests in 5.10s, 61.31MB read
+Requests/sec:  76868.74
+Transfer/sec:     12.02MB

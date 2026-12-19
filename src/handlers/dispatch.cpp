@@ -96,7 +96,7 @@ bool Dispatcher::admit(Stream& s, const SiteConfig& site, std::string_view path,
             if (!s.conn.client_address.empty() && s.conn.peer)
                 l.append(" (from X-Forwarded-For; peer ").append(s.conn.peer->peer_ip().to_string()).append(")");
             l.append(" ").append(s.request.method_name).append(" ").append(path.substr(0, 200));
-            if (ws.rewritten) l.append(" (a rewrite rule's answer for ").append(std::string_view(ws.asked_path).substr(0, 200)).append(")");
+            l.append(asked_note(s, ws, path, false));
             return l;
         };
         WorkerState::AccessLog& al = ws.access_log;
@@ -238,7 +238,7 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
     }
     if (parsed == auth::Parsed::malformed) {
         auth_failed_line(client.to_string(), site.server_names.front(), rule.realm, "", "malformed credentials", s.request.method_name, ws.path,
-                         ws.rewritten ? std::string_view(ws.asked_path) : std::string_view());
+                         asked_note(s, ws, ws.path, true));
         auth_challenge(s, rule);
         return AuthOutcome::answered;
     }
@@ -294,8 +294,7 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
     job.client = client.to_string();
     job.method.assign(s.request.method_name);
     job.path = ws.path;
-    if (ws.rewritten) job.asked = ws.asked_path;
-    else job.asked.clear();
+    job.asked = asked_note(s, ws, ws.path, true);
     job.key = key;
     job.known = user != nullptr;
     job.locked = user && user->locked;
@@ -398,15 +397,15 @@ void Dispatcher::auth_busy(Stream& s) {
 
 // One line per failed login, for the owner and fail2ban: the client first (a name the client
 // chose comes later and is escaped, so it cannot pass for another address), never the password.
-// `asked`: the address the client asked for when a rewrite rule led the request to `path`, the rule's
-// own; the line names both, after everything the fail2ban filter reads.
+// `asked`: asked_note's, naming the address the client asked for when a rewrite rule, a try_files
+// fallback or a directory's index led the request to `path`; after everything the fail2ban filter reads.
 void Dispatcher::auth_failed_line(std::string_view client, std::string_view site, std::string_view realm, std::string_view user,
                                   std::string_view reason, std::string_view method, std::string_view path, std::string_view asked) {
     if (!log_ || !log_->enabled(LogLevel::warn)) return;
     std::string line = "auth failed: client ";
     line.append(client).append(" site ").append(site).append(" realm \"").append(log_text(realm)).append("\" user \"");
     line.append(log_text(user)).append("\" (").append(reason).append(") ").append(log_text(method)).append(" ").append(log_text(path.substr(0, 200)));
-    if (!asked.empty()) line.append(" (a rewrite rule's answer for ").append(log_text(asked.substr(0, 200))).append(")");
+    line.append(asked);
     log_->warn(line);
 }
 

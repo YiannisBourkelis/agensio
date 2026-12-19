@@ -3673,7 +3673,8 @@ or a prefix rule go on at any length); `agensio -t` notes it.
   proxied or `deny` (`rewrite_no_lookup`).
 - **In the logs:** the access log shows the request as sent. A refusal by an address rule, a
   failed password and an application's failure name both paths in the error log: `... (a rewrite
-  rule's answer for /team)`.
+  rule's answer for /team)`. The first two do so behind a `try_files` fallback or a directory's
+  index too (since 0.1.0-alpha.160): `... GET /vault/index.html (the answer for /front/missing)`.
 - **Cost:** a site without rules pays one test of a flag. With rules, an exact rule is one hash
   lookup, the patterns are asked as one table in one pass over the path whatever their number,
   and prefix rules are found behind a test of the path's first byte. The result is written into
@@ -4847,7 +4848,9 @@ mean "through my account".
 **The answer.** `403 Forbidden`, with `Cache-Control: no-store` (it differs per client) and a
 line naming the address that was tested, so a user whose address changed can say which one the
 server saw. The error log gets one `warn` line a second per worker, `access refused: site S
-rule /wp-admin allows @office; client 198.51.100.4 GET /wp-admin/`; the refusals held back are
+rule /wp-admin allows @office; client 198.51.100.4 GET /wp-admin/`, and where the request was led
+to that path (a `try_files` fallback, a directory's index, a rewrite rule) the address asked for
+after it, `GET /index.html (the answer for /)`; the refusals held back are
 counted, `(N more refusals since the last such line, not written)`, written with the next line
 or on its own once the second is over. The access log has every 403 with its client as usual,
 and the `agensio-denied` fail2ban jail (section 18) bans an address that keeps hitting a
@@ -4998,8 +5001,10 @@ the cache's own rule for authenticated requests (RFC 9111 3.5).
 otherwise, never a name a refused request claimed (JSON: `"user"`). Each failed login is one
 `warn` line, the client first so a name the client chose cannot pass for another address:
 `auth failed: client 198.51.100.4 site shop.example realm "Shop staging" user "anna" (wrong
-password) GET /`. The reasons are `wrong password`, `unknown user`, `expired`, `locked user`
-and `malformed credentials`; the challenge itself, which every browser meets before it sends
+password) GET /`, with the address asked for after it where the request was led to that path,
+`(the answer for /front/missing)` behind a `try_files` fallback or a directory's index, `(a rewrite
+rule's answer for /team)` behind a rewrite rule. The reasons are `wrong password`, `unknown user`,
+`expired`, `locked user` and `malformed credentials`; the challenge itself, which every browser meets before it sends
 a login, writes nothing. The `agensio-auth` fail2ban jail (section 18, `docs/fail2ban.md` 2c)
 counts these lines but `expired`, a right password: ten in ten minutes ban the address for an
 hour; it reads the error log, so that must be a file at `warn` (the package's default; health

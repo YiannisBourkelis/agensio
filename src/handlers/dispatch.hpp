@@ -24,6 +24,11 @@ namespace agensio {
 // A client's text (a user name, a method, a path) as an error-log line writes it: quotes, backslashes and
 // bytes outside printable ASCII as \xHH, at most 128 bytes, so it cannot forge another field.
 std::string log_text(std::string_view v);
+// The note an error-log line about `path` ends with when the client asked for another address, the
+// normalised path of its request: " (a rewrite rule's answer for X)" behind a rewrite rule, " (the answer
+// for X)" behind a try_files fallback or a directory's index routed as a request for it; "" when `path` is
+// what was asked for. X at most 200 bytes, through log_text when `escaped`. Cold (dispatch_notes.cpp).
+std::string asked_note(const Stream& s, const WorkerState& ws, std::string_view path, bool escaped);
 
 class Dispatcher {
 public:

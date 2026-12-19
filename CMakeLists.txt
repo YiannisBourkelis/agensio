@@ -227,6 +227,7 @@ set(AGENSIO_CORE_SOURCES
   src/handlers/cgi.cpp
   src/handlers/upstream_common.cpp
   src/handlers/dispatch.cpp
+  src/handlers/dispatch_notes.cpp
   $<$<BOOL:${AGENSIO_HAS_AUTH}>:src/core/auth.cpp>
   $<$<BOOL:${AGENSIO_HAS_AUTH}>:src/services/authusers.cpp>
   $<$<BOOL:${AGENSIO_HTTPARENA}>:src/handlers/httparena.cpp>

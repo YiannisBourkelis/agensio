@@ -24,7 +24,7 @@ struct WorkerState {
     struct AuthJob {
         bool pending = false;
         std::string password, hash, user, site, realm, client, method, path;
-        std::string asked;  // the address asked for, when a rewrite rule led the request to `path`: the line names both
+        std::string asked;  // asked_note's: the address asked for, when a rule, a fallback or an index led the request to `path`
         auth::Key key{};
         bool known = false, locked = false;
         std::int64_t expires = 0;

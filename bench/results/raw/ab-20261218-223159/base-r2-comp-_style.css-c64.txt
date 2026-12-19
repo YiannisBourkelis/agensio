@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8087/style.css
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   205.13us  182.41us  13.73ms   97.63%
+    Req/Sec    80.92k     9.91k   91.20k    87.75%
+  1642281 requests in 5.10s, 9.91GB read
+Requests/sec: 322029.71
+Transfer/sec:      1.94GB

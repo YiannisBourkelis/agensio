@@ -340,6 +340,8 @@ check "the access log names the verified user, never the one a refused request c
   "$(grep '/private/doc.html' "$T/logs/access.log" | grep '" 200 ' | tail -1 | cut -d' ' -f4) $(grep '/private/doc.html' "$T/logs/access.log" | grep '" 401 ' | tail -1 | cut -d' ' -f4)"
 check "one auth failed line per failure, with the user, the client and the reason; none for the challenge; never the password" "yes yes 0" \
   "$(grep -q 'auth failed: client 127.0.0.1 site .* realm "Private" user "anna" (wrong password)' "$T/logs/error.log" && echo yes) $(grep -q 'auth failed: .*user "old" .*expired' "$T/logs/error.log" && echo yes) $(grep -c 'secret\|wrong1' "$T/logs/error.log")"
+check "a failure on the path a try_files fallback led to names the address asked for too; one on the path asked for names it once" "yes no" \
+  "$(grep -q 'auth failed: client 127.0.0.1 site .* realm "Vault" user "carl" (.*) GET /vault/index.html (the answer for /front/missing)$' "$T/logs/error.log" && echo yes || echo no) $(grep 'realm "Front" user "bob"' "$T/logs/error.log" | grep -q 'the answer for' && echo yes || echo no)"
 
 # Shared caches (2026-10-09): an answer from a password-protected path is never one a shared cache may
 # keep, whatever the application says. A shared cache (a CDN, Varnish, a caching proxy) may store a

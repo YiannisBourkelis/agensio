@@ -83,6 +83,18 @@
   the rules is a change and waits as before. The list is stored as given. Reported by the test VPS
   (alpha.159, F5). Tests: the gate's rows in `test_pending_changes`, which fail on the code before.
 
+- **Error log: a refusal or a failed password on a path the request was led to names the address
+  asked for.** Behind a rewrite rule the `access refused` and `auth failed` lines already ended with
+  `(a rewrite rule's answer for /team)`. Behind a `try_files` fallback, or a directory's index
+  routed as a request for it, they named only the path judged, so a failed login on
+  `/front/missing` that fell back into another rule's `/vault/index.html` read as a request for the
+  vault page. They end with `(the answer for /front/missing)` now; a line about the path asked for
+  is unchanged. The fail2ban filters read up to the reason and are not changed by it. Written only
+  beside a refusal or a failed password, in a file of its own (`handlers/dispatch_notes.cpp`), so
+  the routing code is not touched. Reported by the test VPS (alpha.159, its nit). Tests: a row of
+  `tests/auth.sh` and one of the integration suite, the first failing on the code before
+  (`auth: 58 passed, 1 failed`), the second shown failing by the same request to that build.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

@@ -265,7 +265,10 @@ sites without `[[site.auth]]` pay nothing.
 - **The error log**: one `warn` line per failed login, the client first and what the client
   chose escaped after it, never the password:
   `auth failed: client 198.51.100.4 site shop.example realm "Shop staging" user "anna" (wrong password) GET /cart`.
-  The reasons: `wrong password`, `unknown user`, `locked user`, `expired`, `malformed
+  Where the request was led to that path, the address asked for follows:
+  `(the answer for /front/missing)` behind a `try_files` fallback or a directory's index, `(a
+  rewrite rule's answer for /team)` behind a rewrite rule; the fail2ban filter reads up to the
+  client and is not changed by it. The reasons: `wrong password`, `unknown user`, `locked user`, `expired`, `malformed
   credentials`. The challenge writes nothing.
 
 ## 8. Managed sites: the users, the rule, the tools
