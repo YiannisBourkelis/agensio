@@ -94,6 +94,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Run one site on another PHP version](examples/php.md#run-one-site-on-another-php-version): `php = { version }` beside `[server] php_version`, a pool per site in its version's php-fpm, `php_versions`.
 - [Send PHP's output as it is produced](examples/php.md#send-phps-output-as-it-is-produced): `buffering = false` and what it costs in PHP children.
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
+- [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. Root additions on a managed site.
 - [Add headers to a preset's directory without losing its shield](examples/php.md#add-headers-to-a-presets-directory-without-losing-its-shield): an `add_headers`-only location joins the preset's; one more key replaces it. Root additions on a managed site.
 - [Take over a directory a preset shields](examples/php.md#take-over-a-directory-a-preset-shields): the site's own location at the shield's path, so one below it serves what the shield refused (Grav's `user/`, a theme's `.json`).
 

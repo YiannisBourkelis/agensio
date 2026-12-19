@@ -104,9 +104,10 @@ struct LocationConfig {
     bool script_exact = false;
     bool suffix = false;
     bool final = false;  // prefix only (nginx ^~): when it is the longest prefix match, suffix locations are skipped
-    // Suffix only: the script (the path up to the ending) must sit directly in this directory,
-    // "/" for the root, "/core/" for Drupal's core entry points; "" = anywhere. The Drupal
-    // preset sets it, after Drupal's own .htaccess, which refuses PHP below any other directory.
+    // Suffix only, the key scripts_only_directly_in: the script (the path up to the ending) must sit
+    // directly in this directory, "/" for the root, "/core/" for Drupal's core entry points; "" =
+    // anywhere. The Drupal preset writes two, after Drupal's own .htaccess, which refuses PHP below
+    // any other directory.
     std::string script_dir;
     std::vector<std::string> deny_suffixes;  // request paths ending with one of these get 404 (".php" under uploads)
     std::vector<std::string> allow_suffixes;  // when set, only paths ending with one of these are served (else 404)

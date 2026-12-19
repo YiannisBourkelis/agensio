@@ -584,7 +584,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   executed and any other `.php` is refused with 404, never served as source; Drupal: a
   `.php` runs only where Drupal's own `.htaccess` lets it (directly in the root or in
   `core/`, and the statistics script: `PhpPreset::php_dirs` and `entries`, one suffix
-  location per directory with `LocationConfig::script_dir`, `Router::script_in`, alpha.53),
+  location per directory with `LocationConfig::script_dir`, `Router::script_in`, alpha.53; the
+  location key `scripts_only_directly_in` since 2026-12-19, `docs/design-preset-keys.md` 4),
   front controller for the rest, Drupal's `.htaccess` refusals built in;
   the PHP presets are rows of `kPhpPresets` in `config.cpp` (served subdirectory, index,
   front controller, any `.php` or only one, refused suffixes, shielded directories,

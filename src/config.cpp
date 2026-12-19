@@ -716,9 +716,28 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         for (const auto& d : loc.allow_suffixes)
             if (d.size() < 2 || d[0] != '.') fail(where + ".allow_suffixes: entries are endings such as \".png\"");
     }
-    for (const auto& other : site.locations)
-        if (other.path == loc.path && other.exact == loc.exact && other.suffix == loc.suffix)
-            fail(where + ": duplicate location '" + loc.path + "'");
+    // A suffix location that takes a script only when it lies directly in one directory (Drupal's rule:
+    // "/" and "/core/"; docs/design-preset-keys.md 4). Matched against the normalised path as written,
+    // so a value normalisation would change could never match.
+    if (auto dir = t["scripts_only_directly_in"].value<std::string>()) {
+        if (!loc.suffix) fail(where + ": 'scripts_only_directly_in' applies to suffix locations only");
+        std::string norm;
+        if (!normalize_target(*dir, norm) || norm != *dir || dir->back() != '/' || dir->find('*') != std::string::npos)
+            fail(where + ".scripts_only_directly_in: a directory such as \"/\" or \"/core/\": it starts and ends with '/', is "
+                         "normalised (no '//', '.' or '..' segment, no escape) and holds no '*', '?', '#' or control character");
+        loc.script_dir = *dir;
+    } else if (t.contains("scripts_only_directly_in")) {
+        fail(where + ": 'scripts_only_directly_in' must be a string");
+    }
+    for (const auto& other : site.locations) {
+        if (other.path != loc.path || other.exact != loc.exact || other.suffix != loc.suffix) continue;
+        if (other.script_dir == loc.script_dir)
+            fail(where + ": duplicate location '" + loc.path + "'" + (loc.script_dir.empty() ? "" : " for scripts directly in " + loc.script_dir));
+        // The first of one ending in the order written whose directory matches takes the request.
+        if (other.script_dir.empty())
+            fail(where + ": the suffix location " + loc.path + " for scripts directly in " + loc.script_dir +
+                 " never answers: an earlier one for " + loc.path + " takes a script in any directory; write this one before it");
+    }
     if (auto root = t["root"].value<std::string>()) loc.root = resolve_root(base_dir, *root, where);
     else loc.root = site.root;
     if (auto alias = t["alias"].value<std::string>()) {
@@ -4107,7 +4126,7 @@ void explain_config(const Config& cfg, std::ostream& out) {
             out << "\n";
             const char* match = loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix";
             out << "path = \"" << loc.path << "\"\nmatch = \"" << match << "\"\n";
-            if (!loc.script_dir.empty()) out << "# only a script directly in " << loc.script_dir << " (the application's own rule)\n";
+            if (!loc.script_dir.empty()) out << "scripts_only_directly_in = \"" << loc.script_dir << "\"\n";
             if (loc.final) out << "final = true\n";
             if (!loc.deny_suffixes.empty()) print_list(out, "deny_suffixes", loc.deny_suffixes);
             if (!loc.allow_suffixes.empty()) print_list(out, "allow_suffixes", loc.allow_suffixes);
@@ -5053,7 +5072,7 @@ CacheCarry carry_cache_scopes(Config& fresh, const Config& running) {
             ++total;
             const LocationConfig* rl = nullptr;
             for (const LocationConfig& x : r->locations)
-                if (x.path == loc.path && x.exact == loc.exact && x.suffix == loc.suffix) rl = &x;
+                if (x.path == loc.path && x.exact == loc.exact && x.suffix == loc.suffix && x.script_dir == loc.script_dir) rl = &x;
             std::string what;
             if (!rl) what = "new";
             else if (serving_same(loc, site, *rl, *r, what)) {
@@ -6111,7 +6130,8 @@ json::Value preset_catalog() {
             std::string dirs;
             for (const char* d : p.php_dirs) dirs += std::string(dirs.empty() ? "" : " and ") + d;
             for (const char* e : p.entries) dirs += std::string(", and ") + e;
-            v.set("php", "a .php runs only directly in " + dirs + "; any other .php below a directory is refused (404), as the application's own server rules say");
+            v.set("php", "a .php runs only directly in " + dirs + "; any other .php below a directory is refused (404), as the application's own server rules say "
+                         "(a .php suffix location per directory with scripts_only_directly_in, which any site can write)");
         }
         v.set("front_controller", p.front_controller);
         json::Value refused = json::Value::array();

@@ -359,8 +359,10 @@ anything but GET, HEAD and OPTIONS answered 405 there). A directory whose index 
 answers 405 to a POST. For an application that lets its users
 upload files, name the scripts that run (exact `fastcgi` locations and a `.php` suffix location
 with `handler = "deny"`, or `rules.entry_points` on a managed site; section 15), or refuse
-`.php` where the uploads go (`refuse = ["/uploads/**/*.php"]`, section 6b): health says
-`php_any_script_runs` (information) until a site does one or the other.
+`.php` where the uploads go (`refuse = ["/uploads/**/*.php"]`, section 6b), or, where the
+application's own rules run only the scripts directly in some directories, write a `.php` suffix
+location per directory with `scripts_only_directly_in` (section 6; on a managed site in its root
+additions file): health says `php_any_script_runs` (information) until a site does one of these.
 
 **The project's public directory: `served_dir`.** An application that keeps `index.php` and
 its assets in `public/` and its code, `vendor/` and `.env` beside it names the project as `root`
@@ -620,14 +622,16 @@ index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # pretty paths reach the front controller
 
 [[site.location]]        # Drupal's own rule: a script directly in / runs (index.php, update.php)
-path = ".php"            # (shown by --explain as "only a script directly in /"; a preset rule,
-match = "suffix"         #  not a key a hand-written site can set)
+path = ".php"
+match = "suffix"
 handler = "fastcgi"
+scripts_only_directly_in = "/"
 
 [[site.location]]        # and a script directly in /core/ (install.php, authorize.php, rebuild.php)
 path = ".php"
 match = "suffix"
-handler = "fastcgi"      # "only a script directly in /core/"
+handler = "fastcgi"
+scripts_only_directly_in = "/core/"
 
 [[site.location]]        # the one deeper script Drupal's .htaccess lets run
 path = "/core/modules/statistics/statistics.php"
@@ -667,7 +671,10 @@ that runs still works (`/index.php/node/1`). Before alpha.53 any `.php` ran, as 
 recipes for Drupal do; a module's stray script was then executable from the web. A module
 whose documentation asks for a script of its own to be reachable (Drupal's `.htaccess`
 says to copy the statistics line for it) gets an exact `handler = "fastcgi"` location in
-the site's root additions (section 15).
+the site's root additions (section 15). The rule is the location key `scripts_only_directly_in`
+(section 6), which any site can write; before 0.1.0-alpha.160 only the preset could, and
+`--explain` printed it as a comment. A `.php` suffix location the site writes replaces both of the
+preset's, so a site that adds a directory writes all three.
 
 `.htaccess`, `.ht.sqlite` (Drupal's SQLite database), `.env` and `.git/` are dotfiles and
 stay hidden by the site default. A `.php` that does not exist answers 404 before php-fpm.
@@ -1436,6 +1443,7 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `final` | prefix only: nginx `^~` |
+| `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other goes to the prefix locations, where a PHP preset's root refuses it (404) and a site without a preset must refuse `.php` on its `/` itself (`deny_suffixes`), or the file is sent as source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
 | `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below, as Drupal's preset refuses its manifests |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
 | `add_headers` | response fields added on 200 and 304, e.g. `{ "Cache-Control" = "..." }` |

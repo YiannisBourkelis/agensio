@@ -1023,7 +1023,8 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
     };
     auto describe = [&](const LocationConfig& l) {
         const std::string from = from_of(l);
-        return "location " + l.path + " (" + (l.exact ? "exact" : l.suffix ? "suffix" : "prefix") + ", " + l.handler + (from.empty() ? "" : ", from " + from) + ")";
+        return "location " + l.path + " (" + (l.exact ? "exact" : l.suffix ? "suffix" : "prefix") +
+               (l.script_dir.empty() ? "" : ", scripts directly in " + l.script_dir) + ", " + l.handler + (from.empty() ? "" : ", from " + from) + ")";
     };
     // [[site.response_headers]] match the path asked for, never an internal target (docs/headers.md 1).
     const HeaderNode* header_node = site.response_headers.lookup(path);
@@ -1259,6 +1260,7 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         const LocationConfig& loc = Router::location(site, path);
         steps.push(path + ": " + describe(loc));
         json::Value lj = json::Value::object().set("path", loc.path).set("match", loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix").set("handler", loc.handler);
+        if (!loc.script_dir.empty()) lj.set("scripts_only_directly_in", loc.script_dir);
         if (const std::string from = from_of(loc); !from.empty()) lj.set("from", from);
         v.set("location", std::move(lj));
         if (encoded && loc.kind != HandlerKind::proxy && !site.encoded_slashes_allow)
@@ -2568,7 +2570,9 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         add("info", "php_any_script_runs", s.server_names.front(),
             "every .php file under " + s.root + " runs, wherever it sits: one a user manages to upload into a directory of the site would run too",
             "name the scripts that run in rules.entry_points (site_update; at most 16, the front controller among them), or refuse PHP where the "
-            "application stores uploads (rules.refuse, \"/uploads/**/*.php\"); an application that lets nobody write under its served directory needs neither");
+            "application stores uploads (rules.refuse, \"/uploads/**/*.php\"), or, where the application's own server rules run only the "
+            "scripts directly in some directories, write one .php location per directory with scripts_only_directly_in in the site's root "
+            "additions file (site_show names it); an application that lets nobody write under its served directory needs none of these");
     }
     // What a site keeps out of its logs (access_log_exclude_paths, docs/configuration.md 8b): said, so an
     // agent reading the logs knows why requests there leave no line.

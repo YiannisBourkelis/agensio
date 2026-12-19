@@ -1124,8 +1124,9 @@ the project (`web/public` works too); one that leaves it, through `..` or a syml
 What is easy to get wrong: on `app = "php"` every `.php` under the served directory runs. For an
 application that lets its users upload files (avatars, attachments), that includes a script one
 of them disguises as a picture, so name the scripts that run, as above; health says
-`php_any_script_runs` until a site does, or refuses `.php` where uploads go
-(`refuse = ["/uploads/**/*.php"]`). Old links of the form `/index.php/old/link` run the front
+`php_any_script_runs` until a site does, refuses `.php` where uploads go
+(`refuse = ["/uploads/**/*.php"]`) or [runs only the scripts directly in some
+directories](#run-only-the-scripts-directly-in-some-directories). Old links of the form `/index.php/old/link` run the front
 controller with `PATH_INFO = /old/link`, since an exact `.php` location takes its path-info form;
 to move them to clean addresses, see [Old addresses with /index.php/ in them](#old-addresses-with-indexphp-in-them).
 
@@ -1579,6 +1580,74 @@ agensio ctl path-check info.example.com /forms/style.css    # the file
 
 **Reference:** [Locations, the reference](../configuration.md#6-locations-the-reference),
 [PHP and FastCGI options](../configuration.md#7-php-and-fastcgi-options).
+
+## Run only the scripts directly in some directories
+
+**When:** an application whose pages are `.php` files in its top directory and in `admin/`,
+and whose own server rules let nothing deeper run: its libraries, its plugins' files and
+whatever an upload form leaves under `uploads/` are never scripts a visitor may call. Drupal's
+rule is the same, for `/` and `/core/`, and its preset writes it this way.
+
+```toml
+# /etc/agensio/sites.d/gallery.example.com.toml
+[[site]]
+server_name = ["gallery.example.com"]
+root = "/var/www/gallery.example.com/web"
+app = "php"
+user = "gallery"
+tls = { cert = "/etc/ssl/gallery.example.com/fullchain.pem", key = "/etc/ssl/gallery.example.com/privkey.pem" }
+
+[[site.location]]                # a script directly in the top directory: /index.php, /album.php
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+scripts_only_directly_in = "/"
+
+[[site.location]]                # and directly in admin/: /admin/index.php, never /admin/lib/db.php
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+scripts_only_directly_in = "/admin/"
+```
+
+**What it does.** The two suffix locations have the preset's path and match, so they replace
+the `php` preset's `.php` location, which runs a script anywhere. Each takes a script only when
+it lies directly in its directory, the path info after it kept (`/index.php/album/3`). Any
+other `.php` (`/uploads/2026/shell.php`, `/plugins/x/y.php`, `/admin/lib/db.php`) is taken by
+neither and goes to the prefix locations, where the preset's `/` refuses every PHP spelling:
+404, never run, never sent as source.
+
+What is easy to get wrong: without a preset (no `app`) nothing refuses the other `.php` files,
+and the site's `/` sends them as text, source included; refuse `.php` there with
+`deny_suffixes`, as in [the recipe above](#php-in-one-directory-of-a-static-site). The directory
+is matched as written, case included, so `/Admin/` is another one. A `.php` location that takes
+every directory, a second pool for the rest say, comes after these: the first written whose
+directory matches takes the request, and `-t` refuses one written before them, which would
+leave them nothing.
+
+**Check it.**
+
+```sh
+agensio ctl path-check gallery.example.com /album.php                # runs the script
+agensio ctl path-check gallery.example.com /admin/index.php          # runs the script
+agensio ctl path-check gallery.example.com /admin/lib/db.php         # 404
+agensio ctl path-check gallery.example.com /uploads/2026/shell.php   # 404
+```
+
+**On a managed site.** No field covers it: both locations go into the site's root additions
+file, root's (`[[location]]` tables after `site = "gallery.example.com"`, as in
+[the next recipe](#add-headers-to-a-presets-directory-without-losing-its-shield)), and
+`agensio ctl site gallery.example.com` lists what it added. Not beside the rules' `entry_points`:
+the `.php` location they render refuses every script they do not name, in any directory, and
+comes before the additions, so `-t` refuses these.
+
+**MCP:** `site_show` names the root additions file; `path_check` asks the four paths above;
+`presets_list` shows Drupal's directories. The `rules` field of `site_update` and health's
+`php_any_script_runs` send an agent here when an application's own rules allow scripts by
+directory, and the agent hands the two blocks to root.
+
+**Reference:** [Locations, the reference](../configuration.md#6-locations-the-reference),
+[Drupal](../configuration.md#4c-drupal-app--drupal).
 
 ## Add headers to a preset's directory without losing its shield
 

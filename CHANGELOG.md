@@ -2,6 +2,26 @@
 
 ## 0.1.0-alpha.160 (unreleased)
 
+- **New location key `scripts_only_directly_in`: PHP only in the directories an application
+  names.** Drupal's preset runs a `.php` only when it lies directly in the web root or in `core/`,
+  as Drupal's own `.htaccess` asks, and that rule was the preset's alone: no key wrote it, so a
+  site on `app = "php"` could not, and `--explain` printed it as a comment. It is now a key of a
+  suffix location (`scripts_only_directly_in = "/core/"`: a directory that starts and ends with
+  `/`), Drupal's preset is two such locations and `--explain` prints them as they load. Two suffix
+  locations of one ending now differ by it (the duplicate check compares it), the first written
+  whose directory matches takes the request, and `-t` refuses one written after a location of the
+  same ending that takes every directory, since it could never answer. A script no such location
+  takes goes to the prefix locations, where a PHP preset's root refuses it (404). `path_check` names
+  the directory, `presets_list` names the key, and a new cookbook recipe runs an application's top
+  directory and `admin/` alone. An agent finds it where it needs it: the `rules` field of
+  `site_update` says how Apache and nginx write such a rule (a `RewriteRule` refusing
+  `^(.+/.*)\.php` with a `RewriteCond` per directory allowed, a regex location) and what to hand
+  root for the root additions file, `site_update` lists it among what no field covers, and health's
+  `php_any_script_runs` names it as the third way to narrow a site where every `.php` runs. Nothing
+  changes for a request: the router read the field before. Step 2 of `docs/design-preset-keys.md`,
+  which now says why it is a key and not a pattern location; the unit test, which fails on the
+  code before, routes a site on `app = "php"` with the two locations as the Drupal preset does.
+
 - **A location the site writes over a preset's directory takes what lies below it.** The
   documentation says a `[[site.location]]` with the path of a preset's location replaces it
   entirely. For a directory a preset shields (`wp-content/uploads/`, Drupal's `sites/default/files/`,

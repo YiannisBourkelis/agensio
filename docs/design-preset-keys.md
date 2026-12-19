@@ -1,7 +1,7 @@
 # Design: what the presets do, written as keys
 
 Status: proposed 2026-12-19; the owner accepted section 9's proposals the same day. Built: step 0
-(section 8) and step 1 (section 3); steps 2 to 4 follow. It follows
+(section 8), step 1 (section 3) and step 2 (section 4); steps 3 and 4 follow. It follows
 the owner's rule of 2026-12-07: a preset may only expand into configuration a person could write
 by hand in a site file and override. An audit of the presets against it (2026-12-19, every finding
 checked in the code) found five behaviours that break it on the request path and two minor ones.
@@ -101,6 +101,43 @@ scripts_only_directly_in = "/core/"
   its comment today. Any application whose server rules allow scripts only in some directories
   can write it on `app = "php"` (its official configuration translated, as `rules` are).
 - The router is unchanged: `script_in` already reads the field.
+
+**Built 2026-12-19** (step 2): `parse_location` reads the key into `script_dir` (the value must be
+its own normalisation, end with `/` and hold no `*`), the duplicate check compares it, and one more
+refusal came with it: a location for a directory written after one of the same ending that takes
+every directory never answers, so `-t` refuses it and says to write it first. A `.php` suffix
+location the site writes, with the key or without, still replaces all of a preset's (the documented
+rule, same path and match), so a Drupal site that adds a directory writes all three. The cache's
+carry across a reload matches locations by it too. `path_check` names the directory in its step and
+its `location`; the cookbook recipe "Run only the scripts directly in some directories".
+
+**Why a key and not a pattern location** (2026-12-19, the owner's question after step 2). Apache
+and nginx have no key for this: Drupal's `.htaccess` refuses `^(.+/.*|autoload)\.php($|/)` with a
+`RewriteCond` for `/core/[^/]*\.php$`, nginx would need a regex location, and `lib/linre` could
+match such a pattern. A location of `match = "regex"` was not built, for five reasons:
+
+1. The router already applied this rule through `script_dir`; naming it changed no request code.
+   A pattern location is a fourth kind of location, with its place in the routing order and a
+   linre match on the request path, a feature of its own to design and measure.
+2. The key judges the script PHP runs, as `core/script_split.hpp` splits it from its path info
+   for the handlers and the address rules alike. A pattern matches the whole path and must agree
+   with that split by hand: nginx's location regex took a path whose line break its separate
+   `fastcgi_split_path_info` did not, which is how php-fpm's CVE-2019-11043 was reached, and
+   Caddy's CVE-2026-27590 and CVE-2026-45135 came from a second split.
+3. Of two directories the loader proves what it must: a duplicate, a location that an earlier one
+   leaves nothing, the cache's carry, and `path_check` names the directory. linre answers
+   questions about one pattern (anchors, some match, what every match begins with), not whether
+   one covers another.
+4. A pattern on the line that decides which PHP runs is easy to write wrong (Drupal's own is
+   unanchored on purpose, nginx's Drupal recipe runs more than Drupal's `.htaccess` does), and
+   agents write these lines; a directory checked as its own normalisation cannot be.
+5. The key costs a comparison on a script already split; a pattern, a table walk per request.
+
+A rule by name rather than by directory (`api_*.php`) or several directories in one line would
+need a pattern. No application has asked for one: named scripts are `entry_points` and exact
+locations, directories this key, refused subtrees the shields, `deny_suffixes` and `refuse`. If
+one does, a pattern location gets its own design: linre, tied to both ends as rewrite rules are,
+matched against the split script.
 
 ## 5. `add_headers_hashed` (item 3)
 
@@ -230,7 +267,7 @@ keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit,
 1. Section 3, with the `docs/redirects.md` correction (built 2026-12-19). Tests: a Grav site with its own `/user/`
    location and a location below it that serves `.md`; a Grav site with its own `/logs/` and a
    location below it, which loads.
-2. Section 4. Tests: a site on `app = "php"` with the two locations above routes as the Drupal
+2. Section 4 (built 2026-12-19). Tests: a site on `app = "php"` with the two locations above routes as the Drupal
    preset does (`/core/install.php` runs, `/core/modules/x/y.php` is 404), and the Drupal preset's
    `--explain` prints the key.
 3. Section 5. Tests: the key on a hand-written location, a hashed name and a plain one, field by

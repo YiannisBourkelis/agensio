@@ -3185,6 +3185,61 @@ static void test_presets() {
     const LocationConfig& droot = Router::location(d, "/dump.sqlite");
     CHECK(droot.path == "/" && std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".sqlite") != droot.deny_suffixes.end() &&
           std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".inc") != droot.deny_suffixes.end());
+    // scripts_only_directly_in (docs/design-preset-keys.md 4, 2026-12-19): Drupal's rule as a key of a suffix
+    // location. A site on app = "php" with the two locations routes as the Drupal preset does, the preset's
+    // --explain prints the key, and two suffix locations of one ending differ by it.
+    {
+        auto load_why = [&](const char* name, const std::string& text, std::string& why) -> std::optional<Config> {
+            write(name, text);
+            try {
+                return load_config(dir / name);
+            } catch (const std::exception& e) {
+                why = e.what();
+                return std::nullopt;
+            }
+        };
+        const std::string head = "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"drupal\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n";
+        const std::string suffix = "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n";
+        const std::string two = suffix + "scripts_only_directly_in = \"/\"\n" + suffix + "scripts_only_directly_in = \"/core/\"\n";
+        std::string why;
+        const std::optional<Config> sc = load_why("sodi.toml", head + two, why);
+        if (!sc) std::printf("  scripts_only_directly_in: %s\n", why.c_str());
+        CHECK(sc.has_value());
+        if (sc) {
+            const SiteConfig& s = sc->sites[0];
+            for (const char* p : {"/index.php", "/index.php/node/1", "/update.php", "/core/install.php", "/core/rebuild.php"})
+                CHECK(Router::location(s, p).kind == HandlerKind::fastcgi && Router::location(d, p).kind == HandlerKind::fastcgi);
+            for (const char* p : {"/core/modules/x/y.php", "/modules/custom/x/evil.php", "/x/index.php"}) {
+                const LocationConfig& l = Router::location(s, p);
+                CHECK(l.kind == HandlerKind::static_ && refused_suffix(p, l.deny_suffixes));
+                CHECK(Router::location(d, p).kind == HandlerKind::static_);
+            }
+            // path_check names the directory, in the location and in the step.
+            std::string err;
+            const json::Value pc = control::path_check(*sc, s, "/core/install.php", err);
+            CHECK(pc["location"].get("scripts_only_directly_in") == "/core/" &&
+                  std::string(pc.get("summary")).find("scripts directly in /core/") != std::string::npos);
+        }
+        std::ostringstream ex;
+        explain_config(dcfg, ex);
+        CHECK(ex.str().find("scripts_only_directly_in = \"/core/\"") != std::string::npos && ex.str().find("# only a script directly in") == std::string::npos);
+        auto refused = [&](const std::string& locations, const char* needle) {
+            std::string w;
+            const bool loaded = load_why("sodi2.toml", head + locations, w).has_value();
+            if (loaded || w.find(needle) == std::string::npos) std::printf("  scripts_only_directly_in, wanted \"%s\": %s\n", needle, loaded ? "loaded" : w.c_str());
+            CHECK(!loaded && w.find(needle) != std::string::npos);
+        };
+        for (const char* bad : {"core/", "/core", "/core//", "/a/../core/", "/./core/", "/core/*/", "/co?re/", "/co\\u0001re/"})
+            refused(suffix + "scripts_only_directly_in = \"" + bad + "\"\n", "starts and ends with '/'");
+        refused("[[site.location]]\npath = \"/core/\"\nscripts_only_directly_in = \"/core/\"\n", "suffix locations only");
+        refused(two + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\nscripts_only_directly_in = \"/core/\"\n", "duplicate location");
+        // One that takes every directory, written first, leaves nothing to a narrower one after it.
+        refused(suffix + two, "never answers");
+        // Written after the narrower ones it takes the rest.
+        const std::optional<Config> rest = load_why("sodi3.toml", head + two + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n", why);
+        CHECK(rest && Router::location(rest->sites[0], "/core/x/y.php").handler == "deny" &&
+              Router::location(rest->sites[0], "/core/install.php").kind == HandlerKind::fastcgi);
+    }
     // WordPress: wp-config.php is never an entry point.
     fs::create_directories(dir / "wp2");
     write("wp2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"wp2\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n");
@@ -4340,14 +4395,19 @@ static void test_served_dir() {
         // Every .php of the served directory runs on app = "php", one uploaded into it included: said
         // once per site as information, with the rule that narrows it.
         const auto any = finding("php_any_script_runs", "app.test");
-        CHECK(any != hf.end() && any->severity == "info" && any->fix.find("entry_points") != npos && any->fix.find("refuse") != npos);
+        CHECK(any != hf.end() && any->severity == "info" && any->fix.find("entry_points") != npos && any->fix.find("refuse") != npos &&
+              any->fix.find("scripts_only_directly_in") != npos);
     }
-    // The rules' narrowing silences it: entry points (the .php ending denied but for them), or a refused
-    // .php pattern (PHP refused where the application writes).
+    // The rules' narrowing silences it: entry points (the .php ending denied but for them), a refused
+    // .php pattern (PHP refused where the application writes), or scripts only directly in some
+    // directories (the third way the finding names, 2026-12-19).
     write("e.toml", server + site("e.test", "proj", "php", "served_dir = \"public\"\n") +
                         "[[site.location]]\npath = \"/index.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n"
                         "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n" +
-                        site("r.test", "proj", "php", "refuse = [\"/uploads/**/*.php\"]\n") + site("w.test", "proj", "wordpress", ""));
+                        site("r.test", "proj", "php", "refuse = [\"/uploads/**/*.php\"]\n") + site("w.test", "proj", "wordpress", "") +
+                        site("d.test", "proj", "php", "served_dir = \"public\"\n") +
+                        "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nscripts_only_directly_in = \"/\"\n"
+                        "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nscripts_only_directly_in = \"/admin/\"\n");
     {
         const Config ec = load_config(dir / "e.toml");
         const auto hf = control::health_findings(ec, ec, false, std::time(nullptr));
@@ -18441,6 +18501,10 @@ static void test_mcp_texts() {
     CHECK(ask.find("approvals_list with that change's id hands the value out, once") != std::string::npos &&
           approvals.find("an approved secret (a reveal's values, a generated password, a credential file's content) is handed out there, once") != std::string::npos);
     CHECK(texts.instructions.find("site_update (HTTPS, PHP versions,") != std::string::npos);
+    // PHP that runs only directly in some directories (2026-12-19): no field says it, so site_update names
+    // the key among what no field covers, the root additions file's, with how an application's own rules
+    // spell it.
+    CHECK(update.find("PHP that runs only directly in some directories (scripts_only_directly_in") != std::string::npos);
     CHECK(php_versions.find("never root's work or a terminal's: call site_update with php_version") != std::string::npos &&
           php_versions.find("Only installing or removing a version is root's") != std::string::npos);
     {
