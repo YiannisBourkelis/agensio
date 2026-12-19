@@ -700,6 +700,16 @@ json::Value rewrite_notes_json(const SiteConfig& s) {
     return notes;
 }
 
+std::string rewrites_as_shown(const json::Value& rules) {
+    SiteConfig site;
+    // The bound of a path is asked by the checks alone, which a list's form does not need.
+    if (!load_rewrite_rules(rules, site, 0, false).empty()) return "";
+    json::Value list = json::Value::array();
+    if (site.rewrites)
+        for (const auto& r : site.rewrites->rules) list.push(rewrite_rule_json(r));
+    return list.dump();
+}
+
 namespace {
 
 // One written [[site.response_headers]] rule in the form site_update takes (docs/headers.md 6).

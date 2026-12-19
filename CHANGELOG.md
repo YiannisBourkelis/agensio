@@ -72,6 +72,17 @@
   does not cover), which fails on the code before; the library's (a table of cases, and every text
   of a small alphabet against the matcher).
 
+- **Approvals: rewrite rules sent back as `site_show` gives them do not wait.** Any change to a
+  site's rewrite rules waits for a person's code, and the same list sent again does not. "The same"
+  was the same JSON text, and `site_show` writes each rule whole, its `match` and `when` filled in
+  where the list as given left the defaults out, so an agent that sent back what `site_show` gave it,
+  to change nothing or beside another field, was asked for a code for a change that was none. Two
+  lists are compared by what they mean now: when the texts differ, both are compiled and written as
+  `site_show` writes them (`control::rewrites_as_shown`), so the defaults written out or not and the
+  keys of a rule in any order are the same list; another rule, another value or another order of
+  the rules is a change and waits as before. The list is stored as given. Reported by the test VPS
+  (alpha.159, F5). Tests: the gate's rows in `test_pending_changes`, which fail on the code before.
+
 ## 0.1.0-alpha.159 (2026-12-18)
 
 - **Rewrite rules held by four real applications, each with its recipe.** Step 5 of

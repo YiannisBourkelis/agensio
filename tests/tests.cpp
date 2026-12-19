@@ -12731,6 +12731,22 @@ static void test_pending_changes() {
         CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[]})", rctx) == rewrites_reason);
         CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":null})", rctx) == rewrites_reason);
         CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":"1y"})", rctx).empty());  // not given: unchanged
+        // The same rules in other words are no change: as site_show gives them, the defaults written out,
+        // or the keys in another order (alpha.160, the test VPS's F5). A change of meaning waits.
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","match":"prefix","when":"always","to":"/b"}]})", rctx).empty());
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"to":"/b","remainder":"keep","query":"keep","from":"/a"}]})", rctx).empty());
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","match":"exact","to":"/b"}]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","when":"no_file","to":"/b"}]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b","query":"drop"}]})", rctx) == rewrites_reason);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b","match":"glob"}]})", rctx) == rewrites_reason);  // does not load
+        CHECK(json::parse(R"J([{"from": "^/p/(\\d+)$", "match": "regex", "to": "/index.php?id=$1", "query": "drop"}, {"from": "/x", "to": "/y", "remainder": "drop"}])J",
+                          rw.rewrites, err));
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","when":"always","to":"/index.php?id=$1","query":"drop"},)"
+                                              R"({"from":"/x","match":"prefix","when":"always","to":"/y","remainder":"drop"}]})", rctx).empty());
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/x","to":"/y","remainder":"drop"},{"from":"^/p/(\\d+)$","match":"regex",)"
+                                              R"("to":"/index.php?id=$1","query":"drop"}]})", rctx) == rewrites_reason);  // the order is part of the list
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","to":"/index.php?id=$1"},)"
+                                              R"({"from":"/x","to":"/y","remainder":"drop"}]})", rctx) == rewrites_reason);
     }
     // The protections: narrowing or adding is free, removing or widening waits.
     CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", ctx).empty());

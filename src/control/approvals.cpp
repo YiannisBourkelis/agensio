@@ -5,6 +5,7 @@
 #include <deque>
 #include <filesystem>
 
+#include "control/commands.hpp"
 #include "core/log_exclude.hpp"
 #include "services/dotenv.hpp"
 #include "services/tasks.hpp"
@@ -676,14 +677,20 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         }
         // Rewrite rules (docs/design-rewrite.md 8, decision 5): every change, as a changed front controller,
         // since it decides which file or script answers an address, and unlike a redirect the visitor sees
-        // no sign of it. A list given as the site has it now, or none on a new site, is free.
+        // no sign of it. A list that means what the site has now (as given, or as site_show writes it), or
+        // none on a new site, is free.
         bool rewrites_given = false;
         for (const auto& [k, v] : body.members()) rewrites_given = rewrites_given || k == "rewrites";
         if (rewrites_given) {
             const json::Value& r = body["rewrites"];
             const bool none = r.is_null() || (r.is_array() && r.items().empty());
             const bool had = cur && !cur->rewrites.items().empty();
-            if (none ? update && had : create || !cur || r.dump() != cur->rewrites.dump())
+            auto same = [&] {
+                if (r.dump() == cur->rewrites.dump()) return true;
+                const std::string shown = rewrites_as_shown(r);
+                return !shown.empty() && shown == rewrites_as_shown(cur->rewrites);
+            };
+            if (none ? update && had : create || !cur || !same())
                 out.push_back("changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and "
                               "sees no sign of it");
         }

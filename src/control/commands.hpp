@@ -112,6 +112,10 @@ json::Value header_notes_json(const SiteConfig& s);
 // path, one a pattern answers first, one never asked, a result the site refuses), as {code, text}:
 // site_show, path_check's preview and the answer of the change that made them.
 json::Value rewrite_notes_json(const SiteConfig& s);
+// A list of rewrite rules as site_show writes it, as one text: compiled, then each rule whole in the
+// order given, so two lists that mean the same give the same text whatever defaults they spell out
+// or in whatever order their keys come (the approval gate's question). "" when the list does not load.
+std::string rewrites_as_shown(const json::Value& rules);
 // Access by client address (docs/configuration.md 19): what the site's rules decide for one
 // path and one client address, with the deciding rule and a one-line summary. `error` set
 // (and nothing answered) when the path or the address does not parse.

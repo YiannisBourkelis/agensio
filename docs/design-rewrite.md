@@ -1294,7 +1294,11 @@ Each its own commit, with tests that fail on the code before it.
    its own list and every value through `toml_string`, which now escapes control characters as
    `\uXXXX` (a pattern may hold one). The approval gate (`approval_reasons`) stores any change to
    the list, compared by its JSON with the managed spec's, a new site's rules included; the same list
-   again, or `[]` and `null` on a site without rules, does not wait. `path_check` takes `rewrites`
+   again, or `[]` and `null` on a site without rules, does not wait. Since 0.1.0-alpha.160 (the test
+   VPS's F5 on alpha.159) a list whose JSON differs is compared once more by what it means: both
+   compiled and written as `site_show` writes them (`control::rewrites_as_shown`), so the list
+   `site_show` gave sent back, or the same rules with their defaults written out or their keys in
+   another order, does not wait either. The list is stored as given. `path_check` takes `rewrites`
    (the query parameter, MCP's argument, `ctl path-check --rewrite ...`) and loads them on a copy of
    the site with the checks, answering `preview` and the copy's `rewrite_notes`; `site_show` lists
    the rules (each as `path_check` names one) and `rewrite_notes`, the site summary counts them, and
