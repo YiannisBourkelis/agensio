@@ -483,8 +483,8 @@ rewrite::Outcome ask_no_file(const Stream& s, WorkerState& ws) {
 // "/index.php", which the exact FastCGI location owns, not the static one.
 //
 // An index is a file the site would answer by name (alpha.55): one it refuses by name
-// (refused_request: a refuse pattern, a deny location, a refused ending, a dotfile, a backup of
-// a protected name) is passed over as if it were missing. nginx's index, Apache's
+// (refused_request: a refuse pattern, a deny location, a refused ending, a dotfile) is passed
+// over as if it were missing. nginx's index, Apache's
 // DirectoryIndex and Caddy's php_fastcgi choose an index by existence alone and leave the
 // refusal to a later rule, which is why their documented configurations special-case such a
 // directory by hand (TYPO3's location /typo3/ without $uri/); here the choice and the refusal
@@ -641,9 +641,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
     // unless the location opts in; endings it refuses outright (PHP sources under an uploads
     // directory); endings it serves and nothing else (Grav's user/data: the media and
     // documents, never the yaml and json beside them, so a directory or a bare name is
-    // refused too); backup spellings of the names the site never serves (wp-config.php.bak,
-    // .wp-config.php.swp), whatever the ending and whatever hidden_files says. All 404 rather
-    // than 403, so a refusal never confirms that a file exists.
+    // refused too). All 404 rather than 403, so a refusal never confirms that a file exists.
     if (refused_by_name(loc, ws.path)) {
         error(s, 404, req.keep_alive);
         return Outcome::done;

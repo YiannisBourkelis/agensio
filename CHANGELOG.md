@@ -2,6 +2,28 @@
 
 ## 0.1.0-alpha.160 (unreleased)
 
+- **A preset's never-served files are exactly the files it lists, and a site's own location at one
+  of them serves it.** Besides answering 404 at each of those paths (`wp-config.php`, `readme.html`,
+  Drupal's `settings.php`), the PHP presets refused every copy of those names in any spelling, by a
+  rule of the server's own that no key wrote, `--explain` printed only as a comment and nothing could
+  turn off: a WordPress site could not publish its `readme.html`, since a location written at that
+  path answered 404 too, and a file that shared only the name's beginning (`/readme.txt`, a
+  `/composer.txt`) was refused without a word of it in the configuration. The rule is removed. The
+  copies people make of the password files are names of the presets' lists now, exact 404s in view in
+  `--explain`, `site_show` and `presets_list`: for WordPress `/wp-config.txt`, `/wp-config.old`,
+  `/wp-config.php.txt` and `/wp-config.php.old`, and the same four for Drupal's `settings.php`,
+  `settings.local.php` and `services.yml`. Copies ending in `.bak`, `.orig`, `.save`, `.swp` or `~`
+  stay refused by the endings every PHP preset refuses, and those beginning with a dot are hidden
+  files. **What an upgrade changes:** a copy of a password file under any other name
+  (`wp-config.php.2024`, `wp-config.php-old`) was refused and is now served if somebody left one in
+  the document root: look for them (`ls -a` beside `wp-config.php`), and write
+  `refuse = ["/wp-config.*"]` (`rules.refuse` on a managed site) to refuse every ending of the name.
+  `refuse` is also where a site names files of its own, `/config.php` for one file or `/config.*` for
+  every ending; the MCP texts, the cookbook (a new recipe, "Publish a file a preset keeps back") and
+  `docs/configuration.md` 4 and 5 say so. Step 4 of `docs/design-preset-keys.md` (section 6), the
+  owner's decision of 2026-12-20. A file served on a PHP preset's site costs 283 to 780 instructions
+  less a request, any other site's the same (`never-served-instructions-20261220-032723.md`; the A/B
+  `ab-20261220-031201.md`). The unit tests of the new rules fail on the code before.
 - **New location keys `hashed_names` and `add_headers_hashed`: a long lifetime for the names a
   build hashes, a short one for the rest of the directory.** The Django and Wagtail presets gave a
   year and `immutable` to a `/static/` file whose name carries its content's hash and five minutes

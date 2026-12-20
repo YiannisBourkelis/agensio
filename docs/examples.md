@@ -97,6 +97,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
 - [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. Root additions on a managed site.
 - [Add headers to a preset's directory without losing its shield](examples/php.md#add-headers-to-a-presets-directory-without-losing-its-shield): an `add_headers`-only location joins the preset's; one more key replaces it. Root additions on a managed site.
+- [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): the site's own exact location in place of the preset's 404, WordPress's `readme.html`. Root additions on a managed site.
 - [Take over a directory a preset shields](examples/php.md#take-over-a-directory-a-preset-shields): the site's own location at the shield's path, so one below it serves what the shield refused (Grav's `user/`, a theme's `.json`).
 
 ## Applications behind the proxy
@@ -127,7 +128,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [A staging site behind a password, the office without one](examples/protection.md#a-staging-site-behind-a-password-the-office-without-one): `[[site.auth]]`, `skip_for`, an open health check.
 - [Temporary access for a client](examples/protection.md#temporary-access-for-a-client): a generated password with an end date.
 - [A password in front of a proxied tool that wants the user's name](examples/protection.md#a-password-in-front-of-a-proxied-tool-that-wants-the-users-name): `forward_user`, the password kept from the application.
-- [Refuse what an application never serves](examples/protection.md#refuse-what-an-application-never-serves): `refuse` patterns.
+- [Refuse what an application never serves](examples/protection.md#refuse-what-an-application-never-serves): `refuse` patterns, the application's configuration file among them (`/config.php`, or `/config.*` for every ending).
 - [Judge the real client behind a CDN or load balancer](examples/protection.md#judge-the-real-client-behind-a-cdn-or-load-balancer): `trusted_proxies`.
 - [Two sites behind two CDNs](examples/protection.md#two-sites-behind-two-cdns): a site's own `trusted_proxies`, the `[addresses]` sets in both lists.
 - [Let fail2ban count failed logins](examples/protection.md#let-fail2ban-count-failed-logins): `login_paths` and the rendered jails.

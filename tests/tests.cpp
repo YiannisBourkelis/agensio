@@ -3391,7 +3391,7 @@ static void test_presets() {
     CHECK(Router::location(g, "/vendor/autoload.php").path == "/vendor/" && refuses(Router::location(g, "/vendor/x"), ".md"));
     CHECK(Router::location(g, "/user/config/security.yaml").exact && Router::location(g, "/user/config/security.yaml").handler == "deny");
     CHECK(Router::location(g, "/LICENSE.txt").exact && Router::location(g, "/composer.json").exact && Router::location(g, "/README.md").exact);
-    CHECK(Router::location(g, "/user/pages/x.jpg").protects.size() == 12 && Router::location(g, "/user/pages/x.jpg").allow_suffixes.empty());
+    CHECK(Router::location(g, "/user/pages/x.jpg").allow_suffixes.empty());
     // The user-folder-exposure guidance: avatars alone under user/accounts, public media alone
     // under user/data (json, yaml and the rest 404 whatever exists), user/config and user/env
     // whole, webserver-configs whole, the public caches without scripts, the root's markdown.
@@ -8588,7 +8588,7 @@ static void test_control_sites() {
               refused.find(".db ") != std::string::npos && refused.find(".sqlite-wal ") != std::string::npos &&
               refused.find(".db-journal ") != std::string::npos && never == "/web.config ");
     }
-    CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 13 && catalog["presets"].items()[3]["no_php_under"].items().size() == 5);
+    CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 25 && catalog["presets"].items()[3]["no_php_under"].items().size() == 5);
     err.clear();
     CHECK(json::parse(R"({"aliases":["bad host"]})", body, err) && (apply_request(body, cfg, spec, err), err.find("alias") != std::string::npos));
     err.clear();
@@ -20198,51 +20198,81 @@ static void test_refused_suffix() {
     CHECK(!refused_suffix("/files/x.php", {}));
 }
 
-// The protected-names rule: every backup spelling of a name a preset never serves, on
-// the real WordPress expansion, hand-written locations included.
-static void test_backup_of_protected() {
+// The files a preset never serves are exact locations answering 404, each in view of -t --explain and
+// each replaced by a location the site writes at its path; nothing else of their names is refused
+// (docs/design-preset-keys.md 6). What decides is asked of path_check, the request path's own order.
+static void test_never_served() {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "agensio-protect";
+    const fs::path dir = fs::temp_directory_path() / "agensio-never-served";
     fs::remove_all(dir);
     fs::create_directories(dir / "wp" / "wp-content" / "uploads");
-    auto write = [&](const char* name, const std::string& text) {
-        std::ofstream(dir / name) << text;
+    fs::create_directories(dir / "wp" / "sites" / "default");
+    for (const char* f : {"wp-config.php", "wp-config.txt", "wp-config.old", "wp-config.php.txt", "wp-config.php.old", "wp-config.php.bak", "wp-config.php~",
+                          "wp-config.js", "readme.html", "readme.txt", "readme.html.bak", "license.txt", "config.php", "config.txt", "config.js",
+                          "wp-content/db.php", "sites/default/settings.php", "sites/default/settings.txt"})
+        std::ofstream(dir / "wp" / f) << "x";
+    auto load = [&](const std::string& site) {
+        std::ofstream(dir / "a.toml") << "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"wp\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + site;
+        return load_config(dir / "a.toml");
     };
-    write("wp.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"wp\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                     "[[site.location]]\npath = \"/wp-content/uploads/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n");
-    Config cfg = load_config(dir / "wp.toml");
-    const SiteConfig& site = cfg.sites[0];
-    const LocationConfig& root = Router::location(site, "/wp-config.php.bak");
-    CHECK(root.path == "/" && root.protects.size() == 7 && root.protects[0].dir_stem == "/wp-config" && root.protects[0].ext == ".php" && root.protects[0].dir_len == 1);
-    const LocationConfig& uploads = Router::location(site, "/wp-content/uploads/x.txt");
-    CHECK(uploads.origin.empty() && uploads.protects.size() == 7);  // the hand-written shield protects the names too
-    CHECK(std::find(root.deny_suffixes.begin(), root.deny_suffixes.end(), ".inc") != root.deny_suffixes.end() &&
-          std::find(root.deny_suffixes.begin(), root.deny_suffixes.end(), "~") != root.deny_suffixes.end());
-    const auto& names = root.protects;
-    for (const char* p : {"/wp-config.php~", "/wp-config.php.bak", "/wp-config.php.save", "/wp-config.php.orig", "/wp-config.php.txt",
-                          "/wp-config.php.old", "/wp-config.php.dist", "/wp-config.php.1", "/wp-config.php.2024-01-01", "/wp-config.phps",
-                          "/wp-config.bak", "/wp-config.txt", "/wp-config.old", "/WP-CONFIG.PHP", "/WP-CONFIG.PHP.BAK", "/Wp-Config.Bak",
-                          "/.wp-config.php.swp", "/.wp-config.php.swo", "/#wp-config.php#", "/.wp-config.php", "/.wp-config",
-                          "/wp-config.php-old", "/wp-config.php_bak", "/wp-config.php#", "/wp-config.php.bak~",
-                          "/wp-content/db.php.bak", "/wp-content/.db.php.swp", "/wp-content/db.php~", "/readme.html.bak", "/license.txt~", "/license.bak"})
-        CHECK(backup_of_protected(p, names));
-    for (const char* p : {"/wp-config", "/readme", "/license", "/license-agreement", "/readme_first", "/wp-configx.php", "/wp-config.php/x",
-                          "/sub/wp-config.php.bak", "/wp-content/uploads/db.php.bak", "/wp-content/db-error.php", "/wp-content/dbx.php",
-                          "/", "/index.php", "/wp-login.php", "/wp-content/uploads/2026/09/photo.jpg", "/x/wp-config", "/wp-conf.php"})
-        CHECK(!backup_of_protected(p, names));
-    CHECK(!backup_of_protected("/wp-config.php.bak", {}));
-    // A name without an extension and one deeper down.
-    const std::vector<ProtectedName> other = {{"/sub/dir/secret", "", 9}, {"/license", "", 1}};
-    CHECK(backup_of_protected("/sub/dir/secret~", other) && backup_of_protected("/sub/dir/SECRET.bak", other) && backup_of_protected("/license~", other) &&
-          backup_of_protected("/license.old", other) && !backup_of_protected("/sub/dir/secrets", other) && !backup_of_protected("/sub/secret~", other) &&
-          !backup_of_protected("/license", other));
-    // Every preset's never-served names come out as valid protected names; a static preset has none.
-    write("d.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"wp\"\napp = \"drupal\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n[[site]]\nlisten = [\"127.0.0.1:18081\"]\nroot = \"wp\"\n");
-    Config dcfg = load_config(dir / "d.toml");
-    const LocationConfig& droot = Router::location(dcfg.sites[0], "/x.txt");
-    CHECK(droot.protects.size() == 13 && backup_of_protected("/sites/default/settings.php.bak", droot.protects) && backup_of_protected("/sites/default/settings.bak", droot.protects) &&
-          backup_of_protected("/composer.json~", droot.protects) && backup_of_protected("/web.config.old", droot.protects) && !backup_of_protected("/sites/default/files/settings.php.bak", droot.protects));
-    CHECK(Router::location(dcfg.sites[1], "/x.txt").protects.empty());
+    auto asked = [](const Config& c, const char* path) {
+        std::string err;
+        const json::Value v = control::path_check(c, c.sites[0], path, err);
+        CHECK(err.empty());
+        return std::string(v.get("decision"));
+    };
+    const Config wp = load("app = \"wordpress\"\n");
+    for (const char* p : {"/wp-config.php", "/wp-config-sample.php", "/readme.html", "/license.txt", "/wp-content/db.php",
+                          "/wp-config.txt", "/wp-config.old", "/wp-config.php.txt", "/wp-config.php.old"}) {  // the password file's common copies
+        const LocationConfig& l = Router::location(wp.sites[0], p);
+        CHECK(l.exact && l.path == p && l.handler == "deny" && l.origin == "preset:wordpress");
+        CHECK_EQ(asked(wp, p), std::string("not_found"));
+    }
+    // The copies that end in a refused ending are the "/" location's deny_suffixes, as every file's are.
+    for (const char* p : {"/wp-config.php.bak", "/wp-config.php~", "/readme.html.bak", "/.wp-config.php.swp"}) CHECK_EQ(asked(wp, p), std::string("refused"));
+    // Nothing is refused that no line of --explain says: a file that only shares a name's stem is served.
+    for (const char* p : {"/readme.txt", "/wp-config.js"}) CHECK_EQ(asked(wp, p), std::string("static"));
+    std::ostringstream ex;
+    explain_config(wp, ex);
+    const std::string explained = ex.str();
+    CHECK(explained.find("path = \"/wp-config.php.old\"") != std::string::npos && explained.find("spelling") == std::string::npos);
+    // A location the site writes at a name replaces the preset's, as at any other path of it.
+    const Config published = load("app = \"wordpress\"\n[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\n");
+    CHECK_EQ(asked(published, "/readme.html"), std::string("static"));
+    CHECK_EQ(asked(published, "/license.txt"), std::string("not_found"));
+    // `refuse` is the key for a site's own files: one, or every ending of a name.
+    const Config one = load("app = \"php\"\nrefuse = [\"/config.php\"]\n");
+    CHECK_EQ(asked(one, "/config.php"), std::string("refused"));
+    CHECK(asked(one, "/config.txt") == "static" && asked(one, "/config.js") == "static");
+    const Config any = load("app = \"wordpress\"\nrefuse = [\"/wp-config.*\"]\n");
+    for (const char* p : {"/wp-config.php", "/wp-config.php.2024-01-01", "/wp-config.php-old", "/WP-CONFIG.TXT", "/wp-config.js"}) CHECK_EQ(asked(any, p), std::string("refused"));
+    const Config dr = load("app = \"drupal\"\n");
+    for (const char* p : {"/sites/default/settings.php", "/sites/default/settings.txt", "/sites/default/settings.old", "/sites/default/settings.php.txt",
+                          "/sites/default/settings.php.old", "/sites/default/settings.local.txt", "/sites/default/services.yml.old"})
+        CHECK_EQ(asked(dr, p), std::string("not_found"));
+    // Every PHP preset lists the four common copies of each credential file it names, unless the file
+    // lies in a directory it never answers (Grav's user/config/).
+    const json::Value catalog = preset_catalog();
+    std::size_t secrets = 0;
+    for (const auto& pr : catalog["presets"].items()) {
+        if (proxy_app(pr.get("app"))) continue;
+        auto listed = [&](const char* key, auto&& takes) {
+            const auto& items = pr[key].items();
+            return std::any_of(items.begin(), items.end(), [&](const json::Value& n) { return takes(std::string(n.str())); });
+        };
+        for (const auto& sec : pr["secrets"].items()) {
+            const std::string name(sec.str());
+            if (listed("never_served_directories", [&](const std::string& d) { return name.starts_with(d); })) continue;
+            const std::string stem = name.substr(0, name.rfind('.'));
+            for (const std::string& copy : {stem + ".txt", stem + ".old", name + ".txt", name + ".old"})
+                CHECK(listed("never_served", [&](const std::string& n) { return n == copy; }));
+            ++secrets;
+        }
+    }
+    CHECK_EQ(secrets, std::size_t{4});  // WordPress's one, Drupal's three
+    auto write = [&](const char* name, const std::string& text) { std::ofstream(dir / name) << text; };
+    const SiteConfig& site = wp.sites[0];
+    const Config& dcfg = dr;
     // Every PHP preset's root refuses PHP in the spellings the suffix location does not take
     // (x.PHP, x.phtml would be served as source) and the shared backup list; the plain php
     // preset too.
@@ -21802,7 +21832,7 @@ int main() {
     test_strict_hosts();
     test_parser_prefixes();
     test_refused_suffix();
-    test_backup_of_protected();
+    test_never_served();
     test_h2_frame_and_settings();
     test_hpack();
     test_request_assembly_cookies();

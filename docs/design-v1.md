@@ -241,5 +241,5 @@ a reviewer will ask: `wp-admin/includes/` and the top-level `wp-includes/*.php`,
 `ms-files.php` exception, Drupal's private files directory and `update.php/selection`, the
 `Proxy` request header over FastCGI, `Authorization` passed to PHP, Livewire's
 `/livewire/livewire.js`, `SCRIPT_FILENAME` from the real path, and the default lifetime of
-static files. What a preset refuses beyond the project's own documentation (backups of
+static files. What a preset refuses beyond the project's own documentation (copies of
 `wp-config.php`, for one) is said so in the mapping.

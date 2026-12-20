@@ -1,8 +1,8 @@
 # Design: what the presets do, written as keys
 
 Status: proposed 2026-12-19; the owner accepted section 9's proposals the same day. Built: step 0
-(section 8), step 1 (section 3), step 2 (section 4) and step 3 (section 5, as a pattern); step 4
-follows. It follows
+(section 8), step 1 (section 3), step 2 (section 4), step 3 (section 5, as a pattern) and step 4
+(section 6, the hidden rule removed and no key added, the owner's decision of 2026-12-20). It follows
 the owner's rule of 2026-12-07: a preset may only expand into configuration a person could write
 by hand in a site file and override. An audit of the presets against it (2026-12-19, every finding
 checked in the code) found five behaviours that break it on the request path and two minor ones.
@@ -194,31 +194,34 @@ too, with the engine its rewrite rules use (linre, linear time, section 14d of t
   `rules.cache` text (a directory holding both kinds goes to the root additions file), and a
   cookbook recipe with Vite's, Django's and webpack's patterns.
 
-## 6. `protected_names` (item 1)
+## 6. The hidden rule goes, `refuse` does the work (item 1)
 
-A key of the site: the names it never serves, each a path (`/wp-config.php`,
-`/sites/default/settings.php`, `/README.md`). For each name:
+The first form of this step was a key, `protected_names`: the list of names a site never serves,
+the preset's by default, with today's rule for their spellings kept behind it. It was built and
+measured on 2026-12-19 and never committed. Reading it as an administrator, the owner found what is
+wrong with it (2026-12-20): `"/config.php"` also refused `/config.txt` and a public `/config.js`,
+which nothing in the line says, and no location could open one again; and with the spellings gone the
+key is `refuse` under another name. So:
 
-- an exact location answering 404, as the preset's `never` list gives today, unless the site
-  wrote a location at that exact path;
-- every location of the site that serves files refuses, in the name's directory and in any case,
-  the name itself and its backup spellings: `name.bak` and any other ending after the name or its
-  stem, `name~`, `name-old`, `name_x`, `.name.swp`, `#name#` (today's `backup_of_protected`,
-  unchanged).
+- **`backup_of_protected` is removed**, and `LocationConfig::protects` with it. A site refuses what
+  its locations and keys say, and `--explain` prints all of it.
+- **No key is added.** What a site refuses itself is `refuse` (configuration.md 6b): `/config.php`
+  is that file, `/config.*` every ending of the name, the wildcard in view. What a preset keeps back
+  is its exact locations answering 404, `handler = "deny"`, which a site file can write.
+- **A location the site writes at a preset's name replaces the preset's**, as at every other path of
+  a preset, so a WordPress site publishes its `readme.html` with one location. The hidden rule
+  answered 404 there all the same.
+- **The credential files' common copies become names of the list**: for each of a preset's `secrets`
+  the stem and the whole name with `.txt` and `.old` (WordPress's one file, Drupal's three; Grav's
+  lies below `user/config/`, which answers nothing). The copies that end in `.bak`, `.orig`, `.save`,
+  `.swp`, `.swo` or `~` are refused by the endings every PHP preset's root and shields list in
+  `deny_suffixes`, and those that begin with a dot are hidden files.
 
-The second rule covers the name itself, so a location written at the name does not serve it
-either (question 3): a site that wants to serve one takes it out of the list.
-
-The PHP presets fill it from their `never` list when the site writes none; a written list is the
-whole list (the preset's names are its default, as with `index`), and `[]` protects nothing. So a
-WordPress site that publishes its `readme.html` writes the list without it; a site on `app = "php"`
-protects its application's configuration file as the presets do. Checked at load: a path starting
-with `/`, a file name (no trailing `/`), no wildcard, no control character, at most 64 names.
-
-- `presets_list`'s `never_served` is each PHP preset's default for the key, and its note names the
-  key instead of "nothing to configure".
-- `path_check` names the key and the name when it refuses a path for it.
-- The request path is unchanged: the field `protects` is filled from the key in force.
+What is given up, said in configuration.md 4 and in the changelog: a copy under any other name
+(`wp-config.php.2024`, `wp-config.php-old`, emacs's `#wp-config.php#`) is served if somebody leaves
+one in the document root, unless the site writes `refuse = ["/wp-config.*"]`; and a copy of a name
+that holds no password (`/readme.txt`, `/wp-content/db.txt`) is a file like any other. The names are
+matched as written, so a file system that ignores case serves `/WP-CONFIG.TXT`; `refuse` ignores it.
 
 ## 7. Minor items
 
@@ -279,9 +282,10 @@ Answered 2026-12-19: every proposal below accepted as written.
 
 1. The three key names: `scripts_only_directly_in` (the name `site_show` prints),
    `add_headers_hashed` and `protected_names` (step 3 added `hashed_names` beside the second, section 5).
-2. A managed site and `protected_names`: none now (a managed site keeps its preset's list and root
-   writes nothing about it), or a field of `site_update` whose removal of a name waits for approval
-   like any protection removed. Proposed: none now.
+2. (Moot since 2026-12-20, with question 3: section 6 adds no key.) A managed site and
+   `protected_names`: none now (a managed site keeps its preset's list and root writes nothing about
+   it), or a field of `site_update` whose removal of a name waits for approval like any protection
+   removed. Proposed: none now.
 3. An exact location the site writes at a protected name: today it answers 404 all the same,
    since the backup rule covers the name itself. Proposed: kept, with a load note
    (`protected_name_location`) that the location never answers, so `-t` says why.
@@ -307,9 +311,12 @@ keys), the cookbook recipe, `presets_list` and the MCP texts in the same commit,
 3. Section 5 (built 2026-12-19, as a pattern). Tests: the keys on a hand-written location, Vite's
    names and plain ones, field by field; the Django preset's names, the narrower form; the
    refusals, the note, both joins, `--explain` and `path_check`.
-4. Section 6. Tests: WordPress with a written list that leaves out `/readme.html` serves it;
-   `[]` protects nothing; `app = "php"` with a list refuses `config.php.bak`; the presets'
-   defaults unchanged (the integration suite's planted spellings).
+4. Section 6 (built 2026-12-20, as rewritten that day). Tests: a WordPress site's own location at
+   `/readme.html` serves it; the copies of the credential files are the presets' locations, four a
+   file; a file that shares only a name's stem is served; `refuse` takes one file or every ending.
 
-None but step 3 changes what a request costs: the fields the request path reads exist today and
-only how they are filled changes; step 3 matches a pattern where the old test read the name. The A/B gate `bench/ab.sh <ref> -A` runs after step 4 all the same.
+Steps 0 to 2 do not change what a request costs: the fields the request path reads exist today and
+only how they are filled changes. Step 3 matches a pattern where the old test read the name, and
+step 4 takes a check away (`bench/results/never-served-instructions-20261220-032723.md`: 283 to 780
+instructions fewer for a file on a PHP preset's site, the same elsewhere). The A/B gate
+`bench/ab.sh <ref> -A` ran after step 4 all the same (`bench/results/ab-20261220-031201.md`).

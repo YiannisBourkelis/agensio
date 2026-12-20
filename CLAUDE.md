@@ -589,8 +589,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   front controller for the rest, Drupal's `.htaccess` refusals built in;
   the PHP presets are rows of `kPhpPresets` in `config.cpp` (served subdirectory, index,
   front controller, any `.php` or only one, refused suffixes, shielded directories,
-  files answered 404, which are also refused in every backup spelling: `name.bak`,
-  `name~`, `stem.txt`, `.name.swp`, `handlers/static.hpp` `backup_of_protected`) expanded
+  files answered 404 (`never`), each an exact location a site's own at its path replaces, the
+  credential files' common copies among them (`wp-config.txt`, `.old`, `.php.txt`, `.php.old`; the
+  hidden rule that refused every spelling of a name, `backup_of_protected`, is gone since 2026-12-20:
+  `refuse` is the key for a site's own files, `docs/design-preset-keys.md` 6)) expanded
   by one shared routine, so a new application is a row, a fixture and a docs section;
   every PHP preset's root and shields refuse the PHP spellings, `.inc`, editor backups,
   `.log` and `.sql` (`kSourceBackups`); a preset row can also name directories refused

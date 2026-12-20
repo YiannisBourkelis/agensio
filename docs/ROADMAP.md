@@ -900,8 +900,9 @@ misbehaviour counters against every published attack class up to the 2026 HTTP/2
       applied by the pool tick to kept connections so children can exit; `health`
       `php_pool_resident` from `/proc` (processes, RSS, private) per static or dynamic
       pool; docs and MCP texts, root suite checks with a real php-fpm.
-- [x] H2j (2026-09-20, live report) Backups of never-served names: `wp-config.php~`,
-      `.bak`, `.save`, `.orig`, `.txt` were served with the credentials in them.
+- [x] H2j (2026-09-20, live report; the rule replaced 2026-12-20 by the credential files' common
+      copies listed as locations, `docs/design-preset-keys.md` 6) Backups of never-served names:
+      `wp-config.php~`, `.bak`, `.save`, `.orig`, `.txt` were served with the credentials in them.
       `ProtectedName` built from each preset's `never` list at load, carried by every
       static location of the site, `backup_of_protected` (`handlers/static.hpp`) refuses
       any backup spelling of the name within its directory (`name.bak`, `name~`,

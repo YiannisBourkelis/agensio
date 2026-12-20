@@ -618,15 +618,16 @@ shield_check() {  # label url-prefix directory
   check "$1: none of those reached PHP or leaked a byte" "0" "$(for n in $SPELL; do curl -sS "$2/$n"; done | grep -c 'LEAK\|front\|laravel /')"
   for n in $SPELL; do rm -f "$3/$n"; done
 }
-# Backups of a name the preset never serves, planted in its directory with a canary, each
-# fetched and classified (2026-09-20 report: wp-config.php~, .bak, .save, .orig and .txt were
-# served with the database password; the exact name was 404). "#" is sent percent-encoded.
-BACKUPS="NAME~ NAME.bak NAME.save NAME.orig NAME.txt NAME.old NAME.dist NAME.1 NAME-old NAME_bak .NAME.swp #NAME# STEM.bak STEM.txt STEM.old"
-backup_check() {  # label url-prefix-of-the-directory directory name-with-extension
+# Copies of a credential file, planted in its directory with a canary, each fetched and classified
+# (2026-09-20 report: wp-config.php~, .bak, .save, .orig and .txt were served with the database
+# password; the exact name was 404): those ending in a refused ending or hidden, and the four names
+# the preset lists (docs/design-preset-keys.md 6).
+COPIES="NAME~ NAME.bak NAME.save NAME.orig NAME.swp .NAME.swp STEM.bak NAME.txt NAME.old STEM.txt STEM.old"
+copies_check() {  # label url-prefix-of-the-directory directory name-with-extension
   local stem="${4%.*}" names="" n
-  for n in $BACKUPS; do n="${n//NAME/$4}"; n="${n//STEM/$stem}"; names="$names $n"; printf '<?php define("DB_PASSWORD","AGENSIO-CANARY-9931");' > "$3/$n"; done
-  check "$1: backups of $4 are refused in every spelling ($(echo $names | wc -w | tr -d ' ') planted)" "$(for n in $names; do echo -n '404 '; done)" "$(for n in $names; do code "$2/${n//#/%23}"; echo -n ' '; done)"
-  check "$1: none of those backups gave the canary away" "0" "$(for n in $names; do curl -sS "$2/${n//#/%23}"; done | grep -c 'CANARY')"
+  for n in $COPIES; do n="${n//NAME/$4}"; n="${n//STEM/$stem}"; names="$names $n"; printf '<?php define("DB_PASSWORD","AGENSIO-CANARY-9931");' > "$3/$n"; done
+  check "$1: the common copies of $4 are 404 ($(echo $names | wc -w | tr -d ' ') planted)" "$(for n in $names; do echo -n '404 '; done)" "$(for n in $names; do code "$2/$n"; echo -n ' '; done)"
+  check "$1: none of those copies gave the canary away" "0" "$(for n in $names; do curl -sS "$2/$n"; done | grep -c 'CANARY')"
   for n in $names; do rm -f "$3/$n"; done
 }
 if command -v sha256sum >/dev/null; then sum() { sha256sum | cut -c1-16; }; else sum() { shasum -a 256 | cut -c1-16; }; fi
@@ -3238,8 +3239,10 @@ if [ -n "$FPM_PID" ]; then
   printf '<?php echo "LEAK";' > $DF/ag.php.jpg
   check "drupal: a .php.jpg below files/ is a jpg" "200 image/jpeg" "$(curl -sSi $D/sites/default/files/ag.php.jpg | tr -d '\r' | awk 'NR==1{c=$2} tolower($1)=="content-type:"{t=$2} END{printf "%s %s", c, t}')"
   rm -f $DF/ag.php.jpg
-  backup_check "drupal" $D/sites/default tests/drupal/web/sites/default settings.php
-  check "drupal: a backup of settings.php in another directory is not what the rule protects; the .bak ending refuses it anyway" "404" "$(printf 'x' > $DF/settings.php.bak; code $D/sites/default/files/settings.php.bak; rm -f $DF/settings.php.bak)"
+  copies_check "drupal" $D/sites/default tests/drupal/web/sites/default settings.php
+  copies_check "drupal" $D/sites/default tests/drupal/web/sites/default settings.local.php
+  copies_check "drupal" $D/sites/default tests/drupal/web/sites/default services.yml
+  check "drupal: a copy of settings.php in another directory is refused by its .bak ending" "404" "$(printf 'x' > $DF/settings.php.bak; code $D/sites/default/files/settings.php.bak; rm -f $DF/settings.php.bak)"
   mv bench/tmp/pic.jpg.away $DF/styles/thumb/pic.jpg; mv bench/tmp/agg.css.away $DF/css/agg.css
   check "drupal: restored, the derivative serves statically again" "200 JPEGDATA" "$(curl -sS -o /dev/null -w '%{http_code} ' "$D/sites/default/files/styles/thumb/pic.jpg?itok=S02fzuls"; curl -sS "$D/sites/default/files/styles/thumb/pic.jpg?itok=S02fzuls")"
   check "drupal: the presets catalogue says which directory regenerates on a miss" "/sites/default/files/" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(p["drupal"]["missing_reaches_front_controller"][0], end=""); assert p["wordpress"]["missing_reaches_front_controller"] == []')"
@@ -3247,7 +3250,7 @@ if [ -n "$FPM_PID" ]; then
   check "drupal: a .sqlite dump and composer files are refused" "404 404" "$(code $D/data.sqlite) $(code $D/composer.json)"
   check "drupal: plain static files still serve" "public readme" "$(curl -sS $D/README.txt)"
   # What site-show reports as "deny" answers 404; what it reports as "static" with no refusal serves the file.
-  check "drupal: every location reported as deny answers 404; the reported names are exact" "13 13 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
+  check "drupal: every location reported as deny answers 404; the reported names are exact" "25 25 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
 import json,sys,urllib.request
 locs=json.load(sys.stdin)["locations"]
 deny=[l["path"] for l in locs if l["handler"]=="deny"]
@@ -3283,11 +3286,10 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   shield_check "wordpress uploads/" $W/wp-content/uploads tests/wordpress/wp-content/uploads
   shield_check "wordpress wp-includes/" $W/wp-includes tests/wordpress/wp-includes
   shield_check "wordpress root" $W tests/wordpress
-  backup_check "wordpress" $W tests/wordpress wp-config.php
-  backup_check "wordpress" $W/wp-content tests/wordpress/wp-content db.php
+  copies_check "wordpress" $W tests/wordpress wp-config.php
   check "wordpress: readme.html.bak and license.txt~ are refused; /readme and /license stay permalinks" "404 404 wordpress front /readme/ wordpress front /license-agreement/" "$(printf 'v' > tests/wordpress/readme.html.bak; printf 'v' > 'tests/wordpress/license.txt~'; code $W/readme.html.bak; echo -n ' '; code "$W/license.txt~"; rm -f tests/wordpress/readme.html.bak 'tests/wordpress/license.txt~'; echo -n ' '; curl -sS $W/readme/; echo -n ' '; curl -sS $W/license-agreement/)"
-  check "wordpress: a backup of wp-config.php upper-cased is refused too" "404 404" "$(printf 'x' > tests/wordpress/WP-CONFIG.PHP.BAK; code $W/WP-CONFIG.PHP.BAK; echo -n ' '; code $W/Wp-Config.Txt; rm -f tests/wordpress/WP-CONFIG.PHP.BAK)"
-  check "wordpress: the presets catalogue states the backup rule" "yes" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | grep -q 'backup spelling' && echo yes)"
+  check "wordpress: a refused ending is refused in any case" "404" "$(printf 'x' > tests/wordpress/WP-CONFIG.PHP.BAK; code $W/WP-CONFIG.PHP.BAK; rm -f tests/wordpress/WP-CONFIG.PHP.BAK)"
+  check "wordpress: the presets catalogue names the copies of wp-config.php it never serves" "/wp-config.txt /wp-config.old /wp-config.php.txt /wp-config.php.old" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(" ".join(n for n in p["wordpress"]["never_served"] if n.startswith("/wp-config.") and n != "/wp-config.php"), end="")')"
   rm -rf tests/drupal/web/.git tests/drupal/web/.env tests/drupal/web/sites/default/files/.ht.sqlite
   check "wordpress: wp-content/debug.log and a dump at the root are 404 (.log and .sql are refused on every preset since alpha.20)" "404 404" "$(printf 'x' > tests/wordpress/wp-content/debug.log; printf 'x' > tests/wordpress/dump.sql; code $W/wp-content/debug.log; echo -n ' '; code $W/dump.sql; rm -f tests/wordpress/wp-content/debug.log tests/wordpress/dump.sql)"
 

@@ -1329,8 +1329,6 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             return finish("refused", 404, "404: " + path + " ends with an ending " + describe(loc) + " refuses (deny_suffixes)");
         if (!loc.allow_suffixes.empty() && !refused_suffix(path, loc.allow_suffixes))
             return finish("refused", 404, "404: " + describe(loc) + " serves certain endings only (allow_suffixes), and " + path + " has none of them");
-        if (!loc.protects.empty() && backup_of_protected(path, loc.protects))
-            return finish("refused", 404, "404: " + path + " is a backup spelling of a name the site never serves");
         const bool dir_uri = path.back() == '/';
         // The index of a directory, as StaticHandler::index_lookup decides it: one the site
         // refuses by name is passed over as if missing; another location's is routed there.

@@ -97,11 +97,11 @@ Apache send none.
 
 A directory's index is a file the site would answer by name. When another location owns it
 (a `.php` that runs) it runs there. When the site refuses it by name (a `refuse` pattern, a
-`deny` location, a refused ending, a dotfile, a backup of a protected name) it is passed over
-as if it were missing: the next index name is tried, then `try_files` goes on to its next step,
-the front controller where there is one, else `=404`, or 403 for a directory without an index
-when there is no `try_files`. A refused index is never served and never run. So on a preset
-where only some scripts run, `/sub/` holding a stray `index.php` is answered by the application,
+`deny` location, a refused ending, a dotfile) it is passed over as if it were missing: the next
+index name is tried, then `try_files` goes on to its next step, the front controller where there
+is one, else `=404`, or 403 for a directory without an index when there is no `try_files`. A
+refused index is never served and never run. So on a preset where only some scripts run, `/sub/`
+holding a stray `index.php` is answered by the application,
 and TYPO3 13's `/typo3/` reaches `/index.php` as its documentation routes it, without listing
 the deprecated `typo3/index.php` (alpha.55; alpha.54 answered 404 there, and before alpha.54
 the drupal, laravel and grav presets served `sub/index.php` as a file).
@@ -359,7 +359,9 @@ anything but GET, HEAD and OPTIONS answered 405 there). A directory whose index 
 answers 405 to a POST. For an application that lets its users
 upload files, name the scripts that run (exact `fastcgi` locations and a `.php` suffix location
 with `handler = "deny"`, or `rules.entry_points` on a managed site; section 15), or refuse
-`.php` where the uploads go (`refuse = ["/uploads/**/*.php"]`, section 6b), or, where the
+`.php` where the uploads go (`refuse = ["/uploads/**/*.php"]`, section 6b; the application's
+configuration file goes there too, `/config.php` for the file alone or `/config.*` for every ending
+of its name), or, where the
 application's own rules run only the scripts directly in some directories, write a `.php` suffix
 location per directory with `scripts_only_directly_in` (section 6; on a managed site in its root
 additions file): health says `php_any_script_runs` (information) until a site does one of these.
@@ -593,16 +595,18 @@ WordPress's own bootstrap and answer 500 when fetched directly. `.htaccess`, `.u
 and the SQLite plugin's `wp-content/database/.ht.sqlite` are dotfiles and hidden. agensio
 never reads `.htaccess`; see section 4c.
 
-**Backups of those names are the same 404.** `wp-config.php~`, `wp-config.php.bak`,
-`.save`, `.orig`, `.txt`, `.old`, `.dist`, `wp-config.bak`, `wp-config.txt`,
-`.wp-config.php.swp` (vim), `#wp-config.php#` (emacs), `wp-config.php-old`, in any case:
-every name a preset never serves is protected in every backup spelling within its
-directory, without configuration and whatever `hidden_files` says. The rule is anchored
-on the name, not on an ending, so `ads.txt`, `security.txt` and every other public file
-are untouched, and `/readme`, `/license` and `/license-agreement` stay permalinks
-(2026-09-20: a live host served `wp-config.php~` and four other backups with the database
-password and the salts in them; the exact name was 404). The presets catalogue
-(`agensio ctl presets`, MCP `presets_list`) states the rule.
+**Copies of the password file.** The list also names the copies people make of `wp-config.php`:
+`/wp-config.txt`, `/wp-config.old`, `/wp-config.php.txt` and `/wp-config.php.old`, each an exact
+404 like the rest (2026-09-20: a live host served `wp-config.php~`, `.bak`, `.save`, `.orig` and
+`.txt` with the database password and the salts in them). A copy of any file that ends in `.bak`,
+`.orig`, `.save`, `.swp` or `~` is refused by the endings every PHP preset refuses (the shared list
+in section 4c), and one that begins with a dot (vim's `.wp-config.php.swp`) is a hidden file.
+`agensio -t --explain` prints every one of these locations and endings, and nothing else is
+refused: a copy under another name, `wp-config.php.2024`, is served if somebody leaves one there.
+`refuse = ["/wp-config.*"]` (section 6b) takes every ending of the name. To publish a file of the
+list, WordPress's `readme.html` say, write its location (section 5). Before 0.1.0-alpha.160 a rule
+of the server's own refused every copy of a listed name in any spelling, and no key showed it or
+turned it off.
 
 ## 4c. Drupal: `app = "drupal"`
 
@@ -658,7 +662,9 @@ deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", 
 [[site.location]]  path = "/sites/default/settings.php"  match = "exact"  try_files = ["=404"]
 # likewise settings.local.php, default.settings.php, services.yml, default.services.yml,
 # composer.json, composer.lock, package.json, package-lock.json, yarn.lock, web.config,
-# and autoload.php (Drupal's .htaccess refuses it by name: it is a script directly in /)
+# and autoload.php (Drupal's .htaccess refuses it by name: it is a script directly in /), and the
+# common copies of settings.php, settings.local.php and services.yml: for settings.php,
+# settings.txt, settings.old, settings.php.txt and settings.php.old
 ```
 
 **Which PHP runs is Drupal's own rule** (since alpha.53, from the `.htaccess` that Drupal 10
@@ -721,9 +727,10 @@ exact spelling first, so what reaches the root is `x.PHP` or `x.phtml`, which no
 runs and which would otherwise be served as source. The integration suite plants one
 table of spellings under every preset's shields and roots and asserts each is refused
 (2026-09-20: testing each preset against its own list had let WordPress fall behind
-Drupal, and `x.inc`, `x.php~` under `wp-content/uploads` were served as source). And
-every name a preset never serves (section 4, WordPress) is refused in every backup
-spelling: `settings.php~`, `settings.php.bak`, `settings.bak`, `.settings.php.swp`.
+Drupal, and `x.inc`, `x.php~` under `wp-content/uploads` were served as source). The common
+copies of `settings.php`, `settings.local.php` and `services.yml` that end otherwise are exact
+404 locations of the preset, as WordPress's are (section 4): `refuse = ["/sites/default/settings.*"]`
+takes every ending of the name.
 
 **The preset must be the application's.** A site whose files belong to another
 application than its `app` says gets that application's refusals and none of its own:
@@ -845,8 +852,7 @@ under `user/` are plain files and cache like any other. The admin plugin's route
 (`/admin`) are pages and reach `index.php`. `site-install` fetches the newest
 `grav-admin` release from getgrav.org (`--version 1.7.48` for a release); the site's
 directory is Grav's own, no `public/`. Health looks at `user/pages` first for
-unreadable uploads. What every `never` name gets (section 4c) applies here: backups of
-`security.yaml` in any spelling are refused.
+unreadable uploads.
 
 ## 4b. Proxied applications: `app = "proxy"`
 
@@ -1364,7 +1370,12 @@ A preset never overrides what the site writes itself:
   locations the preset generates inherit them.
 - `php = { ... }`: every option in it reaches the preset's FastCGI location(s).
 - A `[[site.location]]` with the same `path` and `match` as a preset location replaces it
-  entirely. Other locations coexist under the normal precedence, with one rule since
+  entirely. That holds for the files a preset never serves (`never_served` in `presets`), each an
+  exact location answering 404: a WordPress site that publishes its `readme.html` writes
+  `path = "/readme.html"` with `match = "exact"` and nothing else (before 0.1.0-alpha.160 it
+  answered 404 all the same). Such a location serves the file as it is, so never write one for
+  `wp-config.php` or another file that holds a password. Other locations coexist under the normal
+  precedence, with one rule since
   0.1.0-alpha.120: a prefix location below a directory the preset shields (`no_php_under` in
   `presets`: `wp-content/uploads/`, Grav's `user/`), whoever wrote it (the file, a root addition,
   a managed site's `rules`), keeps the shield's refusals, its endings added to the location's own

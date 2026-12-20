@@ -352,7 +352,7 @@ tls = { cert = "/etc/ssl/tasks.example.com/fullchain.pem", key = "/etc/ssl/tasks
 refuse = [
   "/vendor/",            # from the root: the directory and everything below it
   "/data/",
-  "/config.php",
+  "/config.php",         # this file alone; "/config.*" is the name with every ending
   "composer.json",       # a name in any directory
   "composer.lock",
   "*.sqlite",
@@ -368,10 +368,16 @@ ignored (`/VENDOR/`, `/config.php.`). There is no order and no exception: a matc
 pattern that would refuse the site's own index or front controller is refused by `agensio -t`
 with both names.
 
+What is easy to get wrong: a pattern refuses what it says and no more. With `/config.php` a copy
+somebody left as `config.txt` or `config.php.old` is served, the password in it; one ending in
+`.bak`, `.orig`, `.save`, `.swp` or `~` is refused by every PHP preset already. `/config.*` refuses
+them all, and a public `/config.js` with them.
+
 **Check it.**
 
 ```sh
 agensio ctl path-check tasks.example.com /vendor/autoload.php     # refused, names the pattern
+agensio ctl path-check tasks.example.com /config.php              # refused by '/config.php'
 agensio ctl path-check tasks.example.com /index.php               # runs the script
 ```
 

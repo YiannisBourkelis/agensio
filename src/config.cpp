@@ -997,7 +997,7 @@ struct PhpPreset {
     bool any_php;               // every .php runs through FastCGI; false: only /index.php, the rest refused
     std::vector<std::string> refuse;  // suffixes refused everywhere besides PHP (source spellings, dumps, backups)
     std::vector<Shield> shields;
-    std::vector<const char*> never;   // exact paths answered 404 (credentials, lock files)
+    std::vector<const char*> never;   // exact paths answered 404 (credentials and their common copies, lock files)
     const char* source;               // official archive of the newest release ("" = none; site-install needs a URL or an upload)
     const char* source_versioned;     // the same with {version} in it ("" = only the newest)
     std::vector<const char*> secrets; // the credential files among `never`: created 0600 by every write path, checked by the hosting rules
@@ -1119,23 +1119,6 @@ const std::vector<std::string> kDrupalSource = [] {
     return v;
 }();
 
-// "/wp-content/db.php" -> {"/wp-content/db", ".php", 12}: the form backup_of_protected
-// (handlers/static.hpp) matches request paths against. Lower case; a name without a dot
-// after its directory has no extension.
-ProtectedName protected_name(std::string path) {
-    for (char& c : path) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
-    ProtectedName n;
-    n.dir_len = path.rfind('/') + 1;
-    const std::size_t dot = path.rfind('.');
-    if (dot != std::string::npos && dot > n.dir_len) {
-        n.dir_stem = path.substr(0, dot);
-        n.ext = path.substr(dot);
-    } else {
-        n.dir_stem = std::move(path);
-    }
-    return n;
-}
-
 const std::vector<PhpPreset> kPhpPresets = {
     // Plain PHP: any script runs, missing paths are 404, no front controller.
     {"php", "Plain PHP: every .php under the root runs, missing paths are 404, no front controller; .inc, editor backups, logs, dumps and SQLite files with their journals are refused, web.config never served. An application's own rules (which .php run, private directories, cached assets, nice URLs) come as the site's `rules`.",
@@ -1153,7 +1136,11 @@ const std::vector<PhpPreset> kPhpPresets = {
       {"/sites/default/files/", nullptr, true}},
      {"/sites/default/settings.php", "/sites/default/settings.local.php", "/sites/default/default.settings.php",
       "/sites/default/services.yml", "/sites/default/default.services.yml", "/composer.json", "/composer.lock",
-      "/web.config", "/update.php.bak", "/autoload.php", "/package.json", "/package-lock.json", "/yarn.lock"},
+      "/web.config", "/update.php.bak", "/autoload.php", "/package.json", "/package-lock.json", "/yarn.lock",
+      "/sites/default/settings.txt", "/sites/default/settings.old", "/sites/default/settings.php.txt", "/sites/default/settings.php.old",
+      "/sites/default/settings.local.txt", "/sites/default/settings.local.old", "/sites/default/settings.local.php.txt",
+      "/sites/default/settings.local.php.old", "/sites/default/services.txt", "/sites/default/services.old",
+      "/sites/default/services.yml.txt", "/sites/default/services.yml.old"},
      "https://www.drupal.org/download-latest/tar.gz", "https://ftp.drupal.org/files/projects/drupal-{version}.tar.gz",
      {"/sites/default/settings.php", "/sites/default/settings.local.php", "/sites/default/services.yml"},
      "/sites/default/files", {}, {"/user/login"},
@@ -1168,17 +1155,16 @@ const std::vector<PhpPreset> kPhpPresets = {
     // license.txt, which name the installed version, are not served either (the first
     // thing a vulnerability scanner reads; every hardening guide blocks them); the
     // wp-content drop-ins (db.php, advanced-cache.php, object-cache.php) only make sense
-    // inside WordPress's own bootstrap and are never fetched over HTTP. Backups of any of
-    // these (wp-config.php~, .bak, .txt, .wp-config.php.swp) are the same 404: `never`
-    // names are protected in every backup spelling (backup_of_protected).
-    {"wordpress", "WordPress: any .php runs, pretty permalinks reach index.php, nothing under wp-content/uploads or wp-includes ever executes, wp-admin/includes and wp-includes/theme-compat are never answered (WordPress's hardening guide); wp-config.php, readme.html and license.txt (the version fingerprint) and the wp-content drop-ins (db.php, advanced-cache.php, object-cache.php) are never answered, in any backup spelling.",
+    // inside WordPress's own bootstrap and are never fetched over HTTP.
+    {"wordpress", "WordPress: any .php runs, pretty permalinks reach index.php, nothing under wp-content/uploads or wp-includes ever executes, wp-admin/includes and wp-includes/theme-compat are never answered (WordPress's hardening guide); wp-config.php with its common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old), readme.html and license.txt (the version fingerprint) and the wp-content drop-ins (db.php, advanced-cache.php, object-cache.php) are never answered.",
      "", false, {"index.php"}, true, true, kSourceBackups,
      // wp-admin's css/, js/ and images/ hold WordPress's own static files (the login page loads
      // them, so finalize_site keeps them open when /wp-admin is restricted): nothing runs there.
      {{"/wp-content/uploads/", "public, max-age=604800"}, {"/wp-includes/", "public, max-age=2592000"},
       {"/wp-admin/css/", nullptr}, {"/wp-admin/js/", nullptr}, {"/wp-admin/images/", nullptr}},
      {"/wp-config.php", "/wp-config-sample.php", "/readme.html", "/license.txt",
-      "/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php"},
+      "/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php",
+      "/wp-config.txt", "/wp-config.old", "/wp-config.php.txt", "/wp-config.php.old"},
      "https://wordpress.org/latest.tar.gz", "https://wordpress.org/wordpress-{version}.tar.gz",
      {"/wp-config.php"}, "/wp-content/uploads",
      // WordPress's hardening guide (developer.wordpress.org/advanced-administration/security/
@@ -1480,7 +1466,8 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         exact.handler = "deny";
         site.locations.push_back(std::move(exact));
     }
-    // Files that answer 404 whatever exists on disk (credentials, lock files).
+    // Files that answer 404 whatever exists on disk (credentials and their common copies, lock files),
+    // each an exact location a site replaces by writing its own at that path.
     for (const char* path : preset.never) {
         if (has(path, true, false)) continue;
         LocationConfig loc = static_location(path, true, false, {});
@@ -1521,14 +1508,6 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);
         if (loc.allow_suffixes.empty()) loc.allow_suffixes = std::move(r.allow);
     }
-    // The same names in every backup spelling (wp-config.php.bak, wp-config.txt,
-    // .wp-config.php.swp; 2026-09-20: served with the database password in them): every
-    // static location of the site, hand-written ones included, refuses them, since the
-    // backup's ending is unknown and an exact location cannot name it.
-    std::vector<ProtectedName> protects;
-    for (const char* path : preset.never) protects.push_back(protected_name(path));
-    for (auto& loc : site.locations)
-        if (loc.kind == HandlerKind::static_ && loc.protects.empty()) loc.protects = protects;
     // Locations the preset created inherit the site's try_files decided above.
     for (auto& loc : site.locations)
         if (loc.origin == "preset:" + site.app && loc.kind == HandlerKind::fastcgi && loc.try_files.empty())
@@ -2889,7 +2868,7 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
         } else {
             const LocationConfig& loc = Router::location(site, result);
             if (loc.kind == HandlerKind::static_ && loc.handler == "deny") why = "the location " + loc.path + " answers 404 whatever exists (handler = \"deny\")";
-            else if (refused_request(site, loc, result)) why = "the location " + loc.path + " refuses it by its name (a hidden file, a refused ending, a backup spelling)";
+            else if (refused_request(site, loc, result)) why = "the location " + loc.path + " refuses it by its name (a hidden file, a refused ending)";
         }
         if (!why.empty())
             note("rewrite_result_refused", "the rule " + described(r) + " answers every path it takes as " + result + ", and " + why + ": such a request gets 404");
@@ -4104,12 +4083,6 @@ void explain_config(const Config& cfg, std::ostream& out) {
             print_list(out, "refuse", texts);
         }
         if (site.encoded_slashes_allow) out << "encoded_slashes = \"allow\"\n";
-        for (const auto& loc : site.locations)
-            if (!loc.protects.empty()) {
-                out << "# the names the deny locations below never serve are refused in every backup spelling too\n"
-                       "# (name.bak, name~, name.txt, stem.bak, .name.swp, #name#), whatever hidden_files says\n";
-                break;
-            }
         for (const auto& r : site.redirects.rules) {  // docs/configuration.md 14b
             out << "\n[[site.redirect]]\nfrom = \"" << r.text << "\"\n";
             if (r.exact) out << "match = \"exact\"\n";
@@ -6352,7 +6325,7 @@ json::Value preset_catalog() {
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers (with hashed_names and add_headers_hashed): that one adds its fields to the preset's location (a field of the same name replacing the preset's value, for a hashed name too unless add_headers_hashed names it) and its pattern in place of the preset's. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Every never_served name is refused in any backup spelling too, in its directory, whatever the case: name.bak, name~, name.txt, name-old, stem.bak (wp-config.bak), .name.swp, #name#; nothing to configure, and the bare stem (/readme, /license) stays a permalink.");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, except one that sets only add_headers (with hashed_names and add_headers_hashed): that one adds its fields to the preset's location (a field of the same name replacing the preset's value, for a hashed name too unless add_headers_hashed names it) and its pattern in place of the preset's. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Each never_served name is an exact location answering 404, the file's own path and no other: a [[site.location]] with that path and match = \"exact\" (a [[location]] of the root additions file on a managed site) replaces it, so a site can publish WordPress's readme.html. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are names of the list; a copy that ends in one of refused_suffixes (.bak, .orig, .save, .swp, ~) or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

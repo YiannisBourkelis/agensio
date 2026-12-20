@@ -1,0 +1,6321 @@
+# agensio template for the benchmark. bench/run.sh substitutes 1 and writes the
+# result to bench/tmp/agensio.toml (paths there are absolute).
+[server]
+workers = 1
+idle_timeout = 65
+max_requests_per_connection = 1000000   # parity with nginx keepalive_requests in bench/nginx.conf
+reuse_port = "auto"
+tcp_nodelay = true
+sendfile = true
+protocols = ["h2c", "h2", "h1"]   # HTTP/2 through ALPN on 8443, prior knowledge on 8080 (h2load, bench/h2/run.sh);  = , "h3" for bench/h3/run.sh and ab.sh -3
+
+[log]
+access = "off"   # off in the benchmark (nginx and Caddy bench configs log nothing either); ACCESS_LOG=path to measure
+
+[cache]
+max_file_size = "4MB"
+max_size = "256MB"
+sendfile_min_size = "48KB"
+
+[[site]]
+server_name = ["localhost", "127.0.0.1"]
+listen = ["127.0.0.1:8080"]
+root = "/home/yiannis/projects/agensio/bench/www"
+default = true
+
+[[site]]
+server_name = ["localhost", "127.0.0.1"]
+listen = ["127.0.0.1:8443"]
+default = true   # the benchmark clients send no SNI for an IP address: this site takes every name
+root = "/home/yiannis/projects/agensio/bench/www"
+tls = { cert = "/home/yiannis/projects/agensio/bench/certs/cert.pem", key = "/home/yiannis/projects/agensio/bench/certs/key.pem" }
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8094"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.access]]
+path = "/wp-admin"
+allow = ["10.0.0.0/8"]
+
+[[site.access]]
+path = "/wp-login.php"
+match = "exact"
+allow = ["10.0.0.0/8"]
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8095"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.access]]
+path = "/"
+allow = ["10.0.1.1", "10.0.2.1", "10.0.3.1", "10.0.4.1", "10.0.5.1", "10.0.6.1", "10.0.7.1", "10.0.8.1", "10.0.9.1", "10.0.10.1", "10.0.11.1", "10.0.12.1", "10.0.13.1", "10.0.14.1", "10.0.15.1", "10.0.16.1", "10.0.17.1", "10.0.18.1", "10.0.19.1", "10.0.20.1", "10.0.21.1", "10.0.22.1", "10.0.23.1", "10.0.24.1", "10.0.25.1", "10.0.26.1", "10.0.27.1", "10.0.28.1", "10.0.29.1", "10.0.30.1", "10.0.31.1", "10.0.32.1", "10.0.33.1", "10.0.34.1", "10.0.35.1", "10.0.36.1", "10.0.37.1", "10.0.38.1", "10.0.39.1", "10.0.40.1", "10.0.41.1", "10.0.42.1", "10.0.43.1", "10.0.44.1", "10.0.45.1", "10.0.46.1", "10.0.47.1", "10.0.48.1", "10.0.49.1", "10.0.50.1", "10.0.51.1", "10.0.52.1", "10.0.53.1", "10.0.54.1", "10.0.55.1", "10.0.56.1", "10.0.57.1", "10.0.58.1", "10.0.59.1", "10.0.60.1", "10.0.61.1", "10.0.62.1", "10.0.63.1", "127.0.0.1"]
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8097"]
+root = "/home/yiannis/projects/agensio/bench/www"
+refuse = ["composer.json", "composer.lock", "flexform*.xml", "locallang*.xml", "locallang*.xlf", "ext_conf_template.txt",
+          "ext_typoscript_*.txt", "*.bak", "*.conf", "*.cnf", "*.cfg", "*.yaml", "*.yml", "*.ts", "*.typoscript",
+          "*.tsconfig", "*.dist", "*.fla", "*.inc", "*.ini", "*.log", "*.sh", "*.sql", "*.sqlite", "_recycler_/", "_temp_/",
+          "/fileadmin/templates/**/*.txt", "/vendor/", "/typo3_src/", "/typo3temp/var/",
+          "/typo3conf/ext/*/Configuration/", "/typo3conf/ext/*/Resources/Private/", "/typo3conf/ext/*/Tests/",
+          "/typo3conf/ext/*/Test/", "/typo3conf/ext/*/docs/", "/typo3conf/ext/*/doc/",
+          "/typo3/sysext/*/Configuration/", "/typo3/sysext/*/Resources/Private/", "/typo3/sysext/*/Tests/",
+          "/typo3/sysext/*/Test/", "/typo3/sysext/*/docs/", "/typo3/sysext/*/doc/",
+          "/typo3/ext/*/Configuration/", "/typo3/ext/*/Resources/Private/", "/typo3/ext/*/Tests/",
+          "/typo3/ext/*/Test/", "/typo3/ext/*/docs/", "/typo3/ext/*/doc/"]
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8096"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.auth]]
+path = "/"
+users = "/home/yiannis/projects/agensio/bench/tmp/ab-users"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8088"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.location]]
+path = "/install.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/setup.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/config.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/update.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/upgrade.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/cron.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/backup.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/phpinfo.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/test.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/debug.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/admin/install.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/admin/setup.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/lib/config.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/scripts/migrate.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/tools/reset.php"
+match = "exact"
+handler = "deny"
+
+[[site.location]]
+path = "/old/index.php"
+match = "exact"
+handler = "deny"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8449"]
+root = "/home/yiannis/projects/agensio/bench/www"
+tls = { cert = "/home/yiannis/projects/agensio/bench/certs/cert.pem", key = "/home/yiannis/projects/agensio/bench/certs/key.pem" }
+hsts = "1y"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8098"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.redirect]]
+from = "/old/page-1"
+match = "exact"
+to = "/new/page-1"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-2"
+match = "exact"
+to = "/new/page-2"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-3"
+match = "exact"
+to = "/new/page-3"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-4"
+match = "exact"
+to = "/new/page-4"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-5"
+match = "exact"
+to = "/new/page-5"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-6"
+match = "exact"
+to = "/new/page-6"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-7"
+match = "exact"
+to = "/new/page-7"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-8"
+match = "exact"
+to = "/new/page-8"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-9"
+match = "exact"
+to = "/new/page-9"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-10"
+match = "exact"
+to = "/new/page-10"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-11"
+match = "exact"
+to = "/new/page-11"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-12"
+match = "exact"
+to = "/new/page-12"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-13"
+match = "exact"
+to = "/new/page-13"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-14"
+match = "exact"
+to = "/new/page-14"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-15"
+match = "exact"
+to = "/new/page-15"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-16"
+match = "exact"
+to = "/new/page-16"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-17"
+match = "exact"
+to = "/new/page-17"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-18"
+match = "exact"
+to = "/new/page-18"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-19"
+match = "exact"
+to = "/new/page-19"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-20"
+match = "exact"
+to = "/new/page-20"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-21"
+match = "exact"
+to = "/new/page-21"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-22"
+match = "exact"
+to = "/new/page-22"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-23"
+match = "exact"
+to = "/new/page-23"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-24"
+match = "exact"
+to = "/new/page-24"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-25"
+match = "exact"
+to = "/new/page-25"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-26"
+match = "exact"
+to = "/new/page-26"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-27"
+match = "exact"
+to = "/new/page-27"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-28"
+match = "exact"
+to = "/new/page-28"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-29"
+match = "exact"
+to = "/new/page-29"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-30"
+match = "exact"
+to = "/new/page-30"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-31"
+match = "exact"
+to = "/new/page-31"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-32"
+match = "exact"
+to = "/new/page-32"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-33"
+match = "exact"
+to = "/new/page-33"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-34"
+match = "exact"
+to = "/new/page-34"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-35"
+match = "exact"
+to = "/new/page-35"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-36"
+match = "exact"
+to = "/new/page-36"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-37"
+match = "exact"
+to = "/new/page-37"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-38"
+match = "exact"
+to = "/new/page-38"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-39"
+match = "exact"
+to = "/new/page-39"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-40"
+match = "exact"
+to = "/new/page-40"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-41"
+match = "exact"
+to = "/new/page-41"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-42"
+match = "exact"
+to = "/new/page-42"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-43"
+match = "exact"
+to = "/new/page-43"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-44"
+match = "exact"
+to = "/new/page-44"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-45"
+match = "exact"
+to = "/new/page-45"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-46"
+match = "exact"
+to = "/new/page-46"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-47"
+match = "exact"
+to = "/new/page-47"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-48"
+match = "exact"
+to = "/new/page-48"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-49"
+match = "exact"
+to = "/new/page-49"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-50"
+match = "exact"
+to = "/new/page-50"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-51"
+match = "exact"
+to = "/new/page-51"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-52"
+match = "exact"
+to = "/new/page-52"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-53"
+match = "exact"
+to = "/new/page-53"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-54"
+match = "exact"
+to = "/new/page-54"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-55"
+match = "exact"
+to = "/new/page-55"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-56"
+match = "exact"
+to = "/new/page-56"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-57"
+match = "exact"
+to = "/new/page-57"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-58"
+match = "exact"
+to = "/new/page-58"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-59"
+match = "exact"
+to = "/new/page-59"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-60"
+match = "exact"
+to = "/new/page-60"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-61"
+match = "exact"
+to = "/new/page-61"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-62"
+match = "exact"
+to = "/new/page-62"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-63"
+match = "exact"
+to = "/new/page-63"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-64"
+match = "exact"
+to = "/new/page-64"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-65"
+match = "exact"
+to = "/new/page-65"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-66"
+match = "exact"
+to = "/new/page-66"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-67"
+match = "exact"
+to = "/new/page-67"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-68"
+match = "exact"
+to = "/new/page-68"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-69"
+match = "exact"
+to = "/new/page-69"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-70"
+match = "exact"
+to = "/new/page-70"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-71"
+match = "exact"
+to = "/new/page-71"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-72"
+match = "exact"
+to = "/new/page-72"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-73"
+match = "exact"
+to = "/new/page-73"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-74"
+match = "exact"
+to = "/new/page-74"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-75"
+match = "exact"
+to = "/new/page-75"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-76"
+match = "exact"
+to = "/new/page-76"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-77"
+match = "exact"
+to = "/new/page-77"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-78"
+match = "exact"
+to = "/new/page-78"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-79"
+match = "exact"
+to = "/new/page-79"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-80"
+match = "exact"
+to = "/new/page-80"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-81"
+match = "exact"
+to = "/new/page-81"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-82"
+match = "exact"
+to = "/new/page-82"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-83"
+match = "exact"
+to = "/new/page-83"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-84"
+match = "exact"
+to = "/new/page-84"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-85"
+match = "exact"
+to = "/new/page-85"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-86"
+match = "exact"
+to = "/new/page-86"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-87"
+match = "exact"
+to = "/new/page-87"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-88"
+match = "exact"
+to = "/new/page-88"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-89"
+match = "exact"
+to = "/new/page-89"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-90"
+match = "exact"
+to = "/new/page-90"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-91"
+match = "exact"
+to = "/new/page-91"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-92"
+match = "exact"
+to = "/new/page-92"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-93"
+match = "exact"
+to = "/new/page-93"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-94"
+match = "exact"
+to = "/new/page-94"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-95"
+match = "exact"
+to = "/new/page-95"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-96"
+match = "exact"
+to = "/new/page-96"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-97"
+match = "exact"
+to = "/new/page-97"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-98"
+match = "exact"
+to = "/new/page-98"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-99"
+match = "exact"
+to = "/new/page-99"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-100"
+match = "exact"
+to = "/new/page-100"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-101"
+match = "exact"
+to = "/new/page-101"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-102"
+match = "exact"
+to = "/new/page-102"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-103"
+match = "exact"
+to = "/new/page-103"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-104"
+match = "exact"
+to = "/new/page-104"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-105"
+match = "exact"
+to = "/new/page-105"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-106"
+match = "exact"
+to = "/new/page-106"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-107"
+match = "exact"
+to = "/new/page-107"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-108"
+match = "exact"
+to = "/new/page-108"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-109"
+match = "exact"
+to = "/new/page-109"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-110"
+match = "exact"
+to = "/new/page-110"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-111"
+match = "exact"
+to = "/new/page-111"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-112"
+match = "exact"
+to = "/new/page-112"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-113"
+match = "exact"
+to = "/new/page-113"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-114"
+match = "exact"
+to = "/new/page-114"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-115"
+match = "exact"
+to = "/new/page-115"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-116"
+match = "exact"
+to = "/new/page-116"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-117"
+match = "exact"
+to = "/new/page-117"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-118"
+match = "exact"
+to = "/new/page-118"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-119"
+match = "exact"
+to = "/new/page-119"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-120"
+match = "exact"
+to = "/new/page-120"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-121"
+match = "exact"
+to = "/new/page-121"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-122"
+match = "exact"
+to = "/new/page-122"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-123"
+match = "exact"
+to = "/new/page-123"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-124"
+match = "exact"
+to = "/new/page-124"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-125"
+match = "exact"
+to = "/new/page-125"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-126"
+match = "exact"
+to = "/new/page-126"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-127"
+match = "exact"
+to = "/new/page-127"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-128"
+match = "exact"
+to = "/new/page-128"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-129"
+match = "exact"
+to = "/new/page-129"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-130"
+match = "exact"
+to = "/new/page-130"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-131"
+match = "exact"
+to = "/new/page-131"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-132"
+match = "exact"
+to = "/new/page-132"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-133"
+match = "exact"
+to = "/new/page-133"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-134"
+match = "exact"
+to = "/new/page-134"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-135"
+match = "exact"
+to = "/new/page-135"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-136"
+match = "exact"
+to = "/new/page-136"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-137"
+match = "exact"
+to = "/new/page-137"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-138"
+match = "exact"
+to = "/new/page-138"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-139"
+match = "exact"
+to = "/new/page-139"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-140"
+match = "exact"
+to = "/new/page-140"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-141"
+match = "exact"
+to = "/new/page-141"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-142"
+match = "exact"
+to = "/new/page-142"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-143"
+match = "exact"
+to = "/new/page-143"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-144"
+match = "exact"
+to = "/new/page-144"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-145"
+match = "exact"
+to = "/new/page-145"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-146"
+match = "exact"
+to = "/new/page-146"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-147"
+match = "exact"
+to = "/new/page-147"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-148"
+match = "exact"
+to = "/new/page-148"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-149"
+match = "exact"
+to = "/new/page-149"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-150"
+match = "exact"
+to = "/new/page-150"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-151"
+match = "exact"
+to = "/new/page-151"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-152"
+match = "exact"
+to = "/new/page-152"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-153"
+match = "exact"
+to = "/new/page-153"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-154"
+match = "exact"
+to = "/new/page-154"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-155"
+match = "exact"
+to = "/new/page-155"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-156"
+match = "exact"
+to = "/new/page-156"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-157"
+match = "exact"
+to = "/new/page-157"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-158"
+match = "exact"
+to = "/new/page-158"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-159"
+match = "exact"
+to = "/new/page-159"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-160"
+match = "exact"
+to = "/new/page-160"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-161"
+match = "exact"
+to = "/new/page-161"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-162"
+match = "exact"
+to = "/new/page-162"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-163"
+match = "exact"
+to = "/new/page-163"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-164"
+match = "exact"
+to = "/new/page-164"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-165"
+match = "exact"
+to = "/new/page-165"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-166"
+match = "exact"
+to = "/new/page-166"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-167"
+match = "exact"
+to = "/new/page-167"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-168"
+match = "exact"
+to = "/new/page-168"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-169"
+match = "exact"
+to = "/new/page-169"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-170"
+match = "exact"
+to = "/new/page-170"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-171"
+match = "exact"
+to = "/new/page-171"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-172"
+match = "exact"
+to = "/new/page-172"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-173"
+match = "exact"
+to = "/new/page-173"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-174"
+match = "exact"
+to = "/new/page-174"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-175"
+match = "exact"
+to = "/new/page-175"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-176"
+match = "exact"
+to = "/new/page-176"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-177"
+match = "exact"
+to = "/new/page-177"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-178"
+match = "exact"
+to = "/new/page-178"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-179"
+match = "exact"
+to = "/new/page-179"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-180"
+match = "exact"
+to = "/new/page-180"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-181"
+match = "exact"
+to = "/new/page-181"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-182"
+match = "exact"
+to = "/new/page-182"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-183"
+match = "exact"
+to = "/new/page-183"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-184"
+match = "exact"
+to = "/new/page-184"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-185"
+match = "exact"
+to = "/new/page-185"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-186"
+match = "exact"
+to = "/new/page-186"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-187"
+match = "exact"
+to = "/new/page-187"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-188"
+match = "exact"
+to = "/new/page-188"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-189"
+match = "exact"
+to = "/new/page-189"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-190"
+match = "exact"
+to = "/new/page-190"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-191"
+match = "exact"
+to = "/new/page-191"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-192"
+match = "exact"
+to = "/new/page-192"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-193"
+match = "exact"
+to = "/new/page-193"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-194"
+match = "exact"
+to = "/new/page-194"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-195"
+match = "exact"
+to = "/new/page-195"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-196"
+match = "exact"
+to = "/new/page-196"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-197"
+match = "exact"
+to = "/new/page-197"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-198"
+match = "exact"
+to = "/new/page-198"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-199"
+match = "exact"
+to = "/new/page-199"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-200"
+match = "exact"
+to = "/new/page-200"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-201"
+match = "exact"
+to = "/new/page-201"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-202"
+match = "exact"
+to = "/new/page-202"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-203"
+match = "exact"
+to = "/new/page-203"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-204"
+match = "exact"
+to = "/new/page-204"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-205"
+match = "exact"
+to = "/new/page-205"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-206"
+match = "exact"
+to = "/new/page-206"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-207"
+match = "exact"
+to = "/new/page-207"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-208"
+match = "exact"
+to = "/new/page-208"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-209"
+match = "exact"
+to = "/new/page-209"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-210"
+match = "exact"
+to = "/new/page-210"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-211"
+match = "exact"
+to = "/new/page-211"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-212"
+match = "exact"
+to = "/new/page-212"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-213"
+match = "exact"
+to = "/new/page-213"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-214"
+match = "exact"
+to = "/new/page-214"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-215"
+match = "exact"
+to = "/new/page-215"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-216"
+match = "exact"
+to = "/new/page-216"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-217"
+match = "exact"
+to = "/new/page-217"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-218"
+match = "exact"
+to = "/new/page-218"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-219"
+match = "exact"
+to = "/new/page-219"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-220"
+match = "exact"
+to = "/new/page-220"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-221"
+match = "exact"
+to = "/new/page-221"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-222"
+match = "exact"
+to = "/new/page-222"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-223"
+match = "exact"
+to = "/new/page-223"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-224"
+match = "exact"
+to = "/new/page-224"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-225"
+match = "exact"
+to = "/new/page-225"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-226"
+match = "exact"
+to = "/new/page-226"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-227"
+match = "exact"
+to = "/new/page-227"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-228"
+match = "exact"
+to = "/new/page-228"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-229"
+match = "exact"
+to = "/new/page-229"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-230"
+match = "exact"
+to = "/new/page-230"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-231"
+match = "exact"
+to = "/new/page-231"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-232"
+match = "exact"
+to = "/new/page-232"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-233"
+match = "exact"
+to = "/new/page-233"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-234"
+match = "exact"
+to = "/new/page-234"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-235"
+match = "exact"
+to = "/new/page-235"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-236"
+match = "exact"
+to = "/new/page-236"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-237"
+match = "exact"
+to = "/new/page-237"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-238"
+match = "exact"
+to = "/new/page-238"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-239"
+match = "exact"
+to = "/new/page-239"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-240"
+match = "exact"
+to = "/new/page-240"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-241"
+match = "exact"
+to = "/new/page-241"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-242"
+match = "exact"
+to = "/new/page-242"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-243"
+match = "exact"
+to = "/new/page-243"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-244"
+match = "exact"
+to = "/new/page-244"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-245"
+match = "exact"
+to = "/new/page-245"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-246"
+match = "exact"
+to = "/new/page-246"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-247"
+match = "exact"
+to = "/new/page-247"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-248"
+match = "exact"
+to = "/new/page-248"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-249"
+match = "exact"
+to = "/new/page-249"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-250"
+match = "exact"
+to = "/new/page-250"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-251"
+match = "exact"
+to = "/new/page-251"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-252"
+match = "exact"
+to = "/new/page-252"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-253"
+match = "exact"
+to = "/new/page-253"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-254"
+match = "exact"
+to = "/new/page-254"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-255"
+match = "exact"
+to = "/new/page-255"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-256"
+match = "exact"
+to = "/new/page-256"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-257"
+match = "exact"
+to = "/new/page-257"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-258"
+match = "exact"
+to = "/new/page-258"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-259"
+match = "exact"
+to = "/new/page-259"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-260"
+match = "exact"
+to = "/new/page-260"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-261"
+match = "exact"
+to = "/new/page-261"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-262"
+match = "exact"
+to = "/new/page-262"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-263"
+match = "exact"
+to = "/new/page-263"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-264"
+match = "exact"
+to = "/new/page-264"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-265"
+match = "exact"
+to = "/new/page-265"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-266"
+match = "exact"
+to = "/new/page-266"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-267"
+match = "exact"
+to = "/new/page-267"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-268"
+match = "exact"
+to = "/new/page-268"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-269"
+match = "exact"
+to = "/new/page-269"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-270"
+match = "exact"
+to = "/new/page-270"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-271"
+match = "exact"
+to = "/new/page-271"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-272"
+match = "exact"
+to = "/new/page-272"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-273"
+match = "exact"
+to = "/new/page-273"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-274"
+match = "exact"
+to = "/new/page-274"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-275"
+match = "exact"
+to = "/new/page-275"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-276"
+match = "exact"
+to = "/new/page-276"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-277"
+match = "exact"
+to = "/new/page-277"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-278"
+match = "exact"
+to = "/new/page-278"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-279"
+match = "exact"
+to = "/new/page-279"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-280"
+match = "exact"
+to = "/new/page-280"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-281"
+match = "exact"
+to = "/new/page-281"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-282"
+match = "exact"
+to = "/new/page-282"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-283"
+match = "exact"
+to = "/new/page-283"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-284"
+match = "exact"
+to = "/new/page-284"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-285"
+match = "exact"
+to = "/new/page-285"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-286"
+match = "exact"
+to = "/new/page-286"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-287"
+match = "exact"
+to = "/new/page-287"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-288"
+match = "exact"
+to = "/new/page-288"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-289"
+match = "exact"
+to = "/new/page-289"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-290"
+match = "exact"
+to = "/new/page-290"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-291"
+match = "exact"
+to = "/new/page-291"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-292"
+match = "exact"
+to = "/new/page-292"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-293"
+match = "exact"
+to = "/new/page-293"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-294"
+match = "exact"
+to = "/new/page-294"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-295"
+match = "exact"
+to = "/new/page-295"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-296"
+match = "exact"
+to = "/new/page-296"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-297"
+match = "exact"
+to = "/new/page-297"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-298"
+match = "exact"
+to = "/new/page-298"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-299"
+match = "exact"
+to = "/new/page-299"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-300"
+match = "exact"
+to = "/new/page-300"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-301"
+match = "exact"
+to = "/new/page-301"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-302"
+match = "exact"
+to = "/new/page-302"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-303"
+match = "exact"
+to = "/new/page-303"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-304"
+match = "exact"
+to = "/new/page-304"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-305"
+match = "exact"
+to = "/new/page-305"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-306"
+match = "exact"
+to = "/new/page-306"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-307"
+match = "exact"
+to = "/new/page-307"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-308"
+match = "exact"
+to = "/new/page-308"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-309"
+match = "exact"
+to = "/new/page-309"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-310"
+match = "exact"
+to = "/new/page-310"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-311"
+match = "exact"
+to = "/new/page-311"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-312"
+match = "exact"
+to = "/new/page-312"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-313"
+match = "exact"
+to = "/new/page-313"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-314"
+match = "exact"
+to = "/new/page-314"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-315"
+match = "exact"
+to = "/new/page-315"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-316"
+match = "exact"
+to = "/new/page-316"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-317"
+match = "exact"
+to = "/new/page-317"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-318"
+match = "exact"
+to = "/new/page-318"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-319"
+match = "exact"
+to = "/new/page-319"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-320"
+match = "exact"
+to = "/new/page-320"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-321"
+match = "exact"
+to = "/new/page-321"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-322"
+match = "exact"
+to = "/new/page-322"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-323"
+match = "exact"
+to = "/new/page-323"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-324"
+match = "exact"
+to = "/new/page-324"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-325"
+match = "exact"
+to = "/new/page-325"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-326"
+match = "exact"
+to = "/new/page-326"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-327"
+match = "exact"
+to = "/new/page-327"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-328"
+match = "exact"
+to = "/new/page-328"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-329"
+match = "exact"
+to = "/new/page-329"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-330"
+match = "exact"
+to = "/new/page-330"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-331"
+match = "exact"
+to = "/new/page-331"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-332"
+match = "exact"
+to = "/new/page-332"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-333"
+match = "exact"
+to = "/new/page-333"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-334"
+match = "exact"
+to = "/new/page-334"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-335"
+match = "exact"
+to = "/new/page-335"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-336"
+match = "exact"
+to = "/new/page-336"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-337"
+match = "exact"
+to = "/new/page-337"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-338"
+match = "exact"
+to = "/new/page-338"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-339"
+match = "exact"
+to = "/new/page-339"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-340"
+match = "exact"
+to = "/new/page-340"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-341"
+match = "exact"
+to = "/new/page-341"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-342"
+match = "exact"
+to = "/new/page-342"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-343"
+match = "exact"
+to = "/new/page-343"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-344"
+match = "exact"
+to = "/new/page-344"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-345"
+match = "exact"
+to = "/new/page-345"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-346"
+match = "exact"
+to = "/new/page-346"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-347"
+match = "exact"
+to = "/new/page-347"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-348"
+match = "exact"
+to = "/new/page-348"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-349"
+match = "exact"
+to = "/new/page-349"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-350"
+match = "exact"
+to = "/new/page-350"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-351"
+match = "exact"
+to = "/new/page-351"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-352"
+match = "exact"
+to = "/new/page-352"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-353"
+match = "exact"
+to = "/new/page-353"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-354"
+match = "exact"
+to = "/new/page-354"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-355"
+match = "exact"
+to = "/new/page-355"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-356"
+match = "exact"
+to = "/new/page-356"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-357"
+match = "exact"
+to = "/new/page-357"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-358"
+match = "exact"
+to = "/new/page-358"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-359"
+match = "exact"
+to = "/new/page-359"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-360"
+match = "exact"
+to = "/new/page-360"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-361"
+match = "exact"
+to = "/new/page-361"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-362"
+match = "exact"
+to = "/new/page-362"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-363"
+match = "exact"
+to = "/new/page-363"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-364"
+match = "exact"
+to = "/new/page-364"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-365"
+match = "exact"
+to = "/new/page-365"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-366"
+match = "exact"
+to = "/new/page-366"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-367"
+match = "exact"
+to = "/new/page-367"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-368"
+match = "exact"
+to = "/new/page-368"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-369"
+match = "exact"
+to = "/new/page-369"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-370"
+match = "exact"
+to = "/new/page-370"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-371"
+match = "exact"
+to = "/new/page-371"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-372"
+match = "exact"
+to = "/new/page-372"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-373"
+match = "exact"
+to = "/new/page-373"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-374"
+match = "exact"
+to = "/new/page-374"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-375"
+match = "exact"
+to = "/new/page-375"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-376"
+match = "exact"
+to = "/new/page-376"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-377"
+match = "exact"
+to = "/new/page-377"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-378"
+match = "exact"
+to = "/new/page-378"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-379"
+match = "exact"
+to = "/new/page-379"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-380"
+match = "exact"
+to = "/new/page-380"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-381"
+match = "exact"
+to = "/new/page-381"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-382"
+match = "exact"
+to = "/new/page-382"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-383"
+match = "exact"
+to = "/new/page-383"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-384"
+match = "exact"
+to = "/new/page-384"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-385"
+match = "exact"
+to = "/new/page-385"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-386"
+match = "exact"
+to = "/new/page-386"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-387"
+match = "exact"
+to = "/new/page-387"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-388"
+match = "exact"
+to = "/new/page-388"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-389"
+match = "exact"
+to = "/new/page-389"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-390"
+match = "exact"
+to = "/new/page-390"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-391"
+match = "exact"
+to = "/new/page-391"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-392"
+match = "exact"
+to = "/new/page-392"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-393"
+match = "exact"
+to = "/new/page-393"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-394"
+match = "exact"
+to = "/new/page-394"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-395"
+match = "exact"
+to = "/new/page-395"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-396"
+match = "exact"
+to = "/new/page-396"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-397"
+match = "exact"
+to = "/new/page-397"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-398"
+match = "exact"
+to = "/new/page-398"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-399"
+match = "exact"
+to = "/new/page-399"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-400"
+match = "exact"
+to = "/new/page-400"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-401"
+match = "exact"
+to = "/new/page-401"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-402"
+match = "exact"
+to = "/new/page-402"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-403"
+match = "exact"
+to = "/new/page-403"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-404"
+match = "exact"
+to = "/new/page-404"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-405"
+match = "exact"
+to = "/new/page-405"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-406"
+match = "exact"
+to = "/new/page-406"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-407"
+match = "exact"
+to = "/new/page-407"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-408"
+match = "exact"
+to = "/new/page-408"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-409"
+match = "exact"
+to = "/new/page-409"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-410"
+match = "exact"
+to = "/new/page-410"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-411"
+match = "exact"
+to = "/new/page-411"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-412"
+match = "exact"
+to = "/new/page-412"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-413"
+match = "exact"
+to = "/new/page-413"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-414"
+match = "exact"
+to = "/new/page-414"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-415"
+match = "exact"
+to = "/new/page-415"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-416"
+match = "exact"
+to = "/new/page-416"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-417"
+match = "exact"
+to = "/new/page-417"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-418"
+match = "exact"
+to = "/new/page-418"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-419"
+match = "exact"
+to = "/new/page-419"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-420"
+match = "exact"
+to = "/new/page-420"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-421"
+match = "exact"
+to = "/new/page-421"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-422"
+match = "exact"
+to = "/new/page-422"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-423"
+match = "exact"
+to = "/new/page-423"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-424"
+match = "exact"
+to = "/new/page-424"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-425"
+match = "exact"
+to = "/new/page-425"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-426"
+match = "exact"
+to = "/new/page-426"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-427"
+match = "exact"
+to = "/new/page-427"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-428"
+match = "exact"
+to = "/new/page-428"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-429"
+match = "exact"
+to = "/new/page-429"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-430"
+match = "exact"
+to = "/new/page-430"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-431"
+match = "exact"
+to = "/new/page-431"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-432"
+match = "exact"
+to = "/new/page-432"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-433"
+match = "exact"
+to = "/new/page-433"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-434"
+match = "exact"
+to = "/new/page-434"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-435"
+match = "exact"
+to = "/new/page-435"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-436"
+match = "exact"
+to = "/new/page-436"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-437"
+match = "exact"
+to = "/new/page-437"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-438"
+match = "exact"
+to = "/new/page-438"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-439"
+match = "exact"
+to = "/new/page-439"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-440"
+match = "exact"
+to = "/new/page-440"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-441"
+match = "exact"
+to = "/new/page-441"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-442"
+match = "exact"
+to = "/new/page-442"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-443"
+match = "exact"
+to = "/new/page-443"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-444"
+match = "exact"
+to = "/new/page-444"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-445"
+match = "exact"
+to = "/new/page-445"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-446"
+match = "exact"
+to = "/new/page-446"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-447"
+match = "exact"
+to = "/new/page-447"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-448"
+match = "exact"
+to = "/new/page-448"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-449"
+match = "exact"
+to = "/new/page-449"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-450"
+match = "exact"
+to = "/new/page-450"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-451"
+match = "exact"
+to = "/new/page-451"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-452"
+match = "exact"
+to = "/new/page-452"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-453"
+match = "exact"
+to = "/new/page-453"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-454"
+match = "exact"
+to = "/new/page-454"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-455"
+match = "exact"
+to = "/new/page-455"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-456"
+match = "exact"
+to = "/new/page-456"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-457"
+match = "exact"
+to = "/new/page-457"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-458"
+match = "exact"
+to = "/new/page-458"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-459"
+match = "exact"
+to = "/new/page-459"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-460"
+match = "exact"
+to = "/new/page-460"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-461"
+match = "exact"
+to = "/new/page-461"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-462"
+match = "exact"
+to = "/new/page-462"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-463"
+match = "exact"
+to = "/new/page-463"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-464"
+match = "exact"
+to = "/new/page-464"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-465"
+match = "exact"
+to = "/new/page-465"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-466"
+match = "exact"
+to = "/new/page-466"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-467"
+match = "exact"
+to = "/new/page-467"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-468"
+match = "exact"
+to = "/new/page-468"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-469"
+match = "exact"
+to = "/new/page-469"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-470"
+match = "exact"
+to = "/new/page-470"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-471"
+match = "exact"
+to = "/new/page-471"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-472"
+match = "exact"
+to = "/new/page-472"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-473"
+match = "exact"
+to = "/new/page-473"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-474"
+match = "exact"
+to = "/new/page-474"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-475"
+match = "exact"
+to = "/new/page-475"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-476"
+match = "exact"
+to = "/new/page-476"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-477"
+match = "exact"
+to = "/new/page-477"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-478"
+match = "exact"
+to = "/new/page-478"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-479"
+match = "exact"
+to = "/new/page-479"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-480"
+match = "exact"
+to = "/new/page-480"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-481"
+match = "exact"
+to = "/new/page-481"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-482"
+match = "exact"
+to = "/new/page-482"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-483"
+match = "exact"
+to = "/new/page-483"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-484"
+match = "exact"
+to = "/new/page-484"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-485"
+match = "exact"
+to = "/new/page-485"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-486"
+match = "exact"
+to = "/new/page-486"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-487"
+match = "exact"
+to = "/new/page-487"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-488"
+match = "exact"
+to = "/new/page-488"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-489"
+match = "exact"
+to = "/new/page-489"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-490"
+match = "exact"
+to = "/new/page-490"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-491"
+match = "exact"
+to = "/new/page-491"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-492"
+match = "exact"
+to = "/new/page-492"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-493"
+match = "exact"
+to = "/new/page-493"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-494"
+match = "exact"
+to = "/new/page-494"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-495"
+match = "exact"
+to = "/new/page-495"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-496"
+match = "exact"
+to = "/new/page-496"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-497"
+match = "exact"
+to = "/new/page-497"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-498"
+match = "exact"
+to = "/new/page-498"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-499"
+match = "exact"
+to = "/new/page-499"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-500"
+match = "exact"
+to = "/new/page-500"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-501"
+match = "exact"
+to = "/new/page-501"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-502"
+match = "exact"
+to = "/new/page-502"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-503"
+match = "exact"
+to = "/new/page-503"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-504"
+match = "exact"
+to = "/new/page-504"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-505"
+match = "exact"
+to = "/new/page-505"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-506"
+match = "exact"
+to = "/new/page-506"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-507"
+match = "exact"
+to = "/new/page-507"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-508"
+match = "exact"
+to = "/new/page-508"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-509"
+match = "exact"
+to = "/new/page-509"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-510"
+match = "exact"
+to = "/new/page-510"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-511"
+match = "exact"
+to = "/new/page-511"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-512"
+match = "exact"
+to = "/new/page-512"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-513"
+match = "exact"
+to = "/new/page-513"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-514"
+match = "exact"
+to = "/new/page-514"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-515"
+match = "exact"
+to = "/new/page-515"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-516"
+match = "exact"
+to = "/new/page-516"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-517"
+match = "exact"
+to = "/new/page-517"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-518"
+match = "exact"
+to = "/new/page-518"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-519"
+match = "exact"
+to = "/new/page-519"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-520"
+match = "exact"
+to = "/new/page-520"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-521"
+match = "exact"
+to = "/new/page-521"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-522"
+match = "exact"
+to = "/new/page-522"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-523"
+match = "exact"
+to = "/new/page-523"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-524"
+match = "exact"
+to = "/new/page-524"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-525"
+match = "exact"
+to = "/new/page-525"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-526"
+match = "exact"
+to = "/new/page-526"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-527"
+match = "exact"
+to = "/new/page-527"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-528"
+match = "exact"
+to = "/new/page-528"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-529"
+match = "exact"
+to = "/new/page-529"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-530"
+match = "exact"
+to = "/new/page-530"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-531"
+match = "exact"
+to = "/new/page-531"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-532"
+match = "exact"
+to = "/new/page-532"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-533"
+match = "exact"
+to = "/new/page-533"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-534"
+match = "exact"
+to = "/new/page-534"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-535"
+match = "exact"
+to = "/new/page-535"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-536"
+match = "exact"
+to = "/new/page-536"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-537"
+match = "exact"
+to = "/new/page-537"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-538"
+match = "exact"
+to = "/new/page-538"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-539"
+match = "exact"
+to = "/new/page-539"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-540"
+match = "exact"
+to = "/new/page-540"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-541"
+match = "exact"
+to = "/new/page-541"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-542"
+match = "exact"
+to = "/new/page-542"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-543"
+match = "exact"
+to = "/new/page-543"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-544"
+match = "exact"
+to = "/new/page-544"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-545"
+match = "exact"
+to = "/new/page-545"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-546"
+match = "exact"
+to = "/new/page-546"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-547"
+match = "exact"
+to = "/new/page-547"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-548"
+match = "exact"
+to = "/new/page-548"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-549"
+match = "exact"
+to = "/new/page-549"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-550"
+match = "exact"
+to = "/new/page-550"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-551"
+match = "exact"
+to = "/new/page-551"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-552"
+match = "exact"
+to = "/new/page-552"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-553"
+match = "exact"
+to = "/new/page-553"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-554"
+match = "exact"
+to = "/new/page-554"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-555"
+match = "exact"
+to = "/new/page-555"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-556"
+match = "exact"
+to = "/new/page-556"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-557"
+match = "exact"
+to = "/new/page-557"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-558"
+match = "exact"
+to = "/new/page-558"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-559"
+match = "exact"
+to = "/new/page-559"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-560"
+match = "exact"
+to = "/new/page-560"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-561"
+match = "exact"
+to = "/new/page-561"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-562"
+match = "exact"
+to = "/new/page-562"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-563"
+match = "exact"
+to = "/new/page-563"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-564"
+match = "exact"
+to = "/new/page-564"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-565"
+match = "exact"
+to = "/new/page-565"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-566"
+match = "exact"
+to = "/new/page-566"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-567"
+match = "exact"
+to = "/new/page-567"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-568"
+match = "exact"
+to = "/new/page-568"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-569"
+match = "exact"
+to = "/new/page-569"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-570"
+match = "exact"
+to = "/new/page-570"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-571"
+match = "exact"
+to = "/new/page-571"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-572"
+match = "exact"
+to = "/new/page-572"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-573"
+match = "exact"
+to = "/new/page-573"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-574"
+match = "exact"
+to = "/new/page-574"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-575"
+match = "exact"
+to = "/new/page-575"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-576"
+match = "exact"
+to = "/new/page-576"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-577"
+match = "exact"
+to = "/new/page-577"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-578"
+match = "exact"
+to = "/new/page-578"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-579"
+match = "exact"
+to = "/new/page-579"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-580"
+match = "exact"
+to = "/new/page-580"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-581"
+match = "exact"
+to = "/new/page-581"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-582"
+match = "exact"
+to = "/new/page-582"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-583"
+match = "exact"
+to = "/new/page-583"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-584"
+match = "exact"
+to = "/new/page-584"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-585"
+match = "exact"
+to = "/new/page-585"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-586"
+match = "exact"
+to = "/new/page-586"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-587"
+match = "exact"
+to = "/new/page-587"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-588"
+match = "exact"
+to = "/new/page-588"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-589"
+match = "exact"
+to = "/new/page-589"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-590"
+match = "exact"
+to = "/new/page-590"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-591"
+match = "exact"
+to = "/new/page-591"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-592"
+match = "exact"
+to = "/new/page-592"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-593"
+match = "exact"
+to = "/new/page-593"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-594"
+match = "exact"
+to = "/new/page-594"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-595"
+match = "exact"
+to = "/new/page-595"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-596"
+match = "exact"
+to = "/new/page-596"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-597"
+match = "exact"
+to = "/new/page-597"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-598"
+match = "exact"
+to = "/new/page-598"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-599"
+match = "exact"
+to = "/new/page-599"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-600"
+match = "exact"
+to = "/new/page-600"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-601"
+match = "exact"
+to = "/new/page-601"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-602"
+match = "exact"
+to = "/new/page-602"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-603"
+match = "exact"
+to = "/new/page-603"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-604"
+match = "exact"
+to = "/new/page-604"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-605"
+match = "exact"
+to = "/new/page-605"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-606"
+match = "exact"
+to = "/new/page-606"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-607"
+match = "exact"
+to = "/new/page-607"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-608"
+match = "exact"
+to = "/new/page-608"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-609"
+match = "exact"
+to = "/new/page-609"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-610"
+match = "exact"
+to = "/new/page-610"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-611"
+match = "exact"
+to = "/new/page-611"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-612"
+match = "exact"
+to = "/new/page-612"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-613"
+match = "exact"
+to = "/new/page-613"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-614"
+match = "exact"
+to = "/new/page-614"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-615"
+match = "exact"
+to = "/new/page-615"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-616"
+match = "exact"
+to = "/new/page-616"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-617"
+match = "exact"
+to = "/new/page-617"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-618"
+match = "exact"
+to = "/new/page-618"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-619"
+match = "exact"
+to = "/new/page-619"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-620"
+match = "exact"
+to = "/new/page-620"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-621"
+match = "exact"
+to = "/new/page-621"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-622"
+match = "exact"
+to = "/new/page-622"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-623"
+match = "exact"
+to = "/new/page-623"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-624"
+match = "exact"
+to = "/new/page-624"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-625"
+match = "exact"
+to = "/new/page-625"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-626"
+match = "exact"
+to = "/new/page-626"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-627"
+match = "exact"
+to = "/new/page-627"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-628"
+match = "exact"
+to = "/new/page-628"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-629"
+match = "exact"
+to = "/new/page-629"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-630"
+match = "exact"
+to = "/new/page-630"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-631"
+match = "exact"
+to = "/new/page-631"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-632"
+match = "exact"
+to = "/new/page-632"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-633"
+match = "exact"
+to = "/new/page-633"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-634"
+match = "exact"
+to = "/new/page-634"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-635"
+match = "exact"
+to = "/new/page-635"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-636"
+match = "exact"
+to = "/new/page-636"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-637"
+match = "exact"
+to = "/new/page-637"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-638"
+match = "exact"
+to = "/new/page-638"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-639"
+match = "exact"
+to = "/new/page-639"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-640"
+match = "exact"
+to = "/new/page-640"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-641"
+match = "exact"
+to = "/new/page-641"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-642"
+match = "exact"
+to = "/new/page-642"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-643"
+match = "exact"
+to = "/new/page-643"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-644"
+match = "exact"
+to = "/new/page-644"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-645"
+match = "exact"
+to = "/new/page-645"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-646"
+match = "exact"
+to = "/new/page-646"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-647"
+match = "exact"
+to = "/new/page-647"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-648"
+match = "exact"
+to = "/new/page-648"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-649"
+match = "exact"
+to = "/new/page-649"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-650"
+match = "exact"
+to = "/new/page-650"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-651"
+match = "exact"
+to = "/new/page-651"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-652"
+match = "exact"
+to = "/new/page-652"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-653"
+match = "exact"
+to = "/new/page-653"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-654"
+match = "exact"
+to = "/new/page-654"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-655"
+match = "exact"
+to = "/new/page-655"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-656"
+match = "exact"
+to = "/new/page-656"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-657"
+match = "exact"
+to = "/new/page-657"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-658"
+match = "exact"
+to = "/new/page-658"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-659"
+match = "exact"
+to = "/new/page-659"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-660"
+match = "exact"
+to = "/new/page-660"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-661"
+match = "exact"
+to = "/new/page-661"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-662"
+match = "exact"
+to = "/new/page-662"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-663"
+match = "exact"
+to = "/new/page-663"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-664"
+match = "exact"
+to = "/new/page-664"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-665"
+match = "exact"
+to = "/new/page-665"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-666"
+match = "exact"
+to = "/new/page-666"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-667"
+match = "exact"
+to = "/new/page-667"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-668"
+match = "exact"
+to = "/new/page-668"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-669"
+match = "exact"
+to = "/new/page-669"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-670"
+match = "exact"
+to = "/new/page-670"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-671"
+match = "exact"
+to = "/new/page-671"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-672"
+match = "exact"
+to = "/new/page-672"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-673"
+match = "exact"
+to = "/new/page-673"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-674"
+match = "exact"
+to = "/new/page-674"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-675"
+match = "exact"
+to = "/new/page-675"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-676"
+match = "exact"
+to = "/new/page-676"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-677"
+match = "exact"
+to = "/new/page-677"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-678"
+match = "exact"
+to = "/new/page-678"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-679"
+match = "exact"
+to = "/new/page-679"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-680"
+match = "exact"
+to = "/new/page-680"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-681"
+match = "exact"
+to = "/new/page-681"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-682"
+match = "exact"
+to = "/new/page-682"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-683"
+match = "exact"
+to = "/new/page-683"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-684"
+match = "exact"
+to = "/new/page-684"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-685"
+match = "exact"
+to = "/new/page-685"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-686"
+match = "exact"
+to = "/new/page-686"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-687"
+match = "exact"
+to = "/new/page-687"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-688"
+match = "exact"
+to = "/new/page-688"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-689"
+match = "exact"
+to = "/new/page-689"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-690"
+match = "exact"
+to = "/new/page-690"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-691"
+match = "exact"
+to = "/new/page-691"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-692"
+match = "exact"
+to = "/new/page-692"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-693"
+match = "exact"
+to = "/new/page-693"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-694"
+match = "exact"
+to = "/new/page-694"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-695"
+match = "exact"
+to = "/new/page-695"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-696"
+match = "exact"
+to = "/new/page-696"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-697"
+match = "exact"
+to = "/new/page-697"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-698"
+match = "exact"
+to = "/new/page-698"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-699"
+match = "exact"
+to = "/new/page-699"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-700"
+match = "exact"
+to = "/new/page-700"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-701"
+match = "exact"
+to = "/new/page-701"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-702"
+match = "exact"
+to = "/new/page-702"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-703"
+match = "exact"
+to = "/new/page-703"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-704"
+match = "exact"
+to = "/new/page-704"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-705"
+match = "exact"
+to = "/new/page-705"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-706"
+match = "exact"
+to = "/new/page-706"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-707"
+match = "exact"
+to = "/new/page-707"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-708"
+match = "exact"
+to = "/new/page-708"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-709"
+match = "exact"
+to = "/new/page-709"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-710"
+match = "exact"
+to = "/new/page-710"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-711"
+match = "exact"
+to = "/new/page-711"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-712"
+match = "exact"
+to = "/new/page-712"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-713"
+match = "exact"
+to = "/new/page-713"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-714"
+match = "exact"
+to = "/new/page-714"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-715"
+match = "exact"
+to = "/new/page-715"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-716"
+match = "exact"
+to = "/new/page-716"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-717"
+match = "exact"
+to = "/new/page-717"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-718"
+match = "exact"
+to = "/new/page-718"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-719"
+match = "exact"
+to = "/new/page-719"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-720"
+match = "exact"
+to = "/new/page-720"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-721"
+match = "exact"
+to = "/new/page-721"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-722"
+match = "exact"
+to = "/new/page-722"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-723"
+match = "exact"
+to = "/new/page-723"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-724"
+match = "exact"
+to = "/new/page-724"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-725"
+match = "exact"
+to = "/new/page-725"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-726"
+match = "exact"
+to = "/new/page-726"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-727"
+match = "exact"
+to = "/new/page-727"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-728"
+match = "exact"
+to = "/new/page-728"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-729"
+match = "exact"
+to = "/new/page-729"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-730"
+match = "exact"
+to = "/new/page-730"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-731"
+match = "exact"
+to = "/new/page-731"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-732"
+match = "exact"
+to = "/new/page-732"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-733"
+match = "exact"
+to = "/new/page-733"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-734"
+match = "exact"
+to = "/new/page-734"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-735"
+match = "exact"
+to = "/new/page-735"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-736"
+match = "exact"
+to = "/new/page-736"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-737"
+match = "exact"
+to = "/new/page-737"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-738"
+match = "exact"
+to = "/new/page-738"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-739"
+match = "exact"
+to = "/new/page-739"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-740"
+match = "exact"
+to = "/new/page-740"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-741"
+match = "exact"
+to = "/new/page-741"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-742"
+match = "exact"
+to = "/new/page-742"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-743"
+match = "exact"
+to = "/new/page-743"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-744"
+match = "exact"
+to = "/new/page-744"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-745"
+match = "exact"
+to = "/new/page-745"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-746"
+match = "exact"
+to = "/new/page-746"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-747"
+match = "exact"
+to = "/new/page-747"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-748"
+match = "exact"
+to = "/new/page-748"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-749"
+match = "exact"
+to = "/new/page-749"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-750"
+match = "exact"
+to = "/new/page-750"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-751"
+match = "exact"
+to = "/new/page-751"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-752"
+match = "exact"
+to = "/new/page-752"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-753"
+match = "exact"
+to = "/new/page-753"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-754"
+match = "exact"
+to = "/new/page-754"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-755"
+match = "exact"
+to = "/new/page-755"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-756"
+match = "exact"
+to = "/new/page-756"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-757"
+match = "exact"
+to = "/new/page-757"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-758"
+match = "exact"
+to = "/new/page-758"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-759"
+match = "exact"
+to = "/new/page-759"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-760"
+match = "exact"
+to = "/new/page-760"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-761"
+match = "exact"
+to = "/new/page-761"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-762"
+match = "exact"
+to = "/new/page-762"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-763"
+match = "exact"
+to = "/new/page-763"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-764"
+match = "exact"
+to = "/new/page-764"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-765"
+match = "exact"
+to = "/new/page-765"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-766"
+match = "exact"
+to = "/new/page-766"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-767"
+match = "exact"
+to = "/new/page-767"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-768"
+match = "exact"
+to = "/new/page-768"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-769"
+match = "exact"
+to = "/new/page-769"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-770"
+match = "exact"
+to = "/new/page-770"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-771"
+match = "exact"
+to = "/new/page-771"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-772"
+match = "exact"
+to = "/new/page-772"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-773"
+match = "exact"
+to = "/new/page-773"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-774"
+match = "exact"
+to = "/new/page-774"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-775"
+match = "exact"
+to = "/new/page-775"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-776"
+match = "exact"
+to = "/new/page-776"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-777"
+match = "exact"
+to = "/new/page-777"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-778"
+match = "exact"
+to = "/new/page-778"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-779"
+match = "exact"
+to = "/new/page-779"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-780"
+match = "exact"
+to = "/new/page-780"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-781"
+match = "exact"
+to = "/new/page-781"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-782"
+match = "exact"
+to = "/new/page-782"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-783"
+match = "exact"
+to = "/new/page-783"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-784"
+match = "exact"
+to = "/new/page-784"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-785"
+match = "exact"
+to = "/new/page-785"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-786"
+match = "exact"
+to = "/new/page-786"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-787"
+match = "exact"
+to = "/new/page-787"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-788"
+match = "exact"
+to = "/new/page-788"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-789"
+match = "exact"
+to = "/new/page-789"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-790"
+match = "exact"
+to = "/new/page-790"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-791"
+match = "exact"
+to = "/new/page-791"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-792"
+match = "exact"
+to = "/new/page-792"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-793"
+match = "exact"
+to = "/new/page-793"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-794"
+match = "exact"
+to = "/new/page-794"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-795"
+match = "exact"
+to = "/new/page-795"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-796"
+match = "exact"
+to = "/new/page-796"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-797"
+match = "exact"
+to = "/new/page-797"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-798"
+match = "exact"
+to = "/new/page-798"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-799"
+match = "exact"
+to = "/new/page-799"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-800"
+match = "exact"
+to = "/new/page-800"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-801"
+match = "exact"
+to = "/new/page-801"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-802"
+match = "exact"
+to = "/new/page-802"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-803"
+match = "exact"
+to = "/new/page-803"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-804"
+match = "exact"
+to = "/new/page-804"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-805"
+match = "exact"
+to = "/new/page-805"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-806"
+match = "exact"
+to = "/new/page-806"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-807"
+match = "exact"
+to = "/new/page-807"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-808"
+match = "exact"
+to = "/new/page-808"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-809"
+match = "exact"
+to = "/new/page-809"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-810"
+match = "exact"
+to = "/new/page-810"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-811"
+match = "exact"
+to = "/new/page-811"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-812"
+match = "exact"
+to = "/new/page-812"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-813"
+match = "exact"
+to = "/new/page-813"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-814"
+match = "exact"
+to = "/new/page-814"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-815"
+match = "exact"
+to = "/new/page-815"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-816"
+match = "exact"
+to = "/new/page-816"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-817"
+match = "exact"
+to = "/new/page-817"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-818"
+match = "exact"
+to = "/new/page-818"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-819"
+match = "exact"
+to = "/new/page-819"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-820"
+match = "exact"
+to = "/new/page-820"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-821"
+match = "exact"
+to = "/new/page-821"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-822"
+match = "exact"
+to = "/new/page-822"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-823"
+match = "exact"
+to = "/new/page-823"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-824"
+match = "exact"
+to = "/new/page-824"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-825"
+match = "exact"
+to = "/new/page-825"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-826"
+match = "exact"
+to = "/new/page-826"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-827"
+match = "exact"
+to = "/new/page-827"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-828"
+match = "exact"
+to = "/new/page-828"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-829"
+match = "exact"
+to = "/new/page-829"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-830"
+match = "exact"
+to = "/new/page-830"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-831"
+match = "exact"
+to = "/new/page-831"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-832"
+match = "exact"
+to = "/new/page-832"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-833"
+match = "exact"
+to = "/new/page-833"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-834"
+match = "exact"
+to = "/new/page-834"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-835"
+match = "exact"
+to = "/new/page-835"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-836"
+match = "exact"
+to = "/new/page-836"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-837"
+match = "exact"
+to = "/new/page-837"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-838"
+match = "exact"
+to = "/new/page-838"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-839"
+match = "exact"
+to = "/new/page-839"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-840"
+match = "exact"
+to = "/new/page-840"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-841"
+match = "exact"
+to = "/new/page-841"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-842"
+match = "exact"
+to = "/new/page-842"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-843"
+match = "exact"
+to = "/new/page-843"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-844"
+match = "exact"
+to = "/new/page-844"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-845"
+match = "exact"
+to = "/new/page-845"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-846"
+match = "exact"
+to = "/new/page-846"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-847"
+match = "exact"
+to = "/new/page-847"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-848"
+match = "exact"
+to = "/new/page-848"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-849"
+match = "exact"
+to = "/new/page-849"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-850"
+match = "exact"
+to = "/new/page-850"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-851"
+match = "exact"
+to = "/new/page-851"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-852"
+match = "exact"
+to = "/new/page-852"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-853"
+match = "exact"
+to = "/new/page-853"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-854"
+match = "exact"
+to = "/new/page-854"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-855"
+match = "exact"
+to = "/new/page-855"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-856"
+match = "exact"
+to = "/new/page-856"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-857"
+match = "exact"
+to = "/new/page-857"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-858"
+match = "exact"
+to = "/new/page-858"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-859"
+match = "exact"
+to = "/new/page-859"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-860"
+match = "exact"
+to = "/new/page-860"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-861"
+match = "exact"
+to = "/new/page-861"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-862"
+match = "exact"
+to = "/new/page-862"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-863"
+match = "exact"
+to = "/new/page-863"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-864"
+match = "exact"
+to = "/new/page-864"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-865"
+match = "exact"
+to = "/new/page-865"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-866"
+match = "exact"
+to = "/new/page-866"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-867"
+match = "exact"
+to = "/new/page-867"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-868"
+match = "exact"
+to = "/new/page-868"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-869"
+match = "exact"
+to = "/new/page-869"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-870"
+match = "exact"
+to = "/new/page-870"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-871"
+match = "exact"
+to = "/new/page-871"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-872"
+match = "exact"
+to = "/new/page-872"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-873"
+match = "exact"
+to = "/new/page-873"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-874"
+match = "exact"
+to = "/new/page-874"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-875"
+match = "exact"
+to = "/new/page-875"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-876"
+match = "exact"
+to = "/new/page-876"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-877"
+match = "exact"
+to = "/new/page-877"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-878"
+match = "exact"
+to = "/new/page-878"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-879"
+match = "exact"
+to = "/new/page-879"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-880"
+match = "exact"
+to = "/new/page-880"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-881"
+match = "exact"
+to = "/new/page-881"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-882"
+match = "exact"
+to = "/new/page-882"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-883"
+match = "exact"
+to = "/new/page-883"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-884"
+match = "exact"
+to = "/new/page-884"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-885"
+match = "exact"
+to = "/new/page-885"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-886"
+match = "exact"
+to = "/new/page-886"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-887"
+match = "exact"
+to = "/new/page-887"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-888"
+match = "exact"
+to = "/new/page-888"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-889"
+match = "exact"
+to = "/new/page-889"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-890"
+match = "exact"
+to = "/new/page-890"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-891"
+match = "exact"
+to = "/new/page-891"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-892"
+match = "exact"
+to = "/new/page-892"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-893"
+match = "exact"
+to = "/new/page-893"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-894"
+match = "exact"
+to = "/new/page-894"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-895"
+match = "exact"
+to = "/new/page-895"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-896"
+match = "exact"
+to = "/new/page-896"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-897"
+match = "exact"
+to = "/new/page-897"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-898"
+match = "exact"
+to = "/new/page-898"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-899"
+match = "exact"
+to = "/new/page-899"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-900"
+match = "exact"
+to = "/new/page-900"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-901"
+match = "exact"
+to = "/new/page-901"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-902"
+match = "exact"
+to = "/new/page-902"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-903"
+match = "exact"
+to = "/new/page-903"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-904"
+match = "exact"
+to = "/new/page-904"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-905"
+match = "exact"
+to = "/new/page-905"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-906"
+match = "exact"
+to = "/new/page-906"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-907"
+match = "exact"
+to = "/new/page-907"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-908"
+match = "exact"
+to = "/new/page-908"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-909"
+match = "exact"
+to = "/new/page-909"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-910"
+match = "exact"
+to = "/new/page-910"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-911"
+match = "exact"
+to = "/new/page-911"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-912"
+match = "exact"
+to = "/new/page-912"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-913"
+match = "exact"
+to = "/new/page-913"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-914"
+match = "exact"
+to = "/new/page-914"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-915"
+match = "exact"
+to = "/new/page-915"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-916"
+match = "exact"
+to = "/new/page-916"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-917"
+match = "exact"
+to = "/new/page-917"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-918"
+match = "exact"
+to = "/new/page-918"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-919"
+match = "exact"
+to = "/new/page-919"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-920"
+match = "exact"
+to = "/new/page-920"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-921"
+match = "exact"
+to = "/new/page-921"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-922"
+match = "exact"
+to = "/new/page-922"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-923"
+match = "exact"
+to = "/new/page-923"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-924"
+match = "exact"
+to = "/new/page-924"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-925"
+match = "exact"
+to = "/new/page-925"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-926"
+match = "exact"
+to = "/new/page-926"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-927"
+match = "exact"
+to = "/new/page-927"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-928"
+match = "exact"
+to = "/new/page-928"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-929"
+match = "exact"
+to = "/new/page-929"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-930"
+match = "exact"
+to = "/new/page-930"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-931"
+match = "exact"
+to = "/new/page-931"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-932"
+match = "exact"
+to = "/new/page-932"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-933"
+match = "exact"
+to = "/new/page-933"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-934"
+match = "exact"
+to = "/new/page-934"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-935"
+match = "exact"
+to = "/new/page-935"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-936"
+match = "exact"
+to = "/new/page-936"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-937"
+match = "exact"
+to = "/new/page-937"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-938"
+match = "exact"
+to = "/new/page-938"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-939"
+match = "exact"
+to = "/new/page-939"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-940"
+match = "exact"
+to = "/new/page-940"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-941"
+match = "exact"
+to = "/new/page-941"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-942"
+match = "exact"
+to = "/new/page-942"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-943"
+match = "exact"
+to = "/new/page-943"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-944"
+match = "exact"
+to = "/new/page-944"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-945"
+match = "exact"
+to = "/new/page-945"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-946"
+match = "exact"
+to = "/new/page-946"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-947"
+match = "exact"
+to = "/new/page-947"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-948"
+match = "exact"
+to = "/new/page-948"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-949"
+match = "exact"
+to = "/new/page-949"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-950"
+match = "exact"
+to = "/new/page-950"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-951"
+match = "exact"
+to = "/new/page-951"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-952"
+match = "exact"
+to = "/new/page-952"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-953"
+match = "exact"
+to = "/new/page-953"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-954"
+match = "exact"
+to = "/new/page-954"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-955"
+match = "exact"
+to = "/new/page-955"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-956"
+match = "exact"
+to = "/new/page-956"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-957"
+match = "exact"
+to = "/new/page-957"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-958"
+match = "exact"
+to = "/new/page-958"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-959"
+match = "exact"
+to = "/new/page-959"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-960"
+match = "exact"
+to = "/new/page-960"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-961"
+match = "exact"
+to = "/new/page-961"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-962"
+match = "exact"
+to = "/new/page-962"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-963"
+match = "exact"
+to = "/new/page-963"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-964"
+match = "exact"
+to = "/new/page-964"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-965"
+match = "exact"
+to = "/new/page-965"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-966"
+match = "exact"
+to = "/new/page-966"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-967"
+match = "exact"
+to = "/new/page-967"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-968"
+match = "exact"
+to = "/new/page-968"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-969"
+match = "exact"
+to = "/new/page-969"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-970"
+match = "exact"
+to = "/new/page-970"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-971"
+match = "exact"
+to = "/new/page-971"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-972"
+match = "exact"
+to = "/new/page-972"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-973"
+match = "exact"
+to = "/new/page-973"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-974"
+match = "exact"
+to = "/new/page-974"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-975"
+match = "exact"
+to = "/new/page-975"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-976"
+match = "exact"
+to = "/new/page-976"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-977"
+match = "exact"
+to = "/new/page-977"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-978"
+match = "exact"
+to = "/new/page-978"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-979"
+match = "exact"
+to = "/new/page-979"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-980"
+match = "exact"
+to = "/new/page-980"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-981"
+match = "exact"
+to = "/new/page-981"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-982"
+match = "exact"
+to = "/new/page-982"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-983"
+match = "exact"
+to = "/new/page-983"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-984"
+match = "exact"
+to = "/new/page-984"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-985"
+match = "exact"
+to = "/new/page-985"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-986"
+match = "exact"
+to = "/new/page-986"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-987"
+match = "exact"
+to = "/new/page-987"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-988"
+match = "exact"
+to = "/new/page-988"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-989"
+match = "exact"
+to = "/new/page-989"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-990"
+match = "exact"
+to = "/new/page-990"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-991"
+match = "exact"
+to = "/new/page-991"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-992"
+match = "exact"
+to = "/new/page-992"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-993"
+match = "exact"
+to = "/new/page-993"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-994"
+match = "exact"
+to = "/new/page-994"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-995"
+match = "exact"
+to = "/new/page-995"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-996"
+match = "exact"
+to = "/new/page-996"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-997"
+match = "exact"
+to = "/new/page-997"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-998"
+match = "exact"
+to = "/new/page-998"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-999"
+match = "exact"
+to = "/new/page-999"
+status = 301
+
+[[site.redirect]]
+from = "/old/page-1000"
+match = "exact"
+to = "/new/page-1000"
+status = 301
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8099"]
+
+[[site.redirect]]
+from = "/"
+to = "https://example.org"
+status = 301
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8086"]
+root = "/home/yiannis/projects/agensio/bench/tmp/ab-rw-www"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$1.$3"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$1.$4"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$1.$5"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$1.$6"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$1.$7"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$1.$8"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$8/$1.$9"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/((\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)(?:-[\w-]*)?)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/p/$2/$3/$4/$5/$6/$7/$8/$9/$1.${10}"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/c/([\w.-]+)/.+\.(jpe?g|png|webp|avif)$'
+to = "/img/c/$1.$2"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/api(?:/(.*))?$'
+to = "/webservice/dispatcher.php?url=$1"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8081"]
+root = "/home/yiannis/projects/agensio/bench/tmp/ab-nf-www"
+php = { socket = "unix:/home/yiannis/projects/agensio/bench/tmp/ab-php/fpm.sock" }
+
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/static/version\d*/(.*)$'
+to = "/static/$1"
+[[site.rewrite]]
+match = "regex"
+from = '^/static/(.*)$'
+to = "/static.php?resource=$1"
+when = "no_file"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8082"]
+root = "/home/yiannis/projects/agensio/bench/tmp/ab-nf-www"
+php = { socket = "unix:/home/yiannis/projects/agensio/bench/tmp/ab-php/fpm.sock" }
+
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8083"]
+root = "/home/yiannis/projects/agensio/bench/tmp/ab-nf-www"
+php = { socket = "unix:/home/yiannis/projects/agensio/bench/tmp/ab-php/fpm.sock" }
+
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+
+[[site.rewrite]]
+match = "regex"
+from = '^/[_0-9a-zA-Z-]+/(wp-(?:content|admin|includes).*)$'
+to = "/$1"
+when = "no_file"
+[[site.rewrite]]
+match = "regex"
+from = '^/[_0-9a-zA-Z-]+/(.*\.php)$'
+to = "/$1"
+when = "no_file"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8090"]
+root = "/home/yiannis/projects/agensio/bench/www"
+app = "static"
+
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8092"]
+root = "/home/yiannis/projects/agensio/bench/www"
+
+[[site.response_headers]]
+path = "/"
+set = { "Referrer-Policy" = "strict-origin-when-cross-origin", "X-Content-Type-Options" = "nosniff" }
+default = { "X-Frame-Options" = "SAMEORIGIN" }
+remove = ["X-Powered-By"]
+
+[[site.response_headers]]
+path = "/sub/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=3600" }
+
+[[site.response_headers]]
+path = "/"
+endings = ["html"]
+set = { "X-Kind" = "page" }

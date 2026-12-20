@@ -1,0 +1,6 @@
+# started on Sun Dec 20 03:40:36 2026
+
+8669900476,,instructions:u,4099392008,100.00,2.16,insn per cycle
+4014995137,,cycles:u,4099392008,100.00,,
+137786023,,L1-icache-load-misses,4099392008,100.00,,
+22613304753,,instructions:k,4099392008,100.00,,

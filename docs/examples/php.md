@@ -46,8 +46,10 @@ and a path without a file reaches `/index.php` (permalinks). Nothing under
 `wp-content/uploads/` or `wp-includes/` ever runs or is sent as source, in any spelling
 (`x.PHP`, `x.phtml`, `x.php~`), and both are cached (7 and 30 days). `wp-admin/includes/`,
 `wp-includes/theme-compat/`, `wp-config.php`, `readme.html`, `license.txt` and the `wp-content`
-drop-ins (`db.php`, `advanced-cache.php`, `object-cache.php`) answer 404, and so does every
-backup of those names (`wp-config.php.bak`, `wp-config.php~`, `.wp-config.php.swp`).
+drop-ins (`db.php`, `advanced-cache.php`, `object-cache.php`) answer 404, and so do the common
+copies of the password file: `wp-config.txt`, `wp-config.old`, `wp-config.php.txt`,
+`wp-config.php.old`, and any file ending in `.bak`, `.orig`, `.save`, `.swp` or `~`. A copy under
+another name is served if it is there; `refuse = ["/wp-config.*"]` takes every ending.
 
 What is easy to get wrong: until `agensio pools` has written the pool and php-fpm has reloaded,
 every PHP request answers 502 and `-t` warns that the socket is missing. `agensio pools` exits
@@ -948,8 +950,9 @@ there is the whole site, accounts and salt included), `cache/`, `bin/`, `tests/`
 only assets are served, never `.yaml`, `.md`, `.json`, `.twig` or scripts; `user/accounts/`
 answers avatar images and nothing else, `user/data/` public media and nothing else. `images/`
 and `assets/` never serve a script, and a file missing there reaches Grav, which makes it. The
-release's `LICENSE.txt`, `README.md`, `CHANGELOG.md` and composer files answer 404, and
-`user/config/security.yaml` (the signing salt) in every backup spelling.
+release's `LICENSE.txt`, `README.md`, `CHANGELOG.md` and composer files answer 404.
+`user/config/security.yaml` (the signing salt) and any copy of it lie below `user/config/`, so
+nothing there is ever answered.
 
 What is easy to get wrong: the preset must be the application's. A Grav site run under another
 preset gets that preset's refusals and none of Grav's, so `logs/` and `backup/` are served;
@@ -1710,6 +1713,49 @@ this block and never writes the file itself.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
 [Control socket](../configuration.md#15-control-socket) (root additions).
+
+## Publish a file a preset keeps back
+
+**When:** a file the preset answers 404 for should be public on this site: WordPress's
+`readme.html`, which the preset keeps back because it names the installed version.
+
+```toml
+# /etc/agensio/sites.d/blog.example.com.toml
+[[site]]
+server_name = ["blog.example.com"]
+root = "/var/www/blog.example.com/web"
+app = "wordpress"
+user = "blog"
+tls = { cert = "/etc/ssl/blog.example.com/fullchain.pem", key = "/etc/ssl/blog.example.com/privkey.pem" }
+
+[[site.location]]                # the same path and match as the preset's 404: this one takes its place
+path = "/readme.html"
+match = "exact"
+```
+
+**What it does.** Each file a preset never serves is an exact location that answers 404
+(`agensio -t --explain` prints them all), and a location the site writes at the same path replaces
+it, so `/readme.html` is served as any other file. The preset's other names stay 404:
+`/license.txt`, `/wp-config.php` and its copies.
+
+What is easy to get wrong: such a location serves the file as it is. One at `/wp-config.php` would
+send the file's source, the database password in it, to anyone who asks.
+
+**Check it.**
+
+```sh
+agensio ctl path-check blog.example.com /readme.html      # the file, by the site's own location
+agensio ctl path-check blog.example.com /license.txt      # 404: still the preset's
+```
+
+**On a managed site.** The location goes into the site's root additions file, root's, as a
+`[[location]]` table after `site = "blog.example.com"` (the recipe above shows the file).
+
+**MCP:** `presets_list` lists the files each preset never serves; `site_show` names the root
+additions file, whose content an agent hands the user; `path_check` asks both paths.
+
+**Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
+[WordPress](../configuration.md#4-wordpress-app--wordpress).
 
 ## Take over a directory a preset shields
 

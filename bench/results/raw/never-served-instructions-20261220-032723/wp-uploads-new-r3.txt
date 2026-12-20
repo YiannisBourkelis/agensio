@@ -1,0 +1,8 @@
+Running 4s test @ http://127.0.0.1:8090/wp-content/uploads/2026/photo.css
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   174.51us   49.81us   2.88ms   81.62%
+    Req/Sec    91.94k     3.13k  107.83k    88.34%
+  1490608 requests in 4.10s, 1.90GB read
+Requests/sec: 363597.42
+Transfer/sec:    475.05MB
