@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.160 (unreleased)
+## 0.1.0-alpha.160 (2026-12-20)
 
 - **A preset's never-served files are exactly the files it lists, and a site's own location at one
   of them serves it.** Besides answering 404 at each of those paths (`wp-config.php`, `readme.html`,
