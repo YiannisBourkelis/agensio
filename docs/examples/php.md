@@ -49,7 +49,8 @@ and a path without a file reaches `/index.php` (permalinks). Nothing under
 drop-ins (`db.php`, `advanced-cache.php`, `object-cache.php`) answer 404, and so do the common
 copies of the password file: `wp-config.txt`, `wp-config.old`, `wp-config.php.txt`,
 `wp-config.php.old`, and any file ending in `.bak`, `.orig`, `.save`, `.swp` or `~`. A copy under
-another name is served if it is there; `refuse = ["/wp-config.*"]` takes every ending.
+another name is served if it is there, and health names it (`secret_copies_served`);
+`refuse = ["/wp-config.*"]` takes every ending.
 
 What is easy to get wrong: until `agensio pools` has written the pool and php-fpm has reloaded,
 every PHP request answers 502 and `-t` warns that the socket is missing. `agensio pools` exits

@@ -1910,6 +1910,55 @@ ArchivesInRoot archives_in_root(const SiteConfig& site, std::size_t budget) {
     return r;
 }
 
+// Copies of the preset's credential files left beside them (2026-12-21, the alpha.160 report's F3a:
+// alpha.160 took away a rule of the server's own that refused every copy of a listed name, and nothing
+// said which copies a site held). One listing of each file's directory, the names that begin with its
+// own up to its last dot and a dot, each judged by what a request for it gets: only one sent as it
+// stands to anyone counts, so a copy that runs as PHP, one the preset refuses by its ending or name and
+// one the site's own refuse covers do not.
+SecretCopies secret_copies(const Config& cfg, const SiteConfig& site, std::size_t budget) {
+    SecretCopies r;
+    if (site.root.empty()) return r;
+    std::string root = site.root;
+    while (root.size() > 1 && root.back() == '/') root.pop_back();
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+        return s;
+    };
+    const std::vector<std::string> secrets = preset_secrets(site.app);
+    std::vector<std::string> counted;  // a name two credential files share a stem with counts once
+    for (const std::string& secret : secrets) {
+        const std::size_t slash = secret.rfind('/');
+        const std::string dir = secret.substr(0, slash + 1), name = secret.substr(slash + 1);
+        const std::size_t dot = name.rfind('.');
+        if (dot == std::string::npos || dot == 0) continue;  // /storage, /.env: no copy by name
+        const std::string stem = lower(name.substr(0, dot + 1));
+        std::size_t found = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(root + dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && budget; it.increment(ec)) {
+            --budget;
+            const std::string file = it->path().filename().string(), low = lower(file);
+            std::error_code fec;
+            if (!low.starts_with(stem) || !it->is_regular_file(fec)) continue;
+            const std::string served = dir + file;
+            const bool other = std::any_of(secrets.begin(), secrets.end(), [&](const std::string& x) { return lower(x) == lower(served); });
+            if (other || std::find(counted.begin(), counted.end(), served) != counted.end()) continue;
+            if (archive_exposure(cfg, site, served) != ArchiveExposure::served) continue;
+            counted.push_back(served);
+            ++found;
+        }
+        if (!found) continue;
+        r.secrets.push_back(secret);
+        const std::string pattern = dir + name.substr(0, dot + 1) + "*";
+        if (std::none_of(r.patterns.begin(), r.patterns.end(), [&](const std::string& p) { return pattern.starts_with(p.substr(0, p.size() - 1)); }))
+            r.patterns.push_back(pattern);
+    }
+    std::sort(counted.begin(), counted.end());
+    r.count = counted.size();
+    r.served.assign(counted.begin(), counted.begin() + static_cast<std::ptrdiff_t>(std::min(counted.size(), SecretCopies::kKept)));
+    return r;
+}
+
 ArchiveExposure archive_exposure(const Config& cfg, const SiteConfig& site, const std::string& served) {
     std::string error;
     const json::Value pc = path_check(cfg, site, served, error);
@@ -2634,6 +2683,32 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                 path + "], which answers 404 for it and stops this naming it. A directory ending in / covers all below it; a backup or a dump of the "
                 "site's own data is never public. A managed site: site_update public_archives or rules.refuse (agensio ctl site-update " + name +
                 " --public-archive PATH or --refuse PATH); otherwise the site file's keys");
+    }
+    // Copies of a credential file the preset names, sent as they stand (2026-12-21, the alpha.160
+    // report's F3a): wp-config.php.2024 beside wp-config.php holds what it holds.
+    for (const auto& s : running.sites) {
+        if (s.root.empty() || s.redirects_all || proxy_app(s.app)) continue;
+        const SecretCopies c = secret_copies(running, s, 4096);
+        if (c.count == 0) continue;
+        const std::string name = s.server_names.empty() ? std::string("*") : s.server_names.front();
+        std::string files, list, flags;
+        for (std::size_t i = 0; i < c.secrets.size(); ++i) files += (i ? (i + 1 == c.secrets.size() ? " and " : ", ") : "") + c.secrets[i];
+        // The site's own patterns first: --refuse replaces the list, and the line must keep them.
+        std::vector<std::string> patterns;
+        for (const RefusePattern& p : s.refuse.patterns) patterns.push_back(p.text);
+        patterns.insert(patterns.end(), c.patterns.begin(), c.patterns.end());
+        for (const std::string& p : patterns) {
+            list += (list.empty() ? "" : ", ") + json::Value(p).dump();
+            flags += " --refuse '";
+            for (char ch : p) flags += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+            flags += "'";
+        }
+        add("warn", "secret_copies_served", name,
+            std::to_string(c.count) + " file(s) beside " + files + " named like " + (c.secrets.size() == 1 ? "it" : "them") +
+                " are served as they stand, and may hold what " + (c.secrets.size() == 1 ? "it holds" : "they hold") + ": e.g. " + c.served.front() +
+                "; anyone can download them",
+            "ask the owner what each file is, and never decide it alone: a copy nobody needs is deleted or moved out of the document root; refuse = [" +
+                list + "] answers 404 for every such name (managed: agensio ctl site-update " + name + flags + ")");
     }
     // A server that trusts several proxies (two or more named sets: CDNs in front of different
     // sites): a site naming none of its own believes them all, so the customers of one CDN can name

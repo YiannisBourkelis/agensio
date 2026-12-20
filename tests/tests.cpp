@@ -14063,6 +14063,72 @@ static void test_archives_in_root() {
     fs::remove_all(gdir);
 }
 
+// Copies of a credential file the preset names, left beside it and served as they stand (2026-12-21,
+// the alpha.160 report's F3a): health names them; a copy that runs as PHP, one the preset refuses by
+// its ending or its name, one the site refuses itself and a name that is not a copy are not counted.
+static void test_secret_copies() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-secret-copies-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    auto put = [&](const std::string& rel) {
+        fs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel) << "<?php define('DB_PASSWORD', 'x');";
+    };
+    auto load = [&](const std::string& app, const std::string& keys) {
+        std::ofstream(dir / "agensio.toml") << "[[site]]\nserver_name = [\"w.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"www\"\napp = \"" + app +
+                                                   "\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + keys;
+        return load_config(dir / "agensio.toml");
+    };
+    auto finding = [](const Config& cfg) -> std::optional<control::Finding> {
+        const auto hf = control::health_findings(cfg, cfg, false, std::time(nullptr));
+        const auto f = std::find_if(hf.begin(), hf.end(), [](const control::Finding& x) { return x.code == "secret_copies_served"; });
+        if (f == hf.end()) return std::nullopt;
+        return *f;
+    };
+    put("www/index.php");
+    put("www/wp-config.php");
+    put("www/wp-config-sample.php");  // WordPress's own, not a copy
+    put("www/wp-config.bak.php");     // runs as PHP: nothing of it is sent
+    put("www/wp-config.php.bak");     // refused by the preset's endings
+    put("www/wp-config.txt");         // refused by the preset by name
+    put("www/sub/wp-config.php.old"); // not beside it
+    CHECK(!finding(load("wordpress", "")));
+    put("www/wp-config.php.2024");
+    put("www/wp-config.php-old");
+    put("www/WP-CONFIG.PHP.1");
+    {
+        const auto f = finding(load("wordpress", ""));
+        CHECK(f && f->severity == "warn" && f->site == "w.test" &&
+              f->message == "3 file(s) beside /wp-config.php named like it are served as they stand, and may hold what it holds: e.g. /WP-CONFIG.PHP.1; "
+                            "anyone can download them" &&
+              f->fix == "ask the owner what each file is, and never decide it alone: a copy nobody needs is deleted or moved out of the document root; "
+                        "refuse = [\"/wp-config.*\"] answers 404 for every such name (managed: agensio ctl site-update w.test --refuse '/wp-config.*')");
+    }
+    // What the fix says, written: the copies are refused and the finding is gone; a site's own patterns
+    // stay in the line, since --refuse replaces the list.
+    CHECK(!finding(load("wordpress", "refuse = [\"/wp-config.*\"]\n")));
+    {
+        const auto f = finding(load("wordpress", "refuse = [\"/vendor/\"]\n"));
+        CHECK(f && f->fix.find("refuse = [\"/vendor/\", \"/wp-config.*\"]") != std::string::npos &&
+              f->fix.find("--refuse '/vendor/' --refuse '/wp-config.*')") != std::string::npos);
+    }
+    // A preset that names no credential file has nothing to compare with.
+    CHECK(!finding(load("php", "")));
+    // Drupal: one pattern takes the copies of settings.php and of settings.local.php, which is a
+    // credential file of its own and no copy.
+    put("www/sites/default/settings.php");
+    put("www/sites/default/settings.local.php");
+    put("www/sites/default/settings.php.2024");
+    put("www/sites/default/settings.local.php.2024");
+    {
+        const auto f = finding(load("drupal", ""));
+        CHECK(f && f->message.starts_with("2 file(s) beside /sites/default/settings.php named like it are served as they stand") &&
+              f->fix.find("refuse = [\"/sites/default/settings.*\"]") != std::string::npos);
+    }
+    CHECK(!finding(load("drupal", "refuse = [\"/sites/default/settings.*\"]\n")));
+    fs::remove_all(dir);
+}
+
 // Files root loads or runs, written by agensio itself (the alpha.94 report): whole or not at all, with
 // their own mode whatever the umask, and health naming one a group or anyone else may write.
 static void test_root_files() {
@@ -22291,6 +22357,7 @@ int main() {
     test_site_files();
     test_header_suggestions();
     test_archives_in_root();
+    test_secret_copies();
     test_root_files();
     test_site_isolation();
     test_served_record();

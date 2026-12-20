@@ -79,6 +79,17 @@
   path here". A deny prefix is `final` now (`-t --explain` prints it). A managed site's
   `rules.private` already wrote `final = true` beside it; an exact or suffix deny is as it was. Found
   while reproducing the alpha.160 test host's F2.
+- **Health names copies of a credential file left beside it.** `secret_copies_served` (warn): files
+  beside a credential file the site's preset names (WordPress's `wp-config.php`, Drupal's
+  `sites/default/settings.php` and `settings.local.php`) under a name that begins with its own up to its last dot, such as `wp-config.php.2024` or
+  `wp-config.php-old`, that a request gets as they stand. A copy that runs as PHP, one the preset
+  refuses by its ending (`.bak`, `.orig`, ...) or by its name, and one the site's own `refuse`
+  covers are not counted. The fix says to ask the owner what each file is and gives the `refuse`
+  pattern that takes every such name (`"/wp-config.*"`), with the site's own patterns kept in the
+  `ctl` line since `--refuse` replaces the list. Health lists one directory per credential file;
+  nothing changes on the request path. Since alpha.160, when the server stopped refusing every
+  spelling of a listed name by a rule of its own, nothing said which copies a site held (the
+  alpha.160 test host's F3a).
 
 ## 0.1.0-alpha.160 (2026-12-20)
 

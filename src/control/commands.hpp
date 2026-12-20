@@ -167,6 +167,19 @@ enum class ArchiveExposure { served, owner, preset, restricted };
 ArchiveExposure archive_exposure(const Config& cfg, const SiteConfig& site, const std::string& served);
 ArchivesInRoot archives_in_root(const SiteConfig& site, std::size_t budget);
 
+// Copies of a credential file the site's preset names (preset_secrets: wp-config.php, Drupal's
+// settings.php), found beside it under a name that begins with its own up to its last dot and a dot
+// (wp-config.php.2024, settings.php-old), that a request gets as they stand (health,
+// secret_copies_served). `budget` bounds the names looked at.
+struct SecretCopies {
+    static constexpr std::size_t kKept = 8;
+    std::size_t count = 0;
+    std::vector<std::string> served;    // as served, the first kKept of count
+    std::vector<std::string> secrets;   // the credential files with copies, as served
+    std::vector<std::string> patterns;  // refuse patterns that take every such name: "/wp-config.*"
+};
+SecretCopies secret_copies(const Config& cfg, const SiteConfig& site, std::size_t budget);
+
 // What one php-fpm pool keeps resident: its child processes and their memory (Linux /proc).
 struct PoolResidency {
     unsigned processes = 0;

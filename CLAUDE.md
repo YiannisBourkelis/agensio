@@ -610,7 +610,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the inverse of `deny_suffixes`: Grav's `user/accounts/` avatars and `user/data/` media,
   its user-folder-exposure guidance of 2026-09-25); `health` reports a site whose files are another application's
   (`preset_mismatch`, from `detect_app`) and archives or dumps under a served tree
-  (`archives_in_root`; both read the account's files through `read_regular_file`, hardening item 8),
+  (`archives_in_root`; both read the account's files through `read_regular_file`, hardening item 8)
+  and copies of a credential file the preset names left beside it and served as they stand
+  (`secret_copies_served`, `control::secret_copies`: one listing a file, each name judged by `path_check`; alpha.161),
   and the integration suite plants one spelling table under every
   preset; `/build/` gets an immutable Cache-Control by a rule of the preset's (`SiteConfig::preset_headers`,
   `docs/headers.md` 4.3; a location's `add_headers` until alpha.161, refused since with the rule to write);
