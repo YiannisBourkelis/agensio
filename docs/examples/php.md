@@ -1801,7 +1801,7 @@ allow_suffixes = [".json"]
 ```
 
 **What it does.** A location the site writes below a preset's shield keeps that shield's
-refusals, so a location at `/user/themes/docs/data/` alone would still answer 404 for its
+refusals and is `final` as the shield is, so a location at `/user/themes/docs/data/` alone would still answer 404 for its
 `.json`: no location can open what the preset's `user/` refuses while that `user/` is the
 preset's. A location at the shield's own path replaces it, and with it the subtree: the
 locations below are taken as written. So the site writes its own `user/`, with the preset's list

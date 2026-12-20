@@ -204,6 +204,10 @@ listen = ["127.0.0.1:8096"]
 root = "{root}/tests/wordpress"
 app = "wordpress"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
+
+[[site.location]]   # written below the uploads shield, without final (the alpha.160 report's F2)
+path = "/wp-content/uploads/pub/"
+try_files = ["$uri", "=404"]
 """
 # A Grav-shaped project through its preset, and the same files on the drupal preset: the
 # 2026-09-23 live report's shape (logs/grav.log named the backup archive, both served).
@@ -3332,6 +3336,13 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   check "wordpress: readme.html and license.txt (the version fingerprint) are 404 although present" "404 404 yes" "$(code $W/readme.html) $(code $W/license.txt) $([ -f tests/wordpress/readme.html ] && echo yes)"
   check "wordpress: the wp-content drop-ins (db.php, advanced-cache.php, object-cache.php) are 404, never executed; the SQLite file is hidden" "404 404 404 404 no" "$(code $W/wp-content/db.php) $(code $W/wp-content/advanced-cache.php) $(code $W/wp-content/object-cache.php) $(code $W/wp-content/database/.ht.sqlite) $(curl -sS $W/wp-content/db.php | grep -q 'drop-in ran' && echo yes || echo no)"
   check "wordpress: PHP under uploads and wp-includes refused, assets served" "404 404 200" "$(code $W/wp-content/uploads/shell.php) $(code $W/wp-includes/x.php) $(code $W/wp-includes/wp.js)"
+  # A location the site wrote below the uploads shield is final as the shield is (alpha.161, the
+  # alpha.160 report's F2): before, the .php location ran an uploaded script there.
+  mkdir -p tests/wordpress/wp-content/uploads/pub
+  printf '<?php echo "uploaded script ran";' > tests/wordpress/wp-content/uploads/pub/shell.php; printf 'img' > tests/wordpress/wp-content/uploads/pub/a.jpg
+  check "wordpress: a location written below uploads/ without final runs no PHP; its files are served" "404 no-run 200 img" \
+    "$(code $W/wp-content/uploads/pub/shell.php) $(curl -sS $W/wp-content/uploads/pub/shell.php | grep -q 'uploaded script ran' && echo RAN || echo no-run) $(code $W/wp-content/uploads/pub/a.jpg) $(curl -sS $W/wp-content/uploads/pub/a.jpg)"
+  rm -rf tests/wordpress/wp-content/uploads/pub
   # WordPress's hardening guide (developer.wordpress.org/advanced-administration/security/hardening):
   # wp-admin/includes/ and wp-includes/theme-compat/ are refused outright (2026-10-07).
   check "wordpress: wp-admin/includes/ and wp-includes/theme-compat/ are 404 and never run, as WordPress's hardening guide refuses them" "404 no-source 404 no-source" "$(code $W/wp-admin/includes/file.php) $(no_source $W/wp-admin/includes/file.php) $(code $W/wp-includes/theme-compat/header.php) $(no_source $W/wp-includes/theme-compat/header.php)"

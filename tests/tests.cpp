@@ -3410,6 +3410,23 @@ static void test_presets() {
     const LocationConfig& inc = Router::location(mscfg.sites[0], "/wp-includes/other.php");
     CHECK(inc.path == "/wp-includes/" && inc.final && inc.kind == HandlerKind::static_ &&
           std::find(inc.deny_suffixes.begin(), inc.deny_suffixes.end(), ".php") != inc.deny_suffixes.end());
+    // A location the site writes below a shield is final, as the shield is (2026-12-21, the alpha.160
+    // report's F2): it kept the shield's refusals, .php among them, but not final, so the .php suffix
+    // location took /wp-content/uploads/pub/evil.php first and ran it. Written with try_files, with
+    // its path alone, below wp-includes/ too; the location at the shield's own path stays the way to
+    // take the subtree (it replaces the shield), and an exact one naming a script runs it.
+    write("wpsub.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
+                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                        "[[site.location]]\npath = \"/wp-content/uploads/pub/\"\ntry_files = [\"$uri\", \"=404\"]\n"
+                        "[[site.location]]\npath = \"/wp-includes/pub/\"\n");
+    const Config subcfg = load_config(dir / "wpsub.toml");
+    const SiteConfig& wsub = subcfg.sites[0];
+    for (const char* script : {"/wp-content/uploads/pub/evil.php", "/wp-content/uploads/pub/a/evil.php", "/wp-includes/pub/evil.php"}) {
+        const LocationConfig& l = Router::location(wsub, script);
+        CHECK(l.origin.empty() && l.final && l.kind == HandlerKind::static_ &&
+              std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") != l.deny_suffixes.end());
+    }
+    CHECK(Router::location(wsub, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);  // outside the shields, as before
     CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
     CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"

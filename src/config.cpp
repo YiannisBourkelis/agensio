@@ -1483,7 +1483,10 @@ void apply_preset(SiteConfig& site, const std::string& where) {
     // endings a shield serves alone become its own when it names none (2026-11-02, the alpha.119
     // report: a cache rule on Grav's user/themes/, rendered final with the PHP endings and the backups,
     // won as the longest prefix and served the themes' blueprints.yaml, README.md and twig templates
-    // with a week's public lifetime). One below a directory the preset never answers is refused: nothing
+    // with a week's public lifetime). It is final, as the shield is, so the .php suffix location never
+    // reaches below it (2026-12-21, the alpha.160 report's F2: written without final, a location below
+    // wp-content/uploads/ refused .php by its endings and the suffix location ran the script first).
+    // One below a directory the preset never answers is refused: nothing
     // there is meant to be served, cached or not. Both only while the preset's own location stands at
     // that path (docs/design-preset-keys.md 3, 2026-12-19): a location the site wrote at the shield's or
     // the directory's path replaces it, as documented, and the subtree is the site's, so one below it
@@ -1510,6 +1513,7 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         for (const auto& e : r.deny)
             if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);
         if (loc.allow_suffixes.empty()) loc.allow_suffixes = std::move(r.allow);
+        loc.final = true;
     }
     // Locations the preset created inherit the site's try_files decided above.
     for (auto& loc : site.locations)
@@ -6321,7 +6325,7 @@ json::Value preset_catalog() {
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields). A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Each never_served name is an exact location answering 404, the file's own path and no other: a [[site.location]] with that path and match = \"exact\" (a [[location]] of the root additions file on a managed site) replaces it, so a site can publish WordPress's readme.html. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are names of the list; a copy that ends in one of refused_suffixes (.bak, .orig, .save, .swp, ~) or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields). A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings and is final, so no .php runs below it, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Each never_served name is an exact location answering 404, the file's own path and no other: a [[site.location]] with that path and match = \"exact\" (a [[location]] of the root additions file on a managed site) replaces it, so a site can publish WordPress's readme.html. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are names of the list; a copy that ends in one of refused_suffixes (.bak, .orig, .save, .swp, ~) or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

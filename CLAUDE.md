@@ -618,7 +618,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `.php` runs, `wp-content/uploads` and `wp-includes` are `final` prefix locations, nginx
   `^~`, with `deny_suffixes` so PHP there is 404 and never executed); hand-written
   locations win over the preset's, its rules for that directory going with it (one below
-  a shielded directory keeps the shield's refusals and serves-only endings, whoever wrote it,
+  a shielded directory keeps the shield's refusals and serves-only endings and is `final`, whoever wrote it,
   and one below a directory the preset never answers is refused at load, `check_rules` first for
   a cache rule: alpha.120, the alpha.119 report's cache on Grav's `user/themes/`; both only while
   the preset's own location stands at that path, `preset_at` in `apply_preset`: a site that wrote

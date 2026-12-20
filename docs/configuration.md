@@ -1396,7 +1396,9 @@ A preset never overrides what the site writes itself:
   `presets`: `wp-content/uploads/`, Grav's `user/`), whoever wrote it (the file, a root addition,
   a managed site's `rules`), keeps the shield's refusals, its endings added to the location's own
   `deny_suffixes` and its `serves_only` endings taken as `allow_suffixes` when the location names
-  none; and one below a directory the preset never answers (`never_served_directories`: Grav's
+  none, and is `final` as the shield is, so the `.php` location never reaches below it (since
+  0.1.0-alpha.161: before, a location written there without `final` refused `.php` by its endings
+  while the `.php` location ran the script first); and one below a directory the preset never answers (`never_served_directories`: Grav's
   `logs/`, `cache/`) is refused at load. Before, the longest prefix won with only what it wrote: a
   managed site's cache rule on Grav's `user/themes/` served the themes' `blueprints.yaml`,
   `README.md` and twig templates with a week's public lifetime (the alpha.119 report). An exact

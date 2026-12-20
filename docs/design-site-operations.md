@@ -972,7 +972,7 @@ when serving.
   rule on Grav's `user/themes/` won as the longest prefix and carried only the PHP endings and
   the backups, so the themes' `blueprints.yaml`, `README.md` and twig templates went out with a
   week's public lifetime): a prefix location below a preset's shield, whoever wrote it, keeps the
-  shield's refusals and its serves-only endings, and one below a directory the preset never
+  shield's refusals and its serves-only endings and is `final` (alpha.161), and one below a directory the preset never
   answers is refused at load, `check_rules` refusing such a cache directory first.
 - **Validated against the preset, twice.** `check_rules` runs on the request against the
   app as it stands after the request; `apply_request` runs it again on the kept rules at

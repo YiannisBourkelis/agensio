@@ -66,6 +66,14 @@
   instructions against 17,828 and the cached page 4,523 against 4,561,
   `rewrite-instructions-20261220-212910.md`.)
 
+- **A location written below a preset's shield is `final`, so no PHP runs below it.** It kept the
+  shield's refusals, `.php` among them, but not `final`, so the `.php` location took a script below
+  it first and ran it: with a location written at `/wp-content/uploads/pub/` (`try_files`, or its
+  path alone, in the site file or a root additions file), `/wp-content/uploads/pub/evil.php` ran,
+  and the same below `wp-includes/` (the alpha.160 test host's F2; the same on alpha.159). Now such a
+  location is `final` as the shield is, and the script is a 404. To run PHP below a shield a site
+  still writes its own location at the shield's path, which takes the subtree.
+
 ## 0.1.0-alpha.160 (2026-12-20)
 
 - **A preset's never-served files are exactly the files it lists, and a site's own location at one
