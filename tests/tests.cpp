@@ -3427,6 +3427,27 @@ static void test_presets() {
               std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") != l.deny_suffixes.end());
     }
     CHECK(Router::location(wsub, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);  // outside the shields, as before
+    // handler = "deny" on a prefix answers 404 for every path below it (docs/configuration.md 6), a
+    // script too: it is final (2026-12-21; the alpha.160 report, found while reproducing F2). Before,
+    // /private/a.txt was 404 and the .php location ran /private/evil.php. An exact or suffix deny is
+    // as it was, and final may not be written on them.
+    write("denypre.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                          "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n"
+                          "[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n"
+                          "[[site.location]]\npath = \"/one.php\"\nmatch = \"exact\"\nhandler = \"deny\"\n");
+    const Config denycfg = load_config(dir / "denypre.toml");
+    const SiteConfig& dsite = denycfg.sites[0];
+    for (const char* p : {"/private/evil.php", "/private/a/b.php", "/private/a.txt"}) {
+        const LocationConfig& l = Router::location(dsite, p);
+        CHECK(l.path == "/private/" && l.handler == "deny" && l.final);
+    }
+    CHECK(Router::location(dsite, "/one.php").exact && !Router::location(dsite, "/one.php").final && Router::location(dsite, "/two.php").kind == HandlerKind::fastcgi);
+    write("wpden.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
+                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                        "[[site.location]]\npath = \"/wp-content/uploads/den/\"\nhandler = \"deny\"\n");
+    const Config wdcfg = load_config(dir / "wpden.toml");
+    CHECK(Router::location(wdcfg.sites[0], "/wp-content/uploads/den/evil.php").path == "/wp-content/uploads/den/" &&
+          Router::location(wdcfg.sites[0], "/wp-content/uploads/den/evil.php").handler == "deny");
     CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
     CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"

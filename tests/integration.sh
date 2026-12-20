@@ -208,6 +208,10 @@ php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
 [[site.location]]   # written below the uploads shield, without final (the alpha.160 report's F2)
 path = "/wp-content/uploads/pub/"
 try_files = ["$uri", "=404"]
+
+[[site.location]]   # 404 for every path below it, a script too (a deny prefix is final)
+path = "/wp-content/private/"
+handler = "deny"
 """
 # A Grav-shaped project through its preset, and the same files on the drupal preset: the
 # 2026-09-23 live report's shape (logs/grav.log named the backup archive, both served).
@@ -3343,6 +3347,12 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   check "wordpress: a location written below uploads/ without final runs no PHP; its files are served" "404 no-run 200 img" \
     "$(code $W/wp-content/uploads/pub/shell.php) $(curl -sS $W/wp-content/uploads/pub/shell.php | grep -q 'uploaded script ran' && echo RAN || echo no-run) $(code $W/wp-content/uploads/pub/a.jpg) $(curl -sS $W/wp-content/uploads/pub/a.jpg)"
   rm -rf tests/wordpress/wp-content/uploads/pub
+  # handler = "deny" on a prefix is final (alpha.161): before, a file there was 404 and a script ran.
+  mkdir -p tests/wordpress/wp-content/private
+  printf '<?php echo "private script ran";' > tests/wordpress/wp-content/private/x.php; printf 'txt' > tests/wordpress/wp-content/private/a.txt
+  check "wordpress: a deny location answers 404 for a script below it too, which never runs" "404 no-run 404" \
+    "$(code $W/wp-content/private/x.php) $(curl -sS $W/wp-content/private/x.php | grep -q 'private script ran' && echo RAN || echo no-run) $(code $W/wp-content/private/a.txt)"
+  rm -rf tests/wordpress/wp-content/private
   # WordPress's hardening guide (developer.wordpress.org/advanced-administration/security/hardening):
   # wp-admin/includes/ and wp-includes/theme-compat/ are refused outright (2026-10-07).
   check "wordpress: wp-admin/includes/ and wp-includes/theme-compat/ are 404 and never run, as WordPress's hardening guide refuses them" "404 no-source 404 no-source" "$(code $W/wp-admin/includes/file.php) $(no_source $W/wp-admin/includes/file.php) $(code $W/wp-includes/theme-compat/header.php) $(no_source $W/wp-includes/theme-compat/header.php)"

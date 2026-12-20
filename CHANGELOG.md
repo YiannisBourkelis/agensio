@@ -73,6 +73,12 @@
   and the same below `wp-includes/` (the alpha.160 test host's F2; the same on alpha.159). Now such a
   location is `final` as the shield is, and the script is a 404. To run PHP below a shield a site
   still writes its own location at the shield's path, which takes the subtree.
+- **`handler = "deny"` on a directory answers 404 for a script below it too.** A deny prefix answered
+  404 for the files below it, but the `.php` location took a script first and ran it
+  (`/private/evil.php` beside a 404 for `/private/a.txt`), against configuration.md 6's "404 for every
+  path here". A deny prefix is `final` now (`-t --explain` prints it). A managed site's
+  `rules.private` already wrote `final = true` beside it; an exact or suffix deny is as it was. Found
+  while reproducing the alpha.160 test host's F2.
 
 ## 0.1.0-alpha.160 (2026-12-20)
 

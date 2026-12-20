@@ -907,8 +907,11 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     } else if (loc.handler == "deny") {
         // 404 whatever exists, the way a preset refuses a path (2026-10-01: a site's rules
         // write these into the managed file); the static handler answers without a lookup.
+        // A prefix is final, so a script below it is a 404 too: before 2026-12-21 the .php
+        // location took /private/evil.php first and ran it (found with the alpha.160 report).
         loc.kind = HandlerKind::static_;
         loc.try_files = parse_try_files({"=404"});
+        if (!loc.exact && !loc.suffix) loc.final = true;
     } else {
         fail(where + ": handler \"" + loc.handler + "\" is not available (\"static\", \"fastcgi\", \"proxy\", \"cgi\" or \"deny\")");
     }
