@@ -105,6 +105,14 @@ plugin's filters, with a README mapping each to `src/control/protection.*` and
   with machine, OS, date, commit hash and the exact command.
 - Commit only when asked. Commit messages end with the attribution line the harness
   provides.
+- **No new configuration key for what an existing key can already say** (the owner, 2026-12-20).
+  Before proposing a key, look through `docs/keys.md` for one that covers the case, as it is or with
+  a small extension, and use that. Where there is a real reason for a new key all the same, the
+  proposal names the existing key that comes closest and the reason it does not do, with a few lines
+  of TOML and the requests each would decide, and waits for the owner's answer before anything is
+  built; the design note and the commit message keep both. A key means what its line shows: an exact
+  path is that path alone, and anything wider has its wildcard in view. (`protected_names` was built
+  and measured before anyone asked what `refuse` did not do: `docs/design-preset-keys.md` 6.)
 - **Every configuration key is a row of the reference table** (`src/control/reference.cpp`):
   a key added, renamed or changed in `config.cpp` gets its row (type, default, meaning,
   reload or restart, who changes it, the section of `docs/configuration.md`) in the same
