@@ -96,7 +96,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Send PHP's output as it is produced](examples/php.md#send-phps-output-as-it-is-produced): `buffering = false` and what it costs in PHP children.
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
 - [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. Root additions on a managed site.
-- [Add headers to a preset's directory without losing its shield](examples/php.md#add-headers-to-a-presets-directory-without-losing-its-shield): an `add_headers`-only location joins the preset's; one more key replaces it. Root additions on a managed site.
+- [Add response fields to a preset's directory](examples/php.md#add-response-fields-to-a-presets-directory): a `[[site.response_headers]]` rule at its path; the preset's location and its own rules stay. On a managed site, the `response_headers` field.
 - [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): the site's own exact location in place of the preset's 404, WordPress's `readme.html`. Root additions on a managed site.
 - [Take over a directory a preset shields](examples/php.md#take-over-a-directory-a-preset-shields): the site's own location at the shield's path, so one below it serves what the shield refused (Grav's `user/`, a theme's `.json`).
 
@@ -141,7 +141,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [One account per site](examples/hosting.md#one-account-per-site): `user` on each site, the generated php-fpm pools, `agensio pools`, and what `agensio -t` refuses.
 - [Create a site through the control plane](examples/hosting.md#create-a-site-through-the-control-plane): `site-create` from its open questions through `--dry-run` to the file it writes, with or without the root helper.
 - [Install an application into a managed site](examples/hosting.md#install-an-application-into-a-managed-site): `site-install` from the preset's archive, an https URL or an upload, plus a drop-in copied with `site-copy`.
-- [Something no field covers: the root additions file](examples/hosting.md#something-no-field-covers-the-root-additions-file): an alias outside the root, a header on one path and another upstream, in `<domain>.root.toml`.
+- [Something no field covers: the root additions file](examples/hosting.md#something-no-field-covers-the-root-additions-file): an alias outside the root and another upstream, in `<domain>.root.toml`.
 - [Delete a site and get it back](examples/hosting.md#delete-a-site-and-get-it-back): disable, `site-delete --files`, the trash, `site-restore`, `trash_keep`.
 - [Who may do what: roles and the audit log](examples/hosting.md#who-may-do-what-roles-and-the-audit-log): admins, operators and viewers by group, the reads only an admin gets, and the audit line.
 - [Let an AI agent manage the host](examples/hosting.md#let-an-ai-agent-manage-the-host): `agensio mcp` over SSH on a key that may run the bridge and nothing else.

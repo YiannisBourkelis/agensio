@@ -85,18 +85,6 @@ struct MimeTypes {
 
 // A [[site.location]] block, fully resolved: every field has the site's value unless the
 // block set its own. The site always ends with an implicit "/" prefix location.
-// A location's names that carry their content's hash, so never change content (hashed_names: a pattern of
-// the file's name alone, tied to both ends; Django's name.<12 hex>.ext, Vite's name-<8 base64url>.ext), and
-// the fields such a name gets, each replacing add_headers' field of its name (add_headers_hashed): a Django
-// site's /static/ caches those for a year, the rest briefly (2026-09-28 report; keys since 2026-12-19,
-// docs/design-preset-keys.md 5). `fields` is add_headers with `written` in place, built once the site's
-// locations are joined: the list a request takes for such a name. Shared and never changed once built.
-struct HashedNames {
-    linre::Regex pattern;
-    std::vector<std::pair<std::string, std::string>> written;
-    std::vector<std::pair<std::string, std::string>> fields;
-};
-
 struct LocationConfig {
     std::string path;  // prefix ("/", "/static/"), the whole path (exact) or an ending (suffix, ".php")
     bool exact = false;
@@ -121,14 +109,6 @@ struct LocationConfig {
     bool symlinks_deny = false;
     std::string handler = "static";  // "static" or "fastcgi" ("proxy" arrives in phase D)
     HandlerKind kind = HandlerKind::static_;
-    std::vector<std::pair<std::string, std::string>> add_headers;  // response fields added on 200/304
-    // The names that carry their content's hash (hashed_names, add_headers_hashed), null for a location
-    // without them: one pointer, so the location a request reads stays the size it was.
-    std::shared_ptr<const HashedNames> hashed;
-    // Written by hand with nothing but path and add_headers (and hashed_names with add_headers_hashed):
-    // it adds its fields to the location a preset (or the implicit "/") makes at the same path instead
-    // of replacing it (a managed site file's HSTS "/" location replaced a proxy preset's "/", 2026-09-28).
-    bool headers_only = false;
     std::string origin;  // "" when configured by hand, else the preset that generated it (explain)
     FcgiConfig fastcgi;                        // handler = "fastcgi": upstream and options
     UpstreamConfig proxy;                      // handler = "proxy": the origin (`upstream = "http://..."`) and options
@@ -358,6 +338,10 @@ struct SiteConfig {
     // written and their per-field resolution by path; header_notes, what -t, the error log and
     // health say about them (a CSP set over an application's own, X-XSS-Protection turned on).
     ResponseRules response_headers;
+    // The preset's own rules (apply_preset: Laravel's /build/, WordPress's uploads, Django's /static/ and
+    // /media/), as it makes them, before a written rule at their path leaves a field out; joined to
+    // response_headers.rules after the written ones (add_given_rules), and again by a preview.
+    std::vector<HeaderRule> preset_headers;
     std::vector<std::pair<std::string, std::string>> header_notes;  // code, text
     // response_headers_baseline (alpha.94, docs/headers.md 4): the preset's baseline, rules marked `baseline`
     // in response_headers below every written one; unset: on for a site with app, off without.
@@ -813,8 +797,8 @@ void finalize_site(SiteConfig& site);
 // symlink policy, the content types, the site's compression) takes the running location's id and
 // its entries and their compressed copies are found again; any other difference, a new site or a
 // renamed one gets fresh ids and starts over. What a request checks on its own (hidden files, the
-// endings refused or served alone, add_headers, the access, password, redirect and response-header
-// rules) is not in an entry and changes at once. A site is the running one with the same names
+// endings refused or served alone, the access, password, redirect and response-header rules)
+// is not in an entry and changes at once. A site is the running one with the same names
 // (its listen addresses decide between two with the same names); a carried site keeps everything.
 struct CacheCarry {
     std::size_t sites_kept = 0;        // every static location kept its entries
@@ -1033,11 +1017,13 @@ std::vector<std::string> preset_never_dirs(std::string_view app);
 // as the preset's own locations do there: the PHP spellings and the preset's refused endings (Drupal's
 // .module, .theme, .yml, /composer.json ...), and at or below a directory it shields that shield's
 // endings, with `allow` the endings it serves alone (Grav's user/accounts/). Any other app: the PHP
-// spellings and the shared list. What a managed site's cache rule writes out (control/sites.cpp), so
-// the location replacing the preset's carries no less (2026-12-19).
+// spellings and the shared list. What a managed site's cache rule writes out (control/sites.cpp) where it
+// makes a location of its own, so it carries no less (2026-12-19); at or below a shield (`shield`) it
+// makes none, the preset's location standing there (alpha.161).
 struct PresetRefusals {
     std::vector<std::string> deny;   // deny_suffixes
     std::vector<std::string> allow;  // allow_suffixes, empty for none
+    bool shield = false;             // `dir` lies at or below a directory the preset shields
 };
 PresetRefusals preset_refusals_at(std::string_view app, std::string_view dir);
 // What each `app` value does, for `agensio ctl presets` and the MCP tool: served root,

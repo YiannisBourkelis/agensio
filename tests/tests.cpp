@@ -2522,7 +2522,7 @@ static void test_cache_carry() {
     };
     const std::string a_site =
         "[[site]]\nserver_name = [\"a.test\", \"www.a.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
-        "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\nadd_headers = { \"Cache-Control\" = \"max-age=60\" }\n"
+        "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\n"
         "[[site.location]]\npath = \"/x/\"\nroot = \"www1\"\nhidden_files = true\n"
         "[[site.location]]\npath = \"/gone/\"\nhandler = \"deny\"\n";
     const std::string b_site = "[[site]]\nserver_name = [\"b.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
@@ -2553,13 +2553,14 @@ static void test_cache_carry() {
         CHECK_EQ(c.words(), std::string("cache kept across the reload for 3 site(s), 5 location(s)"));
         CHECK_EQ(cache_scopes(fresh).size(), cache_scopes(running).size());  // the deny location alone has a fresh id (no entries)
     }
-    // What a request checks on its own (add_headers, hidden_files, deny_suffixes, access rules, a
+    // What a request checks on its own (response-header rules, hidden_files, deny_suffixes, access rules, a
     // location added elsewhere) changes nothing for the entries: kept. A changed root, alias, index,
     // try_files or symlink policy, or the site's compression: that location starts over, the rest kept.
     {
         const std::string a2 =
             "[[site]]\nserver_name = [\"www.a.test\", \"a.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
-            "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\nadd_headers = { \"Cache-Control\" = \"max-age=600\" }\ndeny_suffixes = [\".map\"]\n"
+            "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\ndeny_suffixes = [\".map\"]\n"
+            "[[site.response_headers]]\npath = \"/assets/\"\nwhen = \"success\"\nset = { \"Cache-Control\" = \"max-age=600\" }\n"
             "[[site.location]]\npath = \"/x/\"\nroot = \"www2\"\n"
             "[[site.location]]\npath = \"/new/\"\nroot = \"www1\"\n"
             "[[site.location]]\npath = \"/gone/\"\nhandler = \"deny\"\n"
@@ -3100,6 +3101,22 @@ static void test_fcgi_http_params() {
     CHECK(lines.find("PROXY") == std::string::npos && lines.find("FORWARDED") == std::string::npos);
 }
 
+// One field of a site's successful answer at `path` as its response-header rules decide it, "" when none
+// does: "default:public, max-age=300 (preset)" names the verb, the value and a preset's own rule.
+static std::string answer_field(const SiteConfig& site, std::string_view path, std::string_view name) {
+    linre::Scratch scratch;
+    const HeaderNode* n = site.response_headers.node_for(path, scratch);
+    if (!n) return "";
+    const EndingSets* e = n->by_ending.empty() ? nullptr : response_rules::ending_sets(*n, path);  // as for a file served from disk
+    for (const auto& f : (e ? e->success : n->success).fields)
+        if (Headers::iequals(f.name, name)) {
+            const HeaderRule& r = site.response_headers.rules[f.rule];
+            return std::string(f.verb == FieldDecision::Verb::set ? "set:" : f.verb == FieldDecision::Verb::fallback ? "default:" : "remove:") + f.value +
+                   (r.preset ? " (preset)" : "");
+        }
+    return "";
+}
+
 static void test_presets() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-preset-" + std::to_string(::getpid()));
@@ -3109,7 +3126,7 @@ static void test_presets() {
     write("laravel.toml",
           "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\napp = \"laravel\"\n"
           "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-          "[[site.location]]\npath = \"/build/\"\nadd_headers = { \"Cache-Control\" = \"no-store\" }\n");
+          "[[site.response_headers]]\npath = \"/build/\"\nset = { \"Cache-Control\" = \"no-store\" }\n");
     Config cfg = load_config(dir / "laravel.toml");
     const SiteConfig& s = cfg.sites[0];
     CHECK(s.app == "laravel" && s.root == fs::canonical(dir / "app" / "public").string());
@@ -3122,10 +3139,12 @@ static void test_presets() {
     // it is neither executed nor served as source (2026-09-19).
     const LocationConfig& other = Router::location(s, "/other.php");
     CHECK(other.kind == HandlerKind::static_ && std::find(other.deny_suffixes.begin(), other.deny_suffixes.end(), ".php") != other.deny_suffixes.end());
-    const LocationConfig& build = Router::location(s, "/build/app.js");
-    // A hand-written /build/ location that only sets fields joins the preset's: its value wins,
-    // the preset's location stays (2026-09-28; before, it replaced the preset's location).
-    CHECK(build.origin == "preset:laravel" && build.add_headers.size() == 1 && build.add_headers[0].second == "no-store");
+    // The preset's year for /build/ is a rule of its own (alpha.161, docs/headers.md 4.3), ranked as a
+    // written one; the site's rule at /build/ naming Cache-Control decides it there and leaves the
+    // preset's location as it is.
+    CHECK(Router::location(s, "/build/app.js").origin == "preset:laravel");
+    CHECK_EQ(answer_field(s, "/build/app.js", "Cache-Control"), std::string("set:no-store"));
+    CHECK(std::none_of(s.response_headers.rules.begin(), s.response_headers.rules.end(), [](const HeaderRule& r) { return r.preset; }));
     CHECK(Router::location(s, "/").try_files.size() == 3);
     std::ostringstream explain;
     explain_config(cfg, explain);
@@ -3133,7 +3152,63 @@ static void test_presets() {
     CHECK(text.find("# app = \"laravel\"") != std::string::npos);
     CHECK(text.find("# from preset:laravel") != std::string::npos);
     CHECK(text.find("try_files = [\"$uri\", \"$uri/\", \"/index.php\"]") != std::string::npos);
-    CHECK(text.find("add_headers = { \"Cache-Control\" = \"no-store\" }") != std::string::npos);
+    CHECK(text.find("set = { \"Cache-Control\" = \"no-store\" }") != std::string::npos && text.find("# preset:laravel") == std::string::npos);
+    {
+        // Without it the preset's own: a default on successful answers, printed as a rule by --explain;
+        // a rule of the site's at / does not reach it (the longer path decides).
+        write("laravel-own.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\napp = \"laravel\"\n"
+                                  "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                                  "[[site.response_headers]]\npath = \"/\"\nset = { \"Cache-Control\" = \"no-cache\", \"X-Site\" = \"1\" }\n");
+        const Config own = load_config(dir / "laravel-own.toml");
+        CHECK_EQ(answer_field(own.sites[0], "/build/app.js", "Cache-Control"), std::string("default:public, max-age=31536000, immutable (preset)"));
+        CHECK_EQ(answer_field(own.sites[0], "/build/app.js", "X-Site"), std::string("set:1"));
+        CHECK_EQ(answer_field(own.sites[0], "/index.php", "Cache-Control"), std::string("set:no-cache"));
+        std::ostringstream ex;
+        explain_config(own, ex);
+        CHECK(ex.str().find("[[site.response_headers]]   # preset:laravel (a field a rule of the site's own names at this path decides instead)\npath = \"/build/\"\n"
+                            "when = \"success\"\ndefault = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n") != std::string::npos);
+        // path_check names it as the preset's on a file that is there (a 404 takes the site's rule at /:
+        // the preset's is for successful answers), and site_show lists it apart from the site's own rules.
+        write("app/public/build/app.js", "x\n");
+        std::string error;
+        const json::Value pc = control::path_check(own, own.sites[0], "/build/app.js", error);
+        bool named = false;
+        for (const auto& f : pc["response_headers"].items())
+            named = named || (f.get("field") == "Cache-Control" && f["rule"].get("preset") == "laravel" &&
+                              f.get("text").find("(rule /build of preset laravel, success only)") != std::string::npos);
+        CHECK(error.empty() && named);
+        const json::Value shown = control::site(own, own.sites[0], std::time(nullptr));
+        CHECK(shown["response_headers"].items().size() == 1 && shown["response_headers_preset"].items().size() == 1 &&
+              shown["response_headers_preset"].items()[0].get("path") == "/build/");
+    }
+    // The location keys of before alpha.161 are refused with the rule that says the same.
+    {
+        auto refused_with = [&](const std::string& loc, const char* want) {
+            write("gone.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n" + loc);
+            try {
+                (void)load_config(dir / "gone.toml");
+            } catch (const std::exception& e) {
+                if (std::string(e.what()).find(want) != std::string::npos) return true;
+                std::printf("  gone: %s\n", e.what());
+            }
+            return false;
+        };
+        CHECK(refused_with("[[site.location]]\npath = \"/assets/\"\nadd_headers = { \"Cache-Control\" = \"max-age=60\" }\n",
+                           "add_headers is gone (alpha.161): a response field is a [[site.response_headers]] rule"));
+        CHECK(refused_with("[[site.location]]\npath = \"/assets/\"\nadd_headers = { \"Cache-Control\" = \"max-age=60\" }\n",
+                           "with path = \"/assets/\", when = \"success\" and set = { \"Cache-Control\" = \"max-age=60\" }"));
+        CHECK(refused_with("[[site.location]]\npath = \"/a.html\"\nmatch = \"exact\"\nadd_headers = { \"X-A\" = \"1\" }\n",
+                           "path = \"/a.html\", match = \"exact\", when"));
+        CHECK(refused_with("[[site.location]]\npath = \".css\"\nmatch = \"suffix\"\nadd_headers = { \"X-A\" = \"1\" }\n",
+                           "path = \"/\", endings = [\"css\"], when"));
+        CHECK(refused_with("[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nadd_headers = { \"X-A\" = \"1\" }\n",
+                           "path = '^/.*\\.php$', match = \"regex\", when"));
+        CHECK(refused_with("[[site.location]]\npath = \"/\"\nadd_headers = { \"Strict-Transport-Security\" = \"max-age=60\" }\n", "the site's hsts key"));
+        CHECK(refused_with("[[site.location]]\npath = \"/static/\"\nhashed_names = '^.+\\.[0-9a-f]{12}\\.[^.]+$'\n"
+                           "add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n",
+                           "with path = '^/static/(?:.+/)?.+\\.[0-9a-f]{12}\\.[^.]+$', match = \"regex\", when = \"success\" and set = { \"Cache-Control\" = "
+                           "\"public, max-age=31536000, immutable\" }"));
+    }
 
     write("php.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"php\"\n"
                       "php = { socket = \"unix:/run/php/fpm.sock\" }\n");
@@ -3308,7 +3383,7 @@ static void test_presets() {
     CHECK(rejects("nopublic.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"laravel\"\n"
                                    "php = { socket = \"unix:/run/php/fpm.sock\" }\n"));
     CHECK(rejects("badhdr.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
-                                 "[[site.location]]\npath = \"/x/\"\nadd_headers = { \"Bad Name\" = \"v\" }\n"));
+                                 "[[site.response_headers]]\npath = \"/x/\"\nset = { \"Bad Name\" = \"v\" }\n"));
     write("wp.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
                      "php = { socket = \"unix:/run/php/fpm.sock\" }\n");
     Config wcfg = load_config(dir / "wp.toml");
@@ -3318,7 +3393,10 @@ static void test_presets() {
     CHECK(Router::location(w, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);
     const LocationConfig& up = Router::location(w, "/wp-content/uploads/2026/shell.php");
     CHECK(up.path == "/wp-content/uploads/" && up.final && up.kind == HandlerKind::static_);
-    CHECK(up.deny_suffixes.size() == 34 && up.add_headers.size() == 1 && up.origin == "preset:wordpress");  // 13 PHP spellings, 21 of kSourceBackups
+    CHECK(up.deny_suffixes.size() == 34 && up.origin == "preset:wordpress");  // 13 PHP spellings, 21 of kSourceBackups
+    CHECK_EQ(answer_field(w, "/wp-content/uploads/2026/a.jpg", "Cache-Control"), std::string("default:public, max-age=604800 (preset)"));
+    CHECK_EQ(answer_field(w, "/wp-includes/js/a.js", "Cache-Control"), std::string("default:public, max-age=2592000 (preset)"));
+    CHECK_EQ(answer_field(w, "/wp-content/themes/a.css", "Cache-Control"), std::string());
     CHECK(Router::location(w, "/wp-includes/js/x.js").final);
     CHECK(Router::location(w, "/wp-admin/").path == "/");
     // A network made before WordPress 3.5 (docs/examples/php.md): an exact location naming
@@ -3413,13 +3491,12 @@ static void test_presets() {
     // rule on user/themes/, rendered final with the PHP endings and the backups, won as the longest
     // prefix and served the themes' blueprints.yaml, README.md and twig templates with a week's public
     // lifetime) keeps the shield's refusals: the shield's endings join its own, the endings a shield
-    // serves alone become its own when it names none; its headers and the site's try_files stay. A
+    // serves alone become its own when it names none; the site's try_files stay. A
     // location at the shield's own path replaces it (documented); an exact one naming a file is the
     // site's decision; one below a directory the preset never answers is refused.
     write("grav2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
                         "[[site.location]]\npath = \"/user/themes/\"\nfinal = true\ndeny_suffixes = [\".php\", \".bak\"]\n"
-                        "add_headers = { \"Cache-Control\" = \"public, max-age=604800\" }\n"
                         "[[site.location]]\npath = \"/user/accounts/avatars/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n"
                         "[[site.location]]\npath = \"/user/data/media/\"\nfinal = true\nallow_suffixes = [\".pdf\"]\n"
                         "[[site.location]]\npath = \"/logs/keep.txt\"\nmatch = \"exact\"\n");
@@ -3429,8 +3506,8 @@ static void test_presets() {
     CHECK(g2themes.path == "/user/themes/" && g2themes.origin.empty() && g2themes.final && refuses(g2themes, ".yaml") && refuses(g2themes, ".yml") &&
           refuses(g2themes, ".md") && refuses(g2themes, ".twig") && refuses(g2themes, ".json") && refuses(g2themes, ".sh") && refuses(g2themes, ".py") &&
           refuses(g2themes, ".php") && refuses(g2themes, ".phtml") && refuses(g2themes, ".bak") && refuses(g2themes, ".inc") && refuses(g2themes, ".log") &&
-          !refuses(g2themes, ".css") && !refuses(g2themes, ".jpg") && g2themes.allow_suffixes.empty() && g2themes.add_headers.size() == 1 &&
-          g2themes.add_headers[0].second == "public, max-age=604800" && g2themes.try_files.empty());  // as parsed: none written, the site's decided later
+          !refuses(g2themes, ".css") && !refuses(g2themes, ".jpg") && g2themes.allow_suffixes.empty() &&
+          g2themes.try_files.empty());  // as parsed: none written, the site's decided later
     CHECK(Router::location(g2, "/user/themes/quark/css/theme.css").path == "/user/themes/" && !refuses(Router::location(g2, "/user/themes/x.css"), ".css"));
     const LocationConfig& g2av = Router::location(g2, "/user/accounts/avatars/admin.png");
     CHECK(g2av.path == "/user/accounts/avatars/" && allows(g2av, ".png") && !allows(g2av, ".yaml") && g2av.allow_suffixes == gacc.allow_suffixes &&
@@ -5642,93 +5719,49 @@ static void test_tasks() {
               !service_app("proxy"));
         const LocationConfig& st = Router::location(ws, "/static/css/app.1a2b.css");
         const LocationConfig& me = Router::location(ws, "/media/original_images/x.png");
-        CHECK(st.kind == HandlerKind::static_ && st.handler == "static" && st.root == ws.root && st.add_headers.size() == 1 &&
-              st.add_headers[0].second == "public, max-age=300" && st.hashed && st.hashed->fields.size() == 1 &&
-              st.hashed->fields[0].second == "public, max-age=31536000, immutable" && st.origin == "preset:wagtail");
-        // Immutable only for a name that carries its content's hash (alpha.35 report, P3 a), since 2026-12-19
-        // the preset's hashed_names (docs/design-preset-keys.md 5): Django's own form, name.<12 hex>.ext, so a
-        // date or another tool's hex segment is no hash (before, any 8 to 64 hex digits were).
-        linre::Scratch scratch;
-        auto field = [&](const LocationConfig& l, std::string_view path, std::string_view name) {
-            for (const auto& [n, v] : location_fields(l, path, scratch))
-                if (Headers::iequals(n, name)) return v;
-            return std::string("-");
-        };
-        auto cc = [&](const LocationConfig& l, std::string_view path) { return field(l, path, "Cache-Control"); };
-        const std::string year = "public, max-age=31536000, immutable", brief = "public, max-age=300";
-        CHECK(st.hashed && st.hashed->pattern.pattern() == "^.+\\.[0-9a-f]{12}\\.[^.]+$");
-        CHECK(cc(st, "/static/css/welcome_page.85e6f9d19e42.css") == year && cc(st, "/static/admin/js/jquery.min.55e7cbb9ba48.js") == year &&
-              cc(st, "/static/app.js.85e6f9d19e42.map") == year && cc(st, "/static/admin/css/base.css") == brief && cc(st, "/static/jquery.min.js") == brief &&
-              cc(st, "/static/x.0123abcd.js") == brief && cc(st, "/static/report.20261219.css") == brief && cc(st, "/static/a.85E6F9D19E42.css") == brief &&
-              cc(st, "/static/a.85e6f9d19e4.css") == brief && cc(st, "/static/a.85e6f9d19e42.") == brief && cc(st, "/static/85e6f9d19e42.css") == brief &&
-              cc(st, "/static/") == brief);
-        // A location's own hashed_names and add_headers_hashed: the names a build tool writes with their
-        // content's hash, and the fields those take, each replacing add_headers' field of its name.
+        CHECK(st.kind == HandlerKind::static_ && st.handler == "static" && st.root == ws.root && st.origin == "preset:wagtail");
+        // Immutable only for a name that carries its content's hash (alpha.35 report, P3 a): Django's own form,
+        // name.<12 hex>.ext, so a date or another tool's hex segment is no hash (before, any 8 to 64 hex digits
+        // were); since alpha.161 a pattern rule of the preset's, ranked before its /static/ rule (docs/headers.md 4.3).
+        const std::string year = "default:public, max-age=31536000, immutable (preset)", brief = "default:public, max-age=300 (preset)";
+        auto cc = [&](const SiteConfig& site, std::string_view path) { return answer_field(site, path, "Cache-Control"); };
+        CHECK(cc(ws, "/static/css/welcome_page.85e6f9d19e42.css") == year && cc(ws, "/static/admin/js/jquery.min.55e7cbb9ba48.js") == year &&
+              cc(ws, "/static/app.js.85e6f9d19e42.map") == year && cc(ws, "/static/admin/css/base.css") == brief && cc(ws, "/static/jquery.min.js") == brief &&
+              cc(ws, "/static/x.0123abcd.js") == brief && cc(ws, "/static/report.20261219.css") == brief && cc(ws, "/static/a.85E6F9D19E42.css") == brief &&
+              cc(ws, "/static/a.85e6f9d19e4.css") == brief && cc(ws, "/static/a.85e6f9d19e42.") == brief && cc(ws, "/static/85e6f9d19e42.css") == brief &&
+              cc(ws, "/static/") == brief && cc(ws, "/admin/a.85e6f9d19e42.css").empty());
+        // A site's own pattern rule (match = "regex", alpha.161; a location's hashed_names before): Vite's
+        // names, a dash and eight base64url characters, '-' and '_' among them (Statamic's build), get a year;
+        // the directory's other fields stay, field by field.
         {
-            auto loaded = [&](const char* name, const std::string& text) -> std::optional<Config> {
-                write(name, text);
-                try {
-                    return load_config(dir / name);
-                } catch (const std::exception& e) {
-                    std::printf("  hashed_names: %s\n", e.what());
-                    return std::nullopt;
-                }
-            };
-            const std::string head = "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\n";
-            const std::string build = "[[site.location]]\npath = \"/build/\"\nadd_headers = { \"Cache-Control\" = \"no-cache\", \"X-Build\" = \"1\" }\n";
-            const std::string vite = "hashed_names = '^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\n";
-            const std::string immutable = "add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n";
-            const auto hc = loaded("hashed.toml", head + build + vite + immutable);
-            CHECK(hc.has_value());
-            if (hc) {
-                // Vite's names: a dash and eight base64url characters, '-' and '_' among them (Statamic's build).
-                const LocationConfig& b = Router::location(hc->sites[0], "/build/assets/x.js");
-                CHECK(b.hashed && b.hashed->pattern.pattern() == "^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$");
-                CHECK(cc(b, "/build/assets/site-B-Oa6b95.css") == year && cc(b, "/build/assets/Edit-BqtxA89X.js") == year &&
-                      cc(b, "/build/assets/view-C_QPQ8jt.js") == year && cc(b, "/build/manifest.json") == "no-cache" &&
-                      cc(b, "/build/assets/app.55e7cbb9ba48.css") == "no-cache");
-                // Field by field: the fields add_headers_hashed does not name stay.
-                CHECK(field(b, "/build/assets/site-B-Oa6b95.css", "X-Build") == "1" && field(b, "/build/manifest.json", "X-Build") == "1");
-                std::ostringstream ex;
-                explain_config(*hc, ex);
-                CHECK(ex.str().find("hashed_names = '^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\n") != npos &&
-                      ex.str().find("add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n") != npos);
-                std::string err;
-                const json::Value pc = control::path_check(*hc, hc->sites[0], "/build/assets/site-B-Oa6b95.css", err);
-                CHECK(pc["location"].get("hashed_names") == "^.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$" && pc["location"]["hashed_name"].boolean());
-                CHECK(!control::path_check(*hc, hc->sites[0], "/build/manifest.json", err)["location"]["hashed_name"].boolean());
-            }
-            // One without the other, a pattern not tied to both ends or one linre refuses, a location that
-            // serves no files, and what add_headers refuses.
-            CHECK(refused(head + build + vite, "add_headers_hashed"));
-            CHECK(refused(head + build + immutable, "hashed_names"));
-            CHECK(refused(head + build + "hashed_names = '\\.[0-9a-f]{12}\\.'\n" + immutable, "whole name"));
-            CHECK(refused(head + build + "hashed_names = '^(a)\\1$'\n" + immutable, "hashed_names"));
-            CHECK(refused(head + build + "hashed_names = 12\n" + immutable, "must be a string"));
-            CHECK(refused(head + build + vite + "add_headers_hashed = {}\n", "names no field"));
-            CHECK(refused(head + build + vite + "add_headers_hashed = { \"Strict-Transport-Security\" = \"max-age=60\" }\n", "hsts"));
-            CHECK(refused(head + "[[site.location]]\npath = \"/app/\"\nupstream = \"http://127.0.0.1:3000\"\n" + vite + immutable, "serves files"));
-            // A pattern that takes a name without a hash is said (-t, the error log, health).
-            const auto pc = loaded("plain.toml", head + build + "hashed_names = '^.+\\.css$'\n" + immutable);
-            CHECK(pc && std::any_of(pc->sites[0].header_notes.begin(), pc->sites[0].header_notes.end(),
-                                    [](const auto& n) { return n.first == "hashed_names_plain" && n.second.find("app.css") != std::string::npos; }));
-            CHECK(hc && std::none_of(hc->sites[0].header_notes.begin(), hc->sites[0].header_notes.end(),
-                                     [](const auto& n) { return n.first == "hashed_names_plain"; }));
-            // Written at a preset's path with these keys alone, a location joins the preset's as one with only
-            // add_headers does: its add_headers replace the preset's field for every name (as before), its
-            // hashed_names and add_headers_hashed the preset's own.
+            write("hashed.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\n"
+                                 "[[site.response_headers]]\npath = \"/build/\"\nset = { \"Cache-Control\" = \"no-cache\", \"X-Build\" = \"1\" }\n"
+                                 "[[site.response_headers]]\npath = '^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\nmatch = \"regex\"\nwhen = \"success\"\n"
+                                 "set = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n");
+            const Config hc = load_config(dir / "hashed.toml");
+            const SiteConfig& h = hc.sites[0];
+            const std::string vite = "set:public, max-age=31536000, immutable";
+            CHECK(cc(h, "/build/assets/site-B-Oa6b95.css") == vite && cc(h, "/build/assets/Edit-BqtxA89X.js") == vite &&
+                  cc(h, "/build/assets/view-C_QPQ8jt.js") == vite && cc(h, "/build/manifest.json") == "set:no-cache" &&
+                  cc(h, "/build/assets/app.55e7cbb9ba48.css") == "set:no-cache");
+            CHECK(answer_field(h, "/build/assets/site-B-Oa6b95.css", "X-Build") == "set:1" && answer_field(h, "/build/manifest.json", "X-Build") == "set:1");
+        }
+        // A rule the site writes at /static/ decides the fields it names there, for the hashed names too (the
+        // preset's pattern rule loses its field with it), and the preset's /media/ fields stay. A location the
+        // site writes at /static/ replaces the preset's, and the preset's rules for /static/ go with it.
+        {
             const std::string dj = "[[site]]\nserver_name = [\"d.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
-                                   "upstream = \"http://127.0.0.1:3009\"\n[[site.location]]\npath = \"/static/\"\n";
-            const auto j1 = loaded("join1.toml", dj + "add_headers = { \"Cache-Control\" = \"no-cache\" }\n");
-            const auto j2 = loaded("join2.toml", dj + vite + "add_headers_hashed = { \"Cache-Control\" = \"max-age=600\" }\n");
-            CHECK(j1 && j2);
-            if (j1 && j2) {
-                const LocationConfig& a = Router::location(j1->sites[0], "/static/x.css");
-                const LocationConfig& c = Router::location(j2->sites[0], "/static/x.css");
-                CHECK(a.origin == "preset:django" && cc(a, "/static/a.85e6f9d19e42.css") == "no-cache" && cc(a, "/static/a.css") == "no-cache");
-                CHECK(c.origin == "preset:django" && c.root == Router::location(j1->sites[0], "/static/x.css").root &&
-                      cc(c, "/static/site-B-Oa6b95.css") == "max-age=600" && cc(c, "/static/a.85e6f9d19e42.css") == brief && cc(c, "/static/a.css") == brief);
-            }
+                                   "upstream = \"http://127.0.0.1:3009\"\n";
+            write("dj-own.toml", dj + "[[site.response_headers]]\npath = \"/static/\"\nset = { \"Cache-Control\" = \"no-cache\" }\n");
+            const Config own = load_config(dir / "dj-own.toml");
+            CHECK(cc(own.sites[0], "/static/a.85e6f9d19e42.css") == "set:no-cache" && cc(own.sites[0], "/static/a.css") == "set:no-cache" &&
+                  answer_field(own.sites[0], "/media/a.png", "X-Content-Type-Options") == "default:nosniff (preset)" &&
+                  Router::location(own.sites[0], "/static/a.css").origin == "preset:django");
+            write("dj-loc.toml", dj + "[[site.location]]\npath = \"/static/\"\nroot = \"app\"\n");
+            const Config loc = load_config(dir / "dj-loc.toml");
+            CHECK(cc(loc.sites[0], "/static/a.85e6f9d19e42.css").empty() && cc(loc.sites[0], "/static/a.css").empty() &&
+                  Router::location(loc.sites[0], "/static/a.css").origin.empty() &&
+                  answer_field(loc.sites[0], "/media/a.png", "X-Content-Type-Options") == "default:nosniff (preset)");
         }
         // A file still being written is not cached (2026-10-22): modified in this second or the one before, or
         // changed while it was read; an mtime more than a second ahead is no writer at work.
@@ -5742,8 +5775,9 @@ static void test_tasks() {
                   file_settled(FileInfo{100, now + 30, true, false}, FileInfo{100, now + 30, true, false}, now) &&
                   !file_settled(old, FileInfo{140, now - 60, true, false}, now) && !file_settled(old, FileInfo{100, now - 59, true, false}, now));
         }
-        CHECK(me.kind == HandlerKind::static_ && me.add_headers.size() == 2 && me.add_headers[0].second == "nosniff" &&
-              me.add_headers[1].second.find("script-src 'none'") != npos && me.add_headers[1].second.find("sandbox") == npos && me.symlinks_deny);
+        CHECK(me.kind == HandlerKind::static_ && me.symlinks_deny && answer_field(ws, "/media/a.html", "X-Content-Type-Options") == "default:nosniff (preset)" &&
+              answer_field(ws, "/media/a.html", "Content-Security-Policy").find("script-src 'none'") != npos &&
+              answer_field(ws, "/media/a.html", "Content-Security-Policy").find("sandbox") == npos);
         CHECK(Router::location(ws, "/media/documents/report.pdf").handler == "deny" && Router::location(ws, "/manage.py").handler == "deny" &&
               Router::location(ws, "/agensio_settings.py").handler == "deny" && Router::location(ws, "/admin/login/").kind == HandlerKind::proxy &&
               Router::location(ws, "/documents/1/report.pdf").kind == HandlerKind::proxy);
@@ -5764,8 +5798,7 @@ static void test_tasks() {
         write("dj.toml", "[[site]]\nserver_name = [\"d.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
                          "upstream = \"http://127.0.0.1:3009\"\n");
         const Config dc = load_config(dir / "dj.toml");
-        CHECK(Router::location(dc.sites[0], "/static/x.css").add_headers[0].second == "public, max-age=300" &&
-              Router::location(dc.sites[0], "/static/x.css").hashed != nullptr &&
+        CHECK(cc(dc.sites[0], "/static/x.css") == brief && cc(dc.sites[0], "/static/x.85e6f9d19e42.css") == year &&
               Router::location(dc.sites[0], "/media/documents/x.pdf").handler == "static");
         const std::string django_site = "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nupstream = \"http://127.0.0.1:3000\"\n";
         CHECK(refused(django_site, "needs project = \"NAME\""));
@@ -5774,16 +5807,15 @@ static void test_tasks() {
         CHECK(refused(django_site + "project = \"My-Site\"\n", "not a Python package name"));
         CHECK(check_project_name("mysite").empty() && check_project_name("my_site2").empty() && check_project_name("_x").empty() && !check_project_name("2site").empty() &&
               !check_project_name("django").empty() && !check_project_name("a.b").empty() && !check_project_name("").empty());
-        // A "/" location with only add_headers joins the preset's "/": before 2026-09-28 it replaced
-        // it, so a proxy preset's site served its project directory from disk (source included) and
-        // a PHP preset lost its front controller. (Until alpha.75 managed files sent HSTS that way.)
-        const std::string hsts_loc = "\n[[site.location]]\npath = \"/\"\nadd_headers = { \"X-Robots-Tag\" = \"noindex\" }\n";
+        // A field for every answer is a [[site.response_headers]] rule at "/" (alpha.161; a "/" location with
+        // only add_headers joined the preset's before): the preset's locations stay as they are.
+        const std::string hsts_loc = "\n[[site.response_headers]]\npath = \"/\"\nset = { \"X-Robots-Tag\" = \"noindex\" }\n";
         write("h.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
                         "upstream = \"http://127.0.0.1:3009\"\n" + hsts_loc);
         const Config hc = load_config(dir / "h.toml");
         const LocationConfig& hr = Router::location(hc.sites[0], "/blog/settings.py");
         CHECK(hr.kind == HandlerKind::proxy && hr.origin == "preset:django" && refused_suffix("/blog/settings.py", hr.deny_suffixes) &&
-              hr.add_headers.size() == 1 && hr.add_headers[0].first == "X-Robots-Tag");
+              answer_field(hc.sites[0], "/blog/settings.py", "X-Robots-Tag") == "set:noindex");
         CHECK(env_refused(hc.sites[0], "preset:django"));
         CHECK(!app_context(hc, hc.sites[0]).hsts && !app_context(hc, hc.sites[0]).https_redirect);
         write("hh.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
@@ -5796,10 +5828,10 @@ static void test_tasks() {
         write("hw.toml", "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"wp\"\napp = \"wordpress\"\nphp = { socket = \"unix:/tmp/x.sock\" }\n" + hsts_loc);
         const Config hw = load_config(dir / "hw.toml");
         const LocationConfig& wr = Router::location(hw.sites[0], "/hello-world/");
-        CHECK(wr.try_files.size() == 3 && wr.try_files[2].target == "/index.php" && wr.add_headers.size() == 1);
-        // A "/" that names a handler, a root or an upstream is still the user's own, and wins.
+        CHECK(wr.try_files.size() == 3 && wr.try_files[2].target == "/index.php" && answer_field(hw.sites[0], "/hello-world/", "X-Robots-Tag") == "set:noindex");
+        // A "/" location the site writes is its own, and wins.
         write("hs.toml", "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\nupstream = \"http://127.0.0.1:3009\"\n"
-                         "\n[[site.location]]\npath = \"/\"\nhandler = \"static\"\nadd_headers = { \"X-A\" = \"1\" }\n");
+                         "\n[[site.location]]\npath = \"/\"\nhandler = \"static\"\n");
         CHECK(Router::location(load_config(dir / "hs.toml").sites[0], "/x").kind == HandlerKind::static_);
         // A site written by site-create with https, the redirect and hsts: all three reach the settings.
         {
@@ -5821,7 +5853,7 @@ static void test_tasks() {
             hs.listen_plain = "127.0.0.1:1";
             hs.listen_tls = "127.0.0.1:2";
             const std::string file = control::render_site(hs, "x");
-            CHECK(file.find("\nhsts = \"1y\"") != npos && file.find("add_headers = { \"Strict-Transport-Security\"") == npos);
+            CHECK(file.find("\nhsts = \"1y\"") != npos && file.find("add_headers") == npos && file.find("Strict-Transport-Security\"") == npos);
         }
         // The unit: PATH names each directory once (alpha.35 report, P4 d).
         write("p.toml", wag);
@@ -5869,7 +5901,7 @@ static void test_tasks() {
             CHECK(proxy_app(app) && binary_app(app) && !node_app(app) && !binary_app("node") && ls.entry == "target/release/shop");
             const LocationConfig& build = Router::location(ls, "/build/assets/app-BxZ0Ws1p.js");
             CHECK(build.kind == HandlerKind::static_ && build.root == ls.root + "/public" && build.symlinks_deny && build.origin == "preset:" + std::string(app));
-            CHECK(build.add_headers.size() == 1 && build.add_headers[0].second == "public, max-age=31536000, immutable");
+            CHECK_EQ(answer_field(ls, "/build/assets/app-BxZ0Ws1p.js", "Cache-Control"), std::string("default:public, max-age=31536000, immutable (preset)"));
             CHECK(Router::location(ls, "/").kind == HandlerKind::proxy && Router::location(ls, "/storage/avatars/1.png").kind == HandlerKind::proxy &&
                   Router::location(ls, "/favicon.ico").kind == HandlerKind::proxy && Router::location(ls, "/.env").handler == "deny" &&
                   Router::location(ls, "/.git/config").handler == "deny" && refused_suffix("/storage/app/database.sqlite", Router::location(ls, "/x").deny_suffixes));
@@ -9448,11 +9480,14 @@ static void test_control_sites() {
             CHECK(Router::location(ks, "/index.php").kind == HandlerKind::fastcgi && Router::location(ks, "/jsonrpc.php").kind == HandlerKind::fastcgi &&
                   Router::location(ks, "/other.php").handler == "deny" && Router::location(ks, "/libs/x.php").handler == "deny");
             const LocationConfig& ca = Router::location(ks, "/assets/css/app.css");
-            CHECK(ca.kind == HandlerKind::static_ && ca.final && ca.add_headers.size() == 1 && ca.add_headers[0].second == "public, max-age=604800" &&
+            // The lifetime is a [[site.response_headers]] rule of its own (alpha.161; the location's add_headers
+            // before), the location what stops PHP there.
+            CHECK(ca.kind == HandlerKind::static_ && ca.final && answer_field(ks, "/assets/css/app.css", "Cache-Control") == "default:public, max-age=604800" &&
                   refused_suffix("/assets/x.php", ca.deny_suffixes) && refused_suffix("/assets/x.phtml", ca.deny_suffixes) && refused_suffix("/assets/x.bak", ca.deny_suffixes) &&
                   !refused_suffix("/assets/app.css", ca.deny_suffixes));
             const LocationConfig& im = Router::location(ks, "/build/app.3f9a1c.js");
-            CHECK(im.final && im.add_headers.size() == 1 && im.add_headers[0].second == "public, max-age=31536000, immutable");
+            CHECK(im.final && answer_field(ks, "/build/app.3f9a1c.js", "Cache-Control") == "default:public, max-age=31536000, immutable");
+            CHECK(text.find("[[site.response_headers]]   # rules: cached\npath = \"/assets/\"") != npos);
             const LocationConfig& root = Router::location(ks, "/board/1");
             CHECK(root.try_files.size() == 3 && root.try_files[2].kind == TryStep::Kind::fallback && root.try_files[2].target == "/index.php");
             std::ostringstream ex;
@@ -9473,7 +9508,9 @@ static void test_control_sites() {
                 if (l["from"].is_null()) ++unlabelled;
             }
             CHECK(ruled == 9 && unlabelled == 0);  // "/" is the php preset's front controller (preset:php): every location says where it is from
-            if (ruled != 8 || unlabelled != 0) {
+            // The rules rules.cache renders are shown there, not again under response_headers (alpha.161).
+            CHECK(shown["response_headers"].is_null() && shown["response_headers_preset"].is_null());
+            if (ruled != 9 || unlabelled != 0) {
                 std::printf("rules label: ruled %zu unlabelled %zu of %zu\n", ruled, unlabelled, shown["locations"].items().size());
                 for (const auto& l : shown["locations"].items()) std::printf("  %s %s from=%s\n", std::string(l.get("path")).c_str(), std::string(l.get("match")).c_str(), std::string(l.get("from")).c_str());
             }
@@ -9484,7 +9521,7 @@ static void test_control_sites() {
             // x.info.yml, and at a shield's own path the shield's endings were gone (Grav's /user/ served
             // page markdown and theme blueprints), each with the rule's public lifetime.
             {
-                auto cached = [&](const char* app, const char* name, const char* rules_json) {
+                auto cached = [&](const char* app, const char* name, const char* rules_json, const std::string& extra = "") {
                     SiteSpec cs = ok;
                     cs.domain = std::string(name) + ".test";
                     cs.app = app;
@@ -9494,7 +9531,7 @@ static void test_control_sites() {
                     std::filesystem::create_directories(dir / name);
                     CHECK(apply(rules_json, cs).empty());
                     const std::filesystem::path f = dir / (std::string(name) + ".toml");
-                    std::ofstream(f) << render_site(cs, "x");
+                    std::ofstream(f) << render_site(cs, "x") << extra;
                     return load_config(f);
                 };
                 // Answered 404 by name where the router sends the path: the static handler's own test.
@@ -9520,6 +9557,59 @@ static void test_control_sites() {
                 CHECK(Router::location(ws, "/wp-content/uploads/a.jpg").path == "/wp-content/uploads/" && refused(ws, "/wp-content/uploads/x.php") &&
                       refused(ws, "/wp-content/uploads/x.phtml") && refused(ws, "/wp-content/uploads/dump.sql") && !refused(ws, "/wp-content/uploads/a.jpg") &&
                       !refused(ws, "/wp-content/uploads/doc.txt"));
+                // At a directory the preset serves itself (a shield, or below one) the rule alone (alpha.161): the
+                // preset's location stays with its fallback (the alpha.160 report's F4: Drupal's image styles and
+                // Grav's assets were 404 behind a cached directory's own location), and the rule's lifetime takes
+                // the place of the preset's there; elsewhere the preset's own stands.
+                CHECK(Router::location(gs, "/assets/app.js").origin == "preset:grav" && Router::location(gs, "/user/themes/t/css/a.css").origin == "preset:grav" &&
+                      answer_field(gs, "/assets/app.js", "Cache-Control") == "default:public, max-age=604800" &&
+                      answer_field(gs, "/user/accounts/avatar.png", "Cache-Control") == "default:public, max-age=60");
+                CHECK(Router::location(ws, "/wp-content/uploads/a.jpg").origin == "preset:wordpress" &&
+                      answer_field(ws, "/wp-content/uploads/a.jpg", "Cache-Control") == "default:public, max-age=604800" &&
+                      answer_field(ws, "/wp-includes/js/a.js", "Cache-Control") == "default:public, max-age=2592000 (preset)");
+                // The alpha.160 report's F1: a location written below a cached shield (a root addition, here
+                // the file's own) keeps the shield's refusals. In alpha.160 the cached directory's location took
+                // the subtree, and /user/pages/ served its .md, .yaml and .php files as they are.
+                const Config g1 = cached("grav", "gv1", R"({"rules":{"cache":[{"path":"/user/","max_age":600}]}})",
+                                         "\n[[site.location]]\npath = \"/user/pages/\"\ntry_files = [\"$uri\", \"=404\"]\n");
+                CHECK(Router::location(g1.sites[0], "/user/pages/01.home/default.md").path == "/user/pages/" &&
+                      refused(g1.sites[0], "/user/pages/01.home/default.md") && refused(g1.sites[0], "/user/pages/01.home/x.yaml") &&
+                      refused(g1.sites[0], "/user/pages/01.home/x.php") && !refused(g1.sites[0], "/user/pages/01.home/pic.jpg") &&
+                      answer_field(g1.sites[0], "/user/pages/01.home/pic.jpg", "Cache-Control") == "default:public, max-age=600");
+                const Config fc = cached("drupal", "drf", R"({"rules":{"cache":[{"path":"/sites/default/files/","max_age":86400}]}})");
+                const LocationConfig& files = Router::location(fc.sites[0], "/sites/default/files/styles/thumb/a.jpg");
+                CHECK(files.origin == "preset:drupal" && files.try_files.size() == 2 && files.try_files[1].kind == TryStep::Kind::fallback &&
+                      answer_field(fc.sites[0], "/sites/default/files/a.jpg", "Cache-Control") == "default:public, max-age=86400");
+                CHECK(Router::location(ds, "/themes/a.css").origin != "preset:drupal" && Router::location(ds, "/themes/a.css").final &&
+                      answer_field(ds, "/themes/a.css", "Cache-Control") == "default:public, max-age=604800");
+                // A response_headers rule naming Cache-Control at a cached directory is refused with both named;
+                // another field there, or Cache-Control for some endings of it, is the site's to add.
+                SiteSpec both = ok;
+                both.domain = "both.test";
+                both.app = "wordpress";
+                both.php_socket = "unix:/run/php/fpm.sock";
+                both.https = "none";
+                both.root = (dir / "both").string();
+                std::filesystem::create_directories(dir / "both");
+                CHECK(apply(R"({"rules":{"cache":[{"path":"/wp-content/uploads/","max_age":60}]}})", both).empty());
+                const std::string clash = apply(R"({"response_headers":[{"path":"/wp-content/uploads","set":{"cache-control":"no-cache"}}]})", both);
+                CHECK(clash.find("rules.cache gives /wp-content/uploads/ its Cache-Control, and a response_headers rule for /wp-content/uploads names it too") != npos);
+                CHECK(apply(R"({"response_headers":[{"path":"/wp-content/uploads/","set":{"X-Robots-Tag":"noindex"}},)"
+                            R"({"path":"/wp-content/uploads/","endings":["pdf"],"set":{"Cache-Control":"no-store"}}]})", both).empty());
+                CHECK(apply(R"({"rules":{"cache":[{"path":"/wp-content/uploads/","max_age":60},{"path":"/wp-content/themes/","max_age":60}]}})", both).empty());
+                // Both kinds rendered, loaded back, and site_show telling them apart.
+                std::ofstream(dir / "both.toml") << render_site(both, "x");
+                const Config bc = load_config(dir / "both.toml");
+                const SiteConfig& bs = bc.sites[0];
+                CHECK(answer_field(bs, "/wp-content/uploads/a.jpg", "Cache-Control") == "default:public, max-age=60" &&
+                      answer_field(bs, "/wp-content/uploads/a.pdf", "Cache-Control") == "set:no-store" &&
+                      answer_field(bs, "/wp-content/uploads/a.jpg", "X-Robots-Tag") == "set:noindex");
+                std::ofstream(dir / "sites.d" / "both.test.toml") << render_site(both, "x");
+                const json::Value bshown = control::site(bc, bs, std::time(nullptr));
+                std::filesystem::remove(dir / "sites.d" / "both.test.toml");
+                std::string preset_paths;
+                for (const auto& r : bshown["response_headers_preset"].items()) preset_paths += std::string(r.get("path")) + " ";
+                CHECK(bshown["response_headers"].items().size() == 2 && preset_paths == "/wp-includes/ ");
             }
             // Root additions (2026-10-02, design section 20): root's [[location]] tables beside a
             // managed site's file, merged as hand-written locations; every refused file shape.
@@ -9536,7 +9626,7 @@ static void test_control_sites() {
                 put(ra / "agensio.toml", "include = [\"sites.d/*.toml\"]\n[[site]]\nserver_name = [\"*\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"www\"\n");
                 put(ra / "sites.d" / "shop.test.toml",
                     "[[site]]\nserver_name = [\"shop.test\"]\nlisten = [\"127.0.0.1:1\"]\napp = \"wordpress\"\nroot = \"shop\"\nphp = { socket = \"127.0.0.1:9000\" }\n"
-                    "[[site.location]]\npath = \"/own/\"\nadd_headers = { \"X-Own\" = \"1\" }\n");
+                    "[[site.location]]\npath = \"/own/\"\n");
                 const fs::path frag = ra / "sites.d" / "shop.test.root.toml";
                 // A refused additions file sets its site's file aside (design section 26), or itself
                 // when it names no site; the main file's site serves on.
@@ -9548,17 +9638,22 @@ static void test_control_sites() {
                     std::printf("root additions: %s\n", h ? h->error.c_str() : "nothing set aside");
                     return false;
                 };
-                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\nadd_headers = { \"X-Up\" = \"1\" }\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 const Config rc = load_config(ra / "agensio.toml");
                 const SiteConfig& rs = rc.sites[1];
                 CHECK(rs.server_names.front() == "shop.test" && rs.root_additions.size() == 1 && rs.root_additions[0] == frag.string() && rc.orphan_additions.empty());
-                const LocationConfig& up = Router::location(rs, "/wp-content/uploads/x.jpg");  // headers only: joins the preset's shield
-                bool xup = false;
-                for (const auto& h : up.add_headers) xup = xup || h.first == "X-Up";
-                CHECK(up.origin == "preset:wordpress" && xup && !up.deny_suffixes.empty());
-                const LocationConfig& inc = Router::location(rs, "/wp-includes/js/x.js");  // more than headers: replaces the preset's
-                CHECK(inc.origin == "root:shop.test.root.toml" && inc.deny_suffixes.empty() && inc.final);
+                const LocationConfig& up = Router::location(rs, "/wp-content/uploads/x.jpg");  // untouched: the preset's shield
+                CHECK(up.origin == "preset:wordpress" && !up.deny_suffixes.empty());
+                const LocationConfig& inc = Router::location(rs, "/wp-includes/js/x.js");  // replaces the preset's, and its rules for there
+                CHECK(inc.origin == "root:shop.test.root.toml" && inc.deny_suffixes.empty() && inc.final &&
+                      answer_field(rs, "/wp-includes/js/x.js", "Cache-Control").empty() &&
+                      answer_field(rs, "/wp-content/uploads/x.jpg", "Cache-Control") == "default:public, max-age=604800 (preset)");
+                // add_headers in an additions file is refused as in a site file, with the rule to write.
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\nadd_headers = { \"X-Up\" = \"1\" }\n");
+                CHECK(set_aside("shop.test.toml", "add_headers is gone (alpha.161)"));
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
+                          "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 CHECK(Router::location(rs, "/extra/f").origin == "root:shop.test.root.toml" && Router::location(rs, "/extra/f").alias.find("www") != npos &&
                       Router::location(rs, "/one").exact && Router::location(rs, "/one").origin == "root:shop.test.root.toml" &&
                       Router::location(rs, "/own/x").origin.empty() && rc.sites[0].root_additions.empty());
@@ -12021,7 +12116,7 @@ static void test_response_headers() {
         }
         CHECK(mismatches == 0);
     }
-    // Applying them to agensio's own answer: set replaces every copy (add_headers' too), default fills a
+    // Applying them to agensio's own answer: set replaces every copy already there, default fills a
     // gap only, remove deletes; agensio's own block stands; behind a password the cache fields are the guard's.
     {
         const Config c = load("[[site.response_headers]]\npath = \"/\"\nset = { \"Cache-Control\" = \"no-cache\", \"X-S\" = \"1\" }\n"
@@ -12036,7 +12131,7 @@ static void test_response_headers() {
         Stream s;
         s.header_node = node;
         s.response.status = 200;
-        s.response.headers.add("Cache-Control", "public, max-age=60");  // a location's add_headers
+        s.response.headers.add("Cache-Control", "public, max-age=60");  // a field already on the answer
         s.response.headers.add("X-D", "app");
         s.response.headers.add("X-R", "gone");
         CHECK_EQ(run(s), std::string("X-D=app;Cache-Control=no-cache;X-S=1;"));
@@ -15412,18 +15507,18 @@ static void test_unknown_keys() {
     // any unknown one, the table's keys listed; a field's message names the key written.
     CHECK(refused(site + "proxy = { headers = { \"X-A\" = \"1\" } }\n", ".proxy: unknown key 'headers'"));
     CHECK(refused(site + "proxy = { request_headers = { \"X-A\" = 1 } }\n", ".proxy.request_headers.X-A must be a string"));
-    CHECK(refused(site + "[[site.location]]\npath = \"/a/\"\nadd_headers = { \"Bad Name\" = \"v\" }\n", ".add_headers: bad field name 'Bad Name'"));
+    CHECK(refused(site + "[[site.location]]\npath = \"/a/\"\nadd_headers = { \"Bad Name\" = \"v\" }\n", "add_headers is gone (alpha.161)"));
     // An included file holds sites only: a [server] there was ignored before.
     write("sites.d/a.toml", "[server]\nworkers = 2\n" + site);
     CHECK(refused("include = [\"sites.d/*.toml\"]\n", "a.toml: unknown key 'server'; an included file holds [[site]] tables"));
     fs::remove(dir / "sites.d/a.toml");
     // Every legitimate table still loads: the keys a reference row gives, the free-form tables
-    // (add_headers, proxy request_headers, cgi env, address sets) and the sub-tables.
+    // (response_headers' set, proxy request_headers, cgi env, address sets) and the sub-tables.
     write("ok.toml", "include = [\"sites.d/*.toml\"]\n[server]\nworkers = 1\nhttp2 = { max_concurrent_streams = 64 }\n[cache]\nmax_size = \"64MB\"\n"
                      "[log]\nlevel = \"warn\"\naccess = \"off\"\n[addresses]\noffice = [\"203.0.113.0/24\"]\n" + site +
                      "php = { socket = \"unix:/run/x.sock\", read_timeout = 30 }\n"
                      "proxy = { request_headers = { \"X-Any-Name\" = \"$host\" }, tls = { verify = false } }\n"
-                     "[[site.location]]\npath = \"/a/\"\nadd_headers = { \"X-Custom-Field\" = \"1\" }\n"
+                     "[[site.response_headers]]\npath = \"/a/\"\nset = { \"X-Custom-Field\" = \"1\" }\n"
                      "[[site.location]]\npath = \"/c/\"\ncgi = { env = { \"ANY_NAME\" = \"1\" }, read_timeout = 5 }\n"
                      "[[site.location]]\npath = \"/s/\"\ncgi = { buffering = false, buffer_max = \"2MB\", buffer_file_max = \"1GB\", head_max = \"32KB\", "
                      "request_buffering = false, request_buffer_max = \"1MB\", send_timeout = 10, max_connections = 2, queue_depth = 4, "
@@ -17870,9 +17965,6 @@ static void test_cache_over_fallback() {
     CHECK(notes(spa, rule("/assets/", year, "endings = [\"js\", \"css\"]\n")).empty() && notes("", rule("/assets/", year)).empty());
     CHECK(notes(spa, rule("/assets/", year) + "[[site.location]]\npath = \"/assets/\"\ntry_files = [\"$uri\", \"=404\"]\n").empty());
     CHECK(notes("app = \"php\"\nphp = { socket = \"unix:/nonexistent/fpm.sock\" }\n", rule("/assets/", year)).empty());
-    // A location's own add_headers reach the shell where that location answers its own fallback.
-    CHECK(!notes(spa, "[[site.location]]\npath = \"/\"\nadd_headers = { \"Cache-Control\" = \"public, max-age=31536000\" }\n").empty());
-    CHECK(notes(spa, "[[site.location]]\npath = \"/assets/\"\nadd_headers = { \"Cache-Control\" = \"public, max-age=31536000\" }\n").empty());  // the shell is \"/\"'s answer
     // path_check's preview of proposed rules notes it the same way.
     {
         std::ofstream(dir / "s.toml") << "[[site]]\nserver_name = [\"spa.test\"]\nlisten = [\"127.0.0.1:18761\"]\nroot = \"www\"\n" << spa;

@@ -43,7 +43,7 @@ the bytes of a WebSocket tunnel.
 Inside one answer the order is fixed:
 
 1. **The handler's fields**: the application's (PHP, CGI, proxied), or agensio's own (a file's
-   `Content-Type`, `ETag` and `Last-Modified`, an error page's, a location's `add_headers`).
+   `Content-Type`, `ETag` and `Last-Modified`, an error page's).
 2. **The site's decisions, field by field**: `remove`, `set`, `default` (section 2.3).
 3. **The guards**, which no rule can loosen: an answer behind a password (`[[site.auth]]`) is never
    one a shared cache may keep (`Cache-Control: private`, the CDN fields dropped), and the answers
@@ -134,8 +134,8 @@ names that rule (section 7).
 
 ### 2.3 `set`, `default`, `remove`
 
-- **`remove`** deletes every copy of the field, whoever put it there: the application, a location's
-  `add_headers`, the preset's baseline.
+- **`remove`** deletes every copy of the field, whoever put it there: the application, agensio's
+  handler, the preset's own rules (4.3) and its baseline.
 - **`set`** deletes every copy and sends one, with the rule's value. The browser never sees two
   `X-Frame-Options` or two `Access-Control-Allow-Origin`, the duplicates every server that only
   appends produces when the application sends the field too.
@@ -475,6 +475,29 @@ A `[[site.response_headers]]` rule overrides the baseline field by field (a `set
 a `remove`), and `response_headers_baseline = false` turns the whole baseline off; `path_check` names the
 baseline as the source of each field it adds.
 
+### 4.3 The preset's own rules (0.1.0-alpha.161)
+
+A preset that serves a directory from disk gives it the fields that directory's files need, as
+rules of its own beside the site's (`HeaderRule::preset`, `SiteConfig::preset_headers`, made by
+`apply_preset`): Laravel's and the compiled Laravel presets' `/build/` a year and `immutable`,
+WordPress's `/wp-content/uploads/` a week and `/wp-includes/` thirty days, Django's and Wagtail's
+`/static/` five minutes and a year and `immutable` for a name with Django's content hash (a pattern,
+`'^/static/.+\.[0-9a-f]{12}\.[^./]+$'`, `match = "regex"`), and their `/media/` `nosniff` with a
+script-blocking CSP. Each is a `default` for the successful answers of its directory (`when =
+"success"`), so an application's own field stands. They were a location's `add_headers` until
+alpha.161, which `-t --explain` printed nowhere a rule is, which reached only that location's answers,
+and which a location of the site's with `add_headers` alone joined (section 8).
+
+How they rank: as rules of the site at their path (2.2), so the longer path wins, a site's own rule at
+`/` naming `Cache-Control` does not reach `/build/`; at the same path a rule the site writes (a prefix
+without `endings`) decides each field it names, the preset's the others (`add_given_rules` in
+`config.cpp` leaves those fields out of the preset's rules, a pattern's directory being its lead bytes
+up to their last `/`); and the baseline comes below both. A location the site writes at the preset's
+path replaces the preset's location and its rules for there with it. `-t --explain` prints them marked
+`# preset:<app>`, `site_show` lists them as `response_headers_preset`, apart from the site's own
+`response_headers`, and `path_check` names one `(rule /build of preset laravel, success only)`. They
+count in the 64 names a site's rules may hold.
+
 ## 5. HSTS through the same path
 
 `hsts` (`docs/redirects.md` 4) is a `set` of `Strict-Transport-Security` at `/`, applied only to
@@ -533,8 +556,7 @@ application's value once per site and health reports `hsts_narrows_application`.
   not a page it marks with nothing; use `default`, on public pages' paths); `X-XSS-Protection` other
   than `0`; a lifetime of a day or more (or `immutable`) on a path the site's single-page fallback
   can answer (`header_cache_over_fallback`, alpha.101: the shell would be kept under an asset's
-  address for that long), from a rule, or from a location's `add_headers` where it answers its own
-  fallback; a pattern that says `immutable` and also takes a name with no content hash in it
+  address for that long); a pattern that says `immutable` and also takes a name with no content hash in it
   (`header_pattern_plain_name`).
 - **`path_check`** lists every field the site decides for the path, with its value and where the
   decision came from: `referrer-policy: strict-origin-when-cross-origin (baseline wordpress,
@@ -561,16 +583,29 @@ application's value once per site and health reports `hsts_narrows_application`.
   visitors in its log). Only a rule is judged, never an application's own: Nextcloud, Roundcube and
   phpMyAdmin send `noindex` on purpose.
 
-## 8. `add_headers` and the presets' own fields
+## 8. `add_headers` retired (0.1.0-alpha.161)
 
-`add_headers` on a location stays, for the presets that use it (Laravel's `/build/` lifetime,
-Django's `/static/` and `/media/` fields, `rules.cache`) and for hand-written files that have it. It
-adds its fields to successful answers of that location only, so it suits cache lifetimes and nothing
-else; the documentation sends administrators to `[[site.response_headers]]`, and the managed
-renderer stops using `add_headers` for `hsts`. A rule can still override a location's field: `set`
-and `remove` act on every copy, `add_headers`' included, and `path_check` names both. Retiring
-`add_headers` (moving the presets' fields to `when = "success"` rules) is a later step, once one
-mechanism has proven itself.
+`add_headers` on a location stayed after the rules came, for the presets that used it (Laravel's
+`/build/` lifetime, Django's `/static/` and `/media/` fields, the managed `rules.cache`) and for
+hand-written files. It added its fields to the successful answers of that location only, so a
+header was tied to whatever the location answered (a `try_files` fallback included), not to the
+address; a location with `add_headers` alone joined the preset's at its path, and one with any other
+key replaced it, the shield with it (the alpha.160 report: a cached directory below a shield lost its
+refusals, and one at Drupal's `sites/default/files/` or Grav's `assets/` lost the fallback that makes
+their files). Two mechanisms for one job is what the owner asked to end (2026-12-20); the pattern rule
+(2.1, `match = "regex"`) took the one thing a rule could not say, a year for hashed names
+(`hashed_names` and `add_headers_hashed`, a day old). Since alpha.161:
+
+- `add_headers`, `hashed_names` and `add_headers_hashed` are refused at load, the message naming the
+  `[[site.response_headers]]` rule to write in their place (in a site file or a root additions file;
+  `Strict-Transport-Security` sends to `hsts`). No old form is kept, as for every alpha change.
+- The presets' fields are their own rules (4.3).
+- A managed site's `rules.cache` renders a rule per directory (`default`, `when = "success"`, marked
+  `# rules: cached`), and a location where nothing runs only where the preset does not serve the
+  directory itself (a shield, or below one: there the preset's location stays with its fallback). A
+  `response_headers` rule naming `Cache-Control` at the same directory is refused naming both.
+- What is lost: a field for the answers of one location whatever the address; a rule is decided by the
+  address asked for. Nothing in the presets or the cookbook needed the other.
 
 ## 9. Cost
 
@@ -625,7 +660,8 @@ lookup, one test of an empty pointer where the answer leaves, measured flat. Wit
    the application, which a scanner learns from the pages anyway.
 5. **CORS with several origins**: not in rules; a typed `cors` setting later, when a real case asks
    for it.
-6. **`add_headers`**: kept for presets and hand-written files, no longer advertised; retired later.
+6. **`add_headers`**: kept for presets and hand-written files, no longer advertised; retired later
+   (retired in 0.1.0-alpha.161, section 8).
 7. **Before building**: more use cases are checked against this design and `docs/redirects.md`
    first; done, section 11.
 8. **`endings` reads the file agensio serves** (2.1), never the address and never an
@@ -710,7 +746,7 @@ where the request path changes.
    with the fixture sites of the integration suite checked for the fields and for an application's
    own value winning (built in alpha.94: the baseline is rules at `/` marked as the baseline's, below
    every written rule at their path, its `endings` rule included, so a written rule naming a field
-   decides; `nosniff` and `no-cache` are `default`s, so a location's `add_headers` copy stands, and
+   decides; `nosniff` and `no-cache` are `default`s, so a copy the handler already sent stands, and
    `nosniff` is marked for agensio's own answers, which the upstream loop leaves alone; a managed
    static site's file names `app = "static"`, which the renderer left out before; the baseline and
    the site's rules name at most 64 fields together).

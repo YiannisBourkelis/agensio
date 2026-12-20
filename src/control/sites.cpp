@@ -801,9 +801,27 @@ std::vector<RuleLocation> rule_locations(const SiteSpec& spec) {
     for (const auto& p : r["private"].items()) out.push_back({RuleLocation::Kind::private_, std::string(p.str()), p.str().back() != '/', false, 0});
     for (const auto& e : r["entry_points"].items()) out.push_back({RuleLocation::Kind::entry, std::string(e.str()), true, false, 0});
     if (!r["entry_points"].items().empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true, 0});
+    // A cached directory is a location of its own where the preset protects nothing (no PHP runs in it, the
+    // preset's refusals written out); at or below a directory the preset shields, the shield's location
+    // stands, fallback and refusals included, and the rule alone gives the lifetime (alpha.161).
     for (const auto& c : r["cache"].items())
-        out.push_back({RuleLocation::Kind::cache, std::string(c.get("path")), false, false, static_cast<long>(c["max_age"].num()),
-                       c["immutable"].type() == json::Value::Type::boolean && c["immutable"].boolean()});
+        if (!preset_refusals_at(spec.app, c.get("path")).shield)
+            out.push_back({RuleLocation::Kind::cache, std::string(c.get("path")), false, false, static_cast<long>(c["max_age"].num()),
+                           c["immutable"].type() == json::Value::Type::boolean && c["immutable"].boolean()});
+    return out;
+}
+
+json::Value cache_header_rules(const SiteSpec& spec) {
+    json::Value out = json::Value::array();
+    if (!spec.rules.is_object()) return out;
+    for (const auto& c : spec.rules["cache"].items()) {
+        const bool immutable = c["immutable"].type() == json::Value::Type::boolean && c["immutable"].boolean();
+        const std::string value = "public, max-age=" + std::to_string(static_cast<long>(c["max_age"].num())) + (immutable ? ", immutable" : "");
+        out.push(json::Value::object()
+                     .set("path", c.get("path"))
+                     .set("when", "success")
+                     .set("default", json::Value::object().set("Cache-Control", value)));
+    }
     return out;
 }
 
@@ -1651,6 +1669,41 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
             return needs;
         }
     }
+    // rules.cache renders a [[site.response_headers]] rule per directory (cache_header_rules): judged with
+    // the site's own rules whenever either changes, and a Cache-Control both give one directory refused
+    // with both named, where the loader would say only that a field is named twice.
+    if (const json::Value cached = cache_header_rules(spec); !cached.items().empty() && (has_key(body, "rules") || given(body, "response_headers"))) {
+        auto dir_of = [](std::string_view v) {
+            std::string p(v);
+            if (p.size() > 1 && p.back() == '/') p.pop_back();
+            for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return p;
+        };
+        json::Value all = json::Value::array();
+        for (const auto& c : cached.items()) all.push(c);
+        for (const auto& r : spec.response_headers.items()) {
+            all.push(r);
+            if ((r["match"].is_string() && r.get("match") != "prefix") || r["endings"].is_array()) continue;
+            bool names = false;
+            for (const char* k : {"set", "default"})
+                for (const auto& f : r[k].members()) names = names || Headers::iequals(f.first, "cache-control");
+            for (const auto& n : r["remove"].items()) names = names || (n.is_string() && Headers::iequals(n.str(), "cache-control"));
+            for (const auto& c : cached.items())
+                if (names && dir_of(c.get("path")) == dir_of(r.get("path"))) {
+                    error = "rules.cache gives " + std::string(c.get("path")) + " its Cache-Control, and a response_headers rule for " + std::string(r.get("path")) +
+                            " names it too: keep one of them (drop the directory from rules.cache, or Cache-Control from the rule)";
+                    return needs;
+                }
+        }
+        SiteConfig probe;
+        probe.server_names = {spec.domain};
+        probe.app = spec.app.empty() ? "static" : spec.app;
+        probe.response_headers_baseline = spec.response_headers_baseline;
+        if (const std::string why = load_response_header_rules(all, probe); !why.empty()) {
+            error = "rules.cache with response_headers: " + why;
+            return needs;
+        }
+    }
     const bool user_decided = spec.user_decided || !spec.user.empty();
     // A site with its own user gets its own access log next to the server's: sites of
     // different users never share a log (rule 5), and the file is made theirs to read. Always
@@ -1847,12 +1900,11 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
                     break;
                 case RuleLocation::Kind::cache: {
                     // It replaces whatever the preset has at that path, so it refuses what the preset
-                    // refuses there, written out (2026-12-19: on Drupal a cached /themes/ served x.theme,
-                    // at Grav's /user/ the shield's own endings were gone).
+                    // refuses there, written out (2026-12-19: on Drupal a cached /themes/ served x.theme).
+                    // Its lifetime is a [[site.response_headers]] rule, rendered with the site's own.
                     const PresetRefusals r = preset_refusals_at(spec.app, rl.path);
                     s += "\n[[site.location]]   # rules: cached, nothing runs here\npath = " + toml_string(rl.path) + "\nfinal = true\ndeny_suffixes = " + toml_list(r.deny) +
-                         (r.allow.empty() ? std::string() : "\nallow_suffixes = " + toml_list(r.allow)) + "\nadd_headers = { \"Cache-Control\" = \"public, max-age=" +
-                         std::to_string(rl.max_age) + (rl.immutable ? ", immutable" : "") + "\" }\n";
+                         (r.allow.empty() ? std::string() : "\nallow_suffixes = " + toml_list(r.allow)) + "\n";
                     break;
                 }
             }
@@ -1982,26 +2034,29 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
     // Response headers as the site file's own tables, in the reference's key order; load_response_header_rules
     // refused any other key and every value it could not hold (a line break, a $, a field the server owns),
     // and toml_string escapes the quotes and backslashes a printable value may have.
-    for (const auto& r : spec.response_headers.items()) {
-        out += "\n[[site.response_headers]]\n";
-        for (const char* k : {"path", "match", "when"})
-            if (r[k].is_string()) out += std::string(k) + " = " + toml_string(r[k].str()) + "\n";
-        auto list = [&](const json::Value& l) {
-            std::vector<std::string> v;
-            for (const auto& e : l.items())
-                if (e.is_string()) v.push_back(e.str());
-            return toml_list(v);
-        };
-        if (r["endings"].is_array()) out += "endings = " + list(r["endings"]) + "\n";
-        for (const char* k : {"set", "default"}) {
-            if (!r[k].is_object()) continue;
-            std::string fields;
-            for (const auto& [name, value] : r[k].members())
-                if (value.is_string()) fields += (fields.empty() ? " " : ", ") + toml_string(name) + " = " + toml_string(value.str());
-            out += std::string(k) + " = {" + fields + " }\n";
+    // The lifetimes of rules.cache first (cache_header_rules), each a rule of its own, then the site's.
+    auto list = [&](const json::Value& l) {
+        std::vector<std::string> v;
+        for (const auto& e : l.items())
+            if (e.is_string()) v.push_back(e.str());
+        return toml_list(v);
+    };
+    const json::Value cached = cache_header_rules(spec);
+    for (const json::Value* rules : {&cached, &spec.response_headers})
+        for (const auto& r : rules->items()) {
+            out += rules == &cached ? "\n[[site.response_headers]]   # rules: cached\n" : "\n[[site.response_headers]]\n";
+            for (const char* k : {"path", "match", "when"})
+                if (r[k].is_string()) out += std::string(k) + " = " + toml_string(r[k].str()) + "\n";
+            if (r["endings"].is_array()) out += "endings = " + list(r["endings"]) + "\n";
+            for (const char* k : {"set", "default"}) {
+                if (!r[k].is_object()) continue;
+                std::string fields;
+                for (const auto& [name, value] : r[k].members())
+                    if (value.is_string()) fields += (fields.empty() ? " " : ", ") + toml_string(name) + " = " + toml_string(value.str());
+                out += std::string(k) + " = {" + fields + " }\n";
+            }
+            if (r["remove"].is_array()) out += "remove = " + list(r["remove"]) + "\n";
         }
-        if (r["remove"].is_array()) out += "remove = " + list(r["remove"]) + "\n";
-    }
     return out;
 }
 

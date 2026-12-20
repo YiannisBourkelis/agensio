@@ -349,7 +349,8 @@ enforces), [security of the helper](../security-control-plane.md#the-provisionin
 ## Something no field covers: the root additions file
 
 **When:** a managed site needs a location the control plane has no field for: a directory
-outside the site's tree, a header on one path, another application behind one path. The
+outside the site's tree, another application behind one path. (A response field on one path is
+not a location: it is the `response_headers` field, `site-update --response-header`.) The
 managed file is not the place: `site-update` regenerates it, and refuses one edited by hand.
 
 ```sh
@@ -363,11 +364,6 @@ site = "shop.example.com"                         # the managed site's domain
 [[location]]
 path = "/downloads/"
 alias = "/srv/downloads/shop/"                    # a directory outside the site's tree
-add_headers = { "X-Robots-Tag" = "noindex" }
-
-[[location]]
-path = "/wp-content/uploads/"                     # only add_headers: joins the preset's location there
-add_headers = { "Access-Control-Allow-Origin" = "https://www.example.com" }
 
 [[location]]
 path = "/status/"
@@ -378,14 +374,16 @@ upstream = "http://127.0.0.1:3001"                # another application for one 
 chown root:root /etc/agensio/sites.d/shop.example.com.root.toml
 chmod 0644 /etc/agensio/sites.d/shop.example.com.root.toml
 agensio -t && agensio reload
+agensio ctl site-update shop.example.com --response-header "/downloads/ set X-Robots-Tag=noindex" \
+    --yes --reason "downloads kept out of search engines"   # a field there: the managed file's own rule
 ```
 
 **What it does.** The loader sorts the included files by what they hold: one whose top level
 says `site = "<domain>"` carries `[[location]]` tables for that site, with any key a
 `[[site.location]]` takes. They are read after the site file's own locations and before the
 preset expands, so they count as hand-written: at a preset's path one replaces the preset's
-location, except one with only `add_headers`, which adds its fields to it (the uploads keep
-their refusals and their cache header and gain the CORS field). A path the site file already
+location, and the preset's own `response_headers` rules for that directory go with it (its
+cache lifetime, say; `site_show`'s `response_headers_preset` lists them). A path the site file already
 has is a duplicate, and the reload sets the site's file aside naming the file. The file must be
 a regular file owned by the owner of the main file and writable by nobody else, or the site is
 set aside with the line to run (never served without it; the other sites load): the server's own account, which writes the managed files, cannot add one. The
@@ -393,8 +391,9 @@ control plane never writes it. This block is shown as text because it lives in a
 own; `agensio -t` checks it on the host.
 
 Easy to get wrong: the tables are `[[location]]`, not `[[site.location]]`, and a `[[site]]` in
-this file is refused. There is no location key for a redirect of one path; a whole site's
-`redirect` is a site key. A plain `site-delete` renames the file `.root.toml.bak` beside the
+this file is refused, and so is a location's `add_headers` (gone since 0.1.0-alpha.161: a field
+is a `response_headers` rule). A redirect of one path is a `redirects` rule of the site, not a
+location. A plain `site-delete` renames the file `.root.toml.bak` beside the
 site file's `.bak`, `site-delete --files` moves it into the trash with the site, and a file whose
 site is disabled or gone is ignored with a warning (`agensio -t`, the error log, health
 `root_additions_orphan`).

@@ -202,18 +202,12 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
                                  ? (response_fields::success(res.status) ? &s.header_node->success : &s.header_node->other)
                                  : nullptr;
     if (rules && rules->empty()) rules = nullptr;
-    // Configured response fields, on the statuses nginx's add_header applies to.
-    const int st = res.status;
-    const bool add_status = st == 200 || st == 201 || st == 204 || st == 206 || st == 301 || st == 302 || st == 303 || st == 304 ||
-                            st == 307 || st == 308;
     // A rule's cache decision reads what the answer says to caches first (docs/headers.md 2.4): the
     // application's restrictions stand, and an answer that is one user's gets no shared lifetime.
     response_fields::Upstream seen;
     if (rules && rules->cache_watch && !guarded) {
         for (const HeaderField& h : res.headers)
             if (!(proxied && hidden(h.name, loc))) response_fields::note_cache(*rules, h.name, h.value, seen);
-        if (add_status)
-            for (const auto& h : loc.add_headers) response_fields::note_cache(*rules, h.first, h.second, seen);
         seen.personal = seen.personal || !s.request.headers.get("authorization").empty();
         response_fields::settle(*rules, seen);
     }
@@ -327,16 +321,6 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
     }
     // 101: the writer adds no framing (no body) and the client needs the switch confirmed.
     if (res.upgraded) r.scratch.append("Connection: upgrade\r\n");
-    if (add_status)
-        for (const auto& h : loc.add_headers) {
-            if (rules && !response_fields::keep_upstream(*rules, h.first, guarded, seen)) continue;
-            if (guarded && Headers::iequals(h.first, "cache-control")) {
-                private_cache::keep_directives(h.second, kept);
-                continue;
-            }
-            if (guarded && private_cache::shared_only_field(h.first)) continue;
-            r.scratch.append(h.first).append(": ").append(h.second).append("\r\n");
-        }
     if (rules) response_fields::append_upstream(r.scratch, *rules, guarded, seen);
     if (guarded) r.scratch.append("Cache-Control: private").append(kept.empty() ? "" : ", ").append(kept).append("\r\n");
     if (vary && !vary_seen) r.scratch.append("Vary: Accept-Encoding\r\n");

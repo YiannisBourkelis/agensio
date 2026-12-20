@@ -71,7 +71,8 @@ enabled = false          # response_compression = true / false / { ... } overrid
 # dotfiles hidden and caches /build/ (Vite output) for a year; `app = "php"` runs any .php
 # under the root with index.php/index.html; `app = "static"` is the default. A preset never
 # overrides a location the site defines itself. `agensio -t --explain` prints the result.
-# `add_headers = { "Cache-Control" = "..." }` on a location adds response fields on 200/304.
+# A response field is a `[[site.response_headers]]` rule: `path = "/assets/"`, `when = "success"`,
+# `set = { "Cache-Control" = "..." }` (docs/headers.md).
 #
 # PHP in a container (ddev, docker compose): publish its php-fpm port and set
 # `remote_root = "/var/www/html/public"`, the docroot as php-fpm sees it; SCRIPT_FILENAME,

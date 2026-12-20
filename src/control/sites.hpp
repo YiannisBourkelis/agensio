@@ -218,6 +218,11 @@ struct RuleLocation {
     bool immutable = false;  // cache only: Cache-Control's immutable (RFC 8246), for names that change with their content
 };
 std::vector<RuleLocation> rule_locations(const SiteSpec& spec);
+// The [[site.response_headers]] rules a site's rules.cache renders (alpha.161), in the form site_update takes:
+// per directory a default Cache-Control: public, max-age=N (immutable when asked) on successful answers.
+// Rendered before the site's own rules, judged with them, kept beside proposed ones in path_check's
+// preview, and left out of site_show's response_headers (rules.cache shows them).
+json::Value cache_header_rules(const SiteSpec& spec);
 // The locations a site's stream_paths render (0.1.0-alpha.149), each (path, exact) once: a path
 // ending in '/' covers what lies below it; any other covers itself (an exact location) and what lies
 // below it (a prefix location of the path and '/'), whole segments as the access rules and Apache's

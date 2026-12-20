@@ -337,14 +337,14 @@ directories (Drupal's are `/` and `/core/`; Apache writes it as a `RewriteRule` 
 `^(.+/.*)\.php` with a `RewriteCond` for each directory allowed), the agent hands you one `.php`
 location per directory with `scripts_only_directly_in`, for the root additions file below.
 
-When you ask for what no field covers (a header on one path, an alias outside the root, a
-second upstream, CGI, PHP only directly in some directories, a year only for the names a build
-hashes with `hashed_names`), the agent does not edit the site's file, which would unmanage it. It
+When you ask for what no field covers (an alias outside the root, a second upstream, CGI, PHP
+only directly in some directories), the agent does not edit the site's file, which would
+unmanage it. (A field on one path, or a year only for the names a build hashes, is a
+`response_headers` rule, `match = "regex"` for the second: a field of `site_update`.) It
 hands you the exact `[[location]]` block for the site's root additions file,
 `sites.d/<domain>.root.toml`, root's alone, with `site = "<domain>"` on its first line, then
 `agensio reload`, and reads the result back with `site_show`. A redirect of one path of a managed
-site cannot be made through the tools yet, and the agent says so (hand-written site files take
-`[[site.redirect]]` rules, docs/configuration.md 14b); a whole domain sent to another (a site of
+site is a `redirects` rule of `site_update` (docs/configuration.md 14b); a whole domain sent to another (a site of
 its own with one rule from `/` to `https://new.example`, path and query kept) is a site file root
 writes, which the agent hands you.
 

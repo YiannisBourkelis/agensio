@@ -53,7 +53,7 @@ struct Response {
     bool fields_decided = false;
     bool own_fields = false;
     // A file still being written (handlers/static.hpp file_settled, 2026-10-22): served once, uncached,
-    // with Cache-Control: no-store, which no location's add_headers and no rule's cache field replaces.
+    // with Cache-Control: no-store, which no rule's cache field replaces.
     bool unsettled_file = false;
 
     // Resources the views above may point into.

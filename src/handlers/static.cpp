@@ -710,7 +710,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         EntryPtr ref = fetched ? std::move(fetched) : *local;
         response_fields::served_file(s, raw->file_path);  // endings rules read the file's name (docs/headers.md 2.1)
         serve_entry(s, std::move(ref));
-        add_headers(s, loc, ws.path, ws.match_scratch);
+        guard_cache(s);
         return Outcome::done;
     }
 
@@ -769,7 +769,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         response_fields::served_file(s, ws.fs_path);
         serve_entry(s, std::move(canonical));
         s.response.unsettled_file = !settled;
-        add_headers(s, loc, ws.path, ws.match_scratch);
+        guard_cache(s);
         return Outcome::done;
     }
 
@@ -789,7 +789,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
             ws.local.insert(fill_key, canonical);
             response_fields::served_file(s, ws.fs_path);
             serve_entry(s, std::move(canonical));
-            add_headers(s, loc, ws.path, ws.match_scratch);
+            guard_cache(s);
             return Outcome::done;
         }
         f = std::move(entry->fd);  // store refused it: serve once from the open file
@@ -797,26 +797,16 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
     response_fields::served_file(s, ws.fs_path);
     serve_file(s, std::move(f), fi, type_of(loc, ws));
     s.response.unsettled_file = !settled;
-    add_headers(s, loc, ws.path, ws.match_scratch);
+    guard_cache(s);
     return Outcome::done;
 }
 
-// Configured response fields (add_headers) on 200 and 304; the values live in the config.
-void StaticHandler::add_headers(Stream& s, const LocationConfig& loc, std::string_view path, linre::Scratch& scratch) {
-    const auto& fields = location_fields(loc, path, scratch);
-    // What a password protects ([[site.auth]]) is never stored by a shared cache: a preset's
-    // "public" (uploads, /build/, /static/) becomes "private" there, and a field only shared
-    // caches act on (CDN-Cache-Control, Surrogate-Control: core/private_cache.hpp) is dropped.
-    const bool guarded = s.auth.protected_path;
-    // A file still being written (file_settled) is stored by no cache at all: no-store, and none of the
-    // location's lifetimes (2026-10-22).
-    const bool unsettled = s.response.unsettled_file;
-    for (const auto& h : fields)
-        if ((!guarded && !unsettled) ||
-            (!Headers::iequals(h.first, "cache-control") && !private_cache::shared_only_field(h.first) && !(unsettled && Headers::iequals(h.first, "expires"))))
-            s.response.headers.add(h.first, h.second);
-    if (unsettled) s.response.headers.add("Cache-Control", "no-store");
-    else if (guarded) s.response.headers.add("Cache-Control", "private");
+// What a password protects ([[site.auth]]) is never stored by a shared cache: Cache-Control: private,
+// which the site's rules' lifetimes give way to (a preset's "public" on uploads or /build/ included). A
+// file still being written (file_settled) is stored by no cache at all: no-store (2026-10-22).
+void StaticHandler::guard_cache(Stream& s) {
+    if (s.response.unsettled_file) s.response.headers.add("Cache-Control", "no-store");
+    else if (s.auth.protected_path) s.response.headers.add("Cache-Control", "private");
 }
 
 }  // namespace agensio

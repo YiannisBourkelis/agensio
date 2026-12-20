@@ -1620,7 +1620,7 @@ void apply_server_header(WorkerState& ws, const std::string& value) {
 }
 
 // The memory a worker's matcher needs for the patterns of every site of a generation (the rewrite
-// rules, [[site.rewrite]], the response-header rules and the locations' hashed_names), taken when the worker takes the
+// rules, [[site.rewrite]], and the response-header rules, a preset's among them), taken when the worker takes the
 // generation: before its thread runs at a start, on its own loop at a reload. After it a match
 // allocates nothing. The scratch only grows, so a request still answered by the generation before
 // finds what it needs, and a pattern this missed would grow it at its first match: this is for the
@@ -1630,8 +1630,6 @@ void prepare_matching(WorkerState& ws, const Config& cfg) {
         if (site.rewrites) rewrite::prepare(*site.rewrites, ws.match_scratch);
         for (const HeaderRule& r : site.response_headers.rules)
             if (r.regex) r.pattern.prepare(ws.match_scratch);
-        for (const LocationConfig& loc : site.locations)
-            if (loc.hashed) loc.hashed->pattern.prepare(ws.match_scratch);
     }
 }
 

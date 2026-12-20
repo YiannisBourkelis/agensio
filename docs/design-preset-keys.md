@@ -14,7 +14,7 @@ This note proposes, for each, the general key or rule that makes it ordinary con
 |---|---|---|---|---|---|
 | 1 | Backups of the names it never serves are 404 (`wp-config.php~`, `.bak`, `.txt`, `.wp-config.php.swp`, `#wp-config.php#`) | php, drupal, wordpress, grav | `LocationConfig::protects`, filled from `PhpPreset::never` (`config.cpp`, end of `apply_preset`); `backup_of_protected` (`handlers/static.hpp`) | none | no: every location that serves files gets it, hand-written ones too, so WordPress's `/readme.html` or Grav's `/README.md` cannot be served by a location the site writes |
 | 2 | A `.php` runs only directly in `/` or `/core/` | drupal | `LocationConfig::script_dir`, `Router::script_in` | none (configuration.md 4c says so) | yes: a `.php` suffix location the site writes replaces both |
-| 3 | A static file whose name carries its content's hash gets a year and `immutable`, any other five minutes | django, wagtail | `LocationConfig::hashed_headers`, `content_hashed` (`handlers/static.cpp`) | none (since step 3: `hashed_names`, `add_headers_hashed`) | yes: a `/static/` location the site writes replaces it |
+| 3 | A static file whose name carries its content's hash gets a year and `immutable`, any other five minutes | django, wagtail | `LocationConfig::hashed_headers`, `content_hashed` (`handlers/static.cpp`) | none (since step 3: `hashed_names`, `add_headers_hashed`; since 0.1.0-alpha.161 a `[[site.response_headers]]` rule with `match = "regex"`, the preset's own) | yes: a `/static/` location the site writes replaces it |
 | 4 | A prefix location below a shielded directory keeps the shield's refusals | wordpress, drupal, grav, laravel | the loop after `never` in `apply_preset` | yes, as `deny_suffixes` and `allow_suffixes` | no: it holds even after the site wrote its own location at the shield's path |
 | 5 | A prefix location below a directory the preset never answers fails the load | wordpress, grav | the same loop | it refuses configuration | no: the same |
 | 6 | The preset's login paths are counted by the fail2ban jail | wordpress, drupal, laravel, grav, redmine, django, wagtail | `preset_login_paths` | `login_paths` adds to them | no: nothing removes one |
@@ -141,6 +141,11 @@ one does, a pattern location gets its own design: linre, tied to both ends as re
 matched against the split script.
 
 ## 5. `hashed_names` and `add_headers_hashed` (item 3)
+
+> Replaced in 0.1.0-alpha.161 (2026-12-20, the alpha.160 report): both keys, with `add_headers`, are
+> refused at load, the message naming the rule to write. A name with its content's hash is a
+> `[[site.response_headers]]` rule with `match = "regex"` (`docs/headers.md` 2.1, 3.5), the presets'
+> fields rules of their own (4.3 there). What follows is the record of the step.
 
 Two keys of a location of files beside `add_headers` (built 2026-12-19): `hashed_names`, the pattern
 of a file name that carries its content's hash, and `add_headers_hashed`, the fields such a name

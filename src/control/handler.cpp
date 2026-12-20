@@ -400,7 +400,15 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
         };
         if (!proposed.empty() && !load(proposed, "redirects", [](const json::Value& r, SiteConfig& p) { return load_redirect_rules(r, p); })) return false;
         if (!proposed_headers.empty() &&
-            !load(proposed_headers, "response_headers", [](const json::Value& r, SiteConfig& p) { return load_response_header_rules(r, p); }))
+            !load(proposed_headers, "response_headers", [&cfg](const json::Value& r, SiteConfig& p) {
+                // A managed site's rules.cache renders rules of its own (control::cache_header_rules): kept beside the proposed ones.
+                control::SiteSpec spec;
+                if (!r.is_array() || !control::read_managed(control::site_file(cfg, p.server_names.front()), spec)) return load_response_header_rules(r, p);
+                json::Value all = r;
+                const json::Value cached = control::cache_header_rules(spec);  // named: a temporary would end before the loop
+                for (const auto& c : cached.items()) all.push(c);
+                return load_response_header_rules(all, p);
+            }))
             return false;
         if (!proposed_rewrites.empty() &&
             !load(proposed_rewrites, "rewrites", [&cfg](const json::Value& r, SiteConfig& p) { return load_rewrite_rules(r, p, cfg.max_header_size, true); }))

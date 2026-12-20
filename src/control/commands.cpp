@@ -880,6 +880,7 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
             json::Value rule = json::Value::object().set("path", r.path).set("match", r.exact ? "exact" : r.regex ? "regex" : "prefix");
             const std::string baseline = r.baseline ? (site.app.empty() ? std::string("static") : site.app) : std::string();
             if (r.baseline) rule.set("baseline", baseline);
+            if (r.preset) rule.set("preset", site.app);  // the preset's own (docs/headers.md 4.3)
             if (r.success_only) rule.set("when", "success");
             std::string files;
             if (!r.endings.empty()) {
@@ -899,7 +900,9 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
                                                                          : "removed";
             std::string text = lower + ": " + (d.verb == FieldDecision::Verb::remove ? std::string(removed)
                                                : d.verb == FieldDecision::Verb::fallback ? d.value + " unless the answer has its own" : d.value);
-            text += (r.baseline ? " (baseline " + baseline : " (rule " + r.path + (r.exact ? " exact" : r.regex ? " regex" : "")) + (r.success_only ? ", success only" : "") +
+            text += (r.baseline ? " (baseline " + baseline
+                                : " (rule " + r.path + (r.exact ? " exact" : r.regex ? " regex" : "") + (r.preset ? " of preset " + site.app : "")) +
+                    (r.success_only ? ", success only" : "") +
                     (files.empty() ? "" : ", " + files + " files") + (d.own_only ? ", on the files and error pages agensio serves" : "") + ")";
             // What gives way on an application's answer (docs/headers.md 2.4, the review's D4).
             if (app && d.cache_control && d.verb != FieldDecision::Verb::fallback && !(d.restricts & private_cache::kNoStore))
@@ -1262,10 +1265,6 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         steps.push(path + ": " + describe(loc));
         json::Value lj = json::Value::object().set("path", loc.path).set("match", loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix").set("handler", loc.handler);
         if (!loc.script_dir.empty()) lj.set("scripts_only_directly_in", loc.script_dir);
-        if (loc.hashed) {  // whether the name asked for takes add_headers_hashed's fields
-            const std::string_view name = std::string_view(path).substr(path.rfind('/') + 1);
-            lj.set("hashed_names", loc.hashed->pattern.pattern()).set("hashed_name", loc.hashed->pattern.test(name, matching));
-        }
         if (const std::string from = from_of(loc); !from.empty()) lj.set("from", from);
         v.set("location", std::move(lj));
         if (encoded && loc.kind != HandlerKind::proxy && !site.encoded_slashes_allow)
@@ -1544,16 +1543,6 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         else if (l.root != s.root) loc.set("root", l.root);
         if (l.kind == HandlerKind::proxy) loc.set("upstream", upstream_json(l.proxy));
         if (l.kind == HandlerKind::fastcgi) loc.set("socket", l.fastcgi.address.key);
-        if (!l.add_headers.empty()) {
-            json::Value h = json::Value::object();
-            for (const auto& [n, val] : l.add_headers) h.set(n, val);
-            loc.set("add_headers", std::move(h));
-        }
-        if (l.hashed) {
-            json::Value h = json::Value::object();
-            for (const auto& [n, val] : l.hashed->written) h.set(n, val);
-            loc.set("hashed_names", l.hashed->pattern.pattern()).set("add_headers_hashed", std::move(h));
-        }
         locs.push(std::move(loc));
     }
     v.set("locations", std::move(locs));
@@ -1593,16 +1582,25 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         v.set("rewrites", std::move(list));
         if (!s.rewrite_notes.empty()) v.set("rewrite_notes", rewrite_notes_json(s));
     }
-    // Response headers (docs/headers.md 2, 4, 6): the rules written, in the form site_update takes,
-    // whether the preset's baseline is on, and what the load noted.
+    // Response headers (docs/headers.md 2, 4, 6): the rules written, in the form site_update takes (a
+    // managed site's rules.cache renders some, which rules.cache shows and site_update takes from there),
+    // the preset's own (response_headers_preset: what a rule of the site's at their path replaces field by
+    // field), whether the preset's baseline is on, and what the load noted.
     {
-        json::Value list = json::Value::array();
+        json::Value list = json::Value::array(), preset = json::Value::array();
+        std::vector<std::string> cached;
+        if (is_managed) {
+            const json::Value rendered = cache_header_rules(managed);  // named: a temporary would end before the loop
+            for (const auto& c : rendered.items()) cached.push_back(c.dump());
+        }
         bool baseline = false;
         for (const auto& r : s.response_headers.rules) {
             if (r.baseline) baseline = true;
-            else list.push(response_header_rule_json(r));
+            else if (r.preset) preset.push(response_header_rule_json(r));
+            else if (json::Value j = response_header_rule_json(r); std::find(cached.begin(), cached.end(), j.dump()) == cached.end()) list.push(std::move(j));
         }
         if (!list.items().empty()) v.set("response_headers", std::move(list));
+        if (!preset.items().empty()) v.set("response_headers_preset", std::move(preset));
         v.set("response_headers_baseline", baseline);
         if (!s.response_headers_offer_declined.empty()) {
             json::Value declined = json::Value::array();

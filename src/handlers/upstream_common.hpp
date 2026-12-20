@@ -30,8 +30,8 @@ void collect_request_body(Stream& s, UpstreamBodyInput& body, std::size_t memory
 // The client's response from a successful exchange: status, every head field except the
 // framing and connection ones the writer owns (and, for a proxy location, the fields it
 // hides; a Location naming the origin is rewritten to this site, and on a site whose plain HTTP
-// redirects an http:// one naming the site goes out as https://), the location's
-// add_headers on 2xx/3xx, and the body as the result carries it. `source` is the
+// redirects an http:// one naming the site goes out as https://), the site's response-header
+// rules for the path, and the body as the result carries it. `source` is the
 // streaming body when the result is streamed. `log_name` is the access log's upstream field.
 // On a site with hsts the application's own is replaced; a stronger one is noted once per
 // generation of the site for health and `log` (docs/redirects.md 4.1).

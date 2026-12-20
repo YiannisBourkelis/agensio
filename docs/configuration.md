@@ -428,11 +428,15 @@ path = "/"               # any spelling is refused (404), never executed, never 
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
                  ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # and the one list below
 
-[[site.location]]        # Vite output is content-hashed: cache it for a year
+[[site.location]]        # Vite output
 path = "/build/"
 try_files = ["$uri", "=404"]
 deny_suffixes = [...the same list...]
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]   # preset:laravel: content-hashed, cached for a year
+path = "/build/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
 Why it is shaped like this: a Laravel application has exactly one entry point. A
@@ -555,19 +559,27 @@ path = "/"               # the suffix location does not take (x.PHP, x.phtml), .
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
                  ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # the one list below
 
-[[site.location]]        # nothing under uploads is ever executed; files are cacheable
+[[site.location]]        # nothing under uploads is ever executed
 path = "/wp-content/uploads/"
 final = true             # nginx ^~: the .php suffix location is not consulted here
 deny_suffixes = [...the same list...]
 try_files = ["$uri", "=404"]
-add_headers = { "Cache-Control" = "public, max-age=604800" }
 
-[[site.location]]        # core assets: same shield, longer cache
+[[site.response_headers]]   # preset:wordpress: its files cacheable for a week
+path = "/wp-content/uploads/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=604800" }
+
+[[site.location]]        # core assets: the same shield
 path = "/wp-includes/"
 final = true
 deny_suffixes = [...the same list...]
 try_files = ["$uri", "=404"]
-add_headers = { "Cache-Control" = "public, max-age=2592000" }
+
+[[site.response_headers]]   # preset:wordpress: a longer lifetime
+path = "/wp-includes/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=2592000" }
 
 [[site.location]]        # WordPress's hardening guide: never reached from the web
 path = "/wp-admin/includes/"
@@ -869,7 +881,11 @@ proxy = { read_timeout = 120 }            # defaults for every proxied location 
 [[site.location]]                         # optional: assets straight from disk
 path = "/assets/"
 alias = "/srv/app/public/assets"
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]                 # with their lifetime
+path = "/assets/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
 Equivalent by hand: one `[[site.location]]` with `path = "/"`, `handler = "proxy"` and the
@@ -1046,7 +1062,7 @@ What the preset adds:
 
 | path | answered by |
 |---|---|
-| `/static/` | the file below `<root>/static/`, else 404 (never the application); a name that carries its content's hash (`base.85e6f9d19e42.css`, twelve hex digits of its MD5, what `ManifestStaticFilesStorage` writes, Wagtail's production default) gets `Cache-Control: public, max-age=31536000, immutable`, any other name `public, max-age=300`, then revalidation by `ETag`, so an upgrade reaches browsers: the location's `hashed_names = '^.+\.[0-9a-f]{12}\.[^.]+$'` and `add_headers_hashed` (section 6), which a `/static/` location of the site's with those keys replaces |
+| `/static/` | the file below `<root>/static/`, else 404 (never the application); a name that carries its content's hash (`base.85e6f9d19e42.css`, twelve hex digits of its MD5, what `ManifestStaticFilesStorage` writes, Wagtail's production default) gets `Cache-Control: public, max-age=31536000, immutable`, any other name `public, max-age=300`, then revalidation by `ETag`, so an upgrade reaches browsers: two rules of the preset's, a pattern `'^/static/.+\.[0-9a-f]{12}\.[^./]+$'` (`match = "regex"`) and `/static/` (section 14c; `-t --explain` prints them), a field of which a rule the site writes at `/static/` decides instead |
 | `/media/` | the file below `<root>/media/`, else 404; `X-Content-Type-Options: nosniff` and `Content-Security-Policy: script-src 'none'; form-action 'none'; base-uri 'none'`, so an uploaded HTML or SVG page runs no script on the site's origin (no `sandbox`: a browser's PDF viewer refuses a sandboxed document) |
 | `/media/documents/` (wagtail) | 404: Wagtail serves documents through its own view (`/documents/ID/NAME`), which checks a collection's privacy |
 | `/.env` and every path that begins with it (`/.env.local`, `/.env.production`: since 0.1.0-alpha.157, before which they were forwarded), `/.git/`, `/manage.py`, `/requirements.txt`, `/agensio_settings.py`, `/db.sqlite3`, `/Dockerfile`, `/.dockerignore` | 404 at the edge |
@@ -1391,17 +1407,17 @@ A preset never overrides what the site writes itself:
   below `user/`), and a location below a never-answered directory loads once the site wrote its own
   location at that directory. Before 2026-12-19 the preset's table decided, so the preset's
   refusals still reached below a location the site had written to replace them.
-- A `[[site.location]]` that sets nothing but `path` (a prefix) and `add_headers` joins
-  the location the preset, or the implicit `/`, makes at that path: its fields are added,
-  a field of the same name replacing the preset's value (for a hashed name too, unless it
-  also writes `add_headers_hashed` for that field), and everything else of the preset's
-  location stays. `hashed_names` with `add_headers_hashed` may be written there too: the
-  pattern takes the preset's place and the fields join the preset's (a Django project whose
-  `/static/` is built by Vite). This is how an `add_headers` at `/` reaches every answer
-  the preset's locations give. Before 0.1.0-alpha.36 it replaced the
-  preset's location: a proxy preset's site (`proxy`, `rails`, `redmine`, `django`,
-  `wagtail`) with `hsts` served its `root` from disk instead of the application, source
-  files included, and a PHP preset's site lost its front controller.
+- A preset's response fields are `[[site.response_headers]]` rules of its own (0.1.0-alpha.161;
+  `add_headers` on its locations before, which `--explain` printed nowhere a rule is): the
+  lifetimes of Laravel's `/build/`, WordPress's `wp-content/uploads/` and `wp-includes/`, Django's
+  `/static/` (with a pattern for its hashed names) and `/media/`'s fields. `-t --explain` prints
+  them marked `# preset:<app>`, `site_show` lists them as `response_headers_preset`, `path_check`
+  names one as `of preset <app>`. Each is a `default` for the successful answers of its directory,
+  so an application's own field stands. A rule the site writes at the same path (a prefix, without
+  `endings`) decides each field it names there, the preset's deciding the others; otherwise they
+  rank as every rule does (section 14c): the longer path wins, so a site's own rule at `/` does not
+  reach `/build/` for a field the preset decides there. A location the site writes at the preset's
+  path replaces the preset's, and the preset's rules for that directory go with it.
 
 Example, Laravel with streaming responses (server-sent events) and a shorter asset cache:
 
@@ -1412,10 +1428,10 @@ root = "/var/www/app"
 app = "laravel"
 php = { socket = "unix:/run/php/php8.4-fpm.sock", buffering = false, read_timeout = 300 }
 
-[[site.location]]        # replaces the preset's /build/ block
+[[site.response_headers]]   # in place of the preset's year for /build/: a day
 path = "/build/"
-try_files = ["$uri", "=404"]
-add_headers = { "Cache-Control" = "public, max-age=86400" }
+when = "success"
+set = { "Cache-Control" = "public, max-age=86400" }
 ```
 
 Two things a preset does not let you change: under `app = "laravel"` the web root is
@@ -1460,9 +1476,7 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other goes to the prefix locations, where a PHP preset's root refuses it (404) and a site without a preset must refuse `.php` on its `/` itself (`deny_suffixes`), or the file is sent as source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
 | `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below, as Drupal's preset refuses its manifests |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
-| `add_headers` | response fields added on 200 and 304, e.g. `{ "Cache-Control" = "..." }` |
-| `hashed_names` | a location of files: the pattern of a file name that carries its content's hash, so its content never changes under that name; asked of the name alone, the path's last segment, and tied to both ends (`'^.+\.[0-9a-f]{12}\.[^.]+$'` for Django's `base.55e7cbb9ba48.css`, `'^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` for Vite's `app-B-Oa6b95.css`; the syntax of section 14d, single-quoted so its backslashes stay). Such a name gets `add_headers_hashed`, any other `add_headers`. Goes with `add_headers_hashed`; refused on a location that proxies or runs scripts, whose application sends its own fields; a pattern that takes an ordinary name (`app.css`, `index.html`) is a warning at `-t` (`hashed_names_plain`). One match of the pattern per file served there, nothing for another location (0.1.0-alpha.160; before, the Django preset's own test, any 8 to 64 hex digits) |
-| `add_headers_hashed` | the fields a name `hashed_names` takes gets, each in place of `add_headers`' field of its name, the other fields of `add_headers` kept: `{ "Cache-Control" = "public, max-age=31536000, immutable" }` |
+| `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load with the rule to write in their place: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
 | `httparena = { dataset }` | with `handler = "httparena"`, in a build made with `-DAGENSIO_HTTPARENA=ON` only: the HttpArena benchmark endpoints answered in-process from the dataset (`bench/httparena/`); a release build refuses the handler |
 
@@ -2504,9 +2518,8 @@ becomes `https://example.com/api/x`); without one the origin was asked the path 
 its root is the site's root and only the scheme and host change (`http://127.0.0.1:3000/app/x`
 becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. Before
 0.1.0-alpha.62 a location without a URI part added its prefix again (`/app/app/x`); a location
-at `/` was not affected. The location's `add_headers` are
-added on 2xx and 3xx answers (HSTS, CORS, cache policy), for proxied and PHP responses
-alike.
+at `/` was not affected. Response fields of the site's own (CORS, a cache policy) are
+`[[site.response_headers]]` rules (section 14c), for proxied, PHP and static answers alike.
 
 **WebSockets and other upgrades** need nothing: a request carrying `Connection: Upgrade`
 and an `Upgrade` field is forwarded as one, and when the origin answers 101 the connection
@@ -2666,7 +2679,7 @@ content types (`mime_types`, root's and the site's) and the site's `response_com
 site or a renamed one (a site is the running one with the same names) starts that location's
 cache over, and the entries it had are dropped at once; a site file set aside keeps its running
 version, cache included. What a request checks on its own (`hidden_files`, `deny_suffixes`,
-`allow_suffixes`, `refuse`, `add_headers`, the access, password, redirect and response-header
+`allow_suffixes`, `refuse`, the access, password, redirect and response-header
 rules) is not in an entry and applies at once with the cache kept. A file changed on disk is
 caught by the revalidation (section 7) as always. The error log says what happened at level
 `info` (`cache kept across the reload for 12 site(s), 40 location(s); started over where the
@@ -3120,8 +3133,9 @@ hsts = "none"                                  # none on any answer: an applicat
 including ones on other servers; a subdomain without TLS becomes unreachable. Raise it in stages
 (`"5m"`, `"1w"`, `"30d"`, `"1y"`, each after the one before ran its whole lifetime); on a managed site
 health's `hsts_ramp` names each next stage ([redirects.md](redirects.md) 4.4). Preload is not
-offered. A location's `add_headers` cannot carry `Strict-Transport-Security` (refused at load):
-until 0.1.0-alpha.75 it did, and reached neither the PHP pages nor the error answers. A managed
+offered. A `[[site.response_headers]]` rule cannot carry `Strict-Transport-Security` (refused at
+load): until 0.1.0-alpha.75 a location's `add_headers` did, and reached neither the PHP pages nor
+the error answers. A managed
 site sets it with `site_update` `hsts: "1y"` (`agensio ctl site-update NAME --hsts 1y`, `--hsts-subdomains`
 for `includeSubDomains`; at most two years there). Health suggests
 it (`hsts_suggested`, info) once the site has served a real certificate for a week with no
@@ -3313,7 +3327,7 @@ set = { "Cache-Control" = "public, max-age=31536000, immutable" }
   `X-Frame-Options`. This is the opposite of nginx's `add_header`, where a nested block drops every
   inherited field.
 - **`set` replaces, `default` fills a gap, `remove` deletes**, whoever put the field there: the
-  application, a location's `add_headers`. With `set` the browser never sees two copies; with
+  application, agensio's handler. With `set` the browser never sees two copies; with
   `default` the application's own value wins (WordPress's admin sends its own `X-Frame-Options`).
   For a Content-Security-Policy on an application site use `default`: `set` would replace the
   application's policy, often with nonces its pages need (noted by `-t`).
@@ -3409,8 +3423,8 @@ response_headers_baseline = false    # the baseline off; true gives a site witho
 
 A rule naming one of these fields decides instead, at any path, `/` included, and its `endings`
 rule too: `set = { "Referrer-Policy" = "no-referrer" }` at `/` replaces the baseline's,
-`remove = ["X-Content-Type-Options"]` drops it. A location's `add_headers` copy of a field answers
-the baseline's `default` (a cached directory's own `Cache-Control` stays). What the baseline leaves
+`remove = ["X-Content-Type-Options"]` drops it. The preset's own rules (section 5) rank above the
+baseline at their path as the site's do (a cached directory's `Cache-Control` stays). What the baseline leaves
 out (a frame field, a Content-Security-Policy, `Permissions-Policy`, `nosniff` on an application's
 answers) can break a working page and is the owner's decision, one at a time (headers.md 4.1). A site
 without `app` (a hand-written minimal site, the benchmark templates) gets no baseline; a managed
@@ -3464,8 +3478,7 @@ It names only those four fields (any case; HSTS is declined with `hsts = "applic
 nothing, and the finding and `path_check`'s offer leave them out; managed: `site_update`'s field of
 the same name, `agensio ctl site-update NAME --decline-response-header X-Frame-Options`
 (`--no-declined-response-headers` clears the list). `hsts`
-stays its own key ([redirects.md](redirects.md) 4), and a location's `add_headers` keeps adding its
-fields to that location's successful answers; a rule's `set` and `remove` act on those too.
+stays its own key ([redirects.md](redirects.md) 4).
 
 ## 14d. Rewrite rules: `[[site.rewrite]]`
 
@@ -3917,9 +3930,17 @@ with path info too (`/install.php/x`, section 6). `entry_points`
 (PHP presets only) are the only `.php` files that run, with their path-info URLs
 (`/index.php/old/link`); every other `.php` anywhere under
 the root is 404, never served as source (the preset's `.php` suffix location is replaced
-by a denying one). `cache` (PHP and static sites) names directories served straight from
-disk with `Cache-Control: public, max-age=N` (0 to a year), where nothing runs and nothing the
-preset refuses there is served: the rendered location's `deny_suffixes` are the PHP endings and
+by a denying one). `cache` (PHP and static sites) gives directories `Cache-Control: public,
+max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
+(`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
+0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
+naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. A
+directory the preset serves from disk itself (a shield, `no_php_under` in `presets`, or below one:
+WordPress's `wp-content/uploads/`, Drupal's `sites/default/files/`, Grav's `assets/`) gets the rule
+alone, the preset's location keeping its fallback and its refusals (before 0.1.0-alpha.161 the
+rendered location replaced it, and Drupal's image styles and Grav's generated assets were 404).
+Any other directory also gets a location where nothing runs and nothing the preset refuses there
+is served: the rendered location's `deny_suffixes` are the PHP endings and
 the preset's own list (section 4's: `.inc`, `.bak`, `~`, `.log`, `.sql`, `.sqlite`, `.sqlite3`,
 `.db` and their journals; Drupal's adds `.module`, `.theme`, `.install`, `.yml`, `.twig`,
 `/composer.json` and the rest of its `.htaccess` list), and at or below a directory the preset
@@ -4014,13 +4035,13 @@ upstream = "http://127.0.0.1:9100"
 [[location]]
 path = "/downloads/"
 alias = "/srv/downloads/"
-add_headers = { "X-Robots-Tag" = "noindex" }
 ```
 
 `site` names the managed site (its domain; the file name is the convention `site-show`
 reports), and every `[[location]]` takes any key of section 6. The locations are parsed after
 the site file's own and before the preset expands, so they count as hand-written: one at a
-preset's path replaces the preset's, one with only `add_headers` joins it (section 5), and
+preset's path replaces the preset's, with the preset's response-field rules for that directory
+(section 5), and
 one at a path the site file already has (a rule of this section, say) is a duplicate that
 sets the site's file aside, naming the file (section 12c; a `site_update` that would collide is
 refused and undone). `--explain` marks them `# from root:<file>`; `site-show`

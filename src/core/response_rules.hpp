@@ -37,6 +37,9 @@ struct HeaderRule {
     // answers alone (nosniff on the files and error pages it serves, never an application's answer).
     bool baseline = false;
     bool own_only = false;
+    // A preset's own (apply_preset, docs/headers.md 4.3): the lifetimes and fields of the directories it
+    // serves from disk, ranked as a written rule; a field the site writes at the same path leaves it out.
+    bool preset = false;
 };
 
 // One field's decision for the answers of a node.

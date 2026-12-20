@@ -737,32 +737,34 @@ until the old lifetime has run out (on a managed site `--no-hsts` does that by i
 date, [redirects 4.5](../redirects.md#45-turning-it-off)). Deciding against it is `hsts = "application"`
 when the application sets HSTS itself (its field goes out unchanged), or `hsts = "none"` for none on any
 answer, an application's own removed ([redirects 4.2](../redirects.md#42-when-health-suggests-it-and-the-two-decisions-without-a-lifetime)).
-A location's `add_headers`
-cannot send HSTS (until 0.1.0-alpha.75 that was the way, and it reached neither the PHP pages nor
-the errors). The `Cache-Control` rule is on every successful answer under `/assets/`, a `304`
+A `[[site.response_headers]]`
+rule cannot send HSTS: it is the site's `hsts` key, on every HTTPS answer of the site. The `Cache-Control` rule is on every successful answer under `/assets/`, a `304`
 revalidation included, whichever location serves it, and replaces a lifetime the application or a
 preset sends there; a 404 carries none (a lifetime without `when = "success"` is refused at load).
 It never loosens an application's answer: its `no-store`, `private` or `no-cache` stands, and an
 answer that sets a cookie or answers a request with `Authorization` gets the lifetime as `private`,
 so no CDN hands it to the next visitor ([response headers, 2.4](../headers.md#24-cache-fields-when--success-and-what-the-application-says)).
 `immutable` belongs only on names that change when the content does; give other directories a
-short `max-age`, or nothing. A location's `add_headers` still works for the same purpose (the
-managed `--cache` below writes one), but it reaches only that location's successful answers; the
-rule reaches every answer of the path ([response headers](#security-fields-by-path)).
+short `max-age`, or nothing. A response field is always such a rule, decided by the address
+asked for (a location's `add_headers`, which reached only that location's answers, is gone since
+0.1.0-alpha.161; [response headers](#security-fields-by-path)).
 
 **Check it.**
 
 ```sh
 curl -sI https://example.com/ | grep -i strict-transport
 curl -sI https://example.com/assets/app.3f9a1c2b.js | grep -i -e cache-control -e strict-transport
-agensio ctl site example.com                          # every location with the headers it adds
+agensio ctl path-check example.com /assets/app.3f9a1c2b.js   # each field and the rule that decides it
 ```
 
 **On a managed site.** `--hsts 1y` writes `hsts = "1y"` as above (`--hsts-subdomains` adds
-`includeSubDomains`; at most two years); `--cache` makes a
-directory served from disk with `Cache-Control: public, max-age=N`, where nothing runs, and
-`,immutable` after the seconds adds `immutable` (0.1.0-alpha.101) for a directory whose names
-change with their content. Each flag replaces its own part of the site's rules and keeps the others
+`includeSubDomains`; at most two years); `--cache` writes the rule above for a directory,
+`Cache-Control: public, max-age=N` on its successful answers, and `,immutable` after the seconds
+adds `immutable` (0.1.0-alpha.101) for a directory whose names change with their content. It also
+makes the directory one served from disk where nothing runs, unless the preset serves it so
+already (WordPress's uploads, Drupal's files, Grav's assets: there the rule alone, the preset's
+location keeping its fallback, 0.1.0-alpha.161). A `response_headers` rule naming `Cache-Control`
+at the same directory is refused: one of the two says it. Each flag replaces its own part of the site's rules and keeps the others
 (passwords, address rules, refused paths; before 0.1.0-alpha.61 `--cache` alone dropped them):
 
 ```sh
@@ -772,9 +774,9 @@ agensio ctl site-update example.com --hsts 1y --cache /assets/=31536000,immutabl
 **MCP:** `site_update` with `hsts: "1y"` and `rules` = the site's current rules from `site_show`
 with `"cache": [{"path": "/assets/", "max_age": 31536000, "immutable": true}]` added: the tool
 replaces the whole rules object, so a part left out is removed. Another field on one path (a
-lifetime on every answer of the path, not only the files agensio serves, or a field that is not a
-cache one) is a rule in `site_update`'s `response_headers`, the same `[[site.response_headers]]` as
-above ([response headers](#security-fields-by-path)).
+lifetime on every answer of the path, a 404 too, or a field that is not a cache one) is a rule in
+`site_update`'s `response_headers`, the same `[[site.response_headers]]` as above ([response
+headers](#security-fields-by-path)).
 
 **Reference:** [Response headers](../configuration.md#14c-response-headers-siteresponse_headers),
 [Locations](../configuration.md#6-locations-the-reference),
@@ -1092,7 +1094,11 @@ try_files = ["$uri", "$uri/", "/index.html"]   # a file, a directory's index, el
 [[site.location]]
 path = "/assets/"
 try_files = ["$uri", "=404"]   # a missing script is a 404, not the shell
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]
+path = "/assets/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
 **What it does.** A path that is a file is served; any other path gets `/index.html` with

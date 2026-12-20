@@ -107,8 +107,7 @@ struct Upstream {
     bool cache_control_kept = false;           // the application's Cache-Control goes out
 };
 
-// Before the loop, each field the answer will carry (the application's, then a location's
-// add_headers). Vary naming Cookie or Authorization says the answer depends on who asks, and
+// Before the loop, each field the answer will carry (the application's). Vary naming Cookie or Authorization says the answer depends on who asks, and
 // Vary: * that no cache can reuse it (RFC 9110 12.5.5, RFC 9111 4.1); a CDN that does not key its
 // cache on them would hand it to the next visitor, so it is one user's answer like a cookie's.
 inline void note_cache(const HeaderSet& hs, std::string_view name, std::string_view value, Upstream& u) noexcept {
@@ -167,8 +166,7 @@ inline void settle(const HeaderSet& hs, Upstream& u) noexcept {
     u.cache_control_kept = u.has_cache_control && !cc_decided;
 }
 
-// For an application's answer, in the upstream loop: whether its field (or a location's
-// add_headers field) goes out; a set or remove decision drops every copy, and a copy answers a
+// For an application's answer, in the upstream loop: whether its field goes out; a set or remove decision drops every copy, and a copy answers a
 // default. Behind a password the guard decides the cache fields; a decision for agensio's own
 // answers (the baseline's nosniff) leaves the application's field as it is; a cache decision
 // that gives way keeps it.

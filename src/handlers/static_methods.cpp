@@ -1,19 +1,11 @@
 // What the static handler keeps out of static.cpp, compiled apart: there, a body changed what the compiler
 // inlined into serve_location and moved the GET path's code. The answer to a method its location does not
 // serve, on a site with no_file rules (docs/design-rewrite.md 5.4; 2026-12-18: the same instructions a
-// request, up to 13 % more cycles and twice the L1 instruction misses on the HTTP/2 rows), and the match of
-// a location's hashed_names (2026-12-19: beside add_headers, a third more L1 instruction misses on a page
-// whose location has none).
+// request, up to 13 % more cycles and twice the L1 instruction misses on the HTTP/2 rows).
 #include "core/script_split.hpp"
 #include "handlers/static.hpp"
 
 namespace agensio {
-
-const std::vector<std::pair<std::string, std::string>>& hashed_fields(const LocationConfig& loc, std::string_view path,
-                                                                       linre::Scratch& scratch) noexcept {
-    const std::string_view name = path.substr(path.rfind('/') + 1);  // npos + 1 is 0: the whole path
-    return loc.hashed->pattern.test(name, scratch) ? loc.hashed->fields : loc.add_headers;
-}
 
 // A method the location does not serve on a site with no_file rules, which Dispatcher::check_method
 // lets through for them where no fallback is listed: a file or a directory there is 405, nothing there

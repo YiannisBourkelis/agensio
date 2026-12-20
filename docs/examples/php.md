@@ -180,8 +180,8 @@ an authenticator app ([approvals.md](../approvals.md)). WP-CLI, run as the site'
 the network (`wp core multisite-install`) and its sites (`wp site create --slug=shop2`). The
 `/network/` location, and for a network before 3.5 the `ms-files.php` location (its rule goes in
 the rules file with the others), go into the site's root additions file
-(`sites.d/example.com.root.toml`, root's; see [Add headers to a preset's directory without losing
-its shield](#add-headers-to-a-presets-directory-without-losing-its-shield)).
+(`sites.d/example.com.root.toml`, root's; see [Publish a file a preset keeps
+back](#publish-a-file-a-preset-keeps-back)).
 
 ```sh
 agensio ctl site-create --domain example.com --https auto --user net --app wordpress --root /var/www/example.com/web --yes --reason "the network"
@@ -1027,11 +1027,15 @@ path = ".php"
 match = "suffix"
 handler = "deny"
 
-[[site.location]]            # static assets: cached a week, nothing runs or is served as source here
+[[site.location]]            # static assets: nothing runs or is served as source here
 path = "/assets/"
 final = true
 deny_suffixes = [".php", ".phtml", ".phar", ".inc", ".bak", "~", ".log", ".sql", ".sqlite", ".db"]
-add_headers = { "Cache-Control" = "public, max-age=604800" }
+
+[[site.response_headers]]    # and cached a week
+path = "/assets/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=604800" }
 ```
 
 **What it does.** The bare `php` preset runs every `.php` under the root, the application's
@@ -1639,7 +1643,7 @@ agensio ctl path-check gallery.example.com /uploads/2026/shell.php   # 404
 
 **On a managed site.** No field covers it: both locations go into the site's root additions
 file, root's (`[[location]]` tables after `site = "gallery.example.com"`, as in
-[the next recipe](#add-headers-to-a-presets-directory-without-losing-its-shield)), and
+[Publish a file a preset keeps back](#publish-a-file-a-preset-keeps-back)), and
 `agensio ctl site gallery.example.com` lists what it added. Not beside the rules' `entry_points`:
 the `.php` location they render refuses every script they do not name, in any directory, and
 comes before the additions, so `-t` refuses these.
@@ -1652,7 +1656,7 @@ directory, and the agent hands the two blocks to root.
 **Reference:** [Locations, the reference](../configuration.md#6-locations-the-reference),
 [Drupal](../configuration.md#4c-drupal-app--drupal).
 
-## Add headers to a preset's directory without losing its shield
+## Add response fields to a preset's directory
 
 **When:** part of a preset's site needs extra response fields: `nosniff` and a policy that
 blocks scripts on WordPress's uploads, so an uploaded HTML or SVG file cannot run script under
@@ -1667,52 +1671,47 @@ app = "wordpress"
 user = "blog"
 tls = { cert = "/etc/ssl/blog.example.com/fullchain.pem", key = "/etc/ssl/blog.example.com/privkey.pem" }
 
-[[site.location]]                # path and add_headers only: joins the preset's location at this path
+[[site.response_headers]]        # a rule for the addresses: the preset's location stays as it is
 path = "/wp-content/uploads/"
-add_headers = { "X-Content-Type-Options" = "nosniff", "Content-Security-Policy" = "script-src 'none'" }
+default = { "X-Content-Type-Options" = "nosniff", "Content-Security-Policy" = "script-src 'none'" }
 ```
 
-**What it does.** A location that sets nothing but `path` and `add_headers` joins the location
-the preset makes at that path: its fields are added to answers there (200 and 304), one of the
-same name replacing the preset's, and everything else stays: `final`, the refused endings, the
-7-day `Cache-Control`.
+**What it does.** A response field is a rule for the addresses it names, every answer there, a
+404 too; `default` adds the field where an answer does not carry it already (a file there carries
+neither, so every file gets both), where `set` would replace what the application sends and `-t`
+says so. The preset's location for `/wp-content/uploads/` is not touched: `final`, the refused
+endings, and its own rule's 7-day `Cache-Control` (`--explain` prints it as `# preset:wordpress`).
+A rule of the site's naming `Cache-Control` at that path would decide it instead, field by field.
 
-What is easy to get wrong: add one more key, a `try_files` say, and the location replaces the
-preset's instead. The shield is gone with it, for the directory and for every location written
-below it ([the next recipe](#take-over-a-directory-a-preset-shields)): the `.php` suffix location
-reaches `wp-content/uploads/` again, and an uploaded script runs. `-t` does not warn about it;
-`--explain` shows it, since a joined location keeps `final = true` and the preset's
-`deny_suffixes`. A location at a path the preset does not use is added next to the preset's,
-under the usual order.
+What is easy to get wrong: a `[[site.location]]` at `/wp-content/uploads/` is a location of the
+site's own and replaces the preset's, the shield and the preset's rules for there with it: the
+`.php` suffix location reaches `wp-content/uploads/` again, and an uploaded script runs. Fields
+need no location (`add_headers`, a location's key until 0.1.0-alpha.161, is refused with the rule
+to write).
 
 **Check it.**
 
 ```sh
-agensio -t --explain -c /etc/agensio/agensio.toml | grep -A12 'path = "/wp-content/uploads/"'   # final = true, the deny list, all three fields
+agensio -t --explain -c /etc/agensio/agensio.toml | grep -B1 -A4 'path = "/wp-content/uploads"'   # the site's rule and the preset's
+agensio ctl path-check blog.example.com /wp-content/uploads/2026/10/photo.jpg      # each field and the rule that decides it
 curl -sI https://blog.example.com/wp-content/uploads/2026/10/photo.jpg | grep -i 'content-security-policy\|cache-control'
 ```
 
-**On a managed site.** No field covers it, and the managed file is rewritten by every change, so
-the location goes into the site's root additions file, root's and writable by root alone:
+**On a managed site.** The rule is a field, `response_headers`; no root additions:
 
 ```sh
-cat > /etc/agensio/sites.d/blog.example.com.root.toml <<'EOF'
-site = "blog.example.com"
-
-[[location]]
-path = "/wp-content/uploads/"
-add_headers = { "X-Content-Type-Options" = "nosniff", "Content-Security-Policy" = "script-src 'none'" }
-EOF
-chmod 644 /etc/agensio/sites.d/blog.example.com.root.toml
-agensio reload
-agensio ctl site blog.example.com          # its root additions: the file and the location it added
+agensio ctl site-update blog.example.com \
+    --response-header "/wp-content/uploads/ default X-Content-Type-Options=nosniff" \
+    --response-header "/wp-content/uploads/ default Content-Security-Policy=script-src 'none'" \
+    --yes --reason "no script in uploads"
+agensio ctl site blog.example.com          # response_headers, and response_headers_preset: the preset's own
 ```
 
-**MCP:** `site_show` names the root additions file and what it added; an agent hands the user
-this block and never writes the file itself.
+**MCP:** `site_update` with `response_headers`; `site_show` lists the site's rules and the
+preset's (`response_headers_preset`), `path_check` the field each decides.
 
-**Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
-[Control socket](../configuration.md#15-control-socket) (root additions).
+**Reference:** [Response headers](../configuration.md#14c-response-headers-siteresponse_headers),
+[Customising a preset](../configuration.md#5-customising-a-preset).
 
 ## Publish a file a preset keeps back
 
@@ -1748,8 +1747,21 @@ agensio ctl path-check blog.example.com /readme.html      # the file, by the sit
 agensio ctl path-check blog.example.com /license.txt      # 404: still the preset's
 ```
 
-**On a managed site.** The location goes into the site's root additions file, root's, as a
-`[[location]]` table after `site = "blog.example.com"` (the recipe above shows the file).
+**On a managed site.** No field covers it, and the managed file is rewritten by every change, so
+the location goes into the site's root additions file, root's and writable by root alone:
+
+```sh
+cat > /etc/agensio/sites.d/blog.example.com.root.toml <<'EOF'
+site = "blog.example.com"
+
+[[location]]
+path = "/readme.html"
+match = "exact"
+EOF
+chmod 644 /etc/agensio/sites.d/blog.example.com.root.toml
+agensio reload
+agensio ctl site blog.example.com          # its root additions: the file and the location it added
+```
 
 **MCP:** `presets_list` lists the files each preset never serves; `site_show` names the root
 additions file, whose content an agent hands the user; `path_check` asks both paths.

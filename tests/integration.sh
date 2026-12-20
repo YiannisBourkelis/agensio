@@ -13,9 +13,11 @@ UPSTREAM_BIN="$(dirname "$BIN")/agensio_upstream"; export UPSTREAM_BIN
 [ -f bench/certs/cert.pem ] || bench/certs/gen-cert.sh >/dev/null
 printf '<html><body>sub index</body></html>\n' > bench/www/sub/index.html
 printf '<html><body>app shell</body></html>\n' > bench/www/app.html
+# The exact location's own root: the same page with a comment that says which location answered.
+mkdir -p bench/tmp/exact/sub; printf '<html><body>sub index</body></html><!-- the exact location -->\n' > bench/tmp/exact/sub/index.html
 
 mkdir -p bench/tmp
-# hashed_names: Django's form, a plain name and a date that is no hash, written an hour ago (file_settled).
+# A pattern rule (match = "regex"): Django's form, a plain name and a date that is no hash, written an hour ago (file_settled).
 rm -rf bench/tmp/hashed; mkdir -p bench/tmp/hashed
 for n in app.css app.55e7cbb9ba48.css app.20261219.css; do echo 'body{}' > bench/tmp/hashed/$n; done; touch -d '-1 hour' bench/tmp/hashed/*
 rm -f bench/tmp/access.log bench/tmp/access.log.1 bench/tmp/error.log bench/tmp/error.log.1 bench/tmp/error.log.2.gz bench/tmp/loga.log bench/tmp/logb.log
@@ -132,14 +134,22 @@ try_files = ["$uri", "/sub/index.html"]
 [[site.location]]
 path = "/sub/index.html"
 match = "exact"
-add_headers = {{ "X-Loc" = "exact" }}
+root = "{root}/bench/tmp/exact"
 
-[[site.location]]   # names with their content's hash (hashed_names, docs/design-preset-keys.md 5)
+[[site.location]]
 path = "/hashed/"
 alias = "{root}/bench/tmp/hashed"
-add_headers = {{ "Cache-Control" = "public, max-age=300", "X-Hashed-Loc" = "yes" }}
-hashed_names = '^.+\\.[0-9a-f]{{12}}\\.[^.]+$'
-add_headers_hashed = {{ "Cache-Control" = "public, max-age=31536000, immutable" }}
+
+[[site.response_headers]]
+path = "/hashed/"
+when = "success"
+set = {{ "Cache-Control" = "public, max-age=300", "X-Hashed-Loc" = "yes" }}
+
+[[site.response_headers]]   # names with their content's hash (docs/headers.md 3.5)
+path = '^/hashed/.+\\.[0-9a-f]{{12}}\\.[^./]+$'
+match = "regex"
+when = "success"
+set = {{ "Cache-Control" = "public, max-age=31536000, immutable" }}
 
 [[site.location]]
 path = "/private/"
@@ -206,11 +216,15 @@ root = "{root}/tests/grav"
 app = "grav"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
 
-[[site.location]]   # a cache rule's rendering below the user/ shield (the alpha.119 report; the row by the shield checks)
+[[site.location]]   # a location the site writes below the user/ shield (the alpha.119 report; the row by the shield checks)
 path = "/user/themes/"
 final = true
 deny_suffixes = [".php", ".bak"]
-add_headers = {{ "Cache-Control" = "public, max-age=604800" }}
+
+[[site.response_headers]]
+path = "/user/themes/"
+when = "success"
+set = {{ "Cache-Control" = "public, max-age=604800" }}
 
 [[site]]
 server_name = ["gravmis.test"]
@@ -813,10 +827,10 @@ check "location: SPA fallback serves the app shell for a missing path" "app shel
 check "location: SPA fallback for the directory URI" "app shell" "$(curl -sS http://127.0.0.1:8080/app/ | sed 's/<[^>]*>//g')"
 check "location: alias replaces the prefix" "sub index" "$(curl -sS http://127.0.0.1:8080/alias/ | sed 's/<[^>]*>//g')"
 check "location: alias file path" "sub index" "$(curl -sS http://127.0.0.1:8080/alias/index.html | sed 's/<[^>]*>//g')"
-check "location: fallback is routed again (hits the exact location, its header added)" "sub index exact" "$(curl -sSi http://127.0.0.1:8080/spa/missing | tr -d '\r' | awk '/^X-Loc:/{h=$2} /<body>/{gsub(/<[^>]*>/,""); b=$0} END{print b, h}')"
-check "location: exact match wins over the root prefix" "sub index exact" "$(curl -sSi http://127.0.0.1:8080/sub/index.html | tr -d '\r' | awk '/^X-Loc:/{h=$2} /<body>/{gsub(/<[^>]*>/,""); b=$0} END{print b, h}')"
-check "location: directory index is routed to the location owning it" "exact" "$(curl -sSI http://127.0.0.1:8080/sub/ | tr -d '\r' | awk '/^X-Loc:/{print $2}')"
-check "location: hashed_names: a name with its content's hash gets add_headers_hashed's Cache-Control, the others add_headers', the other fields both" "public, max-age=31536000, immutable yes|public, max-age=300 yes|public, max-age=300 yes" "$(for n in app.55e7cbb9ba48.css app.css app.20261219.css; do curl -sSI http://127.0.0.1:8080/hashed/$n | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{c=$2} tolower($1)=="x-hashed-loc"{x=$2} END{printf "%s %s|", c, x}'; done | sed 's/|$//')"
+check "location: fallback is routed again (hits the exact location, served from its own root)" "sub index exact" "$(curl -sS http://127.0.0.1:8080/spa/missing | sed 's/<!-- the \(exact\) location -->/ \1/; s/<[^>]*>//g')"
+check "location: exact match wins over the root prefix" "sub index exact" "$(curl -sS http://127.0.0.1:8080/sub/index.html | sed 's/<!-- the \(exact\) location -->/ \1/; s/<[^>]*>//g')"
+check "location: directory index is routed to the location owning it" "exact" "$(curl -sS http://127.0.0.1:8080/sub/ | sed -n 's/.*<!-- the \(exact\) location -->.*/\1/p')"
+check "response_headers: a pattern rule (match = \"regex\") gives a name with its content's hash its Cache-Control, the directory's rule the others, its other field all three" "public, max-age=31536000, immutable yes|public, max-age=300 yes|public, max-age=300 yes" "$(for n in app.55e7cbb9ba48.css app.css app.20261219.css; do curl -sSI http://127.0.0.1:8080/hashed/$n | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{c=$2} tolower($1)=="x-hashed-loc"{x=$2} END{printf "%s %s|", c, x}'; done | sed 's/|$//')"
 check "location: exact does not prefix-match" "404" "$(code http://127.0.0.1:8080/sub/index.htmlx)"
 check "location: root prefix still serves the site" "$IDX" "$(curl -sS http://127.0.0.1:8080/ | sum)"
 check "location: try_files =403" "403" "$(code http://127.0.0.1:8080/private/anything)"
@@ -1307,8 +1321,8 @@ check "the php preset alone refuses SQLite files with their journals (alpha.156)
 cpost /v1/sites "{\"domain\":\"frag.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"ra\"}" > /dev/null
 RA=bench/tmp/sites.d/frag.test.root.toml
 check "root additions: site_show names the file before it exists, with the first line it needs" "false $ROOT/$RA yes" "$(curl -sS --unix-socket $CS http://control/v1/sites/frag.test | python3 -c 'import json,sys; d=json.load(sys.stdin)["root_additions"]; print(str(d["present"]).lower(), d["file"], "yes" if "site = \"frag.test\"" in d["note"] else d["note"])')"
-printf 'site = "frag.test"\n\n[[location]]\npath = "/outside/"\nalias = "%s/bench/www/"\nadd_headers = { "X-Root-Addition" = "yes" }\n\n[[location]]\npath = "/assets/"\nadd_headers = { "X-Extra" = "1" }\n' "$ROOT" > $RA; chmod 644 $RA
-check "root additions: after a reload the alias outside the root is served with its header, site_show reports the file and its two locations, explain marks their origin" "200 200 yes true 2 0 yes" "$(cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(curl -sS -D bench/tmp/ra.h -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(grep -qi '^x-root-addition: yes' bench/tmp/ra.h && echo yes) $(curl -sS --unix-socket $CS http://control/v1/sites/frag.test | python3 -c 'import json,sys; d=json.load(sys.stdin)["root_additions"]; print(str(d["present"]).lower(), int(d["locations"]))') $("$BIN" -t --explain -c bench/tmp/agensio-test.toml > bench/tmp/ra-explain.out 2> bench/tmp/ra-explain.err; echo -n "$? "; grep -q '# from root:frag.test.root.toml' bench/tmp/ra-explain.out && echo yes || tail -c 400 bench/tmp/ra-explain.err)"
+printf 'site = "frag.test"\n\n[[location]]\npath = "/outside/"\nalias = "%s/bench/www/"\n\n[[location]]\npath = "/assets/"\ntry_files = ["$uri", "=404"]\n' "$ROOT" > $RA; chmod 644 $RA
+check "root additions: after a reload the alias outside the root is served, site_show reports the file and its two locations, explain marks their origin" "200 200 yes true 2 0 yes" "$(cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(curl -sS -o bench/tmp/ra.body -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cmp -s bench/tmp/ra.body bench/www/index.html && echo yes) $(curl -sS --unix-socket $CS http://control/v1/sites/frag.test | python3 -c 'import json,sys; d=json.load(sys.stdin)["root_additions"]; print(str(d["present"]).lower(), int(d["locations"]))') $("$BIN" -t --explain -c bench/tmp/agensio-test.toml > bench/tmp/ra-explain.out 2> bench/tmp/ra-explain.err; echo -n "$? "; grep -q '# from root:frag.test.root.toml' bench/tmp/ra-explain.out && echo yes || tail -c 400 bench/tmp/ra-explain.err)"
 check "root additions: the site stays managed (site_update works, the additions stay served); a rule at an added path is refused naming the file and undone; a group-writable file sets the site's file aside, its running version serving" "200 200 409 yes 200 200 yes 200 200" "$(cpost /v1/sites/frag.test '{"aliases":["www.frag.test"],"confirm":true,"reason":"ra"}') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/sites/frag.test '{"rules":{"private":["/assets/"]},"confirm":true,"reason":"ra"}') $(grep -q 'frag.test.root.toml \[\[location\]\] #2: duplicate location' bench/tmp/ctl-reply.json && echo yes) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(chmod 664 $RA; cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(grep -q 'writable by its group' bench/tmp/ctl-reply.json && echo yes; chmod 644 $RA) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/reload '{"confirm":true,"reason":"ra"}')"
 check "root additions: a disabled site leaves an orphan the load keeps with a warning; health says so with the fix; enabling brings it back" "200 yes yes 200 0" "$(cpost /v1/sites/frag.test/disable '{"confirm":true,"reason":"ra"}') $(curl -sS --unix-socket $CS http://control/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); f=[x for x in d["findings"] if x["code"] == "root_additions_orphan"]; print("yes" if len(f) == 1 and f[0]["site"] == "frag.test" and "disabled" in f[0]["message"] and "site-enable frag.test" in f[0]["fix"] else f)') $(t=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1 >/dev/null); grep -q 'frag.test.root.toml holds root additions for site frag.test' <<< "$t" && echo yes) $(cpost /v1/sites/frag.test/enable '{"confirm":true,"reason":"ra"}') $(curl -sS --unix-socket $CS http://control/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len([x for x in d["findings"] if x["code"] == "root_additions_orphan"]))')"
 check "root additions: a plain delete sets the file aside as .bak beside the site file's .bak, still there to rename back, names it in the answer; no orphan warning follows" "200 yes yes yes yes 0" "$(cpost /v1/sites/frag.test/delete '{"confirm":true,"reason":"ra"}') $([ -f $RA.bak ] && [ ! -e $RA ] && echo yes) $([ -f bench/tmp/sites.d/frag.test.toml.bak ] && echo yes) $(python3 -c "import json; d=json.load(open('bench/tmp/ctl-reply.json')); print('yes' if d['root_additions_set_aside'] == ['$ROOT/$RA.bak'] and 'rename both back' in d['root_additions_note'] else d)") $(grep -q "sites/frag.test/delete (ra): delete .*; root additions set aside: $ROOT/$RA -> $ROOT/$RA.bak" bench/tmp/audit.log && echo yes) $("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1 >/dev/null | grep -c 'holds root additions')"
@@ -1585,7 +1599,7 @@ check "rewrite rules: what each handler is told, the protections on both paths, 
 # One broken site file never stops the others (design section 26; tests/isolation.sh, its own server).
 check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
   "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
-check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 273 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
+check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 270 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
 check "secrets: the presets catalogue lists each preset's credential files" "/wp-config.php /sites/default/settings.php" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(p["wordpress"]["secrets"][0], p["drupal"]["secrets"][0])')"
 check "install: uploads-delete removes the file; the list is empty" "0 no 0" "$(ctl uploads-delete wp.tgz --yes --reason done --socket $CS > /dev/null; echo -n "$? "; [ -e bench/tmp/state/uploads/wp.tgz ] && echo -n yes || echo -n no; echo -n " "; ctl uploads --socket $CS | grep -o '"file":' | wc -l | tr -d ' ')"
 check "install: every step is in the audit log" "yes yes yes" "$(grep -q 'uploads/wp.tgz: stored' bench/tmp/audit.log && echo yes) $(grep -q 'sites/inst.test/install (t): installed' bench/tmp/audit.log && echo yes) $(grep -q 'uploads/wp.tgz/delete (done): deleted' bench/tmp/audit.log && echo yes)"
@@ -4007,7 +4021,7 @@ kill $LSRVPID 2>/dev/null; wait $LSRVPID 2>/dev/null
 check "1c: on a server whose main file names no addresses, a site without one is refused with listen_unbound and the two lines plus the restart, no file written" "listen_unbound True yes none" \
   "$(python3 -c 'import json; d=json.load(open("bench/tmp/lsrv/nokeys.json")); p=[x for x in d.get("problems", []) if x["code"]=="listen_unbound"]; print(p[0]["code"] if p else d, bool(p and p[0].get("blocks", True)))') $(grep -q 'listen_tls = \[' bench/tmp/lsrv/nokeys.json && grep -q 'systemctl restart agensio' bench/tmp/lsrv/nokeys.json && echo yes) $(ls bench/tmp/sites.d/nokeys.test.toml 2>/dev/null || echo none)"
 printf '<html><body>changed</body></html>\n' > bench/www/sub/index.html; sleep 1.2
-check "revalidation picks up change" "changed" "$(curl -sS http://127.0.0.1:8080/sub/ | sed 's/<[^>]*>//g')"
+check "revalidation picks up change" "changed" "$(curl -sS http://127.0.0.1:8080/alias/ | sed 's/<[^>]*>//g')"
 printf '<html><body>sub index</body></html>\n' > bench/www/sub/index.html
 # Streamed files (above cache.max_file_size = 4MB) keep a cached descriptor; a replaced file
 # with a different size must be picked up after the revalidate interval.

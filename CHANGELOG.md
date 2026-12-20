@@ -22,6 +22,49 @@
   and a path no pattern can decide the same (`ab-20261220-201431.md`: every row 0.78 to 1.03 of alpha.160, those above 1.00 inside the 3 % floor). The unit tests compare 400 random rule lists
   with a plain scan of them, `fuzz_response_headers` does the same for any input, and the integration
   suite asks for both names over HTTP/1.1, HTTP/2 and HTTP/3.
+- **`add_headers` is gone: a response field is a `[[site.response_headers]]` rule, the presets'
+  fields too.** A location's `add_headers` added fields to the successful answers of that location,
+  whatever address they answered; a location with `add_headers` alone joined the preset's at its path,
+  and one with any other key replaced it, the shield with it. Two mechanisms did one job, and the
+  second hid the presets' fields from `--explain` and cost two defects the alpha.160 test host found:
+  a managed site's `--cache` on a directory the preset serves itself replaced the preset's location,
+  so Drupal's `sites/default/files/` and Grav's `assets/` lost the fallback that makes their image
+  styles and generated files (404), and a location written below a shield lost what the shield
+  refuses. Now:
+  - `add_headers`, and `hashed_names` with `add_headers_hashed` (a day old), are refused at load in a
+    site file or a root additions file, the message naming the rule to write in their place: `path`
+    the location's (`match = "exact"` for an exact one, `endings` or a pattern for a suffix one),
+    `when = "success"`, `set` its fields; a hashed name's a rule with `match = "regex"`.
+    `Strict-Transport-Security` still sends to `hsts`.
+  - The presets' fields are rules of their own (`docs/headers.md` 4.3): Laravel's and the compiled
+    Laravel presets' `/build/` a year, WordPress's uploads a week and `wp-includes/` thirty days,
+    Django's and Wagtail's `/static/` five minutes and a year for a name with Django's hash (a
+    pattern), `/media/`'s `nosniff` and CSP. Each is a `default` for successful answers. `-t
+    --explain` prints them (`# preset:<app>`), `site_show` lists them as `response_headers_preset`,
+    `path_check` names one `of preset <app>`. A rule the site writes at the same directory decides
+    each field it names there, and a location the site writes there takes the preset's rules for it
+    away with the preset's location.
+  - A managed site's `rules.cache` renders a rule per directory (`# rules: cached`), and its
+    location only where the preset does not serve the directory itself: at or below a shield the
+    preset's location stays, with its fallback and its refusals. A `response_headers` rule naming
+    `Cache-Control` at a cached directory is refused, naming both.
+  - **What an upgrade changes.** A hand-written site file with any of the three keys is set aside at
+    the restart (its sites not served, health `site_file_held_back`) until the rule replaces it; in
+    the main configuration file they stop the start, which loads that file whole or not at all. A
+    managed site whose `rules.cache` was rendered before is set aside the same way, its file holding
+    `add_headers`: `agensio ctl site-update NAME --yes --reason "render rules.cache as rules"` right
+    after the restart writes it again (MCP `site_update` with no other field does the same). The
+    presets' fields rank as any rule does: a site's own rule at `/` naming `Cache-Control` used to
+    replace the preset's lifetime on `/build/` or `wp-content/uploads/`, and no longer reaches it,
+    the longer path winning; write the rule at that directory. What no rule says: a field tied to
+    whatever one location answered (a `try_files` fallback's page under the address asked for); a
+    rule goes by the address.
+  The recipes that used the key are rules now ("Add response fields to a preset's directory" replaces
+  "Add headers to a preset's directory without losing its shield"), and the MCP texts say where a
+  field goes. (`ab-20261220-211128.md`: every row 0.94 to 1.03 of step 1 but the 20 ms proxy row,
+  1.093, a row that swings a tenth on one binary; counted, a proxied request is 17,847 user
+  instructions against 17,828 and the cached page 4,523 against 4,561,
+  `rewrite-instructions-20261220-212910.md`.)
 
 ## 0.1.0-alpha.160 (2026-12-20)
 

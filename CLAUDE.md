@@ -391,7 +391,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   A file still being written (alpha.110, `file_settled` in `handlers/static.hpp`: modified in the
   current second or the one before, so one to two seconds after the last write, or changed during
   the read, one `fstat` of the open descriptor on a miss) is served once uncached with `no-store`
-  (`Response::unsettled_file`, which add_headers and the rules' cache fields give way to), and a
+  (`Response::unsettled_file`, which the rules' cache fields give way to), and a
   twin still being written is passed over.
 - **Response**: prebuilt header fragments; `Date:` refreshed once per second per worker;
   one `async_write` with a `std::array<const_buffer, N>` of header + body; a memory body beyond
@@ -403,7 +403,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   a trusted proxy's https), so every answer of the site carries it, error pages included; the
   HTTP/1 writer copies the line beside `alt-svc`, HPACK inserts it once per connection by static
   name 56, QPACK sends the default value as static entry 56; the upstream loop drops the
-  application's own. `add_headers` refuses the field. HTTP/1 sets `conn.tls` at construction
+  application's own. A `[[site.response_headers]]` rule refuses the field. HTTP/1 sets `conn.tls` at construction
   (the rest of its connection info is filled on need, after routing).
 - **MIME**: static extension table compiled in (nginx `mime.types` equivalent), with an encoding
   column for files stored compressed (`mime_info`: `.svgz` is `gzip`, sent with `Content-Encoding`, no
@@ -612,10 +612,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`preset_mismatch`, from `detect_app`) and archives or dumps under a served tree
   (`archives_in_root`; both read the account's files through `read_regular_file`, hardening item 8),
   and the integration suite plants one spelling table under every
-  preset; `/build/` gets an immutable Cache-Control via `add_headers`; WordPress: any
+  preset; `/build/` gets an immutable Cache-Control by a rule of the preset's (`SiteConfig::preset_headers`,
+  `docs/headers.md` 4.3; a location's `add_headers` until alpha.161, refused since with the rule to write);
+  WordPress: any
   `.php` runs, `wp-content/uploads` and `wp-includes` are `final` prefix locations, nginx
   `^~`, with `deny_suffixes` so PHP there is 404 and never executed); hand-written
-  locations win over the preset's (one that sets only `add_headers` joins it instead; one below
+  locations win over the preset's, its rules for that directory going with it (one below
   a shielded directory keeps the shield's refusals and serves-only endings, whoever wrote it,
   and one below a directory the preset never answers is refused at load, `check_rules` first for
   a cache rule: alpha.120, the alpha.119 report's cache on Grav's `user/themes/`; both only while
@@ -824,7 +826,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `copies_wanted` bake in) takes the running location's id in `prepare_reload`, so its entries and
   copies are found again; anything else, a new or renamed site (matched by its names, listen
   deciding between two) gets fresh ids; what a request checks itself (deny/allow suffixes,
-  hidden files, add_headers, the rules) is not in an entry. After the switch the last worker to take
+  hidden files, the rules) is not in an entry. After the switch the last worker to take
   the generation sweeps the store (`FileCache::retain_scopes`, dead scopes marked stale) and every
   worker drops its index's stale pointers (`LocalIndex::drop_stale`); before, a reload lost every
   entry and left the dead ones until the LRU reached them. Status `cache`; the log line at info.
@@ -901,7 +903,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   describes (the node of the path asked, the served file's ending), and the endpoint's
   `response_headers` query loads proposed rules on a copy of the site (`load_response_header_rules`).
   The security baseline (alpha.94, `docs/headers.md` 4, site key `response_headers_baseline`, on with `app`):
-  `add_security_baseline` in `config.cpp` appends rules at `/` marked `HeaderRule::baseline`, which
+  `add_given_rules` in `config.cpp` appends the preset's own rules (`HeaderRule::preset`, from
+  `SiteConfig::preset_headers`, alpha.161, headers.md 4.3: less the fields a written prefix rule at
+  their path names) and rules at `/` marked `HeaderRule::baseline`, which
   `build_response_headers` resolves below every written rule at their path (endings included):
   `Referrer-Policy` and `nosniff` as defaults, `X-Powered-By` removed, a static site's `no-cache` on
   `.html`/`.htm`, `Content-Security-Policy: script-src 'none'` on `.svg`/`.svgz` (alpha.100, D6); `nosniff` is `own_only`, skipped by `keep_upstream`/`append_upstream` and by
@@ -1112,14 +1116,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `project` (the Python package, required, `check_project_name`); `/static/` and `/media/`
   served from the project directory (media with nosniff and a script-blocking CSP, Wagtail's
   `/media/documents/` refused; `/static/` a year and immutable only for a name with Django's
-  content hash, the location keys `hashed_names` (a linre pattern of the name alone, tied to both
-  ends, matched on `WorkerState::match_scratch` by `hashed_fields` in `handlers/static_methods.cpp`;
-  `'^.+\.[0-9a-f]{12}\.[^.]+$'` here) and `add_headers_hashed`, one `LocationConfig::hashed`
-  pointer (`HashedNames`: three members in `LocationConfig` moved the request path's code,
-  `bench/results/hashed-instructions-20261219-211259.md`), 2026-12-19, `docs/design-preset-keys.md` 5;
-  else five minutes), the rest
-  to Gunicorn; a hand-written location with only `add_headers` joins the preset's at its path
-  (`headers_only`: before alpha.36 a managed file's HSTS `/` replaced a proxy preset's `/`); a virtualenv per site,
+  content hash, a pattern rule of the preset's, `'^/static/.+\.[0-9a-f]{12}\.[^./]+$'` with `match =
+  "regex"` (`kDjangoHashed`; the location keys `hashed_names` and `add_headers_hashed` from 2026-12-19
+  to alpha.161), else five minutes), the rest
+  to Gunicorn; a field the site adds is a rule, never a location, so nothing it writes for one
+  replaces the preset's `/` (before alpha.36 a managed file's HSTS `/` location did); a virtualenv per site,
   `<state_dir>/<account>/venvs/<site>`, made by `venv_create` with root's python3; one
   `pip_install` for any packages (requirement specifiers only, after `--`) that the user
   confirms in person (`Row::user_confirm`: the MCP bridge's `ask_user` opens an elicitation
@@ -1167,7 +1168,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   PHP and static sites, nothing under a private path, counts and path syntax bounded, `/`
   refused) and `render_site` turns into ordinary locations marked `# rules:` (`handler =
   "deny"` is the one new site-file value: 404 whatever exists; a denying `.php` suffix
-  location when entry points are named; the cached directory `final` with what the preset
+  location when entry points are named; a cached directory's lifetime a `[[site.response_headers]]`
+  rule marked `# rules: cached` (`cache_header_rules`, alpha.161; a Cache-Control rule of the site's at
+  the same directory refused), its location only where the preset serves it not itself (no shield at
+  or above it, `PresetRefusals::shield`), `final` with what the preset
   refuses there written out, `preset_refusals_at`: the PHP endings, the preset's own list and
   at or below a shield the shield's endings and serves-only list, 2026-12-19, before which a
   cached Drupal `/themes/` served `.theme` and `.yml` files; `"~"` and a name in any directory,

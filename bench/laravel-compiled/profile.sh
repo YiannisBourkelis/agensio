@@ -57,7 +57,7 @@ perf probe -q -x "$LIBC" malloc && perf probe -q -x "$LIBC" free || { echo "prof
 pub=$BED/apps/$APP/public
 site() {  # listen line, tls line
   printf '[[site]]\nserver_name = ["*"]\n%s\n%sapp = "proxy"\nupstream = "http://127.0.0.1:%s"\nmax_body_size = "16MB"\n%s\n\n' "$1" "$2" "$APP_PORT" "$AGENSIO_SITE"
-  printf '[[site.location]]\npath = "/build/"\nalias = "%s/build"\nadd_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }\n\n' "$pub"
+  printf '[[site.location]]\npath = "/build/"\nalias = "%s/build"\n\n[[site.response_headers]]\npath = "/build/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=31536000, immutable" }\n\n' "$pub"
 }
 {
   printf '[server]\nworkers = 1\nprotocols = ["h1", "h2"]\nidle_timeout = 65\nmax_requests_per_connection = 1000000\n\n'

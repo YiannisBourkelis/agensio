@@ -36,7 +36,11 @@ proxy = { idle_timeout = 4 }               # Node closes an idle kept connection
 [[site.location]]                          # optional: files the application serves unchanged, from disk
 path = "/assets/"
 alias = "/var/www/notes.example.com/app/public/assets"
-add_headers = { "Cache-Control" = "public, max-age=86400" }
+
+[[site.response_headers]]                  # and a day in browsers
+path = "/assets/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=86400" }
 ```
 
 **What it does.** Every request goes to the application, WebSocket upgrades included, except
@@ -195,7 +199,11 @@ upstream = "http://127.0.0.1:3000"            # where Puma listens; keep it on l
 [[site.location]]                             # precompiled assets straight from disk
 path = "/assets/"
 alias = "/var/www/projects.example.com/app/public/assets"
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }   # the name changes with the content
+
+[[site.response_headers]]                     # the name changes with the content: a year
+path = "/assets/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
 **What it does.** Puma answers everything except `/assets/`, which agensio reads from

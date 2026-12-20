@@ -89,7 +89,11 @@ $AGENSIO_SITE
 [[site.location]]
 path = "/build/"
 alias = "$pub/build"
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]
+path = "/build/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 
 [[site]]
 server_name = ["*"]
@@ -103,7 +107,11 @@ $AGENSIO_SITE
 [[site.location]]
 path = "/build/"
 alias = "$pub/build"
-add_headers = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]
+path = "/build/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 EOF
   if [ -n "$AGENSIO_SITE2" ]; then  # the same file with the other site lines
     AGENSIO_SITE=$AGENSIO_SITE2 python3 - "$TMP/agensio.toml" "$TMP/agensio2.toml" "$1" <<'PY'

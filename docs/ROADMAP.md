@@ -195,7 +195,8 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       exact `/index.php` fastcgi location so no other script ever runs, dotfiles hidden,
       `/build/` with a one-year immutable Cache-Control), `app = "php"` (`.php` suffix
       location, index.php/index.html, `=404`), `app = "static"`. A preset never overrides
-      a location the site defines. `add_headers` per location. `agensio -t --explain`
+      a location the site defines. `add_headers` per location (retired in 0.1.0-alpha.161 for
+      `[[site.response_headers]]` rules). `agensio -t --explain`
       prints the expansion; `-t` also warns about unreachable FastCGI upstreams.
       `app = "wordpress"` (added with the C4 bed): `.php` suffix location, permalink
       `try_files`, `wp-content/uploads` and `wp-includes` as `final` prefix locations
@@ -315,7 +316,7 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       merged per field (no `proxy_set_header` reset trap); `hide = [...]` on the way back;
       `redirects = "rewrite"` (a Location naming the origin becomes this site and location)
       or `"pass"`; the location's `add_headers` on 2xx/3xx for proxied and PHP answers
-      alike; a site-level `proxy = { ... }` as the default for its locations. Documented
+      alike (retired in 0.1.0-alpha.161); a site-level `proxy = { ... }` as the default for its locations. Documented
       as the complete proxy reference in `docs/configuration.md` section 12, with the
       nginx knobs left out on purpose. 18 integration checks against the upstream's new
       `/headers` and `/redirect` modes. Gate (`ab-20260917-184508.md`, 3 rounds): proxy

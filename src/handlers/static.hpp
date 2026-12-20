@@ -22,17 +22,6 @@
 
 namespace agensio {
 
-// The fields a location adds to a file it serves at `path`: its hashed fields when the last segment of
-// the path is a name its hashed_names takes (a name that carries its content's hash), else add_headers.
-// The pointer test inline, so a location without hashed_names pays it alone and no call; `scratch` is
-// the worker's.
-const std::vector<std::pair<std::string, std::string>>& hashed_fields(const LocationConfig& loc, std::string_view path,
-                                                                       linre::Scratch& scratch) noexcept;  // loc.hashed set
-inline const std::vector<std::pair<std::string, std::string>>& location_fields(const LocationConfig& loc, std::string_view path,
-                                                                                linre::Scratch& scratch) noexcept {
-    return loc.hashed ? hashed_fields(loc, path, scratch) : loc.add_headers;
-}
-
 // Whether a file read on a cache miss is settled enough to be cached (2026-10-22): not modified in
 // the current second or the one before (whole seconds, so one to two seconds after its last write),
 // and unchanged while it was read (`after`: the descriptor's fstat once the
@@ -136,9 +125,9 @@ private:
     [[gnu::cold]] std::optional<Outcome> rules_alone(Stream& s, const LocationConfig& loc, WorkerState& ws);
 
     void serve_entry(Stream& s, EntryPtr e);  // takes ownership of the ref; picks a twin by Accept-Encoding
-    // The location's fields for the file served at `path` (location_fields), less the cache fields
-    // where the answer is guarded or unsettled.
-    static void add_headers(Stream& s, const LocationConfig& loc, std::string_view path, linre::Scratch& scratch);
+    // The cache guards of a file's 200 or 304: no-store for a file still being written, private behind
+    // a password; the site's [[site.response_headers]] rules give way to both (core/response_fields.hpp).
+    static void guard_cache(Stream& s);
     // Metadata and prebuilt header blocks shared by memory, descriptor and twin entries:
     // `coding` names the twin's Content-Encoding, `vary` adds Vary: Accept-Encoding.
     void fill_entry(CacheEntry& e, const FileInfo& fi, std::string_view path, std::string_view content_type,
