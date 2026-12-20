@@ -363,6 +363,12 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       from the FastCGI parameter builders (`fcgi::for_each_param` decodes them) plus
       `cgi.env`, runs an `interpreter` when given. Every other descriptor is closed in the
       child (`close_range`). 13 integration checks with shell scripts in `tests/cgi/`.
+- [ ] D5b CGI both ways at once: read a script's output while its body is still being written.
+      The body is written first, as Apache's mod_cgi does, so a script that answers without
+      reading a body, both larger than the socket pair holds (about 200 KB each way), or one
+      that echoes its body as it reads, waits for `send_timeout` and answers 504 (the
+      alpha.160 test host's F8; `docs/configuration.md` 13 says so). A design note first:
+      `UpstreamRequest` sends the body and reads the answer one after the other.
 - [x] D6 (2026-09-17) Presets: `app = "proxy"` with a site-level `upstream` (string or
       list) and `proxy = { ... }` defaults, `root` optional, hand-written locations
       coexisting (a location's own `upstream` or `handler = "proxy"` decides; static

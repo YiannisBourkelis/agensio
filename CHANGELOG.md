@@ -99,6 +99,20 @@
   reload would, the file's new text read in place of the one on disk, and answers `ok: false` with
   the problem `load_refused` and the loader's error; the approval queue, which stores only what the
   dry run answers ok, refuses it the same way.
+- **Corrected in alpha.160's entries** (the test VPS's report on alpha.160). The entry on locations
+  below a preset's shield said a managed site was not affected. It was: `rules.cache` at a directory
+  the preset shields (Grav's `/user/`) wrote a location of its own there, so the subtree became the
+  site's, and a root additions location below it (`/user/pages/`) lost the shield's refusals: Grav's
+  page markdown, its yaml and PHP source were sent as they stand (the report's F1). Since this
+  release's change of `rules.cache` into a response-header rule, a cache rule writes no location
+  at or below a directory the preset shields, and the shield stands. The CGI entry said a script
+  that answers without reading a large body is answered; it is when its answer fits in what the
+  socket holds, and when both pass it the answer is `504` after `send_timeout` (the report's F8: a
+  256 KB body under a 250 KB answer, on every protocol). `docs/configuration.md` 13 says so now, and
+  the roadmap holds the change that reads the answer while the body is written (D5b). And the
+  pattern examples for a letter beyond ASCII under `(?i)`, in the rewrite entry and in
+  `docs/configuration.md` 14d, are refused as a rule's `from`, not tied to the path's end: written
+  `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/.*$`, as 14d has them now, they load (the report's F9a).
 
 ## 0.1.0-alpha.160 (2026-12-20)
 

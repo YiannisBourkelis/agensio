@@ -2876,12 +2876,15 @@ server is closed in the child. Not a fast path: a process per request is what CG
 
 The body is written to the script before its output is read, as Apache's mod_cgi does, through one
 socket that holds a few hundred kilobytes (about 200 KB each way on Linux). A script that reads its
-whole body before it writes, or answers without reading it (RFC 3875 4.2; since 0.1.0-alpha.160 at
-any size), is answered whatever the sizes. A script that writes its output while it still reads its
-body, as an echo service does, stops once the two together pass what the socket holds: neither side
-takes the other's bytes, and the answer is `504` after `send_timeout`. Such a script reads its body
-first, or runs as an application of its own behind a proxy location (section 12), whose exchange
-does not depend on the order.
+whole body before it writes is answered whatever the sizes. One that answers without reading its
+body (RFC 3875 4.2) is answered when the body or the answer fits in what the socket holds: the body
+is written whole and the answer read, or the script writes its answer and exits, and the rest of the
+body is dropped (since 0.1.0-alpha.160; before, the body had to fit). When both pass it, as when a
+script writes its output while it still reads its body (an echo service), the exchange stops:
+neither side takes the other's bytes, and the answer is `504` after `send_timeout` (the test host
+measured a 256 KB body unread under a 250 KB answer). Such a script reads its body first, or runs as
+an application of its own behind a proxy location (section 12), whose exchange does not depend on
+the order. Reading the output while the body is written is on the roadmap (D5b).
 
 ## 14. TLS
 
@@ -3589,8 +3592,8 @@ and no `cache`, since a rewrite never answers the visitor, and there are no flag
   (sent as `%C3%A9`), but `^/u/.$` does not, and `\w`, `\d` and `[a-z]` are ASCII. `(?i)` folds
   `A-Z` and `a-z` only, so a character beyond ASCII where it is on is refused (since
   0.1.0-alpha.160; before, `(?i)^/ΚΑΤΗΓΟΡΙΑ/` loaded and did not match `/κατηγορια/`): write both
-  spellings, `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/`, and where `(?i)` is on for the rest, with it off around
-  them, `(?i)^/shop/(?-i:κατηγορια|ΚΑΤΗΓΟΡΙΑ)/`. A class that holds such a character (`[é]`) and
+  spellings, `^/(?:ΚΑΤΗΓΟΡΙΑ|κατηγορια)/.*$`, and where `(?i)` is on for the rest, with it off around
+  them, `(?i)^/shop/(?-i:κατηγορια|ΚΑΤΗΓΟΡΙΑ)/.*$`. A class that holds such a character (`[é]`) and
   `\p{...}` are refused, with `(?:é|è)` to write instead.
 - **`to` is a path of this site**, written as a URL is written (a space is `%20`). A scheme, a host
   or a fragment is refused: sending a visitor elsewhere is `[[site.redirect]]`, fetching from
