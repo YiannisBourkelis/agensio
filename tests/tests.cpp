@@ -12138,6 +12138,296 @@ static void test_response_headers() {
     fs::remove_all(dir);
 }
 
+// [[site.response_headers]] with match = "regex" (2026-12-20, docs/headers.md 2.2): a pattern of the
+// whole path decides between the exact rule and the prefix ones, the first written that names the
+// field; a scan of random rule sets agrees, and what a pattern must be is judged when it loads.
+static void test_response_header_patterns() {
+    namespace fs = std::filesystem;
+    using Verb = FieldDecision::Verb;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-hpat-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "www" / "static");
+    std::ofstream(dir / "www" / "index.html") << "shell";
+    std::ofstream(dir / "www" / "static" / "base.55e7cbb9ba48.css") << "a{}";
+    auto load = [&](const std::string& rules, const std::string& keys = "", const Config* running = nullptr) {
+        std::ofstream(dir / "h.toml") << "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:18731\"]\nroot = \"www\"\n" + keys + rules;
+        return load_config(dir / "h.toml", running);
+    };
+    auto refused = [&](const std::string& rules, std::string_view text) {
+        try {
+            load(rules);
+        } catch (const std::exception& e) {
+            if (std::string_view(e.what()).find(text) != std::string_view::npos) return true;
+            std::printf("header patterns: refused, but not for \"%.*s\": %s\n", static_cast<int>(text.size()), text.data(), e.what());
+            return false;
+        }
+        std::printf("header patterns: loaded, expected refused for \"%.*s\"\n", static_cast<int>(text.size()), text.data());
+        return false;
+    };
+    auto rule = [](const std::string& path, const std::string& fields, const std::string& match = "regex") {
+        return "[[site.response_headers]]\npath = '" + path + "'\nmatch = \"" + match + "\"\n" + fields + "\n";
+    };
+    linre::Scratch scratch;
+    auto decided = [](const HeaderSet& hs) {
+        std::string out;
+        for (const auto& f : hs.fields)
+            out += (out.empty() ? "" : " ") + f.name + "=" + (f.verb == Verb::set ? "set:" : f.verb == Verb::fallback ? "default:" : "remove") + f.value;
+        return out;
+    };
+    auto at = [&](const ResponseRules& rr, std::string_view path, bool success = true) -> std::string {
+        const HeaderNode* n = rr.node_for(path, scratch);
+        return n ? decided(success ? n->success : n->other) : std::string("none");
+    };
+    const std::string hashed = "^/static/.+\\.[0-9a-f]{12}\\.[^./]+$";
+    // The hashed names of a directory that holds both kinds: a year for a name that carries its
+    // content's hash, five minutes for the rest, nothing on a missing file.
+    {
+        const Config c = load(rule("/static/", "when = \"success\"\nset = { \"Cache-Control\" = \"public, max-age=300\", \"X-D\" = \"1\" }", "prefix") +
+                              rule(hashed, "when = \"success\"\nset = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }"));
+        const ResponseRules& rr = c.sites[0].response_headers;
+        CHECK_EQ(at(rr, "/static/css/base.55e7cbb9ba48.css"), std::string("Cache-Control=set:public, max-age=31536000, immutable X-D=set:1"));
+        CHECK_EQ(at(rr, "/static/css/base.css"), std::string("Cache-Control=set:public, max-age=300 X-D=set:1"));
+        CHECK_EQ(at(rr, "/static/base.55e7cbb9ba48.css", false), std::string(""));
+        CHECK_EQ(at(rr, "/static/"), std::string("Cache-Control=set:public, max-age=300 X-D=set:1"));
+        CHECK_EQ(at(rr, "/page"), std::string(""));
+        // A path outside the pattern's directory asks no pattern: every path it takes is the deeper rule's.
+        CHECK(rr.lookup("/page")->patterns.empty() && rr.lookup("/static/x")->patterns.size() == 1);
+        CHECK(c.sites[0].header_notes.empty());
+        const HeaderNode* n = rr.node_for("/static/css/base.55e7cbb9ba48.css", scratch);
+        CHECK(n && n->success.h1 == "Cache-Control: public, max-age=31536000, immutable\r\nX-D: 1\r\n");
+        // -t --explain writes the rule as it was written; it loads back to the same.
+        std::ostringstream ex;
+        explain_config(c, ex);
+        CHECK(ex.str().find("path = '" + hashed + "'\nmatch = \"regex\"\nwhen = \"success\"\n") != std::string::npos);
+        // path_check names the pattern.
+        std::string error;
+        const json::Value pc = control::path_check(c, c.sites[0], "/static/base.55e7cbb9ba48.css", error);
+        bool named = false;
+        for (const auto& f : pc["response_headers"].items())
+            named = named || (f["rule"].get("path") == hashed && f["rule"].get("match") == "regex" && f.get("value").find("immutable") != std::string::npos &&
+                              f.get("text").find("(rule " + hashed + " regex, success only)") != std::string::npos);
+        CHECK(error.empty() && pc.get("decision") == "static" && named);
+        // site_show gives it in the form site_update takes.
+        const json::Value shown = control::site(c, c.sites[0], std::time(nullptr));
+        CHECK(shown["response_headers"].items().size() == 2 && shown["response_headers"].items()[1].get("path") == hashed &&
+              shown["response_headers"].items()[1].get("match") == "regex");
+    }
+    // Which rule decides: the exact rule, else the first pattern written that names the field, else the
+    // longest prefix; patterns that name different fields all apply.
+    {
+        const Config c = load(rule("/a/", "set = { \"X-A\" = \"prefix\", \"X-B\" = \"prefix\", \"X-C\" = \"prefix\", \"X-D\" = \"prefix\" }", "prefix") +
+                              rule("^/a/.*\\.js$", "set = { \"X-A\" = \"js\", \"X-B\" = \"js\" }") +
+                              rule("^/a/app.*$", "set = { \"X-A\" = \"app\", \"X-C\" = \"app\" }") +
+                              rule("/a/b/c/d/app.js", "set = { \"X-D\" = \"deep\" }", "prefix") +
+                              rule("/a/app.js", "set = { \"X-C\" = \"exact\" }", "exact"));
+        const ResponseRules& rr = c.sites[0].response_headers;
+        CHECK_EQ(at(rr, "/a/x"), std::string("X-A=set:prefix X-B=set:prefix X-C=set:prefix X-D=set:prefix"));
+        CHECK_EQ(at(rr, "/a/x.js"), std::string("X-A=set:js X-B=set:js X-C=set:prefix X-D=set:prefix"));
+        CHECK_EQ(at(rr, "/a/app2.css"), std::string("X-A=set:app X-B=set:prefix X-C=set:app X-D=set:prefix"));
+        CHECK_EQ(at(rr, "/a/app2.js"), std::string("X-A=set:js X-B=set:js X-C=set:app X-D=set:prefix"));
+        CHECK_EQ(at(rr, "/a/app.js"), std::string("X-A=set:js X-B=set:js X-C=set:exact X-D=set:prefix"));
+        CHECK_EQ(at(rr, "/a/b/c/d/app.js"), std::string("X-A=set:js X-B=set:js X-C=set:prefix X-D=set:deep"));  // a pattern before any prefix
+        CHECK_EQ(at(rr, "/A/app.js"), std::string("X-A=set:prefix X-B=set:prefix X-C=set:exact X-D=set:prefix"));  // a pattern reads letters as written
+    }
+    // No rule but a pattern: the paths it takes get its fields, every other none. (?i) reads any case.
+    {
+        const Config c = load(rule("(?i)^/fonts/.+\\.woff2?$", "set = { \"Access-Control-Allow-Origin\" = \"*\" }"));
+        const ResponseRules& rr = c.sites[0].response_headers;
+        CHECK_EQ(at(rr, "/Fonts/a.WOFF"), std::string("Access-Control-Allow-Origin=set:*"));
+        CHECK_EQ(at(rr, "/fonts/a.txt"), std::string(""));
+        Stream s;
+        s.header_node = rr.node_for("/fonts/a.txt", scratch);
+        CHECK(response_fields::pending(s) == nullptr);
+    }
+    // A success rule gives way on an error to the next pattern naming the field, then to the prefix.
+    {
+        const Config c = load(rule("/", "set = { \"X-A\" = \"root\" }", "prefix") + rule("^/p.*$", "when = \"success\"\nset = { \"X-A\" = \"one\" }") +
+                              rule("^/p/q.*$", "set = { \"X-A\" = \"two\" }"));
+        const ResponseRules& rr = c.sites[0].response_headers;
+        CHECK(at(rr, "/p/q1") == "X-A=set:one" && at(rr, "/p/q1", false) == "X-A=set:two" && at(rr, "/p", false) == "X-A=set:root" && at(rr, "/z") == "X-A=set:root");
+    }
+    // An application's and agensio's own answers are decided by the pattern's set as by any other.
+    {
+        const Config c = load(rule("/", "set = { \"X-Frame-Options\" = \"DENY\" }", "prefix") + rule("^/embed/[0-9]+$", "remove = [\"X-Frame-Options\"]"));
+        const ResponseRules& rr = c.sites[0].response_headers;
+        response_fields::Upstream present;
+        CHECK(!response_fields::keep_upstream(rr.node_for("/embed/12", scratch)->success, "x-frame-options", false, present));
+        std::string block;
+        response_fields::append_upstream(block, rr.node_for("/embed/12", scratch)->success, false, present);
+        CHECK(block.empty() && rr.node_for("/embed/x", scratch)->success.h1 == "X-Frame-Options: DENY\r\n");
+    }
+    // What is refused, with what to write.
+    const std::string one = "set = { \"X-A\" = \"1\" }";
+    CHECK(refused(rule("/static/.+$", one), "not tied to the path's start"));
+    CHECK(refused(rule("^/static/.+", one), "not tied to the path's end"));
+    CHECK(refused(rule("^/a|/b$", one), "'^(?:/a|/b)$'"));
+    CHECK(refused(rule("^static/.+$", one), "can match no path"));
+    CHECK(refused(rule("^/a\\x01$", one), "control character"));
+    CHECK(refused(rule("^/(a$", one), "at byte"));
+    CHECK(refused(rule("^/(a)\\1$", one), "path, at byte"));
+    CHECK(refused("[[site.response_headers]]\nmatch = \"regex\"\npath = \"\"\n" + one + "\n", "path is missing: a pattern for the whole path"));
+    CHECK(refused("[[site.response_headers]]\npath = '^/a$'\n" + one + "\n", "match = \"regex\""));  // a pattern without saying so
+    CHECK(refused(rule("/a", one, "glob"), "\"prefix\", \"exact\" or \"regex\""));
+    CHECK(refused(rule("^/a.*$", "endings = [\"js\"]\n" + one), "the pattern says the ending itself"));
+    CHECK(refused(rule("^/a.*$", one) + rule("^/a.*$", "set = { \"x-a\" = \"2\" }"), "a second rule"));
+    CHECK(refused(rule("^/a.*$", "set = { \"Cache-Control\" = \"max-age=60\" }"), "when = \"success\""));
+    CHECK(refused(rule("^/a.*$", "set = { \"Access-Control-Allow-Origin\" = \"*\" }") + rule("/a", "set = { \"Access-Control-Allow-Credentials\" = \"true\" }", "prefix"),
+                  "which browsers refuse"));
+    {
+        std::string many;  // sixteen patterns each naming a field of its own, all for one directory: 2^16 ways
+        for (int i = 0; i < 16; ++i) many += rule("^/a/.*" + std::string(1, static_cast<char>('a' + i)) + ".*$", "set = { \"X-" + std::to_string(i) + "\" = \"1\" }");
+        CHECK(refused(many, "in more than 1,024 ways"));
+        std::string same;  // sixty-four that name the same field: a path takes the first, so there is nothing to combine
+        for (int i = 0; i < 64; ++i) same += rule("^/a/" + std::to_string(i) + "/.*$", one);
+        CHECK(at(load(same).sites[0].response_headers, "/a/63/x") == "X-A=set:1");
+        std::string large;
+        for (int i = 0; i < 20; ++i) large += rule("^/h" + std::to_string(i) + "/[a-z]{1,500}$", one);  // about 21 KB each
+        CHECK(refused(large, "KB once compiled"));
+    }
+    // What a pattern that keeps a file for good also takes: a name with no hash in it. Asked of the
+    // names every site has, below what the pattern's paths begin with.
+    auto noted = [&](const std::string& pattern, const std::string& value) -> std::string {
+        const Config c = load(rule(pattern, "when = \"success\"\nset = { \"Cache-Control\" = \"" + value + "\" }"));
+        for (const auto& [code, text] : c.sites[0].header_notes)
+            if (code == "header_pattern_plain_name") return text;
+        return "";
+    };
+    const std::string forever = "public, max-age=31536000, immutable";
+    CHECK(noted("^/static/.+\\..+\\..+$", forever).find("/static/style.min.css") != std::string::npos);
+    CHECK(noted("^/static/.+$", forever).find("/static/app.css") != std::string::npos);
+    CHECK(noted("^/build/[a-z-]+\\.json$", forever).find("/build/manifest.json") != std::string::npos);
+    CHECK(noted("^/[a-z-]{10,}\\.js$", forever).find("/service-worker.js") != std::string::npos && noted("^/[a-z]+\\.txt$", forever).find("/robots.txt") != std::string::npos);
+    CHECK(noted(hashed, forever).empty() && noted("^/build/assets/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$", forever).empty());
+    CHECK(noted("^/img/.+$", "public, max-age=2592000").empty());  // a lifetime, not a promise that the content never changes
+    // A lifetime that reaches a single-page application's shell under another address, as for a prefix (D8).
+    {
+        const Config c = load(rule(hashed, "when = \"success\"\nset = { \"Cache-Control\" = \"" + forever + "\" }"), "try_files = [\"$uri\", \"/index.html\"]\n");
+        bool fallback = false;
+        for (const auto& [code, text] : c.sites[0].header_notes) fallback = fallback || (code == "header_cache_over_fallback" && text.find(hashed) != std::string::npos);
+        CHECK(fallback);
+    }
+    // Sites that write one pattern hold one compiled copy, and a reload takes the running one.
+    {
+        const std::string site2 = "[[site]]\nserver_name = [\"i.test\"]\nlisten = [\"127.0.0.1:18731\"]\nroot = \"www\"\n";
+        const Config a = load(rule(hashed, one) + site2 + rule(hashed, one));
+        const Config b = load(rule(hashed, "set = { \"X-B\" = \"2\" }"), "", &a);
+        const std::string* held = &a.sites[0].response_headers.rules[0].pattern.pattern();
+        CHECK(held == &a.sites[1].response_headers.rules[0].pattern.pattern() && held == &b.sites[0].response_headers.rules[0].pattern.pattern());
+        CHECK(b.path_patterns.empty());  // nothing keeps a pattern no rule uses
+    }
+    // A managed site's: judged as the loader judges it, rendered as a table that loads back to it.
+    {
+        using control::SiteSpec;
+        Config cfg;
+        cfg.config_path = dir / "agensio.toml";
+        SiteSpec spec;
+        spec.domain = "m.test";
+        spec.https = "none";
+        spec.app = "static";
+        spec.root = (dir / "www").string();
+        spec.no_user = true;
+        spec.user_decided = true;
+        spec.listen_plain = "127.0.0.1:18752";
+        json::Value body = json::Value::object().set(
+            "response_headers", json::Value::array().push(json::Value::object().set("path", hashed).set("match", "regex").set("when", "success").set(
+                                    "set", json::Value::object().set("Cache-Control", forever))));
+        std::string err;
+        CHECK(control::apply_request(body, cfg, spec, err).empty() && err.empty());
+        std::ofstream(dir / "m.toml") << control::render_site(spec, "x");
+        const Config c = load_config(dir / "m.toml");
+        CHECK(at(c.sites.at(0).response_headers, "/static/base.55e7cbb9ba48.css").find("Cache-Control=set:" + forever) != std::string::npos);
+        body = json::Value::object().set("response_headers", json::Value::array().push(json::Value::object().set("path", "^/a").set("match", "regex").set(
+                                                                 "set", json::Value::object().set("X-A", "1"))));
+        control::apply_request(body, cfg, spec, err);
+        CHECK(err.find("not tied to the path's end") != std::string::npos);
+    }
+    // A reading of random rule sets: each field's decision is the exact rule's, else the first
+    // written pattern's that names it, else the longest prefix's, endings as ever among the prefixes.
+    {
+        const std::vector<std::string> paths = {"/", "/a", "/a/b", "/b", "/a/b/c"};
+        const std::vector<std::string> patterns = {"^/a/.*$", "^/.*x$", "^/a/b/c$", "(?i)^/a(?:/.*)?$", "^/[^a].*$", "^/b/[a-z]+$", "^/a/b(?:/.+)?$", "^/$"};
+        const std::vector<std::string> fields = {"X-A", "X-B", "X-C", "X-D"};
+        const std::vector<std::string> probes = {"/", "/a", "/A", "/a/", "/a/x", "/a/b", "/A/b", "/a/b/c", "/a/b/c/x", "/ab", "/b", "/b/x", "/B/x", "/c"};
+        std::vector<linre::Regex> compiled(patterns.size());
+        for (std::size_t i = 0; i < patterns.size(); ++i) {
+            linre::Error e;
+            CHECK(linre::Regex::compile(patterns[i], {}, compiled[i], e));
+        }
+        std::uint32_t seed = 4242;
+        auto rnd = [&](std::size_t n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % static_cast<std::uint32_t>(n); };
+        auto has = [](const HeaderRule& r, const std::string& f) {
+            for (const auto& [n, _] : r.set) if (n == f) return true;
+            for (const auto& n : r.remove) if (n == f) return true;
+            return false;
+        };
+        int mismatches = 0;
+        for (int round = 0; round < 400; ++round) {
+            SiteConfig site;
+            site.server_names = {"r.test"};
+            const std::uint32_t count = 1 + rnd(9);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                HeaderRule r;
+                if (rnd(2) == 0) {
+                    const std::uint32_t p = rnd(patterns.size());
+                    r.regex = true;
+                    r.path = patterns[p];
+                    r.pattern = compiled[p];
+                } else {
+                    r.path = paths[rnd(paths.size())];
+                    r.exact = rnd(4) == 0;
+                    if (rnd(4) == 0) r.endings = {"svg"};
+                }
+                r.success_only = rnd(3) == 0;
+                for (const auto& f : fields) {
+                    const std::uint32_t v = rnd(5);
+                    if (v > 1) continue;
+                    bool taken = false;
+                    for (const auto& o : site.response_headers.rules)
+                        taken = taken || (o.path == r.path && o.exact == r.exact && o.regex == r.regex && o.endings.empty() == r.endings.empty() && has(o, f));
+                    if (taken) continue;
+                    if (v == 0) r.set.emplace_back(f, f + "@" + std::to_string(i));
+                    else r.remove.push_back(f);
+                }
+                if (r.set.empty() && r.remove.empty()) continue;
+                site.response_headers.rules.push_back(std::move(r));
+            }
+            build_response_headers(site, "random");
+            const ResponseRules& got = site.response_headers;
+            for (const auto& probe : probes)
+                for (const bool svg : {false, true})
+                    for (const bool success : {true, false}) {
+                        const HeaderNode* node = got.node_for(probe, scratch);
+                        const EndingSets* es = node && svg ? response_rules::ending_sets(*node, "/srv/x.svg") : nullptr;
+                        for (const auto& f : fields) {
+                            const HeaderRule* best = nullptr;
+                            std::tuple<int, std::size_t, bool> rank;  // exact, pattern, prefix; then the first pattern or the longest prefix; then endings
+                            for (std::size_t i = 0; i < got.rules.size(); ++i) {
+                                const HeaderRule& r = got.rules[i];
+                                if ((!success && r.success_only) || !has(r, f) || (!r.endings.empty() && !svg)) continue;
+                                if (r.regex ? !r.pattern.test(probe, scratch) : !response_rules::covers(r.path, r.exact, probe)) continue;
+                                const std::tuple<int, std::size_t, bool> mine{r.exact ? 2 : r.regex ? 1 : 0, r.regex ? 1000 - i : r.path.size(), !r.endings.empty()};
+                                if (!best || mine > rank) best = &r, rank = mine;
+                            }
+                            std::string want, seen;
+                            if (best) {
+                                want = "remove";
+                                for (const auto& [n, x] : best->set) if (n == f) want = x;
+                            }
+                            if (node) {
+                                const HeaderSet& hs = es ? (success ? es->success : es->other) : (success ? node->success : node->other);
+                                for (const auto& d : hs.fields)
+                                    if (d.name == f) seen = d.verb == Verb::remove ? "remove" : d.value;
+                            }
+                            if (seen != want && mismatches++ < 5)
+                                std::printf("header patterns: round %d path %s%s %s field %s: the node says \"%s\", the rules \"%s\"\n", round, probe.c_str(),
+                                            svg ? " (svg)" : "", success ? "success" : "other", f.c_str(), seen.c_str(), want.c_str());
+                        }
+                    }
+        }
+        CHECK(mismatches == 0);
+    }
+    fs::remove_all(dir);
+}
+
 // [[site.redirect]] (alpha.82, docs/redirects.md 5): what from and to accept, the Location written
 // byte by byte for the design's examples, the most specific rule, and the load's refusals and notes.
 // The security baseline (docs/headers.md 4, alpha.94): what a site with app gets without asking,
@@ -21857,6 +22147,7 @@ int main() {
     test_rewrite_config();
     test_rewrite_no_file();
     test_response_headers();
+    test_response_header_patterns();
     test_rule_cache_fields();
     test_mime_types();
     test_cache_over_fallback();

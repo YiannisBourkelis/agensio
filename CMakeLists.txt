@@ -179,6 +179,7 @@ set(AGENSIO_CORE_SOURCES
   src/cache.cpp
   src/core/router.cpp
   src/core/rewrite.cpp
+  src/core/response_rules.cpp
   lib/linre/linre.cpp
   src/services/log.cpp
   src/services/pools.cpp

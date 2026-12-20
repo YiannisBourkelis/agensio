@@ -774,7 +774,7 @@ idle `malloc_trim` over a heap of 180 MB is the likely one).
 **Patterns shared between lists** (2026-12-17, the memory review's A, `rewrite-share-20261217.md`).
 Sites whose lists differ, a list a rule apart from another's, still write most of the same
 patterns, and each list compiled each of them again. A load now holds the compiled patterns by
-their text (`Config::rewrite_patterns`, `rewrite::Patterns`): a pattern several lists write is
+their text (`Config::path_patterns`, `rewrite::Patterns`): a pattern several lists write is
 compiled once and every list holds that one, while each list's joint table stays its own. The
 index is filled from the running configuration's lists when a load begins, so a list a reload
 changes keeps the patterns it still writes, and is emptied when the load ends: nothing but the

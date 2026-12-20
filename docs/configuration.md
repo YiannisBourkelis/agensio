@@ -3287,21 +3287,28 @@ set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 path = "/"
 endings = ["svg"]                     # the SVG files agensio serves: no script runs in one opened alone
 set = { "Content-Security-Policy" = "script-src 'none'" }
+
+[[site.response_headers]]
+path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'    # Vite's app-B-Oa6b95.css, not manifest.json beside it
+match = "regex"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
 | key | values | default |
 |---|---|---|
-| `path` | a normalised path: a prefix covers it and everything below it on a segment boundary, in any capitalisation (`/assets`: `/assets/x`, never `/assetsx`); `"/"` the whole site | required |
-| `match` | `"prefix"` or `"exact"` | `"prefix"` |
+| `path` | a normalised path: a prefix covers it and everything below it on a segment boundary, in any capitalisation (`/assets`: `/assets/x`, never `/assetsx`); `"/"` the whole site. With `match = "regex"` a pattern of the whole path | required |
+| `match` | `"prefix"`, `"exact"`, or `"regex"` (0.1.0-alpha.161) | `"prefix"` |
 | `set` | field names and values: sent with this value, replacing every copy the answer had | none |
 | `default` | field names and values: sent only when the answer has no copy | none |
 | `remove` | field names: every copy deleted | none |
 | `when` | `"always"`, or `"success"` (2xx and 304 only) | `"always"` |
-| `endings` | file endings (`["svg"]`, `["woff", "woff2"]`, `"tar.gz"`; any case, a leading dot allowed): only the files agensio serves whose name ends so | none: every answer |
+| `endings` | file endings (`["svg"]`, `["woff", "woff2"]`, `"tar.gz"`; any case, a leading dot allowed): only the files agensio serves whose name ends so; not beside `match = "regex"` | none: every answer |
 
-- **Per field, the most specific rule decides.** For each field the rule with the longest path that
-  names it decides (at one path an exact rule before a prefix one); rules naming different fields
-  all apply, and the order they are written in never matters. A deeper rule changes the fields it
+- **Per field, the most specific rule decides.** For each field an exact rule for the path decides,
+  else the first pattern in the order written that takes the path, else the prefix rule with the
+  longest path, as for rewrite rules; rules naming different fields
+  all apply, and the order they are written in matters only between patterns. A deeper rule changes the fields it
   names and no others: `/embed/w.html` above keeps `Referrer-Policy` and `nosniff` from `/` and loses
   `X-Frame-Options`. This is the opposite of nginx's `add_header`, where a nested block drops every
   inherited field.
@@ -3321,6 +3328,19 @@ set = { "Content-Security-Policy" = "script-src 'none'" }
   it (`gz` for `a.tar.gz`), so two rules at one path naming one field with such endings are
   refused, as are endings the site never serves itself: `php` where PHP runs it, an ending its preset
   answers 404 for (`inc`, `log`, `sql` on a PHP preset).
+- **`match = "regex"` reads the address** (0.1.0-alpha.161): `path` is a pattern in the syntax of
+  rewrite rules ([14d](#14d-rewrite-rules-siterewrite), the engine `linre`) that describes the whole
+  path, from `^/` to `$`, matched against the decoded, normalised path the client asked for and never
+  the query. Write it in single quotes, so its backslashes stay. It keeps the case of its letters, as
+  files on disk do, where a prefix takes any capitalisation (`(?i)` at its start takes both). Its use
+  is a build that writes names with a content hash beside names without one: a short lifetime on the
+  directory by a prefix rule, a year and `immutable` on the hashed names by a pattern
+  ([the recipe](examples/basics.md#a-year-for-hashed-names-minutes-for-the-rest-of-a-directory)). For
+  one kind of file `endings` is simpler, and it reads the file served, not the address. Refused at
+  load with what to write: a pattern that could match in the middle of a path (`'/build/x'`), one no
+  path beginning with `/` can match (`'^build/'`), a back-reference or look-around, `endings` beside
+  it, more than 256 KB of compiled patterns in a site, and a `path` that begins with `^` without
+  `match = "regex"`.
 - **`when = "success"`** applies a rule to 2xx and 304 answers only; on any other answer the next
   rule naming the field decides. A `Cache-Control` or `Expires` that lets caches keep the answer
   (`max-age` above 0, `s-maxage`, `public`, `immutable`) is refused without it, so a 404 is never
@@ -3358,12 +3378,16 @@ set = { "Content-Security-Policy" = "script-src 'none'" }
   twice at one path and match, or in two verbs of one rule; more than 64 rules or field names, or
   16 KB of values.
 - **Noted by `-t`, the error log and health:** a `set` of `Content-Security-Policy` on a site with
-  an `app` other than `static`; `X-XSS-Protection` other than `0`.
+  an `app` other than `static`; `X-XSS-Protection` other than `0`; a pattern that says `immutable` and
+  also takes a name with no content hash in it, such as `app.css` (`header_pattern_plain_name`,
+  alpha.161), whose old content browsers would keep after a change.
 - **Over HTTP/2 and HTTP/3** the names go in lower case, as those protocols require.
 - **Cost:** a site without rules pays one test; with rules, the request finds its path's fields
   once, behind a test of the path's first byte, and a cached file over HTTP/1 takes them as one
   prebuilt block. Rules with `endings` add one comparison of the served file's name per ending a
-  rule of its path names, made when agensio picks the file.
+  rule of its path names, made when agensio picks the file. A pattern is asked only on the paths that
+  begin as it does (`/build/` above), in linear time; on any other path, and on a site without one,
+  it costs one test.
 
 **The security baseline** (0.1.0-alpha.94, [headers.md](headers.md) 4). A site with `app` gets,
 without a rule, only what cannot break a page that works today:
@@ -3398,8 +3422,8 @@ its fields as rules at `/` do, one prebuilt block on a cached file over HTTP/1.
 
 **What a path gets:** `path_check` (`agensio ctl path-check NAME PATH`, MCP `path_check`, 0.1.0-alpha.92)
 lists every field the site decides on that answer, with its verb, value and the deciding rule
-(`cache-control: public, max-age=3600 (rule /embed, success only)`, `x-frame-options: removed (rule
-/embed)`, `strict-transport-security: ... (hsts, over HTTPS)`): for a file it serves, the fields for
+(`cache-control: public, max-age=3600 (rule /embed, success only)`, a pattern as `(rule ^/build/... regex,
+success only)`, `x-frame-options: removed (rule /embed)`, `strict-transport-security: ... (hsts, over HTTPS)`): for a file it serves, the fields for
 its ending; for an application's answer those of a successful one and, where they differ, of any
 other status. With proposed rules (MCP `path_check` `response_headers`, the rules as objects) it
 answers as if they replaced the site's, checked as the load would, and changes nothing.

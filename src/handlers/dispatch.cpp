@@ -661,7 +661,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     if (site->own_trusted_proxies && s.conn.trusted_peer) apply_site_trust(s.conn, *site);  // one flag test elsewhere
     // [[site.response_headers]] (docs/headers.md 2): the node for the path the client asked for,
     // found once, so every answer from here on (a redirect, a 403, a file, PHP) gets its fields.
-    if (!site->response_headers.empty()) s.header_node = site->response_headers.lookup(ws.path);
+    if (!site->response_headers.empty()) s.header_node = site->response_headers.node_for(ws.path, ws.match_scratch);
     // The site's fields for an HTTPS answer (its hsts, docs/redirects.md 4): from here on every answer
     // carries them, the error pages and redirects below included; a plain one never does (RFC 6797 7.2).
     // hsts = "none" points here too, with no line: an application's own field is removed (4.2).

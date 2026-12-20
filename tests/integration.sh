@@ -2890,6 +2890,23 @@ path = "/"
 endings = [".html"]
 set = { "Cache-Control" = "no-cache" }
 
+[[site.response_headers]]
+path = "/build/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=300", "X-Build" = "1" }
+
+[[site.response_headers]]
+path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'
+match = "regex"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
+
+[[site.response_headers]]
+path = '^/cache/pattern/.+\.php$'
+match = "regex"
+when = "success"
+set = { "Cache-Control" = "public, max-age=60" }
+
 [[site.access]]
 path = "/private"
 allow = ["10.0.0.0/8"]
@@ -2949,6 +2966,24 @@ HDR
     "content-security-policy=script-src 'none'|$RP|$NS|x-frame-options=SAMEORIGIN ; cache-control=no-cache|$RP|$NS|x-frame-options=SAMEORIGIN ; cache-control=public, max-age=3600|$RP|$NS ; $RP|$NS|x-frame-options=DENY ; $RP|$NS|x-frame-options=SAMEORIGIN" \
     "$(hd http://h.wild.test:8483/logo.svg --resolve h.wild.test:8483:127.0.0.1) ; $(hd http://h.wild.test:8483/about/ --resolve h.wild.test:8483:127.0.0.1) ; $(hd http://h.wild.test:8483/embed/w.html --resolve h.wild.test:8483:127.0.0.1) ; $(hd http://h.wild.test:8483/app.php --resolve h.wild.test:8483:127.0.0.1) ; $(hd http://h.wild.test:8483/nope.svg --resolve h.wild.test:8483:127.0.0.1)"
   check "response_headers endings over HTTP/2: the svg's CSP" "content-security-policy=script-src 'none'|$RP|$NS|x-frame-options=SAMEORIGIN" "$(hd https://h.wild.test:8484/logo.svg --http2)"
+  # match = "regex" (alpha.161, docs/headers.md 2.1 and 2.2): a pattern of the path asked for, decoded,
+  # decides before the prefix rules for the fields it names, the others staying; never on a 404 here
+  # (success only), never the query; the guards of a cache field stand over it on PHP's answers.
+  pt() {  # the fields of one answer, over HTTP/1 or, with curl options, over TLS: pt PATH [curl options]
+    local url=http://h.wild.test:8483$1; [ $# -gt 1 ] && url=https://h.wild.test:8484$1
+    curl -sk -D - -o /dev/null --path-as-is --resolve h.wild.test:8483:127.0.0.1 --resolve h.wild.test:8484:127.0.0.1 "${@:2}" "$url" | tr -d '\r' | awk -F': ' '/^HTTP/ {split($0, a, " "); print a[2]} tolower($1) ~ /^(cache-control|x-build|referrer-policy)$/ {print tolower($1) "=" $2}' | sort | paste -sd'|'
+  }
+  YEAR='cache-control=public, max-age=31536000, immutable'
+  check "response_headers match = regex: a hashed name gets its year and keeps the directory's other field, a plain name beside it five minutes, a missing hashed name's 404 neither, the query is no part of it, an escaped name is read decoded" \
+    "200|$YEAR|$RP|x-build=1 ; 200|cache-control=public, max-age=300|$RP|x-build=1 ; 404|$RP ; 200|$YEAR|$RP|x-build=1 ; 200|cache-control=public, max-age=300|$RP|x-build=1 ; 200|$YEAR|$RP|x-build=1" \
+    "$(pt /build/assets/app-B-Oa6b95.css) ; $(pt /build/manifest.json) ; $(pt /build/assets/app-ZZZZZZZZ.css) ; $(pt '/build/assets/app-B-Oa6b95.css?v=1') ; $(pt '/build/manifest.json?x-B-Oa6b95.css') ; $(pt '/build/assets/app%2DB%2DOa6b95.css')"
+  check "response_headers match = regex over HTTP/2: the same on both names" "200|$YEAR|$RP|x-build=1 ; 200|cache-control=public, max-age=300|$RP|x-build=1" \
+    "$(pt /build/assets/app-B-Oa6b95.css --http2) ; $(pt /build/manifest.json --http2)"
+  [ $H3 = 1 ] && check "response_headers match = regex over HTTP/3: the same on both names" "200|$YEAR|$RP|x-build=1 ; 200|cache-control=public, max-age=300|$RP|x-build=1" \
+    "$(pt /build/assets/app-B-Oa6b95.css --http3-only) ; $(pt /build/manifest.json --http3-only)"
+  check "response_headers match = regex on PHP's answers: the pattern decides before the directory's prefix rule, and the session's no-store stands over it" \
+    "200|cache-control=public, max-age=60|$RP ; 200|cache-control=no-store, no-cache, must-revalidate|$RP" \
+    "$(pt /cache/pattern/open.php) ; $(pt /cache/pattern/session.php)"
   # path_check names each field's decision (alpha.92, docs/headers.md 7): the found page with its
   # deeper rule and its ending, a PHP answer (the application's own fields, then these), a 404; with
   # proposed rules it answers as if they applied and changes nothing.
@@ -2956,6 +2991,9 @@ HDR
   check "path_check names each field's decision: the embed page (a deeper rule, its success-only lifetime), a PHP answer, a 404; a preview of proposed rules changes nothing" \
     "static | referrer-policy: strict-origin-when-cross-origin (rule /) | x-content-type-options: nosniff (rule /) | x-frame-options: removed (rule /embed) | x-powered-by: removed (rule /) | cache-control: public, max-age=3600 (rule /embed, success only) ; runs x-frame-options: SAMEORIGIN unless the answer has its own (rule /) x-powered-by: removed (rule /) no-error-list ; not_found cache-control-none ; True x-new: 1 (rule /x) ; absent" \
     "$(pc /embed/w.html | python3 -c 'import json,sys; d=json.load(sys.stdin); print(" | ".join([d["decision"]] + [f["text"] for f in d["response_headers"]]))') ; $(pc /app.php | python3 -c 'import json,sys; d=json.load(sys.stdin); t=[f["text"] for f in d["response_headers"]]; print(d["decision"], " ".join(x for x in t if x.startswith(("x-powered-by", "x-frame-options"))), "no-error-list" if "response_headers_on_error" not in d else "error-list")') ; $(pc /embed/gone | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["decision"], "cache-control-none" if not [f for f in d["response_headers"] if f["field"] == "Cache-Control"] else "cache-control")') ; $(pc /x '[{"path": "/x", "set": {"X-New": "1"}}]' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("preview"), " ".join(f["text"] for f in d["response_headers"] if f["field"] == "X-New"))') ; $(pc /x | python3 -c 'import json,sys; d=json.load(sys.stdin); print("present" if [f for f in d.get("response_headers", []) if f["field"] == "X-New"] else "absent")')"
+  check "path_check names a pattern rule, and a preview of one is judged as the load judges it" \
+    "cache-control: public, max-age=31536000, immutable (rule ^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+\$ regex, success only) regex ; 400 yes" \
+    "$(pc /build/assets/app-B-Oa6b95.css | python3 -c 'import json,sys; d=json.load(sys.stdin); print(*[f["text"] + " " + f["rule"]["match"] for f in d["response_headers"] if f["field"] == "Cache-Control"])') ; $(curl -sS -o bench/tmp/pc-reply.json -w '%{http_code}' --unix-socket $CS -G "http://control/v1/sites/h.wild.test/path" --data-urlencode "path=/" --data-urlencode 'response_headers=[{"path": "^build/.+$", "match": "regex", "set": {"X-A": "1"}}]') $(grep -q 'begin' bench/tmp/pc-reply.json && echo yes || echo no)"
   check "path_check's preview refuses proposed rules as the load does, and an MCP path_check carries response_headers" \
     "400 yes ; x-frame-options: removed (rule /embed)" \
     "$(curl -sS -o bench/tmp/pc-reply.json -w '%{http_code}' --unix-socket $CS -G "http://control/v1/sites/h.wild.test/path" --data-urlencode "path=/" --data-urlencode 'response_headers=[{"path": "/", "set": {"Location": "/y"}}]') $(grep -q 'site.redirect' bench/tmp/pc-reply.json && echo yes || echo no) ; $(python3 - "$BIN" "$CS" <<'PYT'

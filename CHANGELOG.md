@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **A response header rule may be a pattern: `match = "regex"` on `[[site.response_headers]]`.** A
+  build that writes names with a content hash beside names without one (Vite's `manifest.json` beside
+  `assets/app-B-Oa6b95.css`, Django's `base.css` beside `base.55e7cbb9ba48.css`) needs two lifetimes
+  in one directory, which no prefix tells apart; a location's `hashed_names` did it for the files of
+  one location. Now `path` may be a pattern of the whole path, in the syntax of rewrite rules,
+  matched against the decoded, normalised path the client asked for and never its query. For each
+  field an exact rule decides, else the first pattern in the order written that takes the path, else
+  the longest prefix, the ranking rewrite rules have; the cache guards on an application's answer and
+  behind a password stand over a pattern's fields as over any rule's. Refused at load, with what to
+  write: a pattern that is not tied to both ends of the path, one no path beginning with `/` can
+  match, `endings` beside it, a `path` that begins with `^` without `match = "regex"`, and more than
+  256 KB of compiled patterns in a site. A pattern that says `immutable` and also takes a name with
+  no hash in it (`app.css`) is noted at `-t`, in the error log and in health
+  (`header_pattern_plain_name`). Sites that write the same pattern share one compiled copy, across a
+  reload too. `path_check` names the pattern that decides a field and previews proposed ones,
+  `site_update` takes them (`--response-headers-file`), and the recipe "A year for hashed names,
+  minutes for the rest of a directory" uses one. A site without a pattern pays one test a request,
+  and a path no pattern can decide the same (`ab-20261220-201431.md`: every row 0.78 to 1.03 of alpha.160, those above 1.00 inside the 3 % floor). The unit tests compare 400 random rule lists
+  with a plain scan of them, `fuzz_response_headers` does the same for any input, and the integration
+  suite asks for both names over HTTP/1.1, HTTP/2 and HTTP/3.
+
 ## 0.1.0-alpha.160 (2026-12-20)
 
 - **A preset's never-served files are exactly the files it lists, and a site's own location at one

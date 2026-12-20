@@ -1,7 +1,7 @@
 // libFuzzer target for [[site.response_headers]] (core/response_rules.hpp, core/response_fields.hpp,
 // docs/headers.md 2): the input is rules, one per line (path, flags, verb, name, value, endings,
-// separated by tabs; flags 'e' exact, 's' success only), up to an empty line, then probes (path,
-// status, served file, flags, then the answer's own fields as name:value separated by tabs; flags
+// separated by tabs; flags 'e' exact, 'r' a pattern, 's' success only), up to an empty line, then
+// probes (path, status, served file, flags, then the answer's own fields as name:value separated by tabs; flags
 // 'p' behind a password, 'o' the fields sit in agensio's own block, 'u' an application's answer,
 // 'a' the request carried Authorization).
 // The rules load as path_check's preview loads them (the parse, checks and resolution of a site
@@ -20,7 +20,8 @@
 //     one it lacks and for Expires, in its Cache-Control); and one that is one user's (Set-Cookie,
 //     Vary naming Cookie or Authorization or "*", a request with Authorization) gets no line from
 //     a rule that lets a shared cache keep it (docs/headers.md 2.4);
-//   - the node's decisions agree with a scan of every rule for the most specific one naming a field,
+//   - the node's decisions, the patterns' variant of it included, agree with a scan of every rule for
+//     the most specific one naming a field (exact, the first pattern written, the longest prefix),
 //     the security baseline's (docs/headers.md 4: the site is php, static or without app by the
 //     input's length) below the written ones at its path, its nosniff leaving an application's
 //     answer as it was.
@@ -96,14 +97,20 @@ void check_decisions(const HeaderSet& hs) {
         for (std::size_t j = i + 1; j < hs.fields.size(); ++j) assert(!Headers::iequals(hs.fields[i].name, hs.fields[j].name));
 }
 
+// Whether the rule takes this path.
+bool takes(const HeaderRule& r, std::string_view path, linre::Scratch& scratch) {
+    return r.regex ? r.pattern.test(path, scratch) : agensio::response_rules::covers(r.path, r.exact, path);
+}
+
 // The most specific rule naming `name` that applies to an answer of this kind and file, by a scan.
 const HeaderRule* scan(const std::vector<HeaderRule>& rules, std::string_view path, bool success, std::string_view file, std::string_view name,
-                       FieldDecision::Verb& verb, std::string& value) {
+                       FieldDecision::Verb& verb, std::string& value, linre::Scratch& scratch) {
+    auto rank = [](const HeaderRule& r) { return r.exact ? 2 : r.regex ? 1 : 0; };
     const HeaderRule* best = nullptr;
     bool best_ending = false;
     const std::string file_l = lower(file.substr(file.rfind('/') == std::string_view::npos ? 0 : file.rfind('/') + 1));
     for (const HeaderRule& r : rules) {
-        if (!agensio::response_rules::covers(r.path, r.exact, path) || (!success && r.success_only)) continue;
+        if (!takes(r, path, scratch) || (!success && r.success_only)) continue;
         bool names = false;
         FieldDecision::Verb v{};
         std::string val;
@@ -118,10 +125,10 @@ const HeaderRule* scan(const std::vector<HeaderRule>& rules, std::string_view pa
                 has = has || (file_l.size() > e.size() + 1 && file_l.compare(file_l.size() - e.size() - 1, std::string::npos, "." + e) == 0);
             if (file.empty() || !has) continue;
         }
-        // Longer path, then exact before prefix, then (one path and match) a written rule before the
-        // security baseline's, then a rule whose endings the file has.
-        const bool same_place = best && r.path.size() == best->path.size() && r.exact == best->exact;
-        const bool better = !best || r.path.size() > best->path.size() || (r.path.size() == best->path.size() && r.exact && !best->exact) ||
+        // An exact rule, then the first pattern written, then the longer prefix; at one place a written
+        // rule before the security baseline's, then a rule whose endings the file has.
+        const bool same_place = best && !r.regex && rank(r) == rank(*best) && r.path.size() == best->path.size();
+        const bool better = !best || rank(r) > rank(*best) || (rank(r) == 0 && rank(*best) == 0 && r.path.size() > best->path.size()) ||
                             (same_place && !r.baseline && best->baseline) || (same_place && r.baseline == best->baseline && ending && !best_ending);
         if (!better) continue;
         best = &r;
@@ -149,6 +156,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         agensio::json::Value r = agensio::json::Value::object().set("path", std::string(f[0]));
         const std::string_view flags = f.size() > 1 ? f[1] : std::string_view();
         if (flags.find('e') != std::string_view::npos) r.set("match", "exact");
+        else if (flags.find('r') != std::string_view::npos) r.set("match", "regex");
         if (flags.find('s') != std::string_view::npos) r.set("when", "success");
         const std::string_view verb = f.size() > 2 ? f[2] : std::string_view("set");
         const std::string name(f.size() > 3 ? f[3] : std::string_view("X-A"));
@@ -167,14 +175,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     site.app = size % 3 == 0 ? "php" : size % 3 == 1 ? "static" : "";  // the first two with the security baseline
     if (!agensio::load_response_header_rules(rules, site).empty()) return 0;  // refused, as a load would
     const agensio::ResponseRules& rr = site.response_headers;
-    for (const auto& n : rr.nodes) {
-        check_decisions(n.success);
-        check_decisions(n.other);
-        for (const auto& e : n.by_ending) {
-            check_decisions(e.success);
-            check_decisions(e.other);
+    for (const auto* nodes : {&rr.nodes, &rr.variants})
+        for (const auto& n : *nodes) {
+            check_decisions(n.success);
+            check_decisions(n.other);
+            for (const auto& e : n.by_ending) {
+                check_decisions(e.success);
+                check_decisions(e.other);
+            }
+            for (const auto& step : n.patterns) assert(step.variant < rr.variants.size());
         }
-    }
+    linre::Scratch scratch;
 
     std::size_t probes = 0;
     for (const std::string_view line : split(probe_text, '\n')) {
@@ -196,7 +207,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
 
         agensio::Stream s;
-        s.header_node = rr.lookup(path);
+        s.header_node = rr.node_for(path, scratch);
         if (!file.empty()) agensio::response_fields::served_file(s, file);
         s.response.status = status;
         s.auth.protected_path = guarded;
@@ -215,13 +226,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             for (const auto& n : named) {
                 FieldDecision::Verb verb{};
                 std::string value;
-                const HeaderRule* best = scan(rr.rules, path, success, s.header_ending ? file : std::string_view(), n, verb, value);
+                const HeaderRule* best = scan(rr.rules, path, success, s.header_ending ? file : std::string_view(), n, verb, value, scratch);
                 const int i = agensio::response_fields::find(hs, n);
                 assert((best == nullptr) == (i < 0));
                 if (best) assert(hs.fields[static_cast<std::size_t>(i)].verb == verb && hs.fields[static_cast<std::size_t>(i)].value == value);
             }
         } else {
-            for (const auto& r : rr.rules) assert(!agensio::response_rules::covers(r.path, r.exact, path));
+            for (const auto& r : rr.rules) assert(!takes(r, path, scratch));
         }
 
         // What goes out, by name: the answer's own fields, then the rules'.

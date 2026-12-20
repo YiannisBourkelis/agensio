@@ -1,10 +1,11 @@
 // [[site.response_headers]] (docs/headers.md 2, alpha.89): the fields a site sets, defaults or
 // removes by path, resolved per field when the configuration loads. For each field the most
-// specific rule naming it decides (the longest path; at one path an exact rule before a prefix);
-// rules naming different fields all apply, and the order they are written in never matters. The
-// result is one node per rule path, each with what a successful answer (2xx, 304) and any other
-// answer get, so a request finds its node once, when its site is known, and the writers and the
-// upstream loop apply it (core/response_fields.hpp). A site with `app` also has the security
+// specific rule naming it decides (an exact rule, else the first pattern written that takes the
+// path, else the longest prefix); rules naming different fields all apply, and only among patterns
+// does the order they are written in matter. The result is one node per rule path, each with what a
+// successful answer (2xx, 304) and any other answer get, and for each set of patterns that can
+// decide something there a variant of it; so a request finds its node once, when its site is known,
+// and the writers and the upstream loop apply it (core/response_fields.hpp). A site with `app` also has the security
 // baseline's rules (docs/headers.md 4); a site with neither has no nodes and pays one test of an
 // empty vector.
 #pragma once
@@ -15,12 +16,16 @@
 #include <string_view>
 #include <vector>
 
+#include "linre.hpp"
+
 namespace agensio {
 
 // One rule as written, kept for -t --explain and the control plane.
 struct HeaderRule {
-    std::string path;  // normalised; a prefix without its trailing '/' ("/" stays)
+    std::string path;  // normalised; a prefix without its trailing '/' ("/" stays); a regex rule's pattern as written
     bool exact = false;
+    bool regex = false;     // match = "regex": `path` is a pattern of the whole path (never with endings)
+    linre::Regex pattern;   // compiled, for a regex rule
     bool success_only = false;  // when = "success"
     std::vector<std::pair<std::string, std::string>> set, fallback;  // fallback: the `default` table
     std::vector<std::string> remove;
@@ -72,11 +77,18 @@ struct EndingSets {
     HeaderSet success, other;
 };
 
+// A pattern that can still decide a field at a node, and the node to take once it matched.
+struct PatternStep {
+    linre::Regex pattern;
+    std::uint32_t variant = 0;  // an index into ResponseRules::variants (a copy of the site keeps it)
+};
+
 struct HeaderNode {
     std::string path;  // as HeaderRule::path
     bool exact = false;
     HeaderSet success, other;  // 2xx and 304; every other answer (when = "always" rules only)
     std::vector<EndingSets> by_ending;  // one per ending a rule of the node names, the longest first
+    std::vector<PatternStep> patterns;  // in the order written; none where no pattern can decide anything
 };
 
 namespace response_rules {
@@ -91,6 +103,9 @@ inline bool iequal_prefix(std::string_view path, std::string_view prefix) noexce
     }
     return true;
 }
+
+// One rule path: the same letters in any case.
+inline bool same_path(std::string_view a, std::string_view b) noexcept { return a.size() == b.size() && iequal_prefix(a, b); }
 
 // As the access rules: a prefix covers its path and everything below it on a segment boundary, in
 // any capitalisation ("/admin": /admin, /Admin/ and /admin/x, never /administrator); "/" covers the
@@ -131,11 +146,24 @@ inline const EndingSets* ending_sets(const HeaderNode& node, std::string_view fi
 struct ResponseRules {
     std::vector<HeaderRule> rules;  // as written
     std::vector<HeaderNode> nodes;  // longest path first, an exact node before the prefix one of its path; "/" last
+    std::vector<HeaderNode> variants;  // a node once some of its patterns matched, found through PatternStep::variant
     std::array<std::uint64_t, 4> first{};  // the first byte after '/' of every node path but "/"
     bool endings = false;                  // some rule names endings: a served file's name is looked up
     bool empty() const noexcept { return nodes.empty(); }
 
-    // The node deciding `path` (normalised), or null when no rule covers it.
+    // The node whose decisions the answers of `path` (normalised) get, or null when no rule covers it:
+    // the rule path's, then the variant of it the patterns lead to. A node without patterns, every one
+    // of a site without a regex rule, costs one test more.
+    const HeaderNode* node_for(std::string_view path, linre::Scratch& scratch) const noexcept {
+        const HeaderNode* n = lookup(path);
+        return n && !n->patterns.empty() ? refine(n, path, scratch) : n;
+    }
+    // The node `n` leads to for `path`: its patterns asked in the order written, the first that
+    // matches taking its variant, whose own patterns are those written after it. In response_rules.cpp,
+    // out of the routing code's file.
+    const HeaderNode* refine(const HeaderNode* n, std::string_view path, linre::Scratch& scratch) const noexcept;
+
+    // The node of the rule path deciding `path`, its patterns not asked; null when no rule covers it.
     const HeaderNode* lookup(std::string_view path) const noexcept {
         if (nodes.empty()) return nullptr;
         const unsigned char c = response_rules::first_byte(path);

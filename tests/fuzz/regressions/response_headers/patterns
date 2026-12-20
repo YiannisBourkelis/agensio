@@ -1,0 +1,13 @@
+/static/	s	set	Cache-Control	public, max-age=300
+/static/		set	X-D	d
+^/static/.+\.[0-9a-f]{12}\.[^./]+$	rs	set	Cache-Control	public, max-age=31536000, immutable
+^/(static|app)/.*$	r	set	X-D	p
+(?i)^/static/.*\.css$	r	remove	X-D
+/static/a.css	e	default	X-D	e
+
+/static/css/base.55e7cbb9ba48.css	d	/w/static/css/base.55e7cbb9ba48.css	
+/static/css/base.css	d	/w/static/css/base.css	
+/static/a.css	d	/w/static/a.css		X-D:own
+/STATIC/B.CSS	,		
+/app/x	d		u	X-D:app	Cache-Control:no-store
+/none	d		

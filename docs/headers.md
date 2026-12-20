@@ -1,7 +1,8 @@
 # Response headers: `[[site.response_headers]]` and the security baseline
 
 > **Status: built.** `hsts` (section 5) since 0.1.0-alpha.75; `[[site.response_headers]]` (section
-> 2) since 0.1.0-alpha.89, its `endings` since alpha.90, `path_check`'s fields and preview (section 7)
+> 2) since 0.1.0-alpha.89, its `endings` since alpha.90, its patterns (`match = "regex"`) since
+> alpha.161, `path_check`'s fields and preview (section 7)
 > since alpha.92; the baseline per preset and `response_headers_baseline` (section 4), the managed
 > sites' fields, `agensio ctl`'s flags and `path_check`'s `response_headers_offer` (sections 6 and 7)
 > since alpha.94, with health's `response_headers_suggested` and `response_headers_offer_declined`
@@ -55,8 +56,8 @@ Inside one answer the order is fixed:
 
 | field | values | default |
 |---|---|---|
-| `path` | a normalised URL path (`/`, `/assets/`, `/embed/widget.html`) | required |
-| `match` | `"prefix"` (whole segments) or `"exact"` | `"prefix"` |
+| `path` | a normalised URL path (`/`, `/assets/`, `/embed/widget.html`), or with `match = "regex"` a pattern of the whole path | required |
+| `match` | `"prefix"` (whole segments), `"exact"`, or `"regex"` (0.1.0-alpha.161) | `"prefix"` |
 | `set` | a table of field names and values: the field is sent with this value, replacing every copy the answer had | none |
 | `default` | a table of field names and values: the field is sent only when the answer has none | none |
 | `remove` | a list of field names: every copy is deleted | none |
@@ -76,6 +77,16 @@ application's route served from its shell; and a `/sitemap.xml` that PHP generat
 Yoast, Shopware) is the application's, untouched by a rule meant for `.xml` files on disk. That is
 how nginx behaves too: a `location ~ \.xml$` loses its fields when the request falls back to PHP.
 
+**A pattern reads the address** (0.1.0-alpha.161). With `match = "regex"`, `path` is a pattern in
+the syntax of rewrite rules (`docs/configuration.md` 14d): it describes the whole path, from its first
+`/` to its end, and is matched against the decoded, normalised path the client asked for, never the
+query. It is for names no prefix tells apart, a build's hashed files beside plain ones in one
+directory (3.5). A pattern keeps the case of its letters, as files on disk do, where a prefix takes
+any capitalisation; `(?i)` at its start takes both. `endings` is refused beside a pattern, which says
+the ending itself. A pattern that could match in the middle of a path, that no path beginning with
+`/` can match, or that needs a back-reference or look-around is refused at load, saying what to write;
+matching takes linear time whatever the path.
+
 ```toml
 [[site.response_headers]]
 path = "/"
@@ -87,10 +98,12 @@ remove = ["X-Powered-By"]
 ### 2.2 Which rule decides: per field, the longest
 
 **For each field, the most specific rule that names it decides; rules that name different fields
-all apply.** The most specific is the one with the longest path; at the same path, an exact rule
-before a prefix, and a rule whose `endings` the served file has before one without `endings`. The
-order the rules are written in never matters, and nothing is inherited or dropped as a block: a
-deeper rule changes the fields it names and no others.
+all apply.** The most specific is an exact rule for the path, else the first pattern in the order
+written that takes the path, else the prefix rule with the longest path; at one path a rule whose
+`endings` the served file has decides before one without `endings`. Only between patterns does the
+order the rules are written in matter, since no pattern is longer than another, and nothing is
+inherited or dropped as a block: a rule changes the fields it names and no others. Rewrite rules
+are ranked the same way.
 
 ```toml
 [[site.response_headers]]
@@ -342,6 +355,29 @@ or `immutable`, without `no-store` or `no-cache`, on a path whose location falls
 agensio serves; the fix is the directory's own location with `try_files = ["$uri", "=404"]`, as the
 cookbook's single-page application recipe has it.
 
+**Hashed names beside plain ones in one directory** (0.1.0-alpha.161): Vite writes
+`/build/manifest.json` beside `/build/assets/app-B-Oa6b95.css`, Django's `collectstatic` keeps
+`base.css` beside `base.55e7cbb9ba48.css`. The directory gets a short lifetime, and a pattern gives
+the names with a hash their year; the pattern decides the field it names for the paths it takes, and
+everything else of the prefix rule stays on them:
+
+```toml
+[[site.response_headers]]
+path = "/static/"
+when = "success"
+set = { "Cache-Control" = "public, max-age=300" }
+
+[[site.response_headers]]
+path = '^/static/.+\.[0-9a-f]{12}\.[^./]+$'      # Django's base.55e7cbb9ba48.css
+match = "regex"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
+```
+
+A pattern that says `immutable` and also takes a name with no hash (`app.css`, `index.html`) is noted
+(`header_pattern_plain_name`, section 7): such a file would keep its old content in browsers for the
+whole lifetime.
+
 ### 3.6 What an application discloses
 
 ```toml
@@ -369,8 +405,9 @@ then, once the browser's console stays clean, the same value as `Content-Securit
 
 - **Conditions** on method, query, client address or country: none. The answer depends on the path
   and on success or not, nothing else.
-- **Variables and regular expressions**: none, for the same reasons as in redirects (the record of
-  CVEs in rewrite engines, and the "which rule fired" question).
+- **Variables**: none, for the same reasons as in redirects (the record of CVEs in rewrite engines,
+  and the "which rule fired" question). A pattern chooses the paths of a rule, never its values: the
+  groups of `match = "regex"` are not for `set`, whose `$` stays refused.
 - **Cookie flags** (`Secure`, `HttpOnly`, `SameSite` on the application's cookies): not by editing
   `Set-Cookie`; a typed setting later if a real case needs it.
 - **Appending to a list field** (a second `Link`, a second, narrowing CSP): not in the first step.
@@ -487,8 +524,9 @@ application's value once per site and health reports `hsts_narrows_application`.
 - **Refused at load**: a name of section 2.5; a value outside section 2.6; a freshness-granting cache
   field without `when = "success"`; two rules with the same `path`, `match` and `endings` naming the
   same field; a field named in two verbs of one rule; an ending agensio never serves as a file
-  (`php` on a PHP site, an ending the preset refuses); more than 64 rules or names, or 16 KB of
-  values.
+  (`php` on a PHP site, an ending the preset refuses); a pattern (2.1) not tied to both ends of the
+  path, that no path can match, with `endings`, or written without `match = "regex"`; more than 64
+  rules or names, 16 KB of values, or 256 KB of compiled patterns.
 - **Warned**: a `set` of `Content-Security-Policy` on a site with `app` other than `static` (the
   application may send its own: use `default`); a `set` of a `Cache-Control` lifetime on such a site
   (`header_cache_set`: the guards of 2.4 keep the application's restrictions and a cookie's answer,
@@ -496,7 +534,8 @@ application's value once per site and health reports `hsts_narrows_application`.
   than `0`; a lifetime of a day or more (or `immutable`) on a path the site's single-page fallback
   can answer (`header_cache_over_fallback`, alpha.101: the shell would be kept under an asset's
   address for that long), from a rule, or from a location's `add_headers` where it answers its own
-  fallback.
+  fallback; a pattern that says `immutable` and also takes a name with no content hash in it
+  (`header_pattern_plain_name`).
 - **`path_check`** lists every field the site decides for the path, with its value and where the
   decision came from: `referrer-policy: strict-origin-when-cross-origin (baseline wordpress,
   default: the application's own wins)`, `x-content-type-options: nosniff (baseline, on the files
@@ -543,7 +582,10 @@ lookup, one test of an empty pointer where the answer leaves, measured flat. Wit
   first-byte bitmap like the access rules' and a longest-prefix search over at most 64 paths. The
   result is carried on the request, not the response, so an error page made later keeps it. Rules
   with `endings` add one lookup by the served file's ending, made when agensio picks the file, on
-  sites that have such rules.
+  sites that have such rules. A pattern is asked after that search, on the paths below the part of it
+  that every match begins with (`/build/` of `^/build/.+$`) and nowhere else: one match in linear
+  time, whose outcome names a list resolved at load like the others. On a path no pattern can
+  decide, and on every site without one, that is one test.
 - **HTTP/1**: the resolved fields are one prebuilt text block per path and kind of answer (success
   or not; agensio's own or the application's, for the baseline's `nosniff`), appended to the head,
   borrowed without a copy when nothing else is added, as the listener's `alt-svc` line is today.

@@ -794,49 +794,62 @@ asks the server again for files that never change.
 server_name = ["example.com", "www.example.com"]
 root = "/var/www/example.com/web"
 
-[[site.location]]
-path = "/build/"
-add_headers = { "Cache-Control" = "public, max-age=300", "X-Content-Type-Options" = "nosniff" }
-hashed_names = '^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'    # Vite's name-<8 characters>.ext
-add_headers_hashed = { "Cache-Control" = "public, max-age=31536000, immutable" }
+[[site.response_headers]]
+path = "/build/"                                     # every file of the build: five minutes
+when = "success"
+set = { "Cache-Control" = "public, max-age=300" }
+
+[[site.response_headers]]
+path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'     # Vite's name-<8 characters>.ext: a year
+match = "regex"
+when = "success"
+set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 ```
 
-**What it does.** `hashed_names` is asked of the file's name alone, the last segment of the path
-(`app-B-Oa6b95.css` for `/build/assets/app-B-Oa6b95.css`), and must describe the whole name, `^`
-to `$`. A name it takes gets `add_headers_hashed`'s fields, each in place of `add_headers`' field of
-its name, the other fields of `add_headers` on both (`nosniff` above); any other name gets
-`add_headers`. A directory's index, a 404 and an application's answer get neither: the keys are
-for a location that serves files, and refused on one that proxies or runs scripts. The pattern
-belongs to the tool that writes the names; write it single-quoted, so its backslashes stay
+**What it does.** The first rule covers the directory; the second is a pattern of the whole path and
+decides `Cache-Control` for the paths it takes: for each field an exact rule decides first, then a
+pattern, then the longest prefix. So `/build/assets/app-B-Oa6b95.css` gets the year and
+`/build/manifest.json` the five minutes, and any other field a rule gives `/build/` reaches both.
+`when = "success"` keeps a missing file's 404 out of caches. The pattern belongs to the tool that
+writes the names; write it in single quotes, so its backslashes stay, from `^/` to `$`
 ([pattern syntax](../configuration.md#14d-rewrite-rules-siterewrite)):
 
-| Build tool | Its names | `hashed_names` |
+| Build tool | Its names | The pattern's `path` |
 |---|---|---|
-| Vite (Laravel, Statamic, most front ends) | `app-B-Oa6b95.css` | `'^.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` |
-| Django's ManifestStaticFilesStorage (Wagtail) | `base.55e7cbb9ba48.css` | `'^.+\.[0-9a-f]{12}\.[^.]+$'` |
-| webpack's `[name].[contenthash].js` | `main.4c9a1b7e2f3d5a6b8c0e.js` | `'^.+\.[0-9a-f]{20}\.[^.]+$'` |
+| Vite (Laravel, Statamic, most front ends) | `app-B-Oa6b95.css` | `'^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` |
+| Django's ManifestStaticFilesStorage (Wagtail) | `base.55e7cbb9ba48.css` | `'^/static/.+\.[0-9a-f]{12}\.[^./]+$'` |
+| webpack's `[name].[contenthash].js` | `main.4c9a1b7e2f3d5a6b8c0e.js` | `'^/assets/.+\.[0-9a-f]{20}\.[^./]+$'` |
 
-A pattern that also takes a name without a hash (`app.css`, `index.html`) is said at `agensio -t`,
-in the error log and in health (`hashed_names_plain`): such a file would keep its old content in
-browsers for a year. The `django` and `wagtail` presets write Django's form on their `/static/`;
-a location at that path with only `add_headers`, `hashed_names` and `add_headers_hashed` joins the
-preset's, its pattern taking the preset's place (a project that builds its assets with Vite).
+Easy to get wrong: a pattern that also takes a name without a hash (`app.css`, `index.html`), whose
+old content browsers would then keep for a year; `agensio -t`, the error log and health say so
+(`header_pattern_plain_name`). Vite's form cannot tell a hash from a word of eight letters after a
+dash (`menu-language.css`), so give such a file another name. A pattern keeps the case of its
+letters, where a prefix takes any. Several patterns are asked in the order they are written.
 
 **Check it.**
 
 ```sh
 curl -sI http://example.com/build/assets/app-B-Oa6b95.css | grep -i cache-control   # max-age=31536000, immutable
 curl -sI http://example.com/build/manifest.json | grep -i cache-control              # max-age=300
-agensio ctl path-check example.com /build/assets/app-B-Oa6b95.css                     # location: "hashed_name": true
+agensio ctl path-check example.com /build/assets/app-B-Oa6b95.css                     # response_headers: each field and the rule that decides it
 ```
 
-**On a managed site.** No field writes these keys: `--cache` gives a whole directory one lifetime.
-Root writes the location in the site's root additions file
-([root additions](hosting.md#something-no-field-covers-the-root-additions-file)), `[[location]]` with the
-keys above.
+**On a managed site.** The same two rules, from a JSON list:
 
-**Reference:** [Locations](../configuration.md#6-locations-the-reference),
-[Django and Wagtail](../configuration.md#4e-django-and-wagtail-app--django-app--wagtail).
+```sh
+cat > rules.json <<'EOF'
+[{"path": "/build/", "when": "success", "set": {"Cache-Control": "public, max-age=300"}},
+ {"path": "^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$", "match": "regex", "when": "success",
+  "set": {"Cache-Control": "public, max-age=31536000, immutable"}}]
+EOF
+agensio ctl site-update example.com --response-headers-file rules.json --yes --reason "a year for hashed names"
+```
+
+**MCP:** `site_update` with `response_headers` set to that list, the site's other rules beside them (the
+list is sent whole); `path_check` with the same list shows the answer before anything changes.
+
+**Reference:** [Response headers](../configuration.md#14c-response-headers-siteresponse_headers),
+[headers.md](../headers.md) 3.5.
 
 ## The security baseline a preset site gets
 

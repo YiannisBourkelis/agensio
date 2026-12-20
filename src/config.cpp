@@ -1929,9 +1929,36 @@ bool cors_origin(std::string_view v) {
     return !authority.empty() && authority.find_first_of("/?#, @") == std::string_view::npos;
 }
 
+// A pattern rule that keeps a file for good (immutable, RFC 8246: the content never changes under this
+// name) is for names that carry their content's hash. Where it also takes a name with none, the file's
+// old content stays in browsers after a change: the names every site has are asked, in the directory
+// the pattern's paths begin with.
+void note_pattern_names(SiteConfig& site) {
+    linre::Scratch scratch;
+    for (const HeaderRule& r : site.response_headers.rules) {
+        if (!r.regex) continue;
+        bool immutable = false;
+        for (const auto* fields : {&r.set, &r.fallback})
+            for (const auto& [name, value] : *fields)
+                if (Headers::iequals(name, "cache-control"))
+                    private_cache::for_each_directive(value, [&](std::string_view d) { immutable = immutable || private_cache::iequal(d, "immutable"); });
+        if (!immutable) continue;
+        std::string dir = r.pattern.lead("/", rewrite::path_bytes()).bytes;
+        dir.resize(dir.rfind('/') + 1);
+        for (const char* name : {"app.css", "app.js", "style.min.css", "index.html", "logo.png", "favicon.ico", "manifest.json", "robots.txt", "service-worker.js"}) {
+            if (!r.pattern.test(dir + name, scratch)) continue;
+            site.header_notes.emplace_back("header_pattern_plain_name", "the rule for " + r.path + " says immutable, and it takes " + dir + name +
+                                                                            ", a name with no content hash in it: browsers keep such a file's old content after it "
+                                                                            "changes, for the rule's whole lifetime");
+            break;
+        }
+    }
+}
+
 }  // namespace
 
-void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConfig& site, const std::string& where) {
+// `known`: the patterns the load has compiled so far (Config::path_patterns).
+void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConfig& site, const std::string& where, rewrite::Patterns* known) {
     const auto* arr = n.as_array();
     if (!arr) fail(where + ": 'response_headers' must be an array of tables ([[site.response_headers]])");
     ResponseRules& rr = site.response_headers;
@@ -1945,15 +1972,24 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
         HeaderRule r;
         const auto path = (*t)["path"].value<std::string>();
         if (!path) fail(w + ".path is required: the path the rule covers, such as \"/assets/\", or \"/\" for the whole site");
-        if (const std::string why = check_access_path(*path); !why.empty()) fail(w + ".path: " + why);
-        r.path = *path;
         const std::string match = (*t)["match"].value_or(std::string("prefix"));
-        if (match != "prefix" && match != "exact") fail(w + ".match must be \"prefix\" (the path and everything below it, whole segments) or \"exact\"");
+        if (match != "prefix" && match != "exact" && match != "regex")
+            fail(w + ".match must be \"prefix\", \"exact\" or \"regex\": the path and everything below it (whole segments), the path alone, or a pattern of the whole path");
         r.exact = match == "exact";
-        if (!r.exact && r.path.size() > 1 && r.path.back() == '/') r.path.pop_back();  // "/assets/" covers what "/assets" does
+        r.regex = match == "regex";
+        r.path = *path;
+        if (r.regex) {
+            if (const std::string why = rewrite::compile_path_pattern(*path, "path", r.pattern, known); !why.empty()) fail(w + ": " + why);
+        } else {
+            if (path->starts_with('^')) fail(w + ".path starts with '^', as a pattern does: a pattern needs match = \"regex\" on its rule");
+            if (const std::string why = check_access_path(*path); !why.empty()) fail(w + ".path: " + why);
+            if (!r.exact && r.path.size() > 1 && r.path.back() == '/') r.path.pop_back();  // "/assets/" covers what "/assets" does
+        }
         const std::string when = (*t)["when"].value_or(std::string("always"));
         if (when != "always" && when != "success") fail(w + ".when must be \"always\" (every answer) or \"success\" (2xx and 304 only)");
         r.success_only = when == "success";
+        if (t->contains("endings") && r.regex)
+            fail(w + ".endings narrows a prefix or an exact rule; with match = \"regex\" the pattern says the ending itself ('^/fonts/.+\\.woff2$')");
         if (t->contains("endings")) {
             const toml::array* list = (*t)["endings"].as_array();
             if (!list || list->empty())
@@ -2054,7 +2090,7 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
         if (!any) fail(w + ": a rule needs set, default or remove");
         // The same field twice at one path and match: which would decide is not written anywhere.
         for (const HeaderRule& o : rr.rules) {
-            if (o.exact != r.exact || o.path.size() != r.path.size() || !response_rules::iequal_prefix(o.path, r.path)) continue;
+            if (o.exact != r.exact || o.regex != r.regex || (r.regex ? o.path != r.path : !response_rules::same_path(o.path, r.path))) continue;
             // Rules with endings and without are both allowed at one path (the endings one decides for
             // its files); two whose endings meet, or two without, would leave the choice unwritten.
             // Endings meet when a file can have both: the same one, or one inside the other (gz, tar.gz).
@@ -2075,7 +2111,7 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
             const auto mine = names_of(r), theirs = names_of(o);
             for (const auto& m : mine)
                 if (std::find(theirs.begin(), theirs.end(), m) != theirs.end())
-                    fail(w + ": a second rule for " + r.path + (r.exact ? " (exact)" : "") + (r.endings.empty() ? "" : " and these endings") + " names " + m +
+                    fail(w + ": a second rule for " + r.path + (r.exact ? " (exact)" : r.regex ? " (regex)" : "") + (r.endings.empty() ? "" : " and these endings") + " names " + m +
                          "; one rule per field and path");
         }
         rr.rules.push_back(std::move(r));
@@ -2083,7 +2119,13 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
     if (rr.rules.size() > 64) fail(where + ": " + std::to_string(rr.rules.size()) + " response_headers rules, at most 64");
     if (names.size() > 64) fail(where + ": the response_headers rules name " + std::to_string(names.size()) + " fields, at most 64");
     if (value_bytes > 16384) fail(where + ": the response_headers values come to " + std::to_string(value_bytes) + " bytes, at most 16 KB");
-    build_response_headers(site, where);
+    std::size_t pattern_bytes = 0;
+    for (const HeaderRule& r : rr.rules)
+        if (r.regex) pattern_bytes += r.pattern.memory();
+    if (pattern_bytes > rewrite::kMaxPatternBytes)
+        fail(where + ": the response_headers patterns hold " + std::to_string((pattern_bytes + 1023) / 1024) + " KB once compiled, and a site may hold " +
+             std::to_string(rewrite::kMaxPatternBytes / 1024) + " KB: shorten their counted repeats ('x{n,m}')");
+    note_pattern_names(site);
 }
 
 // endings (docs/headers.md 7): an ending agensio never serves as a file on this site is a rule that
@@ -2117,11 +2159,8 @@ void check_header_endings(const SiteConfig& site, const std::string& where) {
 // proposed ones anew.
 void add_security_baseline(SiteConfig& site, const std::string& where) {
     ResponseRules& rr = site.response_headers;
-    const bool had = std::erase_if(rr.rules, [](const HeaderRule& r) { return r.baseline; }) > 0;
-    if (!site.response_headers_baseline.value_or(!site.app.empty())) {
-        if (had) build_response_headers(site, where);
-        return;
-    }
+    std::erase_if(rr.rules, [](const HeaderRule& r) { return r.baseline; });
+    if (!site.response_headers_baseline.value_or(!site.app.empty())) return;
     std::vector<HeaderRule> add(2);
     add[0].fallback = {{"Referrer-Policy", "strict-origin-when-cross-origin"}};
     add[0].remove = {"X-Powered-By"};
@@ -2163,7 +2202,6 @@ void add_security_baseline(SiteConfig& site, const std::string& where) {
         r.baseline = true;
         rr.rules.push_back(std::move(r));
     }
-    build_response_headers(site, where);
 }
 
 // [[site.auth]] (2026-10-08, docs/configuration.md 19b, design section 25). A user file is read
@@ -2711,7 +2749,7 @@ void parse_rewrites(const toml::array& arr, SiteConfig& site, Config& cfg, const
         site.rewrites = kept->second;
     } else {
         rewrite::Problem problem;
-        site.rewrites = rewrite::build(site.rewrite_specs, problem, &cfg.rewrite_patterns);
+        site.rewrites = rewrite::build(site.rewrite_specs, problem, &cfg.path_patterns);
         if (!site.rewrites)
             fail(where + (problem.rule == rewrite::Problem::site ? std::string(" [[site.rewrite]]") : " [[rewrite]] #" + std::to_string(problem.rule + 1)) +
                  ": " + problem.message);
@@ -3059,7 +3097,8 @@ void note_cache_over_fallback(SiteConfig& site) {
         const std::string* value = lasting(r.set);
         if (!value) value = lasting(r.fallback);
         if (!value) continue;
-        const std::string probe = r.exact ? r.path : (r.path == "/" ? std::string("/x") : r.path + "/x");
+        const std::string probe = r.regex   ? r.pattern.lead("/", rewrite::path_bytes()).bytes  // the directory every path it takes begins with
+                                  : r.exact ? r.path : (r.path == "/" ? std::string("/x") : r.path + "/x");
         const TryStep* fb = shell(Router::location(site, probe));
         if (!fb) continue;
         if (!r.endings.empty()) {
@@ -3503,7 +3542,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     if (t.contains("access")) parse_access(t["access"], cfg, site, where);
     if (t.contains("refuse")) parse_refuse(t["refuse"], site, where);
     if (t.contains("auth")) parse_auth(t["auth"], cfg, site, base_dir, where);
-    if (t.contains("response_headers")) parse_response_headers(t["response_headers"], site, where);
+    if (t.contains("response_headers")) parse_response_headers(t["response_headers"], site, where, &cfg.path_patterns);
     if (t.contains("response_headers_offer_declined")) {
         const toml::array* list = t["response_headers_offer_declined"].as_array();
         if (!list) fail(where + ".response_headers_offer_declined must be a list of field names: [\"X-Frame-Options\"] (the offered fields the site must not send)");
@@ -3624,6 +3663,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     check_rewrites(site, cfg, where);
     check_header_endings(site, where);
     add_security_baseline(site, where);
+    build_response_headers(site, where);
     note_cache_over_fallback(site);
     cfg.sites.push_back(std::move(site));
 }
@@ -4123,8 +4163,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
                 << "; a [[site.response_headers]] rule naming one of them decides instead\n";
         for (const auto& r : site.response_headers.rules) {
             if (r.baseline) continue;
-            out << "\n[[site.response_headers]]\npath = \"" << (r.path.size() > 1 && !r.exact ? r.path + "/" : r.path) << "\"\n";
+            out << "\n[[site.response_headers]]\npath = " << toml_text(r.path.size() > 1 && !r.exact && !r.regex ? r.path + "/" : r.path) << "\n";
             if (r.exact) out << "match = \"exact\"\n";
+            if (r.regex) out << "match = \"regex\"\n";
             if (r.success_only) out << "when = \"success\"\n";
             if (!r.endings.empty()) {
                 out << "endings = [";
@@ -5572,7 +5613,10 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
         cfg.rewrite_sets = running->rewrite_sets;  // a list that did not change is not compiled again
         for (const auto& [rules, set] : running->rewrite_sets)  // nor a pattern a list held
             for (const rewrite::Kind& kind : set->kinds)
-                for (std::size_t i = 0; i < kind.patterns.size(); ++i) cfg.rewrite_patterns.emplace(kind.patterns[i].pattern(), kind.patterns[i]);
+                for (std::size_t i = 0; i < kind.patterns.size(); ++i) cfg.path_patterns.emplace(kind.patterns[i].pattern(), kind.patterns[i]);
+        for (const SiteConfig& site : running->sites)
+            for (const HeaderRule& r : site.response_headers.rules)
+                if (r.regex) cfg.path_patterns.emplace(r.path, r.pattern);
     }
     std::error_code ec;
     cfg.config_path = fs::absolute(path, ec);
@@ -6160,7 +6204,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
             if (site.rewrites) used.insert(site.rewrites.get());
         std::erase_if(cfg.rewrite_sets, [&](const auto& entry) { return !used.contains(entry.second.get()); });
     }
-    cfg.rewrite_patterns = rewrite::Patterns();
+    cfg.path_patterns = rewrite::Patterns();
     return cfg;
 }
 
@@ -6946,127 +6990,198 @@ std::string load_site_compression(const json::Value& own, const CompressionConfi
     return "";
 }
 
+namespace {
+
+// One kind of answer's decisions (2xx and 304, or any other) for the rules that cover a path, given as
+// steps from the broadest to the most specific, each the rules of one path: a later step's decision
+// replaces an earlier one's, and within a step the ones naming the served file's ending come after the
+// ones without endings. The security baseline's rules, all at "/", come last of that path's and decide
+// only what no written rule there does (docs/headers.md 4.2).
+HeaderSet decide_fields(const std::vector<HeaderRule>& rules, const std::vector<std::vector<std::uint16_t>>& steps, bool success, const std::string* ending) {
+    HeaderSet hs;
+    auto decide = [&](std::uint16_t rule, const std::string& name, FieldDecision::Verb verb, const std::string& value) {
+        FieldDecision* d = nullptr;
+        for (auto& f : hs.fields)
+            if (Headers::iequals(f.name, name)) d = &f;
+        if (d && rules[rule].baseline && !rules[d->rule].baseline) return;
+        if (!d) d = &hs.fields.emplace_back();
+        d->name = name;
+        d->verb = verb;
+        d->value = value;
+        d->cache_control = Headers::iequals(name, "cache-control");
+        d->expires = Headers::iequals(name, "expires");
+        d->cache_field = d->cache_control || private_cache::shared_only_field(name);
+        d->own_only = rules[rule].own_only;
+        // What the value says to caches (docs/headers.md 2.4): a field only shared caches read gives a
+        // lifetime unless it restricts (Edge-Control's own syntax included), Expires unless it is 0. An
+        // Expires value is a date (RFC 9111 5.3) and restricts nothing: until 0.1.0-alpha.151 it was
+        // read as directives, so `Expires: no-cache` covered an application's no-cache and went out
+        // over it (fuzz_response_headers).
+        d->restricts = verb == FieldDecision::Verb::remove || d->expires ? 0 : private_cache::restrictions(value, false);
+        d->lifetime = verb != FieldDecision::Verb::remove && (d->cache_control ? private_cache::shared_lifetime(value)
+                                                              : d->cache_field ? d->restricts == 0
+                                                                               : d->expires && value != "0");
+        d->private_value.clear();
+        if (d->lifetime && d->cache_control) {
+            std::string kept;
+            private_cache::keep_directives(value, kept);
+            d->private_value = kept.empty() ? "private" : "private, " + kept;
+        }
+        d->rule = rule;
+    };
+    for (const auto& step : steps)
+        for (const bool baseline : {false, true})
+            for (const bool by_ending : {false, true})
+                for (const std::uint16_t i : step) {
+                    const HeaderRule& r = rules[i];
+                    if (r.baseline != baseline || (!success && r.success_only) || r.endings.empty() == by_ending) continue;
+                    if (by_ending && (!ending || std::none_of(r.endings.begin(), r.endings.end(),
+                                                              [&](const std::string& e) { return response_rules::ending_within(e, *ending); })))
+                        continue;
+                    for (const auto& [name, value] : r.set) decide(i, name, FieldDecision::Verb::set, value);
+                    for (const auto& [name, value] : r.fallback) decide(i, name, FieldDecision::Verb::fallback, value);
+                    for (const auto& name : r.remove) decide(i, name, FieldDecision::Verb::remove, "");
+                }
+    for (const auto& f : hs.fields) {
+        hs.cache_watch = hs.cache_watch || f.cache_field || f.expires || f.lifetime;
+        if (f.verb != FieldDecision::Verb::remove) hs.h1.append(f.name).append(": ").append(f.value).append("\r\n");
+    }
+    return hs;
+}
+
+// Access-Control-Allow-Origin: * with credentials, which browsers refuse.
+bool any_origin_with_credentials(const HeaderSet& hs) {
+    bool any = false, credentials = false;
+    for (const auto& f : hs.fields) {
+        if (f.verb == FieldDecision::Verb::remove) continue;
+        any = any || (Headers::iequals(f.name, "access-control-allow-origin") && f.value == "*");
+        credentials = credentials || (Headers::iequals(f.name, "access-control-allow-credentials") && to_lower(f.value) == "true");
+    }
+    return any && credentials;
+}
+
+// Whether `rule` decides a field of one of the node's sets.
+bool decides(const HeaderNode& node, std::uint16_t rule) {
+    auto in = [&](const HeaderSet& hs) { return std::any_of(hs.fields.begin(), hs.fields.end(), [&](const FieldDecision& f) { return f.rule == rule; }); };
+    return in(node.success) || in(node.other) ||
+           std::any_of(node.by_ending.begin(), node.by_ending.end(), [&](const EndingSets& e) { return in(e.success) || in(e.other); });
+}
+
+}  // namespace
+
 // Per field, the most specific rule naming it (docs/headers.md 2.2): one node per rule path, with
 // what a successful answer and any other one get there. A prefix node takes its ancestors' fields
 // (the prefix rules covering its path, shortest first) and then its own; an exact node the prefix
 // fields of its own path too, then its own; an `always` rule decides every answer, a `success` one
-// only 2xx and 304, so on an error the next rule naming the field decides.
+// only 2xx and 304, so on an error the next rule naming the field decides. The patterns that match
+// a path come between its prefix rules and its exact one, the last written first, so the first
+// written decides: a variant of the node for each set of them that decides something there.
 void build_response_headers(SiteConfig& site, const std::string& where) {
     ResponseRules& rr = site.response_headers;
     rr.nodes.clear();
+    rr.variants.clear();
     rr.first = {};
     rr.endings = false;
-    struct Key {
-        std::string path;
+    using response_rules::same_path;
+    struct Place {  // a rule path and the rules written for it
+        const std::string* path;
         bool exact;
+        std::vector<std::uint16_t> rules;
     };
-    std::vector<Key> keys;
-    for (const HeaderRule& r : rr.rules) {
+    struct Pattern {
+        std::uint16_t rule;
+        std::string lead;  // what every path it takes begins with
+    };
+    std::vector<Place> places;
+    std::vector<Pattern> patterns;
+    for (std::size_t i = 0; i < rr.rules.size(); ++i) {
+        const HeaderRule& r = rr.rules[i];
+        const auto id = static_cast<std::uint16_t>(i);
         rr.endings = rr.endings || !r.endings.empty();
-        if (std::none_of(keys.begin(), keys.end(), [&](const Key& k) {
-                return k.exact == r.exact && k.path.size() == r.path.size() && response_rules::iequal_prefix(k.path, r.path);
-            }))
-            keys.push_back({r.path, r.exact});
+        if (r.regex) {
+            patterns.push_back({id, r.pattern.lead("/", rewrite::path_bytes()).bytes});
+            continue;
+        }
+        auto at = std::find_if(places.begin(), places.end(), [&](const Place& p) { return p.exact == r.exact && same_path(*p.path, r.path); });
+        if (at == places.end()) at = places.insert(places.end(), Place{&r.path, r.exact, {}});
+        at->rules.push_back(id);
     }
-    auto same = [](const std::string& a, const std::string& b) { return a.size() == b.size() && response_rules::iequal_prefix(a, b); };
-    for (const Key& k : keys) {
-        HeaderNode node;
-        node.path = k.path;
-        node.exact = k.exact;
-        // The rule paths that decide here, shortest first: ancestors, the same path's prefix rules
-        // for an exact node, then the node's own.
-        std::vector<const Key*> chain;
-        for (const Key& a : keys) {
-            if (a.exact) continue;
-            if (!k.exact && same(a.path, k.path)) continue;
-            if (response_rules::covers(a.path, false, k.path)) chain.push_back(&a);
-        }
-        std::sort(chain.begin(), chain.end(), [](const Key* a, const Key* b) { return a->path.size() < b->path.size(); });
-        chain.push_back(&k);
-        // One kind of answer: at each path of the chain the rules without endings, then (for a file
-        // with `ending`) the ones naming it, each later decision replacing an earlier one. After the
-        // written rules of a path, the security baseline's only fill the fields they left undecided,
-        // so a written rule naming a field decides, its endings rule included (docs/headers.md 4.2),
-        // and the written fields keep their order. The baseline sits at "/" alone, the first path of
-        // every chain, so nothing before it can have decided a field.
-        auto fill = [&](HeaderSet& hs, bool success, const std::string* ending) {
-            for (const Key* c : chain)
-                for (const bool written : {true, false})
-                    for (const int pass : {0, 1}) {
-                        if (pass == 1 && !ending) break;
-                        for (std::size_t ri = 0; ri < rr.rules.size(); ++ri) {
-                            const HeaderRule& r = rr.rules[ri];
-                            if (r.baseline == written || r.exact != c->exact || !same(r.path, c->path) || (!success && r.success_only)) continue;
-                            if (pass == 0 ? !r.endings.empty()
-                                          : std::none_of(r.endings.begin(), r.endings.end(),
-                                                         [&](const std::string& e) { return response_rules::ending_within(e, *ending); }))
-                                continue;
-                            auto decide = [&](const std::string& name, FieldDecision::Verb verb, const std::string& value, bool own_only) {
-                                FieldDecision* d = nullptr;
-                                for (auto& f : hs.fields)
-                                    if (Headers::iequals(f.name, name)) d = &f;
-                                if (d && r.baseline) return;  // decided by a written rule of this path
-                                if (!d) d = &hs.fields.emplace_back();
-                                d->name = name;
-                                d->verb = verb;
-                                d->value = value;
-                                d->cache_control = Headers::iequals(name, "cache-control");
-                                d->expires = Headers::iequals(name, "expires");
-                                d->cache_field = d->cache_control || private_cache::shared_only_field(name);
-                                d->own_only = own_only;
-                                // What the value says to caches (docs/headers.md 2.4): a field only shared
-                                // caches read gives a lifetime unless it restricts (Edge-Control's own
-                                // syntax included), Expires unless it is 0. An Expires value is a date (RFC
-                                // 9111 5.3) and restricts nothing: until 0.1.0-alpha.151 it was read as
-                                // directives, so `Expires: no-cache` covered an application's no-cache and
-                                // went out over it (fuzz_response_headers).
-                                d->restricts = verb == FieldDecision::Verb::remove || d->expires ? 0 : private_cache::restrictions(value, false);
-                                d->lifetime = verb != FieldDecision::Verb::remove &&
-                                              (d->cache_control ? private_cache::shared_lifetime(value)
-                                               : d->cache_field ? d->restricts == 0
-                                                                : d->expires && value != "0");
-                                d->private_value.clear();
-                                if (d->lifetime && d->cache_control) {
-                                    std::string kept;
-                                    private_cache::keep_directives(value, kept);
-                                    d->private_value = kept.empty() ? "private" : "private, " + kept;
-                                }
-                                d->rule = static_cast<std::uint16_t>(ri);
-                            };
-                            for (const auto& [name, value] : r.set) decide(name, FieldDecision::Verb::set, value, r.own_only);
-                            for (const auto& [name, value] : r.fallback) decide(name, FieldDecision::Verb::fallback, value, r.own_only);
-                            for (const auto& name : r.remove) decide(name, FieldDecision::Verb::remove, "", r.own_only);
-                        }
-                    }
-            bool any_origin = false, credentials = false;
-            for (const auto& f : hs.fields) {
-                hs.cache_watch = hs.cache_watch || f.cache_field || f.expires || f.lifetime;
-                if (f.verb == FieldDecision::Verb::remove) continue;
-                hs.h1.append(f.name).append(": ").append(f.value).append("\r\n");
-                any_origin = any_origin || (Headers::iequals(f.name, "access-control-allow-origin") && f.value == "*");
-                credentials = credentials || (Headers::iequals(f.name, "access-control-allow-credentials") && to_lower(f.value) == "true");
-            }
-            if (any_origin && credentials)
-                fail(where + ": the response_headers rules for " + k.path + (ending ? " (." + *ending + " files)" : std::string()) +
-                     " send Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true, which browsers refuse; name the one origin that "
-                     "may send credentials");
-        };
-        fill(node.success, true, nullptr);
-        fill(node.other, false, nullptr);
-        std::vector<std::string> endings;  // every ending a rule of the chain names
-        for (const Key* c : chain)
-            for (const HeaderRule& r : rr.rules)
-                if (r.exact == c->exact && same(r.path, c->path))
-                    for (const std::string& e : r.endings)
+    static const std::string root = "/";  // a path no prefix rule covers starts here when a pattern may take it
+    if (!patterns.empty() && std::none_of(places.begin(), places.end(), [](const Place& p) { return !p.exact && *p.path == root; }))
+        places.push_back({&root, false, {}});
+    for (const Place& place : places) {
+        std::vector<const Place*> broader;  // the prefix rules covering this path, an exact path's own among them
+        for (const Place& p : places)
+            if (&p != &place && !p.exact && response_rules::covers(*p.path, false, *place.path)) broader.push_back(&p);
+        std::sort(broader.begin(), broader.end(), [](const Place* a, const Place* b) { return a->path->size() < b->path->size(); });
+        // The node of this path for the paths these patterns match (`matched`, in the order written).
+        auto node_of = [&](const std::vector<std::uint16_t>& matched) {
+            std::vector<std::vector<std::uint16_t>> steps;
+            for (const Place* p : broader) steps.push_back(p->rules);
+            if (!place.exact) steps.push_back(place.rules);
+            for (auto m = matched.rbegin(); m != matched.rend(); ++m) steps.push_back({*m});
+            if (place.exact) steps.push_back(place.rules);
+            std::vector<std::string> endings;  // every ending a rule of these steps names
+            for (const auto& step : steps)
+                for (const std::uint16_t i : step)
+                    for (const std::string& e : rr.rules[i].endings)
                         if (std::find(endings.begin(), endings.end(), e) == endings.end()) endings.push_back(e);
-        std::stable_sort(endings.begin(), endings.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
-        for (const std::string& e : endings) {
-            EndingSets es;
-            es.ending = e;
-            fill(es.success, true, &e);
-            fill(es.other, false, &e);
-            node.by_ending.push_back(std::move(es));
-        }
+            std::stable_sort(endings.begin(), endings.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+            auto sets = [&](HeaderSet& success, HeaderSet& other, const std::string* ending) {
+                success = decide_fields(rr.rules, steps, true, ending);
+                other = decide_fields(rr.rules, steps, false, ending);
+                if (any_origin_with_credentials(success) || any_origin_with_credentials(other))
+                    fail(where + ": the response_headers rules for " + (matched.empty() ? *place.path : rr.rules[matched.front()].path) +
+                         (ending ? " (." + *ending + " files)" : std::string()) +
+                         " send Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true, which browsers refuse; name the one origin that "
+                         "may send credentials");
+            };
+            HeaderNode node;
+            node.path = *place.path;
+            node.exact = place.exact;
+            sets(node.success, node.other, nullptr);
+            for (const std::string& e : endings) {
+                EndingSets es;
+                es.ending = e;
+                sets(es.success, es.other, &e);
+                node.by_ending.push_back(std::move(es));
+            }
+            return node;
+        };
+        // Whether a path that comes to this node can match the pattern, read off what the pattern's paths
+        // begin with: not where that differs from the node's path (which takes any case), and not where a
+        // deeper prefix rule covers it, whose node those paths come to instead.
+        auto may_match = [&](const Pattern& p) {
+            const std::size_t both = std::min(p.lead.size(), place.path->size());
+            if (!response_rules::iequal_prefix(std::string_view(p.lead).substr(0, both), std::string_view(*place.path).substr(0, both))) return false;
+            return place.exact || std::none_of(places.begin(), places.end(), [&](const Place& d) {
+                       return !d.exact && d.path->size() > place.path->size() && p.lead.size() > d.path->size() && response_rules::covers(*d.path, false, p.lead);
+                   });
+        };
+        // The patterns written from `next` on that decide something beyond the ones that matched, each
+        // with the node to take once it matches too.
+        auto steps_of = [&](auto& self, std::size_t next, const std::vector<std::uint16_t>& matched) -> std::vector<PatternStep> {
+            std::vector<PatternStep> out;
+            for (std::size_t i = next; i < patterns.size(); ++i) {
+                if (!may_match(patterns[i])) continue;
+                std::vector<std::uint16_t> with = matched;
+                with.push_back(patterns[i].rule);
+                HeaderNode node = node_of(with);
+                if (!decides(node, patterns[i].rule)) continue;
+                if (rr.variants.size() >= 1024)
+                    fail(where + ": the response_headers patterns (match = \"regex\") and the site's other rules combine in more than 1,024 ways, each worked "
+                                 "out when the configuration loads: begin each pattern with the directory it is for ('^/assets/.+$'), or name more fields in "
+                                 "one rule");
+                const auto variant = static_cast<std::uint32_t>(rr.variants.size());
+                rr.variants.push_back(std::move(node));
+                std::vector<PatternStep> after = self(self, i + 1, with);
+                rr.variants[variant].patterns = std::move(after);
+                out.push_back({rr.rules[patterns[i].rule].pattern, variant});
+            }
+            return out;
+        };
+        HeaderNode node = node_of({});
+        node.patterns = steps_of(steps_of, 0, {});
         rr.nodes.push_back(std::move(node));
     }
     // Longest path first; at one path the exact node first: lookup takes the first that covers.
@@ -7122,9 +7237,10 @@ std::string load_response_header_rules(const json::Value& rules, SiteConfig& sit
     holder.insert("response_headers", std::move(arr));
     try {
         const toml::table& rules_table = holder;
-        parse_response_headers(rules_table["response_headers"], site, "response_headers");
+        parse_response_headers(rules_table["response_headers"], site, "response_headers", nullptr);
         check_header_endings(site, "response_headers");
         add_security_baseline(site, "response_headers");
+        build_response_headers(site, "response_headers");
         note_cache_over_fallback(site);
     } catch (const std::exception& e) {
         return e.what();

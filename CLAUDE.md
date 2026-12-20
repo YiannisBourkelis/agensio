@@ -248,7 +248,8 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
 - top level, not yet moved: `config`, `path`, `mime`, `http_date`, `file`, `cache`,
   `response` (status lines, error pages), `tls_stream.hpp`, `server`, `main`.
 - `lib/linre/` (a prototype of 2026-12-13, **compiled into the server since 2026-12-17**, the design's step 2:
-  `linre.cpp` is one of `agensio_core`'s sources and `[[site.rewrite]]`'s patterns are its only user;
+  `linre.cpp` is one of `agensio_core`'s sources; its users are `[[site.rewrite]]`'s patterns and, since alpha.161,
+  those of `[[site.response_headers]]`;
   `docs/design-rewrite.md` holds the design and its decisions): the
   regular-expression engine for pattern rules, a library of its own (`linre.hpp`, `linre.cpp`, the standard
   library only; its `README.md` is the reference): linear time whatever the pattern and the text, every size
@@ -889,6 +890,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (longest first; an ending inside another counts for it, `response_rules::ending_within`), chosen by
   `response_fields::served_file` where the static handler answers with a file (its name before a twin),
   `Stream::header_ending`; `check_header_endings` refuses an ending PHP runs or the root refuses.
+  `match = "regex"` (alpha.161, `docs/headers.md` 2.1): a rule's `path` is a pattern of the whole path, compiled
+  by rewrite's `rewrite::compile_path_pattern`; per field an exact rule decides, else the first pattern written that
+  takes the path, else the longest prefix. `ResponseRules::node_for` finds the rule path's node and, where it has
+  `patterns` (one empty-vector test elsewhere), `refine` (`core/response_rules.cpp`, out of the routing
+  code's file) asks them in order, the first that matches leading to a node of `variants`, resolved at load
+  for each set of patterns that decides something there (at most 1,024 a site; a pattern is left out of the
+  nodes its lead bytes, `linre::Regex::lead`, or a deeper node rule out); note `header_pattern_plain_name`.
   `path_check` (alpha.92, `control::header_fields`) lists each field's decision for the answer it
   describes (the node of the path asked, the served file's ending), and the endpoint's
   `response_headers` query loads proposed rules on a copy of the site (`load_response_header_rules`).
@@ -934,7 +942,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   error log, health). Sites
   whose rules are the same text share one compiled set, and a reload takes the running configuration's sets with
   it (`Config::rewrite_sets`, keyed by the rules as written, pruned to what the new sites use): built because the
-  reload's figures asked for it, 2,000 sites of PrestaShop's ten patterns reloaded in 1.84 to 1.87 s and held 170 to 420 MB with every list compiled at every reload, 0.56 to 0.63 s and 57 to 68 MB now, 178 to 202 MB where every site's list is its own (`rewrite-reload-20261217-045420.md`, `-060720.md`). A pattern several lists write is compiled once (`Config::rewrite_patterns`, `rewrite::Patterns`: the compiled patterns by their text, filled from the running configuration's lists when a load begins and emptied when it ends; each list's joint table its own, each site charged its patterns' whole size): 2,000 sites whose lists differ by their last rule start in 0.60 s and 91 MB where they took 1.58 s and 157 MB, 25 KB a site where 58 (`rewrite-share-20261217.md`). `Dispatcher::route` asks the rules once
+  reload's figures asked for it, 2,000 sites of PrestaShop's ten patterns reloaded in 1.84 to 1.87 s and held 170 to 420 MB with every list compiled at every reload, 0.56 to 0.63 s and 57 to 68 MB now, 178 to 202 MB where every site's list is its own (`rewrite-reload-20261217-045420.md`, `-060720.md`). A pattern several lists write is compiled once (`Config::path_patterns`, `rewrite::Patterns`: the compiled patterns by their text, those of the header rules too since alpha.161, filled from the running configuration's lists when a load begins and emptied when it ends; each list's joint table its own, each site charged its patterns' whole size): 2,000 sites whose lists differ by their last rule start in 0.60 s and 91 MB where they took 1.58 s and 157 MB, 25 KB a site where 58 (`rewrite-share-20261217.md`). `Dispatcher::route` asks the rules once
   (`Dispatcher::rewrite`; one test of `SiteConfig::rewrites` for a site without them) after `refuse`, the
   redirect rules, the address rules and the password rules have judged the address asked for; never for
   `OPTIONS *`, a certificate validation path or a path with an encoded separator. A result is written into the

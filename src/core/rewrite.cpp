@@ -41,20 +41,23 @@ bool ends_with_dollar(std::string_view text) noexcept {
     return slashes % 2 == 0;
 }
 
-// A pattern as `from` (5.2): compiled, and judged by what the compiled pattern says of every text,
-// never by how its text begins or ends.
-std::string compile_pattern(std::string_view text, linre::Regex& pattern, Patterns* known) {
-    if (text.empty()) return "from is missing: a pattern for the whole path ('^/old/(.*)$')";
+}  // namespace
+
+// A pattern as `from` (5.2), and as the `path` of a response-header rule: compiled, and judged by
+// what the compiled pattern says of every text, never by how its text begins or ends.
+std::string compile_path_pattern(std::string_view text, std::string_view key, linre::Regex& pattern, Patterns* known) {
+    const std::string name(key);
+    if (text.empty()) return name + " is missing: a pattern for the whole path ('^/old/(.*)$')";
     if (const auto kept = known ? known->find(text) : Patterns::iterator(); known && kept != known->end()) {
         pattern = kept->second;  // judged below as one compiled here: the checks are what the pattern says of every text
     } else {
         linre::Error err;
-        if (!linre::Regex::compile(text, {}, pattern, err)) return "from, at byte " + std::to_string(err.offset) + " of the pattern: " + err.message;
+        if (!linre::Regex::compile(text, {}, pattern, err)) return name + ", at byte " + std::to_string(err.offset) + " of the pattern: " + err.message;
         if (known) known->emplace(text, pattern);
     }
     const bool start = pattern.anchored_start(), end = pattern.anchored_end();
     if (!start || !end) {
-        std::string why = "from must describe the whole path, and this pattern is ";
+        std::string why = name + " must describe the whole path, and this pattern is ";
         why += !start && !end ? "tied to neither the path's start nor its end" : !start ? "not tied to the path's start" : "not tied to the path's end";
         // "^/a|/b$" reads "starts with /a, or ends with /b". The grouped form is offered when it is
         // a pattern and is tied at both ends, which is asked of it as of any other. Flags written
@@ -79,18 +82,20 @@ std::string compile_pattern(std::string_view text, linre::Regex& pattern, Patter
     // Decision 11: only what is matched through its table is let in. A pattern without one would be
     // matched by the engine's slower matchers, and says "may" to the question below.
     if (pattern.table_states() == 0)
-        return "from is a pattern too large for its match table, and a pattern is matched through its table only: shorten its counted repeats "
+        return name + " is a pattern too large for its match table, and a pattern is matched through its table only: shorten its counted repeats "
                "('x{n,m}' of something with alternatives is what grows it) or write two rules";
     if (!pattern.may_begin_with("/"))
-        return "from can match no path: every path begins with '/', and no text that begins with '/' matches this pattern. A pattern of an .htaccess "
+        return name + " can match no path: every path begins with '/', and no text that begins with '/' matches this pattern. A pattern of an .htaccess "
                "file is written without the leading slash and without its directory: '^products/(.*)$' in /shop/.htaccess is '^/shop/products/(.*)$' here";
     // A path never holds a control character: the request that sends one, decoded, is answered 400 before
     // any rule is asked, so a pattern every match of which holds one is a rule no request reaches.
     if (!pattern.takes_some("/", path_bytes()))
-        return "from can match no path: every text it matches holds a control character (a byte below 0x20 or 0x7F: \\x01, \\n, \\t), and a "
+        return name + " can match no path: every text it matches holds a control character (a byte below 0x20 or 0x7F: \\x01, \\n, \\t), and a "
                "request whose path holds one, as %01 or %0A, is answered 400 before any rule is asked";
     return "";
 }
+
+namespace {
 
 // --------------------------------------------------------------------------------------- `to`
 
@@ -418,7 +423,7 @@ std::string compile(const Spec& spec, Rule& rule, linre::Regex& pattern, Pattern
     rule.when = spec.when;
     rule.to = spec.to;
     if (spec.match == Match::regex) {
-        if (std::string why = compile_pattern(spec.from, pattern, known); !why.empty()) return why;
+        if (std::string why = compile_path_pattern(spec.from, "from", pattern, known); !why.empty()) return why;
         rule.from = spec.from;
     } else {
         // The redirect table's matchers and its code. Asked first, what its messages would say

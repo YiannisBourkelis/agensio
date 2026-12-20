@@ -714,8 +714,8 @@ namespace {
 
 // One written [[site.response_headers]] rule in the form site_update takes (docs/headers.md 6).
 json::Value response_header_rule_json(const HeaderRule& r) {
-    json::Value v = json::Value::object().set("path", r.path.size() > 1 && !r.exact ? r.path + "/" : r.path);
-    if (r.exact) v.set("match", "exact");
+    json::Value v = json::Value::object().set("path", r.path.size() > 1 && !r.exact && !r.regex ? r.path + "/" : r.path);
+    if (r.exact || r.regex) v.set("match", r.exact ? "exact" : "regex");
     if (r.success_only) v.set("when", "success");
     if (!r.endings.empty()) {
         json::Value e = json::Value::array();
@@ -877,7 +877,7 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
             if (app && d.own_only) continue;  // the baseline's nosniff: agensio's own answers, never the application's
             const HeaderRule& r = site.response_headers.rules[d.rule];
             const char* verb = d.verb == FieldDecision::Verb::set ? "set" : d.verb == FieldDecision::Verb::fallback ? "default" : "remove";
-            json::Value rule = json::Value::object().set("path", r.path).set("match", r.exact ? "exact" : "prefix");
+            json::Value rule = json::Value::object().set("path", r.path).set("match", r.exact ? "exact" : r.regex ? "regex" : "prefix");
             const std::string baseline = r.baseline ? (site.app.empty() ? std::string("static") : site.app) : std::string();
             if (r.baseline) rule.set("baseline", baseline);
             if (r.success_only) rule.set("when", "success");
@@ -899,7 +899,7 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
                                                                          : "removed";
             std::string text = lower + ": " + (d.verb == FieldDecision::Verb::remove ? std::string(removed)
                                                : d.verb == FieldDecision::Verb::fallback ? d.value + " unless the answer has its own" : d.value);
-            text += (r.baseline ? " (baseline " + baseline : " (rule " + r.path + (r.exact ? " exact" : "")) + (r.success_only ? ", success only" : "") +
+            text += (r.baseline ? " (baseline " + baseline : " (rule " + r.path + (r.exact ? " exact" : r.regex ? " regex" : "")) + (r.success_only ? ", success only" : "") +
                     (files.empty() ? "" : ", " + files + " files") + (d.own_only ? ", on the files and error pages agensio serves" : "") + ")";
             // What gives way on an application's answer (docs/headers.md 2.4, the review's D4).
             if (app && d.cache_control && d.verb != FieldDecision::Verb::fallback && !(d.restricts & private_cache::kNoStore))
@@ -1027,7 +1027,8 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                (l.script_dir.empty() ? "" : ", scripts directly in " + l.script_dir) + ", " + l.handler + (from.empty() ? "" : ", from " + from) + ")";
     };
     // [[site.response_headers]] match the path asked for, never an internal target (docs/headers.md 1).
-    const HeaderNode* header_node = site.response_headers.lookup(path);
+    linre::Scratch header_scratch;
+    const HeaderNode* header_node = site.response_headers.node_for(path, header_scratch);
     auto finish = [&](const char* decision, int status, const std::string& summary, std::string_view file = {}) {
         v.set("decision", decision);
         if (status) v.set("status", status);

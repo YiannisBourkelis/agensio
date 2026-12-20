@@ -140,6 +140,13 @@ struct Problem {
 // load checks ask with (linre::Regex::takes_all, takes_some).
 const std::bitset<256>& path_bytes() noexcept;
 
+// A pattern of a whole request path compiled into `pattern`, or why it cannot be one, with what to
+// write: tied to both ends, matched through its table, and matching some path a request can have.
+// `key` is the key that holds it ("from"; `path` of a [[site.response_headers]] rule), which the
+// message names. A pattern `known` holds is taken from there, and
+// one compiled here is added to it.
+std::string compile_path_pattern(std::string_view text, std::string_view key, linre::Regex& pattern, Patterns* known = nullptr);
+
 // One rule compiled: "" and `rule` filled (`pattern` too for match = "regex"), else why not, with
 // what to write. Everything that can be said of a rule by itself (5.2, 5.3, section 7). A pattern
 // `known` holds is taken from there, and one compiled here is added to it.
