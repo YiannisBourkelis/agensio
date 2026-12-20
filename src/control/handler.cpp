@@ -2089,7 +2089,7 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         reply(s, 409, refusal);
         return false;
     }
-    const auto problems = control::preflight(spec, cfg, backend_->privileged());
+    auto problems = control::preflight(spec, cfg, backend_->privileged());
     bool blocking = false;
     for (const auto& p : problems) blocking = blocking || p.blocks;
     // What -t would note about the site's access rules, for the agent to relay before the user
@@ -2099,8 +2099,16 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     // nothing more): no unit of theirs comes, dry run or not.
     if (const std::string w = control::units_without_account(spec); !w.empty()) warnings.push(w);
     if (body["dry_run"].boolean()) {
+        // The file loaded as the reload would load it, with the site's root additions (the alpha.160
+        // report's F5: this answered ok for a change the reload refused); a person approving a change is
+        // never asked about one that fails, since the queue stores what this answers ok.
+        const std::string text = control::render_site(spec, now_stamp());
+        if (const std::string why = control::load_refusal(cfg, file, text); !why.empty()) {
+            problems.push_back({"load_refused", "the reload would refuse the file this change writes, so the change would be undone: " + why, "", true, json::Value()});
+            blocking = true;
+        }
         json::Value r = json::Value::object().set("ok", !blocking).set("dry_run", true).set("file", file.string())
-                            .set("would_write", control::render_site(spec, now_stamp())).set("problems", problems_json(problems))
+                            .set("would_write", text).set("problems", problems_json(problems))
                             .set("run_as_root", commands_of(problems, false)).set("spec", spec.to_json()).set("warnings", warnings)
                             .set("hsts_note", ctx.note.empty() ? json::Value() : json::Value(ctx.note));
         if (helper_fixes_all(problems, backend_->provision_available())) r.set("helper_fixes", true);

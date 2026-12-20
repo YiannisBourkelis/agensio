@@ -1032,7 +1032,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (F3, `control/sites.*`): POST with `confirm`, audited; `site-create` answers a decision
   form (422) and root prerequisites as commands (409, `waiting`), writes managed
   `sites.d/<domain>.toml` files (spec JSON on line 1), validates through `reload` and
-  undoes a refused change; also update/disable/enable/delete, `reload`, `cert-renew`.
+  undoes a refused change (an update's dry run loads the file as the reload would, root additions
+  with it, `control::load_refusal` over `load_config`'s `FileText`, and answers `load_refused`; alpha.161); also update/disable/enable/delete, `reload`, `cert-renew`.
   Provisioning helper (F8, `services/provision.*`): a root child forked before the
   privilege drop, socketpair only, five re-validated operations (account, site layout
   with an `O_NOFOLLOW` walk, log ownership, pools + php-fpm reload, rate-limited restart),

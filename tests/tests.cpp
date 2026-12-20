@@ -14129,6 +14129,35 @@ static void test_secret_copies() {
     fs::remove_all(dir);
 }
 
+// What a site_update's dry run says the reload would make of the file it writes (2026-12-21, the alpha.160
+// report's F5: the dry run answered ok for a change the reload refused for the site's root additions).
+static void test_load_refusal() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-load-refusal-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "sites.d");
+    fs::create_directories(dir / "www");
+    std::ofstream(dir / "agensio.toml") << "include = [\"sites.d/*.toml\"]\n";
+    const std::string site = "[[site]]\nserver_name = [\"p.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"" + (dir / "www").string() +
+                             "\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n";
+    std::ofstream(dir / "sites.d" / "p.test.toml") << site;
+    std::ofstream(dir / "sites.d" / "p.test.root.toml") << "site = \"p.test\"\n[[location]]\npath = \"/private/\"\ntry_files = [\"$uri\", \"=404\"]\n";
+    const Config cfg = load_config(dir / "agensio.toml");
+    CHECK(cfg.held_back.empty() && cfg.sites.size() == 1 && cfg.sites[0].root_additions.size() == 1);
+    const fs::path file = control::site_file(cfg, "p.test");
+    CHECK(control::load_refusal(cfg, file, site).empty());
+    // A location of its own at a path the root additions hold: the reload sets the file aside, naming them.
+    const std::string why = control::load_refusal(cfg, file, site + "[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n");
+    if (why.find("p.test.root.toml") == std::string::npos) std::printf("load_refusal: %s\n", why.c_str());
+    CHECK(why.find("p.test.root.toml [[location]] #1: duplicate location") != std::string::npos);
+    // A text that does not parse, and one that loads: the file on disk read by neither.
+    CHECK(control::load_refusal(cfg, file, "[[site]\n").find("p.test.toml:1") != std::string::npos);
+    CHECK(control::load_refusal(cfg, file, site + "index = [\"start.html\"]\n").empty());
+    std::ifstream in(file);
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == site);
+    fs::remove_all(dir);
+}
+
 // Files root loads or runs, written by agensio itself (the alpha.94 report): whole or not at all, with
 // their own mode whatever the umask, and health naming one a group or anyone else may write.
 static void test_root_files() {
@@ -22358,6 +22387,7 @@ int main() {
     test_header_suggestions();
     test_archives_in_root();
     test_secret_copies();
+    test_load_refusal();
     test_root_files();
     test_site_isolation();
     test_served_record();

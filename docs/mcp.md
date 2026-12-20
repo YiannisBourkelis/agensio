@@ -37,7 +37,10 @@ agent host  --stdin/stdout-->  agensio mcp  --unix socket-->  agensio (control A
   any other tool refuses `dry_run`.
 - `site_create` and `site_update` report every prerequisite at once, each with a code and
   its command, so one round of root work suffices; `dry_run: true` runs the same checks and
-  shows the file that would be written without writing it. A site on an address below 1024 the
+  shows the file that would be written without writing it. A `site_update` dry run also loads
+  that file as the reload would, the site's root additions with it: a change the reload would
+  refuse answers `ok: false` with `load_refused` and the loader's error (since 0.1.0-alpha.161),
+  and a change that waits for approval is refused the same way, never stored. A site on an address below 1024 the
   server does not hold (its own, or the server's defaults not named in the main file yet) is
   refused as `listen_unbound` with the way: the main file's `listen_tls` and `listen_plain` and a
   restart, or a port above 1023 (`docs/configuration.md` 1c).

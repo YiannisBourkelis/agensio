@@ -5566,7 +5566,7 @@ bool write_served_record(const Config& cfg, std::string& error) {
     return true;
 }
 
-Config load_config(const fs::path& path, const Config* running, bool use_record) {
+Config load_config(const fs::path& path, const Config* running, bool use_record, const FileText* replace) {
     Config cfg;
     if (running) {
         cfg.rewrite_sets = running->rewrite_sets;  // a list that did not change is not compiled again
@@ -5821,9 +5821,14 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
             const bool additions_name = name.size() > 10 && name.ends_with(".root.toml");
             order.emplace(file.string(), order.size());
             std::string text;
+            const bool replaced = replace && file.lexically_normal() == replace->file.lexically_normal();
             {
-                std::ifstream in(file, std::ios::binary);
-                text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (replaced) {
+                    text = replace->text;
+                } else {
+                    std::ifstream in(file, std::ios::binary);
+                    text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                }
                 cfg.file_digests[file.string()] = file_digest(text);
                 if (text.starts_with("# agensio:managed ")) cfg.managed_files.insert(file.string());  // sites.cpp kManagedMarker
                 // A boundary exists where the server runs as `server.user` under a main file of root's;
@@ -5832,7 +5837,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record)
             }
             toml::table sub;
             try {
-                sub = toml::parse_file(file.string());
+                sub = replaced ? toml::parse(text, file.string()) : toml::parse_file(file.string());
             } catch (const toml::parse_error& e) {
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
                 if (additions_name) failed_additions[to_lower(name.substr(0, name.size() - 10))] = {file.string(), error};

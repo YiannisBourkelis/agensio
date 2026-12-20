@@ -250,6 +250,10 @@ bool read_managed(const std::filesystem::path& file, SiteSpec& out);
 // <config dir>/sites.d and the file of a domain there.
 std::filesystem::path sites_dir(const Config& cfg);
 std::filesystem::path site_file(const Config& cfg, std::string_view domain);
+// What the next reload would say of the site file `file` holding `text`: empty when it loads, else the
+// loader's error. The whole configuration is loaded as a reload loads it, `text` read in place of the
+// file, so the site's root additions and the checks across files take part (a site_update's dry run).
+std::string load_refusal(const Config& running, const std::filesystem::path& file, const std::string& text);
 // The managed file of a site whose file the configuration set aside (Config::held_back), by its
 // domain or one of its aliases, or "": what site_update renders again from the file's first line
 // when an earlier version wrote a form this one refuses (alpha.78). Its domain into `domain`.

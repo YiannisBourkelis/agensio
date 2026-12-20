@@ -90,6 +90,15 @@
   nothing changes on the request path. Since alpha.160, when the server stopped refusing every
   spelling of a listed name by a rule of its own, nothing said which copies a site held (the
   alpha.160 test host's F3a).
+- **A `site_update` dry run says when the reload would refuse the change.** It checked the change
+  and its prerequisites, but only the reload loaded the file it writes with the rest of the
+  configuration, so a change that collides with the site's root additions file (a location at a path
+  the additions hold, or `rules.entry_points` beside a `.php` location of root's) answered
+  `ok: true` and was then refused and undone; a change waiting for approval was stored as one that
+  would run (the alpha.160 test host's F5). The dry run now loads the whole configuration as the
+  reload would, the file's new text read in place of the one on disk, and answers `ok: false` with
+  the problem `load_refused` and the loader's error; the approval queue, which stores only what the
+  dry run answers ok, refuses it the same way.
 
 ## 0.1.0-alpha.160 (2026-12-20)
 

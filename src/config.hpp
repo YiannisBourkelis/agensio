@@ -1149,7 +1149,13 @@ void explain_config(const Config& cfg, std::ostream& out);
 // its place (docs/design-site-operations.md 26).
 // `use_record`: at start and -t, without `running`, read the record of the site files served
 // (served_record) so a conflict between files is decided as the last reload decided it.
-Config load_config(const std::filesystem::path& path, const Config* running = nullptr, bool use_record = false);
+// `replace`: a site file's text read in place of the file on disk (a site_update's dry run: what the next
+// reload would say of the file it would write, its root additions with it; 2026-12-21).
+struct FileText {
+    std::filesystem::path file;
+    std::string text;
+};
+Config load_config(const std::filesystem::path& path, const Config* running = nullptr, bool use_record = false, const FileText* replace = nullptr);
 
 // A stable digest of a file's text (FNV-1a, 64 bits): the same across builds and library versions,
 // as the record outlives the binary that wrote it.

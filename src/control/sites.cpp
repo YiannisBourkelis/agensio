@@ -2073,6 +2073,20 @@ fs::path sites_dir(const Config& cfg) { return cfg.config_path.parent_path() / "
 
 fs::path site_file(const Config& cfg, std::string_view domain) { return sites_dir(cfg) / (std::string(domain) + ".toml"); }
 
+// 2026-12-21, the alpha.160 report's F5: a dry run answered ok for a change the reload then refused for
+// the site's root additions file, which only the loader reads with the site.
+std::string load_refusal(const Config& running, const fs::path& file, const std::string& text) {
+    const FileText replace{file, text};
+    try {
+        const Config next = load_config(running.config_path, &running, false, &replace);
+        for (const auto& h : next.held_back)
+            if (fs::path(h.file).lexically_normal() == file.lexically_normal()) return h.error;
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "";
+}
+
 const Config::HeldBack* held_back_named(const Config& cfg, std::string_view name) {
     std::string want(name);
     for (auto& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

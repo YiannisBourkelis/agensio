@@ -4049,7 +4049,8 @@ preset's path replaces the preset's, with the preset's response-field rules for 
 (section 5), and
 one at a path the site file already has (a rule of this section, say) is a duplicate that
 sets the site's file aside, naming the file (section 12c; a `site_update` that would collide is
-refused and undone). `--explain` marks them `# from root:<file>`; `site-show`
+refused and undone, and its dry run says so first: `ok: false` with `load_refused` and the loader's
+error, since 0.1.0-alpha.161). `--explain` marks them `# from root:<file>`; `site-show`
 reports `root_additions` (the file's path, present or not, the locations it added), so an
 agent asked for what no field covers hands you this block instead of editing the managed
 file. The file must be a regular file owned by the owner of the main configuration (root in
