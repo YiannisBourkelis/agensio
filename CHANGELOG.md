@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.162 (unreleased)
+## 0.1.0-alpha.162 (2026-12-21)
 
 - **Health names the root additions file when that file is what keeps a managed site down.** A
   managed site whose root additions file (`sites.d/<domain>.root.toml`) does not load, or holds a
