@@ -702,6 +702,10 @@ struct Config {
         // Set aside for what stands at its access log's path, not for anything in its file (the alpha.130
         // report, F3c: health told the user to fix a file with nothing wrong in it).
         bool log = false;
+        // Set aside for its root additions file (docs/configuration.md 15), this file's path: the file did
+        // not load, or a [[location]] of it did not. Root's to correct, which no site_update writes (the
+        // alpha.161 upgrade on the test VPS: health sent the user to site-update, and the site stayed down).
+        std::string additions{};
     };
     std::vector<HeldBack> held_back;
     // The compiled [[site.rewrite]] lists of this configuration, by their rules as written

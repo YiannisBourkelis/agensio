@@ -2716,7 +2716,9 @@ What sets a file aside:
 - something its sites need that does not load: the site's root additions file (section 15;
   a site is never served without the locations root added, which may be the ones that
   protect it), or a users file of a `[[site.auth]]` rule (19b). An additions file that does
-  not load and names no site is named itself;
+  not load and names no site is named itself. Health's fix for a site set aside by its
+  additions file names that file, root's to correct, since no `site_update` writes it
+  (until 0.1.0-alpha.162 it said `site-update`, which renders the managed file alone);
 - a hosting rule its site breaks (section 11: a root others can write into, a socket of
   another account, ...; a credential file readable by others sets nothing aside, the helper
   makes it private). A site is served only by a

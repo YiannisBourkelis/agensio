@@ -2058,12 +2058,21 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                                     : h.file + (on_disk ? " does not load as it is on disk: " : " was not loaded: ") + h.error + "; ";
         msg += on_disk ? (h.carried ? "the next reload keeps serving the version running now" : "its sites are not served after the next reload")
                        : (h.carried ? "the version loaded before keeps serving its sites" : "its sites are not served");
+        // An error in the root additions file beside it (docs/configuration.md 15) is root's to correct:
+        // no site_update writes that file, so rendering the site's own again changes nothing.
+        const std::string additions_fix =
+            h.additions.empty() ? std::string()
+                                : "the error is in " + h.additions + ", root's file beside the site's, which no site_update writes: as root, change what "
+                                  "the error names there, then agensio -t and agensio reload; the other sites are not affected. That file holds "
+                                  "[[location]] tables only: a response field, a redirect or anything else a field of the site covers goes through "
+                                  "site_update once the site loads";
         if (h.hosting)
             add("error", "hosting_rule", "", std::move(msg),
                 "fix what the message names (an owner, a mode, or the site's account), then reload; the other sites are not affected");
         else if (SiteSpec spec; !h.certificate && read_managed(h.file, spec))  // the control plane's own file (alpha.78)
             add("error", "site_file_held_back", spec.domain, std::move(msg),
-                spec.hsts_unnamed  // a bare update is refused until the change names a lifetime (the alpha.101 and .102 reports)
+                !additions_fix.empty() ? additions_fix
+                : spec.hsts_unnamed  // a bare update is refused until the change names a lifetime (the alpha.101 and .102 reports)
                     ? "agensio ctl site-update " + spec.domain + " --hsts 1y --yes (MCP site_update with hsts: \"1y\") renders it again from its "
                       "first line with this version: the file says hsts = true, which named no lifetime and meant a year, so the change names "
                       "it; \"1y\" keeps what browsers were told, hsts: \"none\" clears it instead (docs/redirects.md 4.5)"
@@ -2071,7 +2080,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                       "version, which repairs a form an earlier version wrote; if the error remains, it names what to change through site-update");
         else
             add("error", "site_file_held_back", "", std::move(msg),
-                "fix " + name + " (agensio -t names the error), then reload; the other sites are not affected");
+                !additions_fix.empty() ? additions_fix : "fix " + name + " (agensio -t names the error), then reload; the other sites are not affected");
     };
     for (const auto& h : running.held_back) held_finding(h, false);
     // The file on disk. Its files set aside are said after the certificates: a served site whose

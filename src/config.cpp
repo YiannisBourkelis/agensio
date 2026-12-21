@@ -1698,6 +1698,7 @@ struct RootAdditions {
     fs::path file;
     std::string site, label;
     bool used = false;
+    bool failed = false;  // a [[location]] of it did not load: its site's file names it (Config::HeldBack::additions)
 };
 
 // Whether `file` is the main configuration owner's word, as the main file is (docs/configuration.md 8c,
@@ -3601,9 +3602,14 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
                 std::size_t idx = 0;
                 for (auto& node : *arr) {
                     auto* lt = node.as_table();
-                    if (!lt) fail(a.label + ": each [[location]] must be a table");
                     const std::size_t before = site.locations.size();
-                    parse_location(*lt, a.file.parent_path(), site, a.label + " [[location]] #" + std::to_string(idx + 1));
+                    try {
+                        if (!lt) fail(a.label + ": each [[location]] must be a table");
+                        parse_location(*lt, a.file.parent_path(), site, a.label + " [[location]] #" + std::to_string(idx + 1));
+                    } catch (...) {
+                        a.failed = true;
+                        throw;
+                    }
                     for (std::size_t i = before; i < site.locations.size(); ++i) site.locations[i].origin = "root:" + a.label;
                     ++idx;
                 }
@@ -5807,8 +5813,10 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
         bool claimed = false;  // a site of that name was parsed
     };
     std::map<std::string, FailedAdditions> failed_additions;  // the site's name -> the additions file that did not load
-    auto hold = [&](const std::string& file, const std::string& error) {
-        if (!cfg.held(file)) cfg.held_back.push_back({file, error, false});
+    auto hold = [&](const std::string& file, const std::string& error, const std::string& additions = {}) {
+        if (cfg.held(file)) return;
+        cfg.held_back.push_back({file, error, false});
+        cfg.held_back.back().additions = additions;
     };
     // Load order (the main file first) and what each file set aside for its own error claims.
     std::map<std::string, std::size_t> order{{cfg.config_path.string(), 0}};
@@ -5897,6 +5905,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             fail(site.server_names.front() + ": its root additions file could not be loaded: " + f->second.error);
     for (auto& [sub, file] : site_files) {
         const std::size_t before = cfg.sites.size();
+        std::string additions_failed;  // the root additions file the error is in, if it is
         try {
             // The one table both files name: the main file's is every site's defaults, a site's own
             // goes below its [[site]] (docs/configuration.md 20).
@@ -5910,12 +5919,18 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             for (std::size_t i = before; i < cfg.sites.size(); ++i)
                 if (auto f = failed_additions.find(cfg.sites[i].server_names.front()); f != failed_additions.end()) {
                     f->second.claimed = true;
+                    additions_failed = f->second.file;
                     fail(cfg.sites[i].server_names.front() + ": its root additions file could not be loaded, and the site is not served without it: " +
                          f->second.error);
                 }
         } catch (const std::exception& e) {
             cfg.sites.erase(cfg.sites.begin() + static_cast<std::ptrdiff_t>(before), cfg.sites.end());
-            hold(file.string(), e.what());
+            for (RootAdditions& a : additions)
+                if (a.failed) {
+                    additions_failed = a.file.string();
+                    a.failed = false;
+                }
+            hold(file.string(), e.what(), additions_failed);
             claims[file.string()] = claims_of(sub);
         }
     }

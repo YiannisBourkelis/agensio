@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.0-alpha.162 (unreleased)
+
+- **Health names the root additions file when that file is what keeps a managed site down.** A
+  managed site whose root additions file (`sites.d/<domain>.root.toml`) does not load, or holds a
+  `[[location]]` that does not, is set aside, and `site_file_held_back` said to run `agensio ctl
+  site-update <site> --yes`. That renders the managed file again and never writes the additions
+  file, root's own, so the site stayed down whatever the agent did: the test VPS's
+  `mayday.grbytes.com` after the upgrade to alpha.161, a location of its additions file still
+  holding `add_headers`. The fix now names the file, says root changes what the error names there
+  and then runs `agensio -t` and `agensio reload`, and that a response field or anything else a field
+  of the site covers goes through `site_update` once the site loads, since the additions file holds
+  `[[location]]` tables only. A site file written by hand gets the same fix when its additions file
+  is the cause. Found on the test VPS after the alpha.161 upgrade.
+- **Corrected in alpha.161's entries** (the upgrade of the test VPS). What an upgrade changes named a
+  hand-written site file and a managed file's `rules.cache`, and not a root additions file holding
+  `add_headers`, `hashed_names` or `add_headers_hashed`: its managed site is set aside at the restart
+  as well, and `site-update` does not bring it back. Root removes the key from that file's
+  `[[location]]` (a location left with only its path can go), then `agensio -t` and `agensio reload`;
+  the field goes in the site through `site_update`'s `response_headers`, the rule the load error
+  names, since an additions file holds `[[location]]` tables only.
+
 ## 0.1.0-alpha.161 (2026-12-21)
 
 - **A response header rule may be a pattern: `match = "regex"` on `[[site.response_headers]]`.** A

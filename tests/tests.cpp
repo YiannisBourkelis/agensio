@@ -14161,6 +14161,52 @@ static void test_load_refusal() {
     fs::remove_all(dir);
 }
 
+// A managed site set aside for its root additions file (found on the test VPS after the upgrade to
+// alpha.161): health's fix is root's change to that file, which no site_update writes. Before, the
+// fix sent the user to site-update, which renders the managed file alone and so left the site unserved.
+static void test_additions_held_fix() {
+    namespace fs = std::filesystem;
+    using control::Finding;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-additions-held-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "sites.d");
+    fs::create_directories(dir / "www");
+    const auto rw_r_r = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read;
+    auto put = [&](const fs::path& f, const std::string& text) {
+        std::ofstream(f) << text;
+        fs::permissions(f, rw_r_r);  // whatever the umask: the loader refuses an additions file its group may write
+    };
+    put(dir / "agensio.toml", "include = [\"sites.d/*.toml\"]\n[[site]]\nserver_name = [\"*\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"www\"\n");
+    const std::string managed = std::string(control::kManagedMarker) +
+                                R"({"domain":"m.test","aliases":[],"https":"none","redirect_http":false,"user":"","no_user":true,"group":"","app":"static","root":")" +
+                                (dir / "www").string() + "\"}\n\n[[site]]\nserver_name = [\"m.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"" + (dir / "www").string() +
+                                "\"\napp = \"static\"\n";
+    put(dir / "sites.d" / "m.test.toml", managed);
+    auto fix = [&]() -> std::string {
+        const Config cfg = load_config(dir / "agensio.toml");
+        const auto findings = control::health_findings(cfg, cfg, false, std::time(nullptr), nullptr);
+        for (const Finding& f : findings)
+            if (f.code == "site_file_held_back" && f.site == "m.test") return f.fix;
+        return "(no finding)";
+    };
+    // A location of the additions file with a key the loader does not know: root's file to change, then a reload.
+    put(dir / "sites.d" / "m.test.root.toml", "site = \"m.test\"\n[[location]]\npath = \"/assets/\"\nno_such_key = 1\n");
+    std::string f = fix();
+    if (f.find("m.test.root.toml") == std::string::npos) std::printf("additions held: %s\n", f.c_str());
+    CHECK(f.find("m.test.root.toml") != std::string::npos && f.find("as root") != std::string::npos && f.find("agensio reload") != std::string::npos &&
+          f.find("site-update") == std::string::npos);
+    // An additions file that does not load at all names itself the same way.
+    put(dir / "sites.d" / "m.test.root.toml", "site = \"m.test\"\n[[location]\n");
+    f = fix();
+    CHECK(f.find("m.test.root.toml") != std::string::npos && f.find("site-update") == std::string::npos);
+    // The managed file's own error keeps the fix it had: site-update renders it again.
+    fs::remove(dir / "sites.d" / "m.test.root.toml");
+    put(dir / "sites.d" / "m.test.toml", managed + "[[site.location]]\npath = \"/x/\"\nno_such_key = 1\n");
+    f = fix();
+    CHECK(f.find("agensio ctl site-update m.test --yes") != std::string::npos && f.find("root.toml") == std::string::npos);
+    fs::remove_all(dir);
+}
+
 // Files root loads or runs, written by agensio itself (the alpha.94 report): whole or not at all, with
 // their own mode whatever the umask, and health naming one a group or anyone else may write.
 static void test_root_files() {
@@ -22391,6 +22437,7 @@ int main() {
     test_archives_in_root();
     test_secret_copies();
     test_load_refusal();
+    test_additions_held_fix();
     test_root_files();
     test_site_isolation();
     test_served_record();
