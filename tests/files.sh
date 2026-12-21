@@ -182,6 +182,15 @@ printf 'b\n' > $T/b.txt
 ctl site-file-write b.test index.html $T/b.txt --yes --reason b > /dev/null; approve > /dev/null
 check "b.test's file is t2's; the history keeps the sites apart" "t2 yes no" "$(stat -c %U $B/index.html) $([ -d $H/a.test ] && echo yes) $([ -d $H/b.test ] && echo yes || echo no)"
 
+# A directory made in the site keeps the set-gid bit its parent hands down, so what is made below it
+# later takes the server's group too (the alpha.160 report: site_dir_create chmod'ed the new directory
+# as the account, which is outside the directory's group, and the kernel cleared the bit without an
+# error; a directory made below it then took the account's own group, which the server cannot read).
+ctl site-dir-create a.test made/below --parents --yes --reason "made" > /dev/null; approve > /dev/null
+su -s /bin/sh t1 -c "mkdir $A/made/below/later"
+check "a directory made in the site, two levels: each 2750 in the server's group, as the site's directory, and one t1 makes below takes that group" \
+  "2750 agensio 2750 agensio agensio" "$(stat -c '%a %G' $A/made) $(stat -c '%a %G' $A/made/below) $(stat -c %G $A/made/below/later)"
+
 # file_history.versions = 2: two more writes of the page keep the two newest versions, the oldest going
 # only once each write succeeded.
 for v in 3 4; do printf "<html><title>A$v</title></html>\n" > $T/page$v.html; ctl site-file-write a.test index.html $T/page$v.html --overwrite --yes --reason "v$v" > /dev/null; approve > /dev/null; done

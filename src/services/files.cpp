@@ -548,13 +548,26 @@ json::Value do_mkdir(const Op& op) {
                 return fail(path + " does not exist; parents: true creates the missing levels");
             }
             if (!op.dry_run) {
-                if (::mkdirat(cur, part.c_str(), 0700) != 0) {
+                // The parent's pattern (Linux's mkdir honours the sticky bit too). The set-gid bit is the
+                // kernel's: a set-gid parent hands it down with its group, and a chmod by an account
+                // outside that group clears it without an error (chmod(2)), so the mode is only touched
+                // when the umask took bits away, as the extractor's and the install's walks do. Until
+                // 0.1.0-alpha.161 it was always chmod'ed, and a directory made in a site's 2750 directory
+                // came out 0750, what was made below it in the account's own group (the alpha.160 report).
+                const unsigned want = ps.st_mode & 01777;
+                if (::mkdirat(cur, part.c_str(), want) != 0) {
                     const std::string what = path + ": " + std::strerror(errno);
                     ::close(cur);
                     return fail(what);
                 }
                 child = ::openat(cur, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-                if (child >= 0) (void)::fchmod(child, ps.st_mode & 07777 & ~static_cast<unsigned>(S_ISUID));  // the parent's pattern, set-gid kept
+                struct stat made {};
+                if (child >= 0 && (::fstat(child, &made) != 0 || ((made.st_mode & 01777) != want && ::fchmod(child, want | (made.st_mode & 02000)) != 0))) {
+                    const std::string what = path + ": chmod: " + std::strerror(errno);
+                    ::close(child);
+                    ::close(cur);
+                    return fail(what);
+                }
             }
             created.push(path);
             if (op.dry_run) {  // nothing more can be walked

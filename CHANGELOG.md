@@ -105,6 +105,16 @@
   `warn` line now names the request, the byte where the answer was cut and the cause (the read's
   error, or the file ending there). HTTP/2 logs the same event at `info`, HTTP/1 closes the
   connection without a line.
+- **`site_dir_create` keeps the set-gid bit of the site's directory.** A directory made in a site's
+  `2750 <user>:<server group>` directory came out `0750`: it was made `0700` and then given its
+  parent's mode as the site's account, and a chmod by an account outside the directory's group
+  clears the set-gid bit without an error (chmod(2)). What was made below it later, by `site_install
+  --create-path` or by the application, then took the account's own group, which the server cannot
+  read, and the site answered errors for files that exist; nothing said why. The directory is now
+  made with its parent's mode, the kernel handing down the bit and the group, and changed only when
+  the umask took bits away, as the install's and the extractor's walks always did; a failed change
+  is an error, where it was ignored. A directory made by an earlier release: `chmod g+s` on it, and
+  `chgrp <server group>` on what was made below it. Found by the test VPS on alpha.160.
 - **Corrected in alpha.160's entries** (the test VPS's report on alpha.160). The entry on locations
   below a preset's shield said a managed site was not affected. It was: `rules.cache` at a directory
   the preset shields (Grav's `/user/`) wrote a location of its own there, so the subtree became the
