@@ -3874,6 +3874,16 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   fi
   rm -f bench/tmp/h3-loss.body
   kill $LOSSY_PID 2>/dev/null; wait $LOSSY_PID 2>/dev/null  # SIGTERM: a background job of a script has SIGINT ignored, and Python keeps that
+  # A file emptied on disk while HTTP/3 sends it: the stream is reset with H3_INTERNAL_ERROR and the
+  # error log says so at warn, naming the request and where the answer was cut. Before
+  # 0.1.0-alpha.161 the client's "reset by server" was all there was.
+  cp -p bench/www/big.bin bench/www/h3-shrink.bin
+  command curl -sS --http3-only -k --limit-rate 1M -m 30 -o /dev/null https://127.0.0.1:8443/h3-shrink.bin 2> bench/tmp/h3-shrink.err & SHRINK_PID=$!
+  sleep 1.5; : > bench/www/h3-shrink.bin
+  wait $SHRINK_PID; SHRINK_RC=$?
+  check "$p a file emptied while it is sent: the stream reset (curl 18, reset by server) and the error log names the request, the byte and the cause at warn" "18 yes yes" \
+    "$SHRINK_RC $(grep -q 'reset by server' bench/tmp/h3-shrink.err && echo yes) $(grep -q '\[warn\] http3 .*GET /h3-shrink.bin): the answer was cut at byte [0-9]* of 10485760: the file ended there (it shrank on disk); the stream was reset (H3_INTERNAL_ERROR)' bench/tmp/error.log && echo yes)"
+  rm -f bench/www/h3-shrink.bin
   # The attack suite (docs/design-http3.md 9.1) where aioquic is installed (the devbox image).
   if python3 -c 'import aioquic' 2>/dev/null; then
     check "$p attack suite, retry auto"   "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry auto 2>&1 | tail -1)"

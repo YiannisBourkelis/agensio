@@ -99,6 +99,12 @@
   reload would, the file's new text read in place of the one on disk, and answers `ok: false` with
   the problem `load_refused` and the loader's error; the approval queue, which stores only what the
   dry run answers ok, refuses it the same way.
+- **An HTTP/3 answer cut because its file could not be read says so in the error log.** When a read
+  of the file failed, or the file shrank on disk while it was sent, the stream was reset with
+  H3_INTERNAL_ERROR and nothing was logged: the client's "reset by server" was all there was. A
+  `warn` line now names the request, the byte where the answer was cut and the cause (the read's
+  error, or the file ending there). HTTP/2 logs the same event at `info`, HTTP/1 closes the
+  connection without a line.
 - **Corrected in alpha.160's entries** (the test VPS's report on alpha.160). The entry on locations
   below a preset's shield said a managed site was not affected. It was: `rules.cache` at a directory
   the preset shields (Grav's `/user/`) wrote a location of its own there, so the subtree became the

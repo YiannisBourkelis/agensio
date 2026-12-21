@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <memory>
 #include <string>
@@ -233,6 +234,21 @@ public:
         if (s.kind != H3Stream::Kind::request) return;
         log_request(s);
         maybe_close(s);
+    }
+
+    // The transport could not have the answer's bytes at stream offset `at` and resets the stream
+    // with H3_INTERNAL_ERROR: `error` is the file read's errno, 0 for a file that ended before its
+    // length (it shrank on disk), -1 for bytes the stream no longer held. At warn: the cause is on
+    // the server's side, and the client sees no more than "reset by server".
+    void on_stream_source_failed(quic::QuicStream& q, std::uint64_t at, int error) {
+        ErrorLog* log = dispatcher_.error_log();
+        if (!log || !log->enabled(LogLevel::warn)) return;
+        const std::uint64_t body_at = at > q.head_end() ? at - q.head_end() : 0;
+        const std::string why = error > 0    ? std::string("reading the file failed: ") + std::strerror(error)
+                                : error == 0 ? std::string("the file ended there (it shrank on disk)")
+                                             : std::string("the stream no longer held those bytes");
+        log->warn(request_text(of(q)) + ": the answer was cut at byte " + std::to_string(body_at) + " of " +
+                  std::to_string(q.body_len()) + ": " + why + "; the stream was reset (H3_INTERNAL_ERROR)");
     }
 
     void on_handshake_done() {

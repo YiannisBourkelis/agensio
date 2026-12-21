@@ -1371,7 +1371,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `http/stream_pool.hpp`, the same dispatch as HTTP/2, answers as HEADERS and DATA frames
   with the body referenced (a cache entry, a file read through a 64 KB window, at most sixteen a
   connection and freed with the stream, alpha.143: `take_window`, `drop_window`; before, one per stream
-  kept in the pool, 8 MB at 128 streams) or, streamed (a `StreamBody`,
+  kept in the pool, 8 MB at 128 streams; a read that fails or a file that shrank resets the stream with
+  H3_INTERNAL_ERROR and a warn line naming the byte, `on_stream_source_failed`, alpha.161, silent
+  before) or, streamed (a `StreamBody`,
   alpha.142, design 7.3), read piece by piece into send blocks kept until acknowledged
   (`quic/send_blocks.hpp`; reads paced by the packets, 512 KB a stream and 1 MB a connection beyond each stream's
   first block, which is what a read waiting on a quiet source holds (alpha.151: before, the first blocks

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -1545,8 +1546,11 @@ private:
                     const std::size_t h = put_stream_header(payload + w, room - w, s.id, b, take, fin, true);
                     if (!h) break;
                     if (take && !copy_stream_bytes(s, b, take, payload + w + h)) {
-                        // The source failed (a file read): the stream is reset.
-                        stream_reset(s, 0x102);  // H3_INTERNAL_ERROR; the application learns through on_stream_sent never firing
+                        // The bytes cannot be had (a file read failed, or the file shrank): the stream is
+                        // reset, and the application, told why, logs it. Until 0.1.0-alpha.161 nothing
+                        // did, and the client's "reset by server" was all there was (2026-12-21).
+                        app_.on_stream_source_failed(s, copy_failed_at_, copy_error_);
+                        stream_reset(s, 0x102);  // H3_INTERNAL_ERROR
                         dequeue(s);
                         continue;
                     }
@@ -1644,36 +1648,43 @@ private:
     }
 
     // The bytes [offset, offset + len) of a stream's send data into dst: the head, then the
-    // memory body, the file (through its window) or a streamed body's blocks.
+    // memory body, the file (through its window) or a streamed body's blocks. False when they
+    // cannot be had: copy_failed_at_ is then the stream offset that failed and copy_error_ why,
+    // the file read's errno, 0 for a file that ended before its length (it shrank on disk), or -1
+    // for bytes the stream no longer holds.
     bool copy_stream_bytes(QuicStream& s, std::uint64_t offset, std::size_t len, unsigned char* dst) noexcept {
         std::size_t done = 0;
         while (done < len) {
             const std::uint64_t at = offset + done;
             const std::size_t want = len - done;
+            const auto fail = [&](int error) {
+                copy_failed_at_ = at;
+                copy_error_ = error;
+                return false;
+            };
             if (at < s.head_end()) {
-                if (at < s.head_base) return false;  // trimmed away: acknowledged long ago
+                if (at < s.head_base) return fail(-1);  // trimmed away: acknowledged long ago
                 const std::size_t rel = static_cast<std::size_t>(at - s.head_base);
                 const std::size_t n = std::min<std::size_t>(want, s.head.size() - rel);
                 std::memcpy(dst + done, s.head.data() + rel, n);
                 done += n;
                 continue;
             }
-            if (!s.blocks.empty()) return s.blocks.copy(at, want, dst + done);  // a streamed body, by stream offset
+            if (!s.blocks.empty()) return s.blocks.copy(at, want, dst + done) || fail(-1);  // a streamed body, by stream offset
             const std::uint64_t body_at = at - s.head_end();
             if (!s.mem.empty()) {
-                if (body_at >= s.mem.size()) return false;
+                if (body_at >= s.mem.size()) return fail(-1);
                 const std::size_t n = std::min<std::size_t>(want, s.mem.size() - static_cast<std::size_t>(body_at));
                 std::memcpy(dst + done, s.mem.data() + body_at, n);
                 done += n;
                 continue;
             }
-            if (!s.file) return false;
-            if (body_at >= s.file_len) return false;
+            if (!s.file || body_at >= s.file_len) return fail(-1);
             if (!(body_at >= s.chunk_off && body_at < s.chunk_off + s.chunk_len)) {  // read the next window
-                if (s.chunk.empty()) return false;  // taken before the frame (take_window)
+                if (s.chunk.empty()) return fail(-1);  // taken before the frame (take_window)
                 const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(s.chunk.size(), s.file_len - body_at));
                 const auto r = s.file->read_at(s.chunk.data(), n, s.file_offset + body_at);
-                if (r <= 0) return false;
+                if (r <= 0) return fail(r < 0 ? errno : 0);
                 s.chunk_off = body_at;
                 s.chunk_len = static_cast<std::size_t>(r);
             }
@@ -2002,6 +2013,8 @@ private:
     static constexpr std::size_t kFileWindow = 65536;
     static constexpr std::size_t kFileWindows = 16;
     std::uint64_t window_seq_ = 0;
+    std::uint64_t copy_failed_at_ = 0;  // where copy_stream_bytes() last failed, and why
+    int copy_error_ = 0;
     // Close.
     bool close_app_ = false, close_due_ = false;
     std::uint64_t close_code_ = 0, close_frame_type_ = 0;

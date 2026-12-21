@@ -127,6 +127,7 @@ struct FuzzApp {
         if (s.reset_sent && s.reset_send_code == 0x102) __builtin_trap();  // the transport could not copy a byte it sends
         maybe_close(s);
     }
+    void on_stream_source_failed(QuicStream&, std::uint64_t, int) { __builtin_trap(); }  // the file here never shrinks
     void on_handshake_done() {}
     void on_closed(bool, std::uint64_t) {}
     void on_check(TimePoint) {}
