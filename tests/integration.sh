@@ -3853,11 +3853,26 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
     "$(python3 -c 'import json; d=json.load(open("bench/tmp/h3busy/status2.json")); l=[x for x in d["listeners"] if x["address"]=="127.0.0.1:18445"][0]; print(",".join(l["protocols"]), l.get("h3_waiting", "-"), ",".join(d.get("restart_needed", [])) or "none")') $(ctl health --socket $BCS | python3 -c 'import json,sys; print(len([x for x in json.load(sys.stdin)["findings"] if x["code"].startswith("h3_")]))') $(command curl -sS --http3-only -k -m 5 -o /dev/null -w '%{http_version} %{http_code}' https://127.0.0.1:18445/)"
   kill -INT $BUSY_PID 2>/dev/null; wait $BUSY_PID 2>/dev/null
   # The loss proxy (design 9.2): 3 % of the datagrams dropped and 5 % delayed up to 3 ms in
-  # both directions; the handshake, a 1 KB page and the 10 MB file must still complete.
+  # both directions; the handshake, a 1 KB page and the 10 MB file must still complete. A failed
+  # download says how long it took, how much arrived and what the error log got meanwhile. A
+  # "reset by server" from agensio is the no-progress cancel after idle_timeout (65 s here), or a
+  # failed read of the file at once, which the error log names. A timeout with nothing received,
+  # seen on a loaded machine, is curl 8.14.1's (Debian 13): its OpenSSL QUIC client never writes
+  # its control and QPACK streams again once a first write came before the handshake ended (curl
+  # -v: "send N bytes to QUIC blocked" for streams 2, 6 and 10), and a request it sends after our
+  # SETTINGS then names QPACK table entries the server never receives (2026-12-21).
   python3 tests/quic-lossy.py 18444 8443 --loss 0.03 --reorder 0.05 --delay-ms 3 & LOSSY_PID=$!
   sleep 0.3
   check "$p through 3 % loss: index" "3 200" "$(command curl -sS --http3-only -k -m 30 -o /dev/null -w '%{http_version} %{http_code}' https://127.0.0.1:18444/)"
-  check "$p through 3 % loss: the 10 MB file" "$BIG" "$(command curl -sS --http3-only -k -m 120 https://127.0.0.1:18444/big.bin | sum)"
+  LOSS_LOG_AT=$(wc -l < bench/tmp/error.log); : > bench/tmp/h3-loss.body
+  LOSS_TOOK=$(command curl -sS --http3-only -k -m 120 -o bench/tmp/h3-loss.body -w '%{time_total} s, %{size_download} bytes received' https://127.0.0.1:18444/big.bin)
+  LOSS_SUM=$(sum < bench/tmp/h3-loss.body)
+  check "$p through 3 % loss: the 10 MB file" "$BIG" "$LOSS_SUM"
+  if [ "$LOSS_SUM" != "$BIG" ]; then
+    echo "     after $LOSS_TOOK; the error log meanwhile:"
+    tail -n +$((LOSS_LOG_AT + 1)) bench/tmp/error.log | head -20 | sed 's/^/       /'
+  fi
+  rm -f bench/tmp/h3-loss.body
   kill $LOSSY_PID 2>/dev/null; wait $LOSSY_PID 2>/dev/null  # SIGTERM: a background job of a script has SIGINT ignored, and Python keeps that
   # The attack suite (docs/design-http3.md 9.1) where aioquic is installed (the devbox image).
   if python3 -c 'import aioquic' 2>/dev/null; then
