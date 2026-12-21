@@ -222,6 +222,69 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-21, the release check of 0.1.0-alpha.161, before the tag, on 6d897222 with the working tree's change
+of `site_dir_create`, committed before the tag, and the fix it led to (the series since alpha.160, from the
+test VPS's reports on it: a response header rule's path as a pattern, `match = "regex"`, with the presets'
+fields as rules and the location key `add_headers` gone; a location below a shield final whoever wrote it,
+and a `deny` prefix final; health's `secret_copies_served`; a `site_update` dry run that loads the file as
+the reload does; a warn line for an HTTP/3 answer whose file cannot be read; `site_dir_create` keeping the
+set-gid bit of the site's directory). One finding, fixed before the tag, in a test and not in the server:
+the unit test of the dry run wrote its root additions file with the umask's mode, and the packages job
+(Ubuntu 22.04) runs the unit tests under umask 0002, so the loader refused the file as one its group may
+write, set every site aside and threw out of the test, and the unit tests aborted there (the test now gives
+the file 0644, as the root additions test does). The release build: unit, integration (922 checks, the
+cookbook, the rewrite suite, isolation, `shared-pool.sh`, `proxy-streaming.sh`, `h3-attacks.py` and the
+rest inside it), reload (33), pools (29), control (33), auth (59, in `agensio-devbox:php`) and Pebble (21)
+pass; the builds without OpenSSL, without libxcrypt, without libbrotli and without libzstd link and pass
+their unit tests. The sanitizer build (`build-asan`, GCC 14): unit, integration (922), reload (33) and
+Pebble (21) clean, with `log_path` set and no report written; `scripts/asan-root-check.sh`, the nine root
+suites (pools 29, provision 69, tasks 155, control 33, install 31, trash 28, files 30, site-user 30,
+protection 33), clean; `scripts/tsan-check.sh` (unit, integration, reload under ThreadSanitizer), nothing
+reported. The release workflow's jobs (`scripts/release-check.sh -j 8`): the first run failed the packages
+job's unit tests (the finding); after the fix (222 s), packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2)
+8, Debian 13 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 97 compiler warnings on Arch.
+`scripts/fuzz-all.sh -t 300`, every target (twenty-eight, twenty-four at once, one process each): 0.67 G
+runs, no finding. The A/B against alpha.160 in the devbox: `bench/ab.sh v0.1.0-alpha.160 -2 -P -A -C -r 3`
+(`ab-20261221-015709.md`) 0.961 to 1.036 but `proxy-comp-h2c /pages`, 1.062 by one round of 1,604 us
+against the others' 1,480 to 1,507, a row that read 1.041, 1.072 and 1.005 in the three A/Bs before it;
+`-3 -r 3` (`ab-20261221-022140.md`) the HTTP/3 rows 0.990, 1.000, 0.934 and 1.015, the static rows 0.987 to
+1.046 (`http /style.css` by one round of 8.33 us against 7.30 and 7.33; 0.973 in the run before). The
+code-layout check (`bench/layout.sh`, `layout-20261221-022706.md`, the server pinned alone on a core): the
+cycles a request 0.991, 0.969 and 0.923 of alpha.160's on the HTTP/3 rows at ten and sixty-four streams and
+the h2c row, with 0.5 to 1 % fewer instructions and fewer instruction-cache misses (50.0 to 44.3, 25.0 to
+19.6, 20.8 to 15.1).
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 14.40 M | 682 | clean |
+| fuzz_auth_users | 24.11 M | 497 | clean |
+| fuzz_chunked | 117.19 M | 63 | clean |
+| fuzz_compressed_body | 0.49 M | 606 | clean |
+| fuzz_cron_lines | 10.47 M | 120 | clean |
+| fuzz_dotenv | 1.21 M | 2361 | clean |
+| fuzz_fcgi | 53.55 M | 96 | clean |
+| fuzz_fields | 3.94 M | 588 | clean |
+| fuzz_h2_bodies | 0.04 M | 9738 | clean |
+| fuzz_h2_conn | 0.67 M | 12512 | clean |
+| fuzz_hpack | 2.31 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.36 M | 466 | clean |
+| fuzz_http_head | 53.03 M | 152 | clean |
+| fuzz_json | 7.16 M | 553 | clean |
+| fuzz_linre | 0.04 M | 2606 | clean |
+| fuzz_log_line | 5.90 M | 749 | clean |
+| fuzz_parser | 38.33 M | 281 | clean |
+| fuzz_path | 7.11 M | 236 | clean |
+| fuzz_php_constraint | 14.93 M | 755 | clean |
+| fuzz_qpack | 7.57 M | 646 | clean |
+| fuzz_quic_conn | 0.38 M | 1887 | clean |
+| fuzz_quic_packet | 18.98 M | 217 | clean |
+| fuzz_redirect | 5.11 M | 1240 | clean |
+| fuzz_refuse | 2.86 M | 874 | clean |
+| fuzz_response_headers | 0.25 M | 5240 | clean |
+| fuzz_rewrite | 0.13 M | 3644 | clean |
+| fuzz_sql_scan | 6.57 M | 158 | clean |
+| fuzz_transport_params | 269.20 M | 211 | clean |
+
 2026-12-18, the release check of 0.1.0-alpha.159, before the tag, on ebd52ecb and the two commits it led
 to (the series since alpha.158: `lib/linre` compiled into the server and `[[site.rewrite]]`, steps 0 to 5 of
 `docs/design-rewrite.md`, a managed site's `rewrites` among them; a CGI script's reset after its output taken
