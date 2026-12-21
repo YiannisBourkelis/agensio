@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.161 (2026-12-21)
 
 - **A response header rule may be a pattern: `match = "regex"` on `[[site.response_headers]]`.** A
   build that writes names with a content hash beside names without one (Vite's `manifest.json` beside
