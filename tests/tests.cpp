@@ -14142,6 +14142,9 @@ static void test_load_refusal() {
                              "\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n";
     std::ofstream(dir / "sites.d" / "p.test.toml") << site;
     std::ofstream(dir / "sites.d" / "p.test.root.toml") << "site = \"p.test\"\n[[location]]\npath = \"/private/\"\ntry_files = [\"$uri\", \"=404\"]\n";
+    // Its mode whatever the umask: the loader refuses a root additions file its group may write, and the
+    // release check's Ubuntu job runs the tests under umask 0002.
+    fs::permissions(dir / "sites.d" / "p.test.root.toml", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read);
     const Config cfg = load_config(dir / "agensio.toml");
     CHECK(cfg.held_back.empty() && cfg.sites.size() == 1 && cfg.sites[0].root_additions.size() == 1);
     const fs::path file = control::site_file(cfg, "p.test");
