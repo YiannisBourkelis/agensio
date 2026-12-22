@@ -35,6 +35,12 @@
   was not refused, while MCP `path_check` with `response_headers` previewed them (the alpha.162 test
   host's F5). They are now sent as the tool sends them, as `--redirect` and `--rewrite` already
   were.
+- **A root additions file that is not TOML says what the file holds.** `site` is a string there, so
+  a `[[site.response_headers]]` table pasted in from a site file fails as TOML, and the error was
+  TOML's alone: "cannot redefine existing string 'site.response_headers' as array-of-tables" (the
+  alpha.162 test host's F3). Such an error now adds that a root additions file holds `site =
+  "<domain>"` and `[[location]]` tables only, and that a table of the site goes in the site's own
+  file, through `site_update` on a managed site, as the refusal of another key there already said.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

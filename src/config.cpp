@@ -1706,6 +1706,10 @@ void check_additions_file(const fs::path& file, const fs::path& main_file, const
 #endif
 }
 
+// What a root additions file holds, said with each of its errors that a key or a table of the site
+// would explain: there `site` is a string, so a [[site.response_headers]] pasted in is a TOML error.
+constexpr std::string_view kAdditionsHold = "a root additions file holds site = \"<domain>\" and [[location]] tables only";
+
 RootAdditions parse_root_additions(toml::table tbl, const fs::path& file, const fs::path& main_file) {
     RootAdditions a;
     a.file = file;
@@ -1715,7 +1719,7 @@ RootAdditions parse_root_additions(toml::table tbl, const fs::path& file, const 
     for (const auto& [k, v] : tbl) {
         const std::string key(k.str());
         if (key != "site" && key != "location")
-            fail(a.label + ": a root additions file holds site = \"<domain>\" and [[location]] tables only, not '" + key + "' (a [[site]] goes in a file of its own)");
+            fail(a.label + ": " + std::string(kAdditionsHold) + ", not '" + key + "' (a [[site]] goes in a file of its own)");
     }
     if (tbl.contains("location") && !tbl["location"].is_array_of_tables()) fail(a.label + ": 'location' must be an array of tables ([[location]])");
     check_additions_file(file, main_file, a.label);
@@ -5825,7 +5829,10 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                 sub = replaced ? toml::parse(text, file.string()) : toml::parse_file(file.string());
             } catch (const toml::parse_error& e) {
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
-                if (additions_name) failed_additions[to_lower(name.substr(0, name.size() - 10))] = {file.string(), error};
+                if (additions_name)  // TOML's words alone said nothing of a table of the site pasted in (the alpha.162 report's F3)
+                    failed_additions[to_lower(name.substr(0, name.size() - 10))] = {
+                        file.string(), error + " (" + std::string(kAdditionsHold) + ": a table of the site, [[site.response_headers]] say, goes in the "
+                                                                                    "site's own file, through site_update on a managed site)"};
                 else {
                     hold(file.string(), error);
                     bool unread = false;

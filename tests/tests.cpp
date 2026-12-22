@@ -9719,6 +9719,12 @@ static void test_control_sites() {
                     std::printf("root additions: %s (additions: %s)\n", h ? h->error.c_str() : "nothing set aside", h ? h->additions.c_str() : "");
                     return false;
                 };
+                // A table of the site pasted into it fails as TOML (site is a string there); the error says what the
+                // file holds and where a field of the site goes (the alpha.162 report's F3: TOML's words alone).
+                put(frag, "site = \"shop.test\"\n\n[[site.response_headers]]\npath = \"/\"\nset = { \"X-A\" = \"1\" }\n");
+                CHECK(held_for_additions("shop.test.root.toml:4: ") &&
+                      held_for_additions("a root additions file holds site = \"<domain>\" and [[location]] tables only: a table of the site, "
+                                         "[[site.response_headers]] say, goes in the site's own file, through site_update on a managed site"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\n");
                 CHECK(held_for_additions("the location /wp-content/uploads/ in shop.test.root.toml holds nothing but its path"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-admin/includes/x/\"\ntry_files = [\"$uri\", \"=404\"]\n");
