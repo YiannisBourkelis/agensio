@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.163 (unreleased)
+## 0.1.0-alpha.163 (2026-12-22)
 
 - **`add_headers`, `hashed_names` and `add_headers_hashed` are refused as any unknown key.** Since
   alpha.161 a message of their own wrote the `[[site.response_headers]]` rule to use in their place
