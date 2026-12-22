@@ -9811,6 +9811,16 @@ static void test_control_sites() {
                 CHECK(held_for_additions("shop.test.root.toml:4: ") &&
                       held_for_additions("a root additions file holds site = \"<domain>\" and [[location]] tables only: a table of the site, "
                                          "[[site.response_headers]] say, goes in the site's own file, through site_update on a managed site"));
+                put(frag, "site = \"shop.test\"\nsite.hsts = true\n");  // a key of the site, dotted
+                CHECK(held_for_additions("shop.test.root.toml:2: ") && held_for_additions("a root additions file holds site = "));
+                // Any other TOML error is TOML's words alone (the alpha.163 report's F6: a missing ']' got the hint too).
+                put(frag, "site = \"shop.test\"\n\n[[location]\npath = \"/x/\"\n");
+                {
+                    const Config c = load_config(ra / "agensio.toml");
+                    const Config::HeldBack* h = c.held((ra / "sites.d" / "shop.test.toml").string());
+                    if (!h || h->error.find("a root additions file holds") != npos) std::printf("root additions: %s\n", h ? h->error.c_str() : "nothing set aside");
+                    CHECK(h && h->error.find("shop.test.root.toml:3: ") != npos && h->error.find("a root additions file holds") == npos);
+                }
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\n");
                 CHECK(held_for_additions("the location /wp-content/uploads/ in shop.test.root.toml holds nothing but its path"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-admin/includes/x/\"\ntry_files = [\"$uri\", \"=404\"]\n");

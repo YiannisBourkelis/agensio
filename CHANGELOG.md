@@ -37,6 +37,10 @@
   that reason** (`.bin/app`: "no segment starting with '.'"). It was told that the path must be
   relative to the project directory, which it is (the test VPS's report on alpha.163, F7); `./app`
   and `../app` still are.
+- **A root additions file's TOML error says what the file holds only where a table or a key of the
+  site caused it** (`[[site.response_headers]]`, `site.hsts = true`, pasted in from a site file).
+  Since alpha.162 every TOML error there carried it, a missing `]` too (the test VPS's report on
+  alpha.163, F6).
 
 ## 0.1.0-alpha.163 (2026-12-22)
 

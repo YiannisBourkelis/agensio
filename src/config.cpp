@@ -1735,6 +1735,24 @@ void check_additions_file(const fs::path& file, const fs::path& main_file, const
 // would explain: there `site` is a string, so a [[site.response_headers]] pasted in is a TOML error.
 constexpr std::string_view kAdditionsHold = "a root additions file holds site = \"<domain>\" and [[location]] tables only";
 
+// A TOML error of a root additions file that a table or a key of the site explains, where `site` is a
+// string: a header ([[site.x]], [site]) says so itself ("cannot redefine existing string 'site.x' as
+// array-of-tables", the line after it named), a dotted key (site.x = 1) names no key, so its line is
+// read. Any other error is TOML's words alone (the alpha.163 report's F6: a missing ']' got the
+// explanation too).
+static bool site_table_error(std::string_view description, std::string_view text, std::size_t line) {
+    if (description.find("existing string 'site") != std::string_view::npos) return true;
+    std::size_t at = 0;
+    for (std::size_t n = 1; n < line; ++n) {
+        at = text.find('\n', at);
+        if (at == std::string_view::npos) return false;
+        ++at;
+    }
+    std::string_view l = text.substr(at, text.find('\n', at) - at);
+    l.remove_prefix(std::min(l.find_first_not_of(" \t"), l.size()));
+    return l.starts_with("site.");
+}
+
 RootAdditions parse_root_additions(toml::table tbl, const fs::path& file, const fs::path& main_file) {
     RootAdditions a;
     a.file = file;
@@ -5866,8 +5884,10 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
                 if (additions_name)  // TOML's words alone said nothing of a table of the site pasted in (the alpha.162 report's F3)
                     failed_additions[to_lower(name.substr(0, name.size() - 10))] = {
-                        file.string(), error + " (" + std::string(kAdditionsHold) + ": a table of the site, [[site.response_headers]] say, goes in the "
-                                                                                    "site's own file, through site_update on a managed site)"};
+                        file.string(), site_table_error(e.description(), text, e.source().begin.line)
+                                           ? error + " (" + std::string(kAdditionsHold) + ": a table of the site, [[site.response_headers]] say, goes in the "
+                                                                                         "site's own file, through site_update on a managed site)"
+                                           : error};
                 else {
                     hold(file.string(), error);
                     bool unread = false;
