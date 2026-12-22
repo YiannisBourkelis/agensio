@@ -1543,6 +1543,32 @@ suffix location for every directory (`"fastcgi"`, `"deny"` or `"static"`) takes 
 exact location with `handler = "static"` sends that one script's source, and a proxied prefix keeps its
 whole subtree. A site without PHP is a site of files, and a `.php` in it is one of them.
 
+**A `.php` location of the site's stands in place of the preset's.** `app = "wordpress"` and `"php"` run
+every script by one `.php` suffix location, and a site that writes its own has only its own. One for a
+single directory leaves every other script a 404, `/index.php` with them, where WordPress sends every page:
+
+```toml
+app = "wordpress"
+
+[[site.location]]                    # alone, it takes the site down: /index.php is 404
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+scripts_only_directly_in = "/forms/"
+fastcgi = { read_timeout = 300 }
+
+[[site.location]]                    # so the scripts of every other directory come after it
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+```
+
+`-t`, the error log and health warn of it (`script_not_run`, 0.1.0-alpha.165) wherever PHP does not run
+the script a `try_files` sends people to, with the location that takes it and the lines to write. They
+warn as well of an ending in capitals (`path = ".PHP"`), which takes `.php` files and runs only the ones
+named `.PHP`, and of a site with a `php` table and no location that has PHP run anything. Nothing is said
+of an `app = "php"` site whose scripts are in some directories only: that is what its lines say.
+
 **A location for `.php` files says what answers them.** An exact or suffix location for `.php` without a
 `handler` (or `upstream`, `cgi`) is refused at load, since 0.1.0-alpha.165. Before, the forgotten line
 made it a location of files, and every script it took was sent as its source, passwords in it included:

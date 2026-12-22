@@ -620,7 +620,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   a location, redirect or rewrite rule one covers whole is refused at load (`check_covered_locations`);
   the `.php` itself is the suffix locations': it runs, or a denying one answers 404 (`deny_other_php`, which
   the loader also calls for a site without a PHP preset that runs PHP, `site_runs_php`, alpha.165: before, a
-  `.php` no location ran was sent as its source; the location's origin is `agensio`);
+  `.php` no location ran was sent as its source; the location's origin is `agensio`; a script the site sends
+  people to and PHP does not run is warned of, `script_notices`, `script_not_run`: a `.php` location for one
+  directory on WordPress takes the place of the preset's, and `/index.php` is a 404);
   a shield keeps a location for where a missing file goes and for the endings it serves alone
   (`allow_suffixes`: Grav's `user/accounts/` avatars and `user/data/` media,
   its user-folder-exposure guidance of 2026-09-25); `health` reports a site whose files are another application's

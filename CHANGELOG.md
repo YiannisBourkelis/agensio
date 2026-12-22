@@ -161,6 +161,12 @@
   (`from agensio`). A site runs PHP when it has a `php` table or a location that runs `.php` files. What the
   site writes for `.php` itself stands: `handler = "static"` still sends the source, for one script or for
   all. A site without PHP is unchanged. `docs/configuration.md` 6.
+- **A site whose own locations leave its `/index.php` without PHP is told so.** On `app = "wordpress"` a
+  `.php` location for one directory (`scripts_only_directly_in = "/forms/"`) stands in place of the preset's,
+  so every page of the site was a 404 and `agensio -t` said nothing; `path = ".PHP"` did the same. `-t`, the
+  error log and health now warn (`script_not_run`), naming the script, the location that takes it and the
+  lines to write; also for a site with a `php` table and no location that has PHP run anything. What a
+  request gets is unchanged. `docs/configuration.md` 6.
 
 ## 0.1.0-alpha.164 (2026-12-22)
 

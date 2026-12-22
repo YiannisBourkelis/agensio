@@ -21842,6 +21842,80 @@ static void test_php_source_is_never_an_accident() {
     fs::remove_all(dir);
 }
 
+// What a site's own .php locations leave without PHP by accident (2026-12-22, the alpha.164 report's F2): one
+// for a directory's scripts on WordPress stands in place of the preset's, and /index.php, where every page
+// goes, is a 404. The routing means what the lines say; -t, the error log and health say what they do.
+static void test_front_controller_not_run() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-notrun-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* d : {"w/public", "w/core", "w/forms", "w/web"}) fs::create_directories(dir / d);
+    const std::string head = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\n";
+    const std::string php = "php = { socket = \"unix:/run/php/fpm.sock\" }\n", fcgi = "handler = \"fastcgi\"\n", suffix = "match = \"suffix\"\n", exact = "match = \"exact\"\n";
+    auto app = [&](const std::string& name) { return head + "app = \"" + name + "\"\n" + php; };
+    auto location = [](const std::string& path, const std::string& more) { return "[[site.location]]\npath = \"" + path + "\"\n" + more; };
+    auto only = [&](const std::string& d) { return location(".php", suffix + fcgi + "scripts_only_directly_in = \"" + d + "\"\n"); };
+    std::optional<Config> c;
+    auto notes = [&](const std::string& text) {
+        std::ofstream(dir / "a.toml") << text;
+        std::string all;
+        try {
+            c = load_config(dir / "a.toml");
+            for (const AccessNotice& n : access_notices(*c))
+                if (n.code == "script_not_run") all += n.severity + ": " + n.text + " | " + n.fix + "\n";
+        } catch (const std::exception& e) {
+            all = std::string("refused: ") + e.what();
+        }
+        return all;
+    };
+    auto says = [&](const std::string& text, std::initializer_list<std::string_view> needles) {
+        const std::string got = notes(text);
+        bool ok = got.starts_with("warning: ") && std::count(got.begin(), got.end(), '\n') == 1;
+        for (const std::string_view n : needles) ok = ok && got.find(n) != std::string::npos;
+        if (!ok) std::printf("  script_not_run, wanted \"%s\": %s\n", std::string(*needles.begin()).c_str(), got.c_str());
+        CHECK(ok);
+    };
+    const std::string add = "path = \"/index.php\", match = \"exact\", handler = \"fastcgi\"", rest = "path = \".php\", match = \"suffix\", handler = \"fastcgi\"";
+    // One directory's scripts, in place of the preset's location that runs them all.
+    says(app("wordpress") + only("/forms/"), {"PHP does not run /index.php", "try_files", "directly in /forms/", "in place of the wordpress preset's", rest});
+    says(app("wordpress") + only("/forms/") + only("/tools/"), {"directly in /forms/, /tools/"});
+    // The same in root's words: every script refused, or sent as a download, one directory's or all.
+    says(app("wordpress") + location(".php", suffix + "handler = \"deny\"\n"), {"PHP does not run /index.php", "answers 404", add});
+    says(app("wordpress") + location(".php", suffix + "handler = \"static\"\n"), {"PHP does not run /index.php", "as its source"});
+    says(app("wordpress") + location(".php", suffix + "handler = \"static\"\nscripts_only_directly_in = \"/downloads/\"\n"), {"PHP does not run /index.php", "in place of the wordpress preset's", rest});
+    // The ending in capitals: it takes .php and runs none (docs/configuration.md 6).
+    says(app("wordpress") + location(".PHP", suffix + fcgi), {"PHP does not run /index.php", ".PHP (suffix)", "write path = \".php\""});
+    says(app("php") + location(".PHP", suffix + fcgi), {"PHP does not run /index.php", "the site's index", "write path = \".php\""});
+    // Without a preset: a front controller nothing runs, and a php table nothing uses.
+    says(head + "try_files = [\"$uri\", \"/index.php\"]\n" + php + only("/forms/"), {"PHP does not run /index.php", "try_files", "directly in /forms/", add});
+    says(head + php, {"no location has PHP run", "/index.php is 404", "take the php table out"});
+    says(app("php") + location(".php", suffix + "handler = \"deny\"\n"), {"no location has PHP run", "/index.php is 404"});
+    // health says it in the same words, with the fix.
+    {
+        notes(app("wordpress") + only("/forms/"));
+        const std::string h = c ? control::health(*c, *c, false, std::time(nullptr)).dump() : "";
+        CHECK(h.find("script_not_run") != std::string::npos && h.find("directly in /forms/") != std::string::npos);
+    }
+    // The fix does what it says: a second location for the other directories, after the site's own.
+    for (const char* own : {"handler = \"fastcgi\"\n", "handler = \"static\"\n"}) {
+        CHECK_EQ(notes(app("wordpress") + location(".php", suffix + own + "scripts_only_directly_in = \"/forms/\"\n") + location(".php", suffix + fcgi)), std::string());
+        CHECK(c && Router::location(c->sites[0], "/wp-admin/index.php").kind == HandlerKind::fastcgi &&
+              Router::location(c->sites[0], "/forms/a.php").kind == (own[11] == 'f' ? HandlerKind::fastcgi : HandlerKind::static_));
+    }
+    // Nothing is said of a site that runs what it sends people to, or that means what it says.
+    for (const char* name : {"php", "wordpress", "laravel", "drupal", "grav"}) CHECK_EQ(notes(app(name)), std::string());
+    for (const char* name : {"laravel", "grav"}) CHECK_EQ(notes(app(name) + only("/forms/")), std::string());
+    CHECK_EQ(notes(app("php") + only("/") + only("/admin/")), std::string());   // the recipe "Run only the scripts directly in some directories"
+    CHECK_EQ(notes(app("php") + only("/admin/")), std::string());               // scripts in admin/ alone: the index is a default nobody wrote
+    CHECK_EQ(notes(head + php + only("/forms/")), std::string());               // the recipe "PHP in one directory of a static site"
+    CHECK_EQ(notes(app("wordpress") + only("/forms/") + location("/index.php", exact + fcgi)), std::string());
+    CHECK_EQ(notes(app("wordpress") + location(".php", suffix + fcgi)), std::string());
+    CHECK_EQ(notes(head + php + location("/", "upstream = \"http://127.0.0.1:18529\"\n")), std::string());
+    CHECK_EQ(notes(head), std::string());
+    CHECK_EQ(notes(head + "try_files = [\"$uri\", \"/index.html\"]\n"), std::string());
+    fs::remove_all(dir);
+}
+
 // A refusal is a line of `refuse` and nothing else (docs/design-refusals.md step 4, 2026-12-22): `final`,
 // `deny_suffixes`, a deny on an exact or prefix location and a managed site's rules.private are gone, each
 // refused at load with the line that says it now where the administrator would look for it.
@@ -23612,6 +23686,7 @@ int main() {
     test_preset_refusals();
     test_suffix_never_asked();
     test_php_source_is_never_an_accident();
+    test_front_controller_not_run();
     test_refusals_are_refuse();
     test_preset_copy();
     test_never_served();

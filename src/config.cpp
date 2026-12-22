@@ -4464,6 +4464,57 @@ static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
     }
 }
 
+// A script the site sends people to and PHP does not run, with nothing said of it before 2026-12-22: the
+// .php a try_files falls back to, where a location of the site's own stands in place of the preset's
+// (WordPress with one for /forms/ alone: every page a 404), and the index where an ending in capitals takes
+// .php and runs none of it. Then a `php` table no location uses. The routing is what the lines say; an index
+// that a site's directories of scripts leave out is said nowhere, being a default nobody wrote.
+static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
+    if (site.locations.empty()) return;  // a loaded site has its "/"; one a test builds may not
+    const std::string& name = site.server_names.front();
+    const LocationConfig* own = nullptr;  // the site's own .php location, and the directories it is written for
+    std::string dirs;
+    bool runs = false;
+    for (const LocationConfig& l : site.locations) {
+        runs = runs || l.kind == HandlerKind::fastcgi || l.kind == HandlerKind::cgi;
+        if (!l.suffix || !Headers::iequals(l.path, ".php") || (!l.origin.empty() && !l.origin.starts_with("root:"))) continue;
+        own = &l;
+        if (!l.script_dir.empty()) dirs += (dirs.empty() ? "" : ", ") + l.script_dir;
+    }
+    const PhpPreset* preset = php_preset(site.app);
+    const std::string replaced = own && preset && preset->any_php ? "the " + site.app + " preset's" : "";
+    std::set<std::string> said;
+    auto judge = [&](const std::string& script, const std::string& why, bool index) {
+        const LocationConfig& l = Router::location(site, script);
+        const bool capitals = l.suffix && l.kind != HandlerKind::static_ && !script.ends_with(l.path);  // FcgiHandler::start, CgiHandler::start
+        if (!script.ends_with(".php") || (!capitals && (index || l.kind != HandlerKind::static_)) || !said.insert(script).second) return;
+        AccessNotice n{"script_not_run", "warning", name, name + ": PHP does not run " + script + ", " + why + ": ", {}};
+        if (capitals) n.text += "the location " + location_name(l) + " takes it and runs only a script whose name ends with " + l.path + " as written";
+        else if (l.handler != "deny") n.text += "the location " + location_name(l) + " sends it as its source (handler = \"static\")";
+        else if (!dirs.empty()) n.text += "the location " + location_name(*own) + " takes the scripts directly in " + dirs + " alone, and any other is 404";
+        else n.text += "the location " + location_name(l) + " answers 404 (handler = \"deny\")";
+        if (!replaced.empty()) n.text += ", and it stands in place of " + replaced + ", which runs every script";
+        const std::string exact = "path = \"" + script + "\", match = \"exact\", handler = \"fastcgi\"", without = ", or take that location out, and " + replaced + " runs every script again";
+        if (capitals) n.fix = "write path = \".php\"";
+        else if (replaced.empty()) n.fix = "add a location for it: " + exact;
+        else if (!dirs.empty()) n.fix = "add one after it for the scripts of every other directory: path = \".php\", match = \"suffix\", handler = \"fastcgi\"" + without;
+        else n.fix = "add a location for each script that runs: " + exact + without;
+        out.push_back(std::move(n));
+    };
+    for (const LocationConfig& l : site.locations) {
+        if (l.kind != HandlerKind::static_) continue;
+        for (const TryStep& step : l.try_files)
+            if (step.kind == TryStep::Kind::fallback) judge(step.target, "where try_files sends a path that is no file", false);
+        if (l.path == "/" && !l.exact)
+            for (const std::string& i : l.index) judge("/" + i, "the site's index", true);
+    }
+    const LocationConfig& any = Router::location(site, "/index.php");
+    if (!said.empty() || runs || !site.php.configured || any.kind != HandlerKind::static_) return;
+    out.push_back({"script_not_run", "warning", name,
+                   name + " has a php table and no location has PHP run a script: /index.php " + (any.handler == "deny" ? "is 404" : "is sent as its source") + ", and so is any other",
+                   "add a location for the scripts that run (path = \".php\", match = \"suffix\", handler = \"fastcgi\", or an exact path each), or take the php table out"});
+}
+
 std::vector<AccessNotice> access_notices(const Config& cfg) {
     std::vector<AccessNotice> out;
     Cidr loop4, loop6;
@@ -4498,6 +4549,7 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
                                    (r->preset ? "take it out of public_archives, or give the file a name the preset does not refuse"
                                               : "take it out of one of the two (refuse to keep it from everyone, public_archives to publish it)")});
         suffix_notices(site, out);
+        script_notices(site, out);
         // A script below an alias (docs/design-refusals.md 14.2): its location looks for it under its own
         // root, not the alias, as nginx's does without ^~. Said where one would take such a path and no
         // pattern refuses it.
