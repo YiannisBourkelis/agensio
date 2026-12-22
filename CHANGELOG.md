@@ -41,6 +41,11 @@
   site caused it** (`[[site.response_headers]]`, `site.hsts = true`, pasted in from a site file).
   Since alpha.162 every TOML error there carried it, a missing `]` too (the test VPS's report on
   alpha.163, F6).
+- **Corrected in alpha.163's entries** (the test VPS's report on alpha.163, F9). The entry on
+  Drupal's `vendor/` said that the composer layout, which keeps `vendor/` beside `web/`, is not
+  affected. Its files were never served, but `/vendor` and every path below it are now agensio's
+  404 in that layout too, where before they reached Drupal's front controller, which answered with
+  its own page (a 404 unless a route of the site took the path).
 
 ## 0.1.0-alpha.163 (2026-12-22)
 

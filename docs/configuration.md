@@ -683,7 +683,9 @@ deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", 
 
 # never answered, whatever it holds: the tarball's vendor/, which Drupal denies whole (its
 # vendor/.htaccess, written by drupal/core-vendor-hardening; since 0.1.0-alpha.163, a final
-# prefix before, which served composer/installed.json with every package's version)
+# prefix before, which served composer/installed.json with every package's version). In the
+# composer layout, whose vendor/ lies beside web/, /vendor and below are 404 as well, where
+# they reached the front controller before
 [[site.location]]  path = "/vendor/"  final = true  try_files = ["=404"]     # handler = "deny"
 [[site.location]]  path = "/vendor"   match = "exact"  try_files = ["=404"]  # the bare name: no redirect confirms the directory
 
