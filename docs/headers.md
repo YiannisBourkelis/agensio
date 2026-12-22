@@ -602,8 +602,9 @@ their files). Two mechanisms for one job is what the owner asked to end (2026-12
   form is kept, as for every alpha change.
 - The presets' fields are their own rules (4.3).
 - A managed site's `rules.cache` renders a rule per directory (`default`, `when = "success"`, marked
-  `# rules: cached`), and a location where nothing runs only where the preset does not serve the
-  directory itself (a shield, or below one: there the preset's location stays with its fallback). A
+  `# rules: cached`), and until 0.1.0-alpha.165 a location where nothing runs beside it where the preset
+  had none of its own there; the rule is all it renders now, and what a directory never answers is
+  `refuse` (`docs/design-refusals.md` step 4). A
   `response_headers` rule naming `Cache-Control` at the same directory is refused naming both.
 - What is lost: a field for the answers of one location whatever the address; a rule is decided by the
   address asked for. Nothing in the presets or the cookbook needed the other.

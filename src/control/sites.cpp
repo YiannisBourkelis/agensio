@@ -438,11 +438,11 @@ bool php_ending(const std::string& p) {
 
 std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Value& normalised, const Config* cfg) {
     normalised = json::Value::object();
-    if (!given.is_object()) return "rules must be an object: {\"private\": [...], \"entry_points\": [...], \"cache\": [...], \"front_controller\": \"/index.php\", \"refuse\": [...], \"restricted\": [...]}";
+    if (!given.is_object()) return "rules must be an object: {\"refuse\": [...], \"entry_points\": [...], \"cache\": [...], \"front_controller\": \"/index.php\", \"restricted\": [...]}";
     for (const auto& m : given.members())
-        if (m.first != "private" && m.first != "entry_points" && m.first != "cache" && m.first != "front_controller" && m.first != "restricted" && m.first != "admin" &&
+        if (m.first != "entry_points" && m.first != "cache" && m.first != "front_controller" && m.first != "restricted" && m.first != "admin" &&
             m.first != "refuse" && m.first != "auth")
-            return "rules: unknown key '" + m.first + "' (private, entry_points, cache, front_controller, refuse, restricted, admin, auth)";
+            return "rules: unknown key '" + m.first + "' (refuse, entry_points, cache, front_controller, restricted, admin, auth)";
     // rules.refuse (2026-10-08, docs/configuration.md 6b): path patterns rendered as the site's
     // `refuse`, on any app; compiled here so a bad one is answered with what it would mean.
     RefuseSet refused;
@@ -654,16 +654,8 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
         }
     }
     const bool php = php_app(spec.app), static_site = spec.app.empty() || spec.app == "static";
-    std::vector<std::string> priv, entries;
+    std::vector<std::string> entries;
     std::string why, p;
-    if (!given["private"].is_null()) {
-        if (!given["private"].is_array()) return "rules.private must be a list of paths";
-        if (given["private"].items().size() > 64) return "rules.private: at most 64 paths";
-        for (const auto& v : given["private"].items()) {
-            if (!(why = rule_path(v, p)).empty()) return "rules.private: " + why;
-            if (std::find(priv.begin(), priv.end(), p) == priv.end()) priv.push_back(p);
-        }
-    }
     if (!given["entry_points"].is_null()) {
         if (!given["entry_points"].is_array()) return "rules.entry_points must be a list of .php paths";
         if (given["entry_points"].items().size() > 16) return "rules.entry_points: at most 16 files";
@@ -676,11 +668,11 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (std::find(entries.begin(), entries.end(), p) == entries.end()) entries.push_back(p);
         }
     }
-    for (const auto& e : entries)
-        for (const auto& pr : priv)
-            if (e == pr || (pr.back() == '/' && e.starts_with(pr))) return "rules: the entry point " + e + " lies under the private path " + pr;
     json::Value cache = json::Value::array();
     if (!given["cache"].is_null()) {
+        RefuseSet by_preset;
+        for (const std::string& text : preset_patterns(spec.app)) refuse::compile(text, by_preset.patterns.emplace_back());
+        refuse::index(by_preset);
         if (!given["cache"].is_array()) return "rules.cache must be a list of {\"path\": \"/assets/\", \"max_age\": 604800}";
         if (given["cache"].items().size() > 16) return "rules.cache: at most 16 directories";
         if (!given["cache"].items().empty() && !php && !static_site)
@@ -709,17 +701,16 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (immutable && age.num() == 0)
                 return "rules.cache: immutable for " + p + " needs a max_age: it holds only while the answer is fresh (RFC 8246 2), so with 0 a browser "
                        "revalidates as before";
-            for (const auto& pr : priv)
-                if (p == pr || (pr.back() == '/' && p.starts_with(pr))) return "rules: the cached directory " + p + " lies under the private path " + pr;
-            // Below a directory the preset never answers (Grav's logs/, cache/, backup/) nothing is served,
-            // cached or not: refused here with the reason, where the loader would refuse the rendered
-            // location while the preset's stands there (2026-11-02). At or below a shield (Grav's user/,
-            // wp-content/uploads/) the directory is taken: the renderer writes the shield's refusals into
-            // it (preset_refusals_at), whatever a root addition wrote at the shield's path.
-            for (const std::string& d : preset_never_dirs(spec.app))
-                if (p == d || p.starts_with(d))
-                    return "rules.cache: the directory " + p + " lies under " + d + ", which the " + spec.app +
-                           " preset never answers (logs, caches, backups): nothing there is served, so nothing there is cached";
+            // A directory refused whole, by the site or by its preset (Grav's logs/, cache/, backup/), serves
+            // nothing to cache: said here with the pattern, where the header rule would only never apply.
+            const auto whole = [&](const RefuseSet& set) {
+                const RefusePattern* own = refuse::match(set, p);
+                return own && refuse::match(set, p + "x") ? own : nullptr;
+            };
+            const RefusePattern* own = whole(refused);
+            if (const RefusePattern* by = own ? own : whole(by_preset))
+                return "rules.cache: the directory " + p + " is refused by " + (own ? "rules.refuse '" : "the " + spec.app + " preset's refuse '") + by->text +
+                       "': nothing there is served, so nothing there is cached";
             json::Value entry = json::Value::object().set("path", p).set("max_age", age.num());
             if (immutable) entry.set("immutable", true);
             cache.push(std::move(entry));
@@ -741,10 +732,8 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
     for (const auto& e : entries)
         if (const RefusePattern* p = refuse::match(refused, e))
             return "rules.refuse: '" + p->text + "' refuses the entry point " + e + "; name what to refuse more narrowly";
-    json::Value pv = json::Value::array(), ev = json::Value::array();
-    for (const auto& x : priv) pv.push(x);
+    json::Value ev = json::Value::array();
     for (const auto& x : entries) ev.push(x);
-    if (!priv.empty()) normalised.set("private", pv);
     if (!entries.empty()) normalised.set("entry_points", ev);
     if (!cache.items().empty()) normalised.set("cache", cache);
     if (!front.empty()) normalised.set("front_controller", front);
@@ -798,16 +787,8 @@ std::vector<RuleLocation> rule_locations(const SiteSpec& spec) {
     std::vector<RuleLocation> out;
     const json::Value& r = spec.rules;
     if (!r.is_object()) return out;
-    for (const auto& p : r["private"].items()) out.push_back({RuleLocation::Kind::private_, std::string(p.str()), p.str().back() != '/', false, 0});
-    for (const auto& e : r["entry_points"].items()) out.push_back({RuleLocation::Kind::entry, std::string(e.str()), true, false, 0});
-    if (!r["entry_points"].items().empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true, 0});
-    // A cached directory is a location of its own where the preset protects nothing (no PHP runs in it, the
-    // preset's refusals written out); at or below a directory the preset shields, the shield's location
-    // stands, fallback and refusals included, and the rule alone gives the lifetime (alpha.161).
-    for (const auto& c : r["cache"].items())
-        if (!preset_refusals_at(spec.app, c.get("path")).shield)
-            out.push_back({RuleLocation::Kind::cache, std::string(c.get("path")), false, false, static_cast<long>(c["max_age"].num()),
-                           c["immutable"].type() == json::Value::Type::boolean && c["immutable"].boolean()});
+    for (const auto& e : r["entry_points"].items()) out.push_back({RuleLocation::Kind::entry, std::string(e.str()), true, false});
+    if (!r["entry_points"].items().empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true});
     return out;
 }
 
@@ -1665,7 +1646,7 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     if (spec.rules.is_object() && !spec.rules.members().empty()) {
         json::Value again;
         if (const std::string bad = check_rules(spec.rules, spec, again, &cfg); !bad.empty()) {
-            error = "the site's rules no longer fit its app: " + bad + " (send rules: {} to clear them)";
+            error = "the site's rules no longer fit its app: " + bad + " (send the site's rules whole, in a form that fits; rules: {} removes them all, what they protect with them)";
             return needs;
         }
     }
@@ -1882,31 +1863,18 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
             }
         }
     };
-    // The application's rules as locations (2026-10-01): deny for the private paths (final
-    // prefixes, so nothing below them reaches PHP), fastcgi for the named entry points with
-    // every other .php denied, a static shield for each cached directory where no PHP spelling
-    // and no backup ending is served. Hand-written in the file's terms, so the loader needs
-    // nothing new; the comments say where they come from.
+    // The scripts the rules name as locations (2026-10-01): fastcgi for each entry point and every other
+    // .php denied. Hand-written in the file's terms, so the loader needs nothing new; the comments say
+    // where they come from. What is refused is the site's `refuse` above, a cached directory's lifetime
+    // a header rule below.
     auto rules_locations = [&](std::string& s) {
         for (const RuleLocation& rl : rule_locations(spec)) switch (rl.kind) {
-                case RuleLocation::Kind::private_:
-                    s += "\n[[site.location]]   # rules: private\npath = " + toml_string(rl.path) + "\n" + (rl.exact ? "match = \"exact\"\n" : "final = true\n") + "handler = \"deny\"\n";
-                    break;
                 case RuleLocation::Kind::entry:
                     s += "\n[[site.location]]   # rules: an entry point\npath = " + toml_string(rl.path) + "\nmatch = \"exact\"\nhandler = \"fastcgi\"\n";
                     break;
                 case RuleLocation::Kind::no_other_php:
                     s += "\n[[site.location]]   # rules: no other PHP runs\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";
                     break;
-                case RuleLocation::Kind::cache: {
-                    // It replaces whatever the preset has at that path, so it refuses what the preset
-                    // refuses there, written out (2026-12-19: on Drupal a cached /themes/ served x.theme).
-                    // Its lifetime is a [[site.response_headers]] rule, rendered with the site's own.
-                    const PresetRefusals r = preset_refusals_at(spec.app, rl.path);
-                    s += "\n[[site.location]]   # rules: cached, nothing runs here\npath = " + toml_string(rl.path) + "\nfinal = true\ndeny_suffixes = " + toml_list(r.deny) +
-                         (r.allow.empty() ? std::string() : "\nallow_suffixes = " + toml_list(r.allow)) + "\n";
-                    break;
-                }
             }
         // Access by client address: rules.restricted as [[site.access]] tables.
         if (spec.rules.is_object())

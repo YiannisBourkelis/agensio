@@ -461,8 +461,7 @@ address changes (`http://127.0.0.1:4000/api/rooms/7` becomes
 `https://shop.example.com/api/rooms/7`; before 0.1.0-alpha.62 it became `/api/api/rooms/7`).
 
 A proxied prefix takes everything below it, a `.php` path too: `/api/export.php` goes to the
-service, never to the site's PHP (before 0.1.0-alpha.164 it needed `final = true` here, or PHP ran
-it or answered 404). What is easy to get wrong: a prefix matches characters, not path segments:
+service, never to the site's PHP (before 0.1.0-alpha.164 PHP ran it or answered 404). What is easy to get wrong: a prefix matches characters, not path segments:
 `/api` without the slash is not under `/api/` and WordPress answers it, while a location written
 `/api` would also take `/apidocs` and `/api-keys`. The site's access rules, passwords and refused paths are
 checked before any location, so they cover `/api/` too.

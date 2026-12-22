@@ -88,7 +88,7 @@ def rule(frm, to, match=None, **more):
     return "\n".join(lines) + "\n"
 
 def shop(port, tls):
-    s = f'\n[[site]]\nserver_name = ["shop.test", "*"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{T}/www"\nrefuse = ["/hidden/"]\n'
+    s = f'\n[[site]]\nserver_name = ["shop.test", "*"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{T}/www"\nrefuse = ["/hidden/", "/app/**/*.sqlite3"]\n'
     if tls:
         s += f'tls = {{ cert = "{T}/certs/cert.pem", key = "{T}/certs/key.pem" }}\n'
     if php:
@@ -141,7 +141,7 @@ def shop(port, tls):
     s += '\n[[site.access]]\npath = "/staff"\nallow = ["10.0.0.0/8"]\n'
     if auth:
         s += f'\n[[site.auth]]\npath = "/vault"\nusers = "{T}/users"\n'
-    s += f'\n[[site.location]]\npath = "/app/"\nupstream = "http://127.0.0.1:{OP}/base/"\ndeny_suffixes = [".sqlite3"]\n'
+    s += f'\n[[site.location]]\npath = "/app/"\nupstream = "http://127.0.0.1:{OP}/base/"\n'
     s += f'\n[[site.location]]\npath = "/esc/"\nupstream = "http://127.0.0.1:{OP}/{B200}/"\n'
     s += '\n[[site.location]]\npath = "/deadapp/"\nupstream = "http://127.0.0.1:1/"\n'
     s += '\n[[site.location]]\npath = "/cgi/"\nhandler = "cgi"\n'
@@ -333,7 +333,7 @@ check "a no_file rule a redirect covers: the path asked for is the redirect's; r
   "$(loc "$M/moved/x")|$(nfa "$M/to-moved")"
 check "the protections judge a no_file rule's result: refuse 404, an address rule 403" "404 403" "$(code "$M/nf/door") $(code "$M/nf/team")"
 [ $AUTH = yes ] && check "a password rule on a no_file rule's result: 401 without, the file with" "401 vault secret" "$(code "$M/nf/peek") $(body -u anna:secret "$M/nf/peek")"
-check "a result into a proxied location meets its refused endings" "404" "$(code "$M/nf/db")"
+check "a result into a proxied location is refused by the site's pattern below it" "404" "$(code "$M/nf/db")"
 check "OPTIONS to a script that is not there, a rule to a file: the static location's answer, 204 with Allow" "204 GET, HEAD, OPTIONS" \
   "$(curl -sk --max-time 10 -X OPTIONS -o /dev/null -w '%{http_code} %header{allow}' "$M/nf/cgi/opt.cgi")"
 check "at the no_file step: a path of 16,384 bytes the rule places a group of is answered, one of 16,385 is 414; a '..' the groups build is 404" \

@@ -35,11 +35,12 @@ public:
     // least the implicit "/" prefix location, so this never fails.
     static const LocationConfig& location(const SiteConfig& site, std::string_view path) noexcept {
         // One pass over the sorted list: an exact hit wins at once; the first suffix and
-        // the first (= longest) prefix hits are remembered. A `final` prefix (nginx ^~)
-        // shields its subtree from suffix locations: /wp-content/uploads/x.php stays static.
-        // So does a prefix that runs something (proxy, FastCGI, CGI): /api/x.php below a
-        // proxied /api/ goes to the origin, as Apache's ProxyPass and Caddy's reverse_proxy
-        // send it (docs/design-refusals.md 7.2; a suffix location first until 0.1.0-alpha.164).
+        // the first (= longest) prefix hits are remembered. A prefix that runs something (proxy,
+        // FastCGI, CGI) takes its whole subtree: /api/x.php below a proxied /api/ goes to the
+        // origin, as Apache's ProxyPass and Caddy's reverse_proxy send it (docs/design-refusals.md
+        // 7.2; a suffix location first until 0.1.0-alpha.164). A static one never takes a script's
+        // ending from its suffix location: until 0.1.0-alpha.165 one with `final` did (nginx ^~),
+        // and sent the source; what may not run in a directory is a `refuse` pattern.
         const LocationConfig* suffix = nullptr;
         for (const LocationConfig& loc : site.locations) {
             if (loc.exact) {
@@ -51,7 +52,7 @@ public:
             } else if (loc.suffix) {
                 if (!suffix && suffix_hit(path, loc.path) && (loc.script_dir.empty() || script_in(path, loc.path, loc.script_dir))) suffix = &loc;
             } else if (path.starts_with(loc.path)) {
-                if (loc.final || !suffix || loc.kind != HandlerKind::static_) return loc;
+                if (!suffix || loc.kind != HandlerKind::static_) return loc;
                 return *suffix;
             }
         }

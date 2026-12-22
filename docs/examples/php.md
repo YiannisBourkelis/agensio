@@ -611,7 +611,7 @@ to = "/doku.php?id=$1"
 reaches `doku.php` the same way. `/` is the start page at once, with no redirect. The images,
 stylesheets and scripts under `lib/` are files and are served as such, and `lib/exe/css.php` and
 `js.php` run. `conf/` (the users' password hashes), `data/` (the pages, the media, the attic) and
-the other private paths answer `404` whatever they hold, and no rule is asked for them. DokuWiki
+the other refused paths answer `404` whatever they hold, and no rule is asked for them. DokuWiki
 writes the nice addresses only once it is told to: `$conf['userewrite'] = 1;` in `conf/local.php`,
 or Admin, Configuration Settings, "Use nice URLs", `.htaccess`. Easy to get wrong: the last rule is
 `no_file`; asked for every request it would take every stylesheet and image to `doku.php`. DokuWiki
@@ -630,17 +630,17 @@ agensio ctl path-check wiki.example.com /conf/users.auth.php      # 404, whateve
 
 **On a managed site.** `site-install` fills the empty site from DokuWiki's archive, pinned by its
 checksum; its facts name the directories the archive's `.htaccess` files deny, which become
-`private` paths with the files `.htaccess.dist` denies by name. The rules are given in a file; the
+`refuse` patterns with the files `.htaccess.dist` denies by name. The rules are given in a file; the
 change waits for a person's code from an authenticator app ([approvals.md](../approvals.md)).
 
 ```sh
 agensio ctl site-create --domain wiki.example.com --https auto --user wiki --app php --root /var/www/wiki.example.com/web --yes --reason "the team's wiki"
 agensio ctl site-install wiki.example.com --url https://download.dokuwiki.org/src/dokuwiki/dokuwiki-2026-07-14d.tgz --sha256 7fcbffd115f53155525f243e591b492198df47c7244fc67a47cbe767e4a608b1 --yes --reason "DokuWiki 2026-07-14d"
-agensio ctl site-update wiki.example.com --private /bin/ --private /conf/ --private /data/ --private /inc/ --private /vendor/ --private /README --private /VERSION --private /COPYING --rewrites-file dokuwiki-rewrites.json --yes --reason "DokuWiki's own rules"   # the six rules above as objects
+agensio ctl site-update wiki.example.com --refuse /bin/ --refuse /conf/ --refuse /data/ --refuse /inc/ --refuse /vendor/ --refuse /README --refuse /VERSION --refuse /COPYING --rewrites-file dokuwiki-rewrites.json --yes --reason "DokuWiki's own rules"   # the six rules above as objects
 ```
 
 **MCP:** `site_create`, `site_install` with `url` and `sha256`, then `site_update` with
-`rules.private` and `rewrites` = the six rules as objects (`[{"match": "exact", "from": "/", "to":
+`rules.refuse` and `rewrites` = the six rules as objects (`[{"match": "exact", "from": "/", "to":
 "/doku.php"}, ..., {"match": "regex", "when": "no_file", "from": "^/(.*)$", "to":
 "/doku.php?id=$1"}]`); `path_check` with `rewrites` previews them, and `site_file_write` sets
 `conf/local.php`.
@@ -766,7 +766,7 @@ agensio ctl path-check shop.example.com /app/config/parameters.php  # 404, whate
 unpacker; `site-install` puts both in the empty site, and the unpacker runs when its page is opened
 (`https://shop.example.com/`): it unpacks the shop in place and removes itself. The installer page
 follows, or its command-line form as the site's account (`php install/index_cli.php`). The
-directories become `private` paths, the patterns `refuse` ones; the rules are given in a file
+directories and the endings are the site's `refuse` patterns; the rules are given in a file
 (the twelve above as objects), and the change waits for a person's code from an authenticator app
 ([approvals.md](../approvals.md)). `rules.front_controller` is not used: it must be one of
 `rules.entry_points`, and PrestaShop runs more scripts than such a list should name (its
@@ -775,11 +775,11 @@ administration, its modules, the webservice); the `no_file` rules run no script 
 ```sh
 agensio ctl site-create --domain shop.example.com --https auto --user shop --app php --root /var/www/shop.example.com/web --set max_body_size=16MB --yes --reason "the shop"
 agensio ctl site-install shop.example.com --url https://api.prestashop-project.org/assets/prestashop-classic/9.2.2-7.0/prestashop.zip --sha256 05bc1506ff79b280ee25c4f30e995521354d865042054ebb64235b916fc9ba6b --yes --reason "PrestaShop 9.2.2"
-agensio ctl site-update shop.example.com --private /app/ --private /bin/ --private /cache/ --private /classes/ --private /config/ --private /controllers/ --private /docs/ --private /localization/ --private /override/ --private /src/ --private /tests/ --private /tools/ --private /translations/ --private /var/ --private /vendor/ --refuse '/modules/**/vendor/' --refuse '*.tpl' --refuse '*.twig' --refuse '*.sass' --refuse '*.yml' --refuse '/img/**/*.php' --refuse '/upload/**/*.php' --rewrites-file prestashop-rewrites.json --yes --reason "PrestaShop's own rules"
+agensio ctl site-update shop.example.com --refuse /app/ --refuse /bin/ --refuse /cache/ --refuse /classes/ --refuse /config/ --refuse /controllers/ --refuse /docs/ --refuse /localization/ --refuse /override/ --refuse /src/ --refuse /tests/ --refuse /tools/ --refuse /translations/ --refuse /var/ --refuse /vendor/ --refuse '/modules/**/vendor/' --refuse '*.tpl' --refuse '*.twig' --refuse '*.sass' --refuse '*.yml' --refuse '/img/**/*.php' --refuse '/upload/**/*.php' --rewrites-file prestashop-rewrites.json --yes --reason "PrestaShop's own rules"
 ```
 
 **MCP:** `site_create`, `site_install` with `url` and `sha256`, then `site_update` with
-`rules.private`, `rules.refuse` and `rewrites` = the twelve rules as objects (`[{"match": "regex",
+`rules.refuse` and `rewrites` = the twelve rules as objects (`[{"match": "regex",
 "from": "^/((\\d)(?:-[\\w-]*)?)/.+\\.(jpe?g|png|webp|avif)$", "to": "/img/p/$2/$1.$3"}, ..., {"from":
 "/", "when": "no_file", "to": "/index.php", "remainder": "drop"}]`); `path_check` with `rewrites`
 previews them.
@@ -901,7 +901,7 @@ agensio ctl path-check store.example.com /media/customer/a.txt              # 40
 **On a managed site.** The site is created with its served directory; `site-install` fills the
 project from Magento's tag on GitHub, pinned by its checksum, Composer installs its dependencies
 as the site's account, and `bin/magento setup:install` follows. The scripts are the site's
-`entry_points` with `index.php` its front controller, the rest `private` and `refuse` paths; the
+`entry_points` with `index.php` its front controller, the rest `refuse` patterns; the
 rules are given in a file, and the change waits for a person's code from an authenticator app
 ([approvals.md](../approvals.md)). A managed pool's `memory_limit` is held to `[control]
 site_limits` (512M by default).
@@ -909,12 +909,12 @@ site_limits` (512M by default).
 ```sh
 agensio ctl site-create --domain store.example.com --https auto --user store --app php --root /var/www/store.example.com/magento --served-dir pub --set memory_limit=512M --yes --reason "the store"
 agensio ctl site-install store.example.com --url https://github.com/magento/magento2/archive/refs/tags/2.4.9.tar.gz --sha256 d0d6538a27ab4c5cbe547827c417ba88b1dce0713730d23c3a58063ae540a6da --yes --reason "Magento 2.4.9"
-agensio ctl site-update store.example.com --entry-point /index.php --entry-point /get.php --entry-point /static.php --entry-point /errors/report.php --entry-point /errors/404.php --entry-point /errors/503.php --entry-point /health_check.php --front-controller /index.php --private /media/customer/ --private /media/downloadable/ --private /media/import/ --private /media/custom_options/ --refuse '/media/theme_customization/**/*.xml' --refuse '/errors/**/*.xml' --refuse '*.phtml' --rewrites-file magento-rewrites.json --yes --reason "Magento's own rules"   # the three rules above as objects
+agensio ctl site-update store.example.com --entry-point /index.php --entry-point /get.php --entry-point /static.php --entry-point /errors/report.php --entry-point /errors/404.php --entry-point /errors/503.php --entry-point /health_check.php --front-controller /index.php --refuse /media/customer/ --refuse /media/downloadable/ --refuse /media/import/ --refuse /media/custom_options/ --refuse '/media/theme_customization/**/*.xml' --refuse '/errors/**/*.xml' --refuse '*.phtml' --rewrites-file magento-rewrites.json --yes --reason "Magento's own rules"   # the three rules above as objects
 ```
 
 **MCP:** `site_create` with `served_dir`, `site_install` with `url` and `sha256`, then
 `site_update` with `rules` = `{"entry_points": [...the seven...], "front_controller": "/index.php",
-"private": [...], "refuse": [...]}` and `rewrites` = the three rules as objects; `path_check` with
+"refuse": [...]}` and `rewrites` = the three rules as objects; `path_check` with
 `rewrites` previews them.
 
 **Reference:** [Rewrite rules](../configuration.md#14d-rewrite-rules-siterewrite),
@@ -1028,12 +1028,7 @@ path = ".php"
 match = "suffix"
 handler = "deny"
 
-[[site.location]]            # static assets: nothing runs or is served as source here
-path = "/assets/"
-final = true
-deny_suffixes = [".php", ".phtml", ".phar", ".inc", ".bak", "~", ".log", ".sql", ".sqlite", ".db"]
-
-[[site.response_headers]]    # and cached a week
+[[site.response_headers]]    # the static assets are cached a week
 path = "/assets/"
 when = "success"
 default = { "Cache-Control" = "public, max-age=604800" }
@@ -1064,9 +1059,7 @@ agensio ctl path-check tasks.example.com /assets/css/app.css    # the file, cach
 ```
 
 **On a managed site.** The same as the site's `rules`, which the control plane renders into the
-locations above (`--private PATH` is the other way to say a path is never served: a
-`handler = "deny"` location instead of a pattern). Try it with `--dry-run` first, which shows
-the file it would write:
+lines above. Try it with `--dry-run` first, which shows the file it would write:
 
 ```sh
 agensio ctl site-update tasks.example.com --entry-point /index.php --entry-point /jsonrpc.php --entry-point /healthcheck.php --front-controller /index.php --cache /assets/=604800 --refuse /app/ --refuse /data/ --refuse /libs/ --refuse /vendor/ --refuse /tests/ --refuse /cli --refuse /composer.json --dry-run --yes --reason "Kanboard's own rules"
@@ -1548,26 +1541,26 @@ user = "info"                    # a fastcgi location without a socket of its ow
 tls = { cert = "/etc/ssl/info.example.com/fullchain.pem", key = "/etc/ssl/info.example.com/privkey.pem" }
 refuse = ["*.phtml", "*.phar", "*.inc", "*~", "*.bak"]   # PHP's other endings and backups: nothing runs them, so they would be sent as text
 
-[[site.location]]                # a .php runs wherever no final prefix shields it
+[[site.location]]                # the one directory where PHP runs: the scripts directly in it
 path = ".php"
 match = "suffix"
 handler = "fastcgi"
+scripts_only_directly_in = "/forms/"
 
-[[site.location]]                # the whole site: static, and a .php here is 404, never run, never sent as text
-path = "/"
-final = true
-deny_suffixes = [".php"]
+[[site.location]]                # any other .php is 404, never run, never sent as text
+path = ".php"
+match = "suffix"
+handler = "deny"
 
-[[site.location]]                # the one directory where PHP runs: the longest prefix there, and not final
+[[site.location]]                # /forms/ itself is its index.php
 path = "/forms/"
 index = ["index.php", "index.html"]
 ```
 
-**What it does.** Locations are chosen in this order: an exact match, then a suffix location,
-then the longest prefix, except that a longest prefix with `final = true`, or one that runs
-something (a proxy, FastCGI or CGI location), keeps the suffix locations out. So `/`, final,
-keeps every path of the site static, and `/forms/`, the longest prefix for everything below it
-and not final, lets `/forms/send.php` and `/forms/` (its `index.php`) run.
+**What it does.** The two `.php` locations are asked in the order written: the first takes a script
+directly in `/forms/` (`/forms/send.php`, and `/forms/`, its `index.php`), the second every other
+`.php` of the site, one in `/forms/old/` too, and answers 404. Everything that is not a `.php` is a
+file of the site's, `/forms/style.css` as well.
 
 What is easy to get wrong: a static site sends every file it holds, a `.php` included, as a
 download with its source. The suffix location takes `.php` in any case and with trailing dots and
@@ -1575,14 +1568,14 @@ runs only `x.php` as written (`x.PHP` is 404), but PHP's other endings are not i
 `refuse` line `x.phtml`, `x.phar` or an `.inc` would be sent as text. A `"*.php"` in that list
 is no shortcut: refused paths are judged before any location, so it would refuse the scripts in
 `/forms/` too (and next to an exact location that runs a script, `-t` refuses it outright). For a
-single script an exact location is shorter (`path = "/contact.php"`, `match = "exact"`,
-`handler = "fastcgi"`), with the same `/` refusing the rest.
+single script an exact location takes the place of the first (`path = "/contact.php"`,
+`match = "exact"`, `handler = "fastcgi"`), with the same second one for the rest.
 
 **Check it.**
 
 ```sh
 agensio ctl path-check info.example.com /forms/send.php     # runs the script
-agensio ctl path-check info.example.com /old/test.php       # 404: the ending is refused
+agensio ctl path-check info.example.com /old/test.php       # 404: the .php location that denies
 agensio ctl path-check info.example.com /forms/X.PHP        # 404
 agensio ctl path-check info.example.com /forms/style.css    # the file
 ```

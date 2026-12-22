@@ -483,13 +483,13 @@ rewrite::Outcome ask_no_file(const Stream& s, WorkerState& ws) {
 // "/index.php", which the exact FastCGI location owns, not the static one.
 //
 // An index is a file the site would answer by name (alpha.55): one it refuses by name
-// (refused_request: a refuse pattern, a deny location, a refused ending, a dotfile) is passed
-// over as if it were missing. nginx's index, Apache's
-// DirectoryIndex and Caddy's php_fastcgi choose an index by existence alone and leave the
-// refusal to a later rule, which is why their documented configurations special-case such a
-// directory by hand (TYPO3's location /typo3/ without $uri/); here the choice and the refusal
-// are one decision, so a refused file is never the answer and the directory gets what a
-// missing index gets: try_files' next step (TYPO3 13's /typo3/ reaches /index.php), or 403.
+// (refused_request: a refuse pattern, a deny location, a dotfile, an ending not served there) is
+// passed over as if it were missing. nginx's index, Apache's DirectoryIndex and Caddy's
+// php_fastcgi choose an index by existence alone and leave the refusal to a later rule, which is
+// why their documented configurations special-case such a directory by hand (TYPO3's location
+// /typo3/ without $uri/); here the choice and the refusal are one decision, so a refused file is
+// never the answer and the directory gets what a missing index gets: try_files' next step
+// (TYPO3 13's /typo3/ reaches /index.php), or 403.
 StaticHandler::Lookup StaticHandler::index_lookup(const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi) {
     fs_path_of(loc, ws);
     const std::size_t base = ws.fs_path.size();
@@ -638,10 +638,10 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         return Outcome::done;
     }
     // Refused by name (refused_by_name): dotfiles and dot-directories (.env, .git, .htaccess)
-    // unless the location opts in; endings it refuses outright (PHP sources under an uploads
-    // directory); endings it serves and nothing else (Grav's user/data: the media and
-    // documents, never the yaml and json beside them, so a directory or a bare name is
-    // refused too). All 404 rather than 403, so a refusal never confirms that a file exists.
+    // unless the location opts in, and every ending but the ones it names (allow_suffixes: Grav's
+    // user/data serves the media and documents, never the yaml and json beside them, so a directory
+    // or a bare name is refused too). All 404 rather than 403, so a refusal never confirms that a
+    // file exists. What the site's `refuse` holds was judged before the location was chosen.
     if (refused_by_name(loc, ws.path)) {
         error(s, 404, req.keep_alive);
         return Outcome::done;

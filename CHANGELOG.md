@@ -61,6 +61,48 @@
   `data/` of such a site stay 404. `docs/configuration.md` 4d now says which of the preset's rules
   are Grav's and which are ours.
 
+- **A site says what it never answers in one place, `refuse`; a location only chooses who answers.**
+  `final`, `deny_suffixes`, `handler = "deny"` on an exact or prefix location and a managed site's
+  `rules.private` are gone. Each refused a path in its own way and held for its own location alone,
+  so what one refused a location written later served, and `final = true` on a static location took
+  the `.php` below it from the script location and sent its source (the test VPS's report on
+  alpha.163, F3). A `refuse` pattern is judged before any location is looked at. Step 4 of
+  `docs/design-refusals.md`; `docs/configuration.md` 6 has the table of what replaces each form:
+
+  | Before | Now |
+  |---|---|
+  | `/private/` with `handler = "deny"`, or with `try_files = ["=404"]` alone | `refuse = ["/private/"]` |
+  | `/readme.html`, exact, with `handler = "deny"` | `refuse = ["/readme.html"]` |
+  | `deny_suffixes = [".sql"]` on `/`; on `/docs/` | `refuse = ["*.sql"]`; `refuse = ["/docs/**/*.sql"]` |
+  | `/uploads/` with `final = true` | `refuse = ["/uploads/**/*.php"]` |
+  | `rules.private: ["/data/"]` | `rules.refuse: ["/data/"]` |
+
+  No old form is kept. `final` and `deny_suffixes` are refused as any unknown key; a deny on an
+  exact or prefix location, and a prefix location whose only `try_files` step is `"=404"`, with the
+  line to write (`refuse = ["/private/"] on the site`, `rules.refuse` for a managed one).
+  `handler = "deny"` stays on a suffix location, where it is the `.php` that runs nowhere else, and
+  `try_files = ["=404"]` stays on `/`, which is the rest of the site. **Before upgrading**, move each
+  managed site's `rules.private` into `rules.refuse`; after it, `agensio ctl site-update NAME --yes
+  --reason TEXT` with no other flag writes a managed file that has `rules.cache` in the new form (until
+  then the server sets that file aside, and health names the command). A site that still had `private`
+  is written with its rules whole: `--no-rules` with `--refuse /data/` and its other rule flags.
+- **`agensio ctl site-update NAME --no-rules` with other rule flags writes a site whose file the server
+  set aside.** `--no-rules` leaves those flags' rules alone, so nothing of the site's current ones is
+  needed; `ctl` asked for them all the same and stopped at the 404 of a site that is not served. The
+  refusal of rules a site's `app` or this version does not take no longer suggests clearing them all
+  first, which would have opened what they protect: it asks for the rules whole.
+- **A managed site's `cache` directory gets its lifetime and nothing else.** `rules.cache` (`ctl
+  --cache`) also wrote a location for the directory, served from disk, where no `.php` ran and a
+  missing file was a 404. It writes the response header rule alone now, so the directory answers as it
+  would without it: **where every `.php` runs (`app = "php"` or `"wordpress"` without `entry_points`),
+  one below a cached directory runs too**, unless `refuse` holds `/assets/**/*.php`; a missing file
+  goes to the site's front controller where it has one; and on a static site a `.php`, `.sql` or `.bak`
+  file there is sent as any other file, as it is elsewhere on the site.
+- **`-t` and health say when a script below an `alias` is looked for elsewhere**
+  (`alias_script_location`, info). On a site with a `.php` location, `/downloads/x.php` below
+  `alias = "/var/downloads/"` goes to that location, which looks for it under the site's root, as in
+  nginx without `^~`. The note names the pattern to write if no script is meant to run there.
+
 ## 0.1.0-alpha.164 (2026-12-22)
 
 - **A suffix location takes its ending in any case and with trailing dots, and one that runs scripts

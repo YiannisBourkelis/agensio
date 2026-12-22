@@ -97,7 +97,8 @@ Apache send none.
 
 A directory's index is a file the site would answer by name. When another location owns it
 (a `.php` that runs) it runs there. When the site refuses it by name (a `refuse` pattern, a
-`deny` location, a refused ending, a dotfile) it is passed over as if it were missing: the next
+`deny` suffix location, an ending `allow_suffixes` does not name, a dotfile) it is passed over as
+if it were missing: the next
 index name is tried, then `try_files` goes on to its next step, the front controller where there
 is one, else `=404`, or 403 for a directory without an index when there is no `try_files`. A
 refused index is never served and never run. So on a preset where only some scripts run, `/sub/`
@@ -898,9 +899,8 @@ main site does. The whole of `user/env/` was refused until 0.1.0-alpha.165, as i
 2.2.4, which found that it left such sites without css and images.
 
 Two things Grav's recipe leaves to the operator stay so here. Media under `user/pages/` is
-served directly, because Grav's `pages.media_route_urls` is off by default (a hand-written
-`[[site.location]]` for `/user/pages/` with `try_files = ["=404"]` hands it to the page
-route once that setting is on). And `.md` is refused by name at the root rather than by
+served directly, because Grav's `pages.media_route_urls` is off by default (once that setting is
+on, `refuse = ["/user/pages/"]` closes the direct addresses, as Grav's own recipe then does). And `.md` is refused by name at the root rather than by
 ending, because a page route that ends in `.md` is Grav's Markdown output, not a file.
 
 `.htaccess` and `.git/` are dotfiles and stay hidden by the site default. Grav's
@@ -1490,21 +1490,61 @@ always `public/` and only `/index.php` runs. A project that needs otherwise uses
 `app = "php"` or explicit locations.
 
 An application with server guidelines of its own and no preset (Kanboard, say) runs under
-`app = "php"` with the site's `rules` (section 15: private paths, the `.php` files that
+`app = "php"` with the site's `rules` (section 15: refused paths, the `.php` files that
 run, cached directories, a front controller), which the control plane renders into the
-locations below, each marked `# rules: ...`; they can only narrow what the preset serves.
+keys and locations below, each marked `# rules: ...`; they can only narrow what the preset serves.
 
 ## 6. Locations, the reference
 
 Precedence: `exact` matches first; then the longest `prefix`, when it runs something
 (`handler = "fastcgi"`, `"proxy"` or `"cgi"`), takes its whole subtree; then `suffix` locations (an
 ending such as `.php`, matched at the end of the path or before a `/`); then the longest `prefix`.
-An implicit `/` prefix with the site's settings always exists. A prefix location with
-`final = true` (nginx `^~`) that is the longest prefix match shields its subtree from suffix
-locations as well.
+An implicit `/` prefix with the site's settings always exists.
 
-So `/api/x.php` and `/api/x.php/y` below a proxied `/api/` go to the origin, as Apache's
-`ProxyPass` and Caddy's `reverse_proxy` send them, and `/cgi-bin/x.php` below a `cgi` location is
+**A location chooses who answers; `refuse` says what is never answered.** What a site never serves is
+one list of patterns, judged before any location is chosen (section 6b), so no location written later
+lifts it and none has to repeat it:
+
+```toml
+refuse = ["/private/",               # a directory: 404 for everything below it, a script too
+          "/readme.html",            # one file
+          "/uploads/**/*.php"]       # uploads are served, no script there ever runs
+```
+
+The one refusal a location still holds is a script's that is not among those that run. A pattern
+cannot say it, since `*.php` would refuse `/index.php` as well:
+
+```toml
+[[site.location]]
+path = "/index.php"                  # the script that runs
+match = "exact"
+handler = "fastcgi"
+
+[[site.location]]
+path = ".php"                        # any other, wherever it lies: 404, never run, never sent as source
+match = "suffix"
+handler = "deny"
+```
+
+Until 0.1.0-alpha.165 a location had three more ways to refuse, all gone: `final = true` (nginx's
+`^~`), `deny_suffixes`, and `handler = "deny"` on an exact or prefix location. Each held for its own
+location alone, so what one refused another served, and `final` on a static location kept the `.php`
+location out, so a script below it was sent as its source. The two keys are unknown keys now, and the
+third is refused at load with the line to write:
+
+| before | now |
+|---|---|
+| a prefix location `/private/` with `handler = "deny"`, or with `try_files = ["=404"]` alone | `refuse = ["/private/"]` |
+| an exact location `/readme.html` with `handler = "deny"` | `refuse = ["/readme.html"]` |
+| `/uploads/` with `final = true`, `deny_suffixes = [".php"]` | `refuse = ["/uploads/**/*.php"]` |
+| `deny_suffixes = [".sql", "~", "/composer.json"]` on `/` | `refuse = ["*.sql", "*~", "composer.json"]` |
+| `final = true` on a proxied prefix | nothing: it takes its whole subtree |
+
+A site that answers nothing but its other locations says so on `/`, which no pattern can:
+`path = "/"`, `try_files = ["=404"]`.
+
+**A prefix that runs something takes its whole subtree.** `/api/x.php` and `/api/x.php/y` below a
+proxied `/api/` go to the origin, as Apache's `ProxyPass` and Caddy's `reverse_proxy` send them, and `/cgi-bin/x.php` below a `cgi` location is
 that directory's script. nginx asks its `.php` regular expression first unless the prefix has `^~`,
 and so did agensio before 0.1.0-alpha.164: such a path went to the site's `.php` location, which ran
 it from the site's root, or on `app = "laravel"`, `"grav"` and `"drupal"` answered 404 (since
@@ -1512,8 +1552,7 @@ alpha.163, as it does for any script but theirs). A `/` that runs something take
 exact location or longer prefix takes, so its suffix locations are asked only below a longer static
 prefix.
 
-A suffix location takes its ending in any case and with trailing dots, as `refuse` and
-`deny_suffixes` compare: `/x.PHP`, `/x.Php/extra` and `/x.php.` are `.php` paths. One that runs
+A suffix location takes its ending in any case and with trailing dots, as `refuse` compares: `/x.PHP`, `/x.Php/extra` and `/x.php.` are `.php` paths. One that runs
 scripts (`fastcgi`, `cgi`) runs only a script whose name ends with its ending as written, and
 answers 404 to any other it takes, so `/x.PHP` is neither run nor sent as a file (RFC 3875 4.1.5:
 the script's name is the path as the client sent it; on a case-insensitive filesystem `/X.PHP` is
@@ -1524,16 +1563,22 @@ two spellings of one ending (`.php`, `.PHP`) are one location.
 
 An exact location for a `.php` file also takes that script's path-info form: `/install.php/x`
 and `/install.php/a/b` are decided by the exact `/install.php`, because PHP runs them as
-`/install.php` (FastCGI cuts the path at its first `.php/`, the rest is `PATH_INFO`). A
-denied script stays denied however it is spelled, and an entry point runs its path-info URLs
+`/install.php` (FastCGI cuts the path at its first `.php/`, the rest is `PATH_INFO`). So an
+entry point runs its path-info URLs
 (`/index.php/old/link`, `PATH_INFO = /old/link`). A longer exact location naming the whole path
 still wins (`/install.php/help`), and an exact path with `.php/` inside it
 (`/a.php/b.php`) takes only itself, since PHP would run `/a.php`. Before 0.1.0-alpha.109 an exact
-location matched its literal path only: on a site whose `.php` suffix location runs any script
-(`app = "php"`, `wordpress`), `/install.php/x` reached that location and ran the script an exact
-deny refused (a `rules.private` file, WordPress's `wp-content/db.php`, `wp-config.php`), and an
-entry point's path-info URLs went round `try_files` and lost their `PATH_INFO`. nginx has the same
-trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`.
+location matched its literal path only, and an entry point's path-info URLs went round `try_files`
+and lost their `PATH_INFO`. A script that must never run is a pattern, `refuse = ["/install.php"]`,
+which covers `/install.php/x` as well; nginx's `location = /install.php { deny all; }` beside
+`location ~ [^/]\.php(/|$)` does not.
+
+**An `alias` location beside a `.php` location.** A script below it goes to the `.php` location, which
+looks for it under its own root, not the alias, as nginx's `location ~ \.php$` does beside an
+`alias`: `/downloads/x.php` runs `<root>/downloads/x.php` where the site has that file, else it is a
+404, and the file in the aliased directory is never run nor sent. `-t`, the error log and health say
+so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles it,
+`refuse = ["/downloads/**/*.php"]`.
 
 | key | meaning |
 |---|---|
@@ -1541,13 +1586,12 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `root` | file = root + path (default: the site's root) |
 | `alias` | file = alias + (path minus the location prefix); prefix locations ending in `/` only |
 | `index`, `try_files`, `hidden_files`, `symlinks` | as on the site; the location's value wins |
-| `handler` | `"static"` (default), `"fastcgi"`, `"proxy"`, `"cgi"`, or `"deny"` (404 for every path here whatever exists and whatever the method, as hidden files are; what a managed site's `rules.private` renders; a prefix is `final`, so a script below it is a 404 too: before 0.1.0-alpha.161 the `.php` location ran it) |
+| `handler` | `"static"` (default), `"fastcgi"`, `"proxy"`, `"cgi"`, or `"deny"` on a suffix location only: 404 for every path with that ending no exact location takes, whatever exists and whatever the method (the `.php` that is not among those that run). A path or a directory never answered is a line of the site's `refuse` (section 6b), and `"deny"` on one is refused at load |
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
-| `final` | prefix only: nginx `^~` |
 | `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other is 404 on a PHP preset, and a site without one writes a `.php` suffix location with `handler = "deny"` after these, or a static location sends the file as its source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
-| `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below. A preset refuses nothing by it since 0.1.0-alpha.165: its endings are patterns of `refuse` (section 6b), which hold whichever location answers, and so should a site's |
-| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
+| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]` |
+| `final`, `deny_suffixes` | gone in 0.1.0-alpha.165, refused at load as any unknown key: what a site never answers is `refuse` (above, section 6b) |
 | `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load as any unknown key: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
 | `httparena = { dataset }` | with `handler = "httparena"`, in a build made with `-DAGENSIO_HTTPARENA=ON` only: the HttpArena benchmark endpoints answered in-process from the dataset (`bench/httparena/`); a release build refuses the handler |
@@ -2764,8 +2808,7 @@ content types (`mime_types`, root's and the site's) and the site's `response_com
 (on, `min_size`, `extra_types`, the codings). A change to any of these, a new location, a new
 site or a renamed one (a site is the running one with the same names) starts that location's
 cache over, and the entries it had are dropped at once; a site file set aside keeps its running
-version, cache included. What a request checks on its own (`hidden_files`, `deny_suffixes`,
-`allow_suffixes`, `refuse`, the access, password, redirect and response-header
+version, cache included. What a request checks on its own (`hidden_files`, `allow_suffixes`, `refuse`, the access, password, redirect and response-header
 rules) is not in an entry and applies at once with the cache kept. A file changed on disk is
 caught by the revalidation (section 7) as always. The error log says what happened at level
 `info` (`cache kept across the reload for 12 site(s), 40 location(s); started over where the
@@ -3757,7 +3800,7 @@ script makes it. A `no_file` rule is asked once, at the exits the location's own
 | files, with `try_files` | before the last step (the fallback path, or the status), once no step before it answered; at the end of a list that has no such step |
 | files, without `try_files` | at its 404 |
 | PHP, CGI | where the script, after the path info is split off, is not a file; the rule is given the whole path as routed (`/blog/x.php/a`) |
-| a proxied location, a `handler = "deny"` location | never |
+| a proxied location, a suffix location with `handler = "deny"` | never |
 
 - **Whatever brought the lookup there:** nothing at the path, something that is no regular file, a
   directory without an index where `"$uri/"` is listed, a file the server cannot open. A
@@ -3945,7 +3988,7 @@ uid, gid, role, command and outcome. Rotated with the other logs (`SIGUSR1`).
 |---|---|---|
 | `status` | viewer | version, pid, uptime, configuration path, workers, open connections, listeners, sites (names, listen, root, app, user, tls, redirect), whether ACME is on, and the caller's uid/gid/role |
 | `sites` | viewer | every site: names, listen, root, app, user, redirect, access log, and its certificate (mode, issuer, names, days left, whether it is still the placeholder) |
-| `site NAME` | viewer | one site in full (`handler` is `deny` for a path answered 404 whatever exists, and a location lists the endings it `refuses`): the above plus index, php socket and generated pool, upstreams, and every location after the preset expanded (path, match, handler, root/alias, upstream, added headers, which preset added it) |
+| `site NAME` | viewer | one site in full (`refuse` and `refuse_preset`, what it never answers; a location's `handler` is `deny` where an ending is a 404 whatever exists): the above plus index, php socket and generated pool, upstreams, and every location after the preset expanded (path, match, handler, root/alias, upstream, added headers, which preset added it) |
 | `presets` | viewer | the application presets: for each `app` value the served root, whether every `.php` runs or only the front controller, refused suffixes, directories that never run PHP, files never served, `secrets` (the credential files among them: what the hosting rules check and every write path creates `0600`), and `source`, the official archive `site-install` takes when the preset has one |
 | `validate` | viewer | loads the file on disk again and runs the hosting rules: `ok`, `errors`, site count, and the restart-only settings that differ from the running server |
 | `logs` | viewer | `--site NAME` (default: all sites plus the error log), `--since 3h` (`m`, `h`, `d`, `w`, seconds, or a local `YYYY-MM-DDThh:mm:ss`; default 1h), `--level error|warn|info` for the error log (default warn = error+warn), `--status 5xx|4xx|all|NNN` for access logs (default 5xx; a class means that class and above, `NNN` that status and above; anything else is refused with a 400), `--limit N` (default 200, newest). Reads at most 2 MB per file from the end; `truncated` says when that cut in. A line's `source` is `error`, `access` (the server-wide `[log] access` file, which every site without an `access_log` of its own writes into, so a line there is no site's in particular) or the site's name (a file it alone writes); `--site NAME` for a site sharing the server-wide file answers `shared: true` with a note, JSON lines filtered to the site's host names, combined ones not attributable |
@@ -4008,16 +4051,17 @@ hand-written location or root edit is needed:
 
 ```json
 "rules": {
-  "private": ["/app/", "/data/", "/libs/", "/vendor/", "/cli", "/web.config"],
+  "refuse": ["/app/", "/data/", "/libs/", "/vendor/", "/cli"],
   "entry_points": ["/index.php", "/jsonrpc.php", "/healthcheck.php"],
   "cache": [{"path": "/assets/", "max_age": 604800}, {"path": "/build/", "max_age": 31536000, "immutable": true}],
   "front_controller": "/index.php"
 }
 ```
 
-`private` paths (a directory with a trailing `/`, or one file) answer 404 whatever exists
-there, before any suffix location (`final = true`, `handler = "deny"`); a private `.php` file
-with path info too (`/install.php/x`, section 6). `entry_points`
+`refuse` is the site's list of patterns (section 6b; more on it below): a directory, a file or an
+ending answered 404 whatever exists there, before any location (`rules.private` until
+0.1.0-alpha.165, a list of its own for directories and files, refused since as an unknown field: its
+paths go into `refuse` as they are). `entry_points`
 (PHP presets only) are the only `.php` files that run, with their path-info URLs
 (`/index.php/old/link`); every other `.php` anywhere under
 the root is 404, never served as source (the preset's `.php` suffix location is replaced
@@ -4025,23 +4069,15 @@ by a denying one). `cache` (PHP and static sites) gives directories `Cache-Contr
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
-naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. A
-directory the preset serves from disk itself (one of its own prefix locations, or below one:
-WordPress's `wp-content/uploads/`, Drupal's `sites/default/files/`, Grav's `assets/`) gets the rule
-alone, the preset's location keeping its fallback and its refusals (before 0.1.0-alpha.161 the
-rendered location replaced it, and Drupal's image styles and Grav's generated assets were 404).
-Any other directory also gets a location where nothing runs and nothing the preset refuses there
-is served: the rendered location's `deny_suffixes` are the PHP endings and
-the preset's own list (section 4's: `.inc`, `.bak`, `~`, `.log`, `.sql`, `.sqlite`, `.sqlite3`,
-`.db` and their journals; Drupal's adds `.module`, `.theme`, `.install`, `.yml`, `.twig`,
-`/composer.json` and the rest of its `.htaccess` list), and at or below a directory the preset
-shields, Grav's `user/` or `wp-content/uploads/`, the shield's own endings too, with its
-serves-only endings as `allow_suffixes` (Grav's `user/accounts/`). Before 2026-12-19 it carried
-the shared list alone, whatever the preset: a cached `/themes/` on Drupal served a theme's
-`.theme` (PHP source) and `.info.yml` files, and a cached `/user/` on Grav its pages' markdown,
-with the rule's public lifetime; a site that has such a rule gets the new list when its file is
-written again (any `site_update`). A directory the preset never answers, Grav's `logs/` or
-`cache/`, is refused (0.1.0-alpha.120, section 4). `immutable: true` (0.1.0-alpha.101) adds
+naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. The
+rule is a lifetime and nothing else: what the directory serves, refuses and runs is what the site
+does there without it. So on an application where every `.php` runs, one below `/assets/` still
+runs, unless the site names its `entry_points` or refuses it (`"refuse": ["/assets/**/*.php"]`).
+Until 0.1.0-alpha.165 the rule also rendered a location of its own, where nothing ran and what the
+preset refuses was written out again; that is the site's and the preset's `refuse` now, which hold
+there as everywhere. A directory `refuse` covers whole, the site's own or its preset's (Grav's
+`logs/`), is refused as a cached one, naming the pattern: nothing there is served.
+`immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox
 and Safari honour over HTTPS (Chrome no longer revalidates on a reload anyway). It is for a
 directory whose file names change with their content (a build's `app.3f9a1c.js`), since a file
@@ -4050,19 +4086,20 @@ time it holds. An entry takes `path`, `max_age` and `immutable` only; another fi
 naming the nearest (before alpha.101 it was dropped). `front_controller` (one of
 `entry_points`) makes a path the site has nothing to serve for (no file, and no directory
 with an index it serves: a directory whose `index.php` is not an entry point included) reach
-that script with the query string (Kanboard's nice URLs, TYPO3's `/typo3/`). Every rule only narrows what the bare preset serves: a path under a private
-one cannot be an entry point or cached, at most 64 private paths, 16 entry points and 16
-cached directories, a path is `/`-rooted plain characters without `..`, and `/` itself is
-refused. `rules` replaces the whole object (`{}` clears it); a later `app` change the rules
+that script with the query string (Kanboard's nice URLs, TYPO3's `/typo3/`). Every rule only
+narrows what the bare preset serves: a refused path cannot be an entry point or cached, at most 128
+patterns, 16 entry points and 16 cached directories, an entry point or a cached directory is
+`/`-rooted plain characters without `..`, and `/` itself is refused. `rules` replaces the whole object (`{}` clears it); a later `app` change the rules
 no longer fit is refused until they are cleared. `site-install` reports the directories an
 archive's own `.htaccess` files deny whole (`Require all denied`, `Deny from all`, outside
-`<Files>` blocks) as `facts.htaccess_denied` and suggests the matching `private` rule in
-its next steps; agensio never reads `.htaccess` when serving and never applies the rule
-on its own. On the command line: `--private PATH`, `--entry-point /x.php`, `--cache
+`<Files>` blocks) as `facts.htaccess_denied` and suggests the matching `refuse` patterns in
+its next steps; agensio never reads `.htaccess` when serving and never applies them
+on its own. On the command line: `--refuse PATTERN`, `--entry-point /x.php`, `--cache
 PATH=SECONDS` or `--cache PATH=SECONDS,immutable` (repeatable), `--front-controller /x.php`, `--no-rules`. Each flag replaces its own
 part and `agensio ctl` sends the site's other rules back with it, so `--cache` alone keeps the
-address rules, passwords and refused paths (before 0.1.0-alpha.61 those four flags given alone
-dropped them); `--no-rules` clears every rule.
+address rules, passwords and refused paths (before 0.1.0-alpha.61 the last three
+given alone dropped them); `--no-rules` clears every rule, and with other flags leaves theirs alone, which
+is how a site is written whose file the server set aside for its rules (`site_file_held_back`).
 
 **Access by client address** (`rules.restricted`, 2026-10-07, section 19): on any app, a list
 of `{"path": "/wp-admin", "allow": ["203.0.113.7", "@office"]}` with optional `"match":

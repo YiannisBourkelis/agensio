@@ -91,8 +91,8 @@ RULES
 "$BIN" ctl site-update dw.test --rewrites-file $T/rewrites.json --yes --reason live --socket $CS < /dev/null > $T/out
 check "the rewrite rules wait for a person's code, the reason saying what they do" "True yes" "$(j 'd["pending"]') $(j '"yes" if "its rewrite rules" in " ".join(d["needs_approval"]) else d["needs_approval"]')"
 python3 "$(dirname "$0")/approve-code.py" $CS $T/agensio.toml "$BIN" "$(j 'd["id"]')" > /dev/null
-ctl site-update dw.test --private /bin/ --private /conf/ --private /data/ --private /inc/ --private /vendor/ --private /README --private /VERSION --private /COPYING --rewrites-file $T/rewrites.json --yes --reason live > $T/out
-check "site-update with DokuWiki's private paths and its rewrite rules (the same list again: no approval): ok, no note; the site file has six rewrite tables" "True none 6" "$(j 'd["ok"]') $(j '" ".join(n["code"] for n in d.get("rewrite_notes", [])) or "none"') $(grep -c '^\[\[site.rewrite\]\]' $T/sites.d/dw.test.toml)"
+ctl site-update dw.test --refuse /bin/ --refuse /conf/ --refuse /data/ --refuse /inc/ --refuse /vendor/ --refuse /README --refuse /VERSION --refuse /COPYING --rewrites-file $T/rewrites.json --yes --reason live > $T/out
+check "site-update with DokuWiki's refused paths and its rewrite rules (the same list again: no approval): ok, no note; the site file has six rewrite tables" "True none 6" "$(j 'd["ok"]') $(j '" ".join(n["code"] for n in d.get("rewrite_notes", [])) or "none"') $(grep -c '^\[\[site.rewrite\]\]' $T/sites.d/dw.test.toml)"
 printf "<?php\n\$conf['userewrite'] = 1;\n\$conf['title'] = 'agensio';\n" > $T/local.php
 ctl site-file-write dw.test conf/local.php $T/local.php --yes --reason live > /dev/null
 printf '====== Start ======\n\nSee [[wiki:syntax]] and {{wiki:dokuwiki-128.png?32}}.\n' > $T/start.txt

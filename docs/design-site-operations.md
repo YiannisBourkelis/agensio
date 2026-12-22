@@ -973,7 +973,9 @@ when serving.
   the backups, so the themes' `blueprints.yaml`, `README.md` and twig templates went out with a
   week's public lifetime): a prefix location below a preset's shield, whoever wrote it, keeps the
   shield's refusals and its serves-only endings and is `final` (alpha.161), and one below a directory the preset never
-  answers is refused at load, `check_rules` refusing such a cache directory first.
+  answers is refused at load, `check_rules` refusing such a cache directory first. Since alpha.165
+  (`docs/design-refusals.md`) nothing is repeated: what the preset refuses is `refuse` patterns, `private` is
+  gone (`rules.refuse` does its work), and `cache` renders a response header rule and no location.
 - **Validated against the preset, twice.** `check_rules` runs on the request against the
   app as it stands after the request; `apply_request` runs it again on the kept rules at
   the end of every later change, so a site switched from `php` to `proxy` is refused until
@@ -1258,7 +1260,8 @@ restriction is one field the user asks for.
   exact location, and a module's stray script 404 (never source: the root refuses the PHP
   endings). Its `FilesMatch` names joined the deny list in any directory: `.sh`,
   `composer.json`, `composer.lock`, `package.json`, `package-lock.json`, `yarn.lock`,
-  `web.config` (as `deny_suffixes` entries beginning with `/`, so the whole name matches). The
+  `web.config` (as `deny_suffixes` entries beginning with `/`, so the whole name matches; `refuse`
+  patterns since alpha.165). The
   two test front controllers it allows (`core/modules/system/tests/http.php`, `https.php`) stay
   closed: they exist for Drupal's test runner. A module that documents a script of its own
   gets an exact location in root's additions file (section 20).

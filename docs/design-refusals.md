@@ -4,8 +4,8 @@ Status: proposed 2026-12-22, after the alpha.162 report's question about `final 
 location (2026-12-21), a second opinion from another agent, and a check of the model against
 fourteen frameworks' own server rules. The owner's decisions are in section 5. Four bugs found on
 the way were fixed first, each its own commit, and are in alpha.163 (section 6). Steps 1 and 2 of
-section 12 are built for alpha.164 and step 3 for alpha.165 (section 8.3 says where it differs from
-what was proposed); the rest of sections 7 to 13 is not.
+section 12 are built for alpha.164, steps 3 and 4 for alpha.165 (sections 8.3 and 8.4 say where they
+differ from what was proposed); step 5, the copy of section 10, is not.
 
 ## 1. The problem
 
@@ -334,12 +334,36 @@ with 64 neither the printed form of `--explain` nor step 5's `from_preset` would
    (`bench/results/layout-20261222-080029.md`). In the A/B, unpinned, those rows read 0.996, 1.009 and
    1.015 (`ab-20261222-080537.md`).
 
+### 8.4 Found while building step 4
+
+1. **`/` keeps the two forms a pattern cannot replace.** `try_files = ["=404"]` on `/` says "nothing
+   but the site's other locations"; `refuse = ["/"]` would refuse those too, and is refused at load. So
+   a lone `"=404"` is refused on every prefix but `/`, and a deny there names that form.
+2. **An exact location with `try_files = ["=404"]` still loads.** Section 9 refuses the prefix, whose
+   job a pattern does better (every spelling, everything below). The exact one is a way to take one
+   path from a longer rule, and a rewrite rule's `no_file` step looks at it.
+3. **A cached directory's `.php` is the site's again.** `rules.cache` had rendered a `final` static
+   location, which kept scripts from running there as a side effect of its lifetime. With the header
+   rule alone, a site where every `.php` runs runs them there too. Nothing is written in its place:
+   a lifetime does not say who runs, and `refuse` does. The texts an administrator and an agent read
+   (`docs/configuration.md` 15, `site_update`'s `cache`, `ctl` help) say so with the pattern.
+4. **The endings a certificate validation path refuses moved to the dispatcher.** That location is
+   built by the server and was the last user of a location's refused endings: it answers 404 to a
+   script or a backup below `/.well-known/acme-challenge/`, one test on those requests alone
+   (`source_ending`).
+5. **`rules.refuse` holds 128 patterns**, where `rules.private` held 64 beside `rules.refuse`'s: a site that
+   used both to their bounds still fits.
+6. **`rules.refuse` is not yet judged for approval.** Section 10 says that removing a pattern widens the
+   site and waits for a person's approval "as today". It does not today: `rules_widened`
+   (`control/approvals.cpp`) judges the address rules, the administration paths and the passwords. An open
+   question for step 5, whose copy is what makes a preset's patterns removable.
+
 ## 9. Load-time checks
 
 Each is a load refusal or a note, never a request-path test:
 
 - `handler = "deny"` on an exact or prefix location: refused (section 8).
-- A prefix location whose only `try_files` step is `"=404"`: refused, the same message.
+- A prefix location whose only `try_files` step is `"=404"`, `/` apart: refused, the same message.
 - A location a `refuse` pattern covers whole: refused, naming the pattern and its origin.
 - The existing checks of a `refuse` pattern against the site's index, its `try_files` targets and
   the scripts it runs: unchanged, and run on the preset's patterns by the unit tests.
@@ -395,6 +419,10 @@ site's; removing a pattern widens the site and waits for approval, as today.
   between 0.968 and 1.018. WordPress's cached file 2.64 to 2.68 us (280 instructions more), its
   refused `.sql` 2.63 to 2.59 (705 fewer), Grav's file 2.71 to 2.75 (170 fewer), its refused `.yaml`
   2.68 both (300 more). 2,000 WordPress sites hold 254 MB where they held 395, Grav's 307 of 546.
+- **Step 4, measured** (`ab-20261222-145451.md`, `refuse-alone-20261222.md`, `layout-20261222-151507.md`):
+  every row of the A/B between 0.962 and 1.012, a cached file about twenty instructions less (5013 to
+  4990 on a plain site, 7218 to 7198 on WordPress), the layout check's rows 0.985 to 0.997 of the
+  cycles. The two tests that left the request path were cheap; the step is for what a line means.
 
 ## 12. Steps
 
@@ -419,8 +447,10 @@ reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
    refused path is refused (`/.ENV` on Rails); a site's own location at a refused single file is
    refused at load (`/readme.html`, decision 2). Gate: A/B with the new rows.
 4. **`final`, `deny_suffixes`, the exact and prefix deny and `rules.private` go** (sections 8 and 9;
-   `rules.cache` renders its header rule alone). Behaviour: the load refusals of section 9. Gate: A/B
-   (the router's `final` branch and the static handler's endings check leave the request path).
+   `rules.cache` renders its header rule alone; built for alpha.165, section 8.4). Behaviour: the load
+   refusals of section 9, and a cached directory that runs, refuses and falls back as the rest of its
+   site. Gate: A/B (the router's `final` branch and the static handler's endings check leave the
+   request path).
 5. **`from_preset`** (section 10). Load and control plane only.
 
 Steps 3 to 5 go out in one alpha tag, so no release leaves a managed site that must publish a file

@@ -674,11 +674,12 @@ int main(int argc, char** argv) {
                              "                    @set of [server] trusted_proxies that speaks for this site (a CDN in front of it);\n"
                              "                    given together they replace the site's list; --no-trusted-proxies believes none\n"
                              "                    (visitors connect directly), --trusted-proxies-default goes back to the server's list\n"
-                             "        --private PATH, --entry-point /x.php, --cache PATH=SECONDS[,immutable], --front-controller /x.php\n"
+                             "        --entry-point /x.php, --cache PATH=SECONDS[,immutable], --front-controller /x.php\n"
                              "                    (site-create and site-update, repeatable): an application's own rules, which only\n"
-                             "                    make the site serve less; each replaces its own part (the private paths, the entry\n"
-                             "                    points, the cached directories, the front controller) and keeps the site's other\n"
-                             "                    rules; --no-rules clears them all; ',immutable' after the seconds (/build/=31536000,immutable)\n"
+                             "                    make the site serve less; each replaces its own part (the entry points, the cached\n"
+                             "                    directories, the front controller) and keeps the site's other rules (what is never\n"
+                             "                    served: --refuse); --no-rules clears them all, with other flags all but theirs;\n"
+                             "                    ',immutable' after the seconds (/build/=31536000,immutable)\n"
                              "                    only for a directory whose file names change with their content (RFC 8246)\n"
                              "        --restrict PATH=ADDR[,ADDR...], --restrict-exact PATH=ADDR[,...] (site-update, repeatable): only\n"
                              "                    those clients reach PATH and everything below it (or PATH alone); ADDR is an address,\n"
@@ -846,7 +847,7 @@ int main(int argc, char** argv) {
             agensio::json::Value auth_skip = agensio::json::Value::array();   // --auth-skip: every password rule of this command
             std::string auth_realm;                                           // --auth-realm: likewise
             bool auth_plain = false, auth_given = false;                      // --auth-plain-http; any auth flag or --no-auth: rules.auth replaced
-            bool app_rules_given = false;  // --private, --entry-point, --cache, --front-controller: each replaces its own part
+            bool app_rules_given = false;  // --entry-point, --cache, --front-controller: each replaces its own part
             bool no_rules = false;         // --no-rules: every rule of the site removed
             // --response-header, --response-header-remove, --response-headers-file, --no-response-headers:
             // the site's response_headers list replaced, the flags naming one path made one rule.
@@ -919,14 +920,13 @@ int main(int argc, char** argv) {
                 else if (b == "--scheduler") body.set("scheduler", true);
                 else if (b == "--no-scheduler") body.set("scheduler", false);
                 else if (b == "--files") body.set("files", true);
-                else if (b == "--private" || b == "--entry-point") {
+                else if (b == "--entry-point") {
                     std::string v; value(v);
                     app_rules_given = true;
-                    const char* key = b == "--private" ? "private" : "entry_points";
                     agensio::json::Value rules = body["rules"].is_object() ? body["rules"] : agensio::json::Value::object();
-                    agensio::json::Value list = rules[key].is_array() ? rules[key] : agensio::json::Value::array();
+                    agensio::json::Value list = rules["entry_points"].is_array() ? rules["entry_points"] : agensio::json::Value::array();
                     list.push(v);
-                    rules.set(key, list);
+                    rules.set("entry_points", list);
                     body.set("rules", rules);
                 } else if (b == "--cache") {
                     std::string v; value(v);
@@ -1559,7 +1559,7 @@ int main(int argc, char** argv) {
             }
             // Every rule flag of site-update changes its own part of the rules (--restrict the address
             // rules, --cache the cached directories, ...): the site's other parts are read and sent back
-            // with it, since the server takes the rules object whole. Before alpha.61 --private,
+            // with it, since the server takes the rules object whole. Before alpha.61
             // --entry-point, --cache and --front-controller skipped this, so given alone they dropped
             // the site's address rules, passwords and refused paths (the cookbook's finding).
             if (auth_given) {  // the realm, skip_for and plain_http of this command go on each of its password rules
@@ -1591,26 +1591,30 @@ int main(int argc, char** argv) {
                     std::cerr << "ctl: --admin-login and --admin-language go with --restrict-admin ADDR[,ADDR...]\n";
                     return 2;
                 }
-                agensio::ControlReply current;
-                std::string err;
-                if (!agensio::control_request(socket_path, "GET", "/v1/sites/" + site_name, std::string(), current, err)) {
-                    std::cerr << err << "\n";
-                    return 1;
-                }
-                agensio::json::Value site_json;
-                std::string perr;
-                if (current.status != 200 || !agensio::json::parse(current.body, site_json, perr)) {
-                    std::cerr << "ctl: cannot read the site's current rules (" << current.status << "): " << current.body << "\n";
-                    return 1;
-                }
                 agensio::json::Value merged = agensio::json::Value::object();
                 const agensio::json::Value given = body["rules"].is_object() ? body["rules"] : agensio::json::Value::object();
-                if (!no_rules)  // --no-rules with another flag: that flag's part alone remains
+                // --no-rules with another flag: that flag's part alone remains, so there is nothing to read,
+                // and a site whose file the server set aside, which is no site to ask about, can be written.
+                if (!no_rules) {
+                    agensio::ControlReply current;
+                    std::string err;
+                    if (!agensio::control_request(socket_path, "GET", "/v1/sites/" + site_name, std::string(), current, err)) {
+                        std::cerr << err << "\n";
+                        return 1;
+                    }
+                    agensio::json::Value site_json;
+                    std::string perr;
+                    if (current.status != 200 || !agensio::json::parse(current.body, site_json, perr)) {
+                        std::cerr << "ctl: cannot read the site's current rules (" << current.status << "): " << current.body
+                                  << "\n     a site whose file was set aside (agensio ctl health) has none to read: give all its rules, with --no-rules\n";
+                        return 1;
+                    }
                     for (const auto& m : site_json["rules"].members())
                         if (!(restrict_given && m.first == "restricted") && !(admin_given && m.first == "admin") &&
                             !(refuse_given && m.first == "refuse") && !(auth_given && m.first == "auth") && given[m.first].is_null())
                             merged.set(m.first, m.second);
-                for (const auto& m : given.members()) merged.set(m.first, m.second);  // the parts --private, --entry-point, --cache, --front-controller name
+                }
+                for (const auto& m : given.members()) merged.set(m.first, m.second);  // the parts --entry-point, --cache, --front-controller name
                 if (!restrict_rules.items().empty()) merged.set("restricted", restrict_rules);
                 if (!refuse_list.items().empty()) merged.set("refuse", refuse_list);
                 if (admin_given && !admin_rule.members().empty()) merged.set("admin", admin_rule);

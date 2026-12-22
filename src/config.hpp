@@ -93,14 +93,12 @@ struct LocationConfig {
     // so a refused script never runs through a suffix location and an entry point keeps PATH_INFO.
     bool script_exact = false;
     bool suffix = false;
-    bool final = false;  // prefix only (nginx ^~): when it is the longest prefix match, suffix locations are skipped
     bool path_only = false;  // nothing but its path (and match) written: refused where it would replace a preset's prefix or suffix (apply_preset)
     // Suffix only, the key scripts_only_directly_in: the script (the path up to the ending) must sit
     // directly in this directory, "/" for the root, "/core/" for Drupal's core entry points; "" =
     // anywhere. The Drupal preset writes two, after Drupal's own .htaccess, which refuses PHP below
     // any other directory.
     std::string script_dir;
-    std::vector<std::string> deny_suffixes;  // request paths ending with one of these get 404 (".php" under uploads)
     std::vector<std::string> allow_suffixes;  // when set, only paths ending with one of these are served (else 404)
     std::string root;   // absolute, canonical, no trailing slash; the file is root + path
     std::string alias;  // nginx alias: the file is alias + (path minus the location prefix); empty = use root
@@ -837,7 +835,8 @@ struct AccessNotice {
     std::string code;      // access_allows_proxy, access_loopback, access_ipv4_only, access_single_ipv6, access_site_restricted,
                            // exact_rule_proxied_script, auth_plain_http, auth_users_mixed_methods, php_keep_conn_ondemand,
                            // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, redirect_chain, redirect_soft_404,
-                           // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link
+                           // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link,
+                           // alias_script_location
     std::string severity;  // "warning" or "info"
     std::string site, text;
     std::string fix;       // for health, where the notice knows it (the listen notices name the sites to hand back); else health's own
@@ -1010,31 +1009,19 @@ struct AppContext {
 AppContext app_context(const Config& cfg, const SiteConfig& site);
 // A PHP preset (a row of the PHP preset table).
 bool php_app(std::string_view app);
-// The endings a PHP engine would run (.php, .phtml, .phar, ...) and the ones every PHP preset
-// refuses besides them (.inc, editor backups, logs, dumps, SQLite files): what a site's rules
-// (control/sites.hpp) refuse below a cached directory.
+// The endings a PHP engine would run (.php, .phtml, .phar, ...).
 const std::vector<std::string>& php_suffixes();
-const std::vector<std::string>& source_backup_suffixes();
+// Whether the path ends as PHP source does, or as what every PHP preset refuses besides it (.inc, editor
+// backups, logs, dumps, SQLite files): never answered over plain HTTP where only certificate validation
+// is (Dispatcher::route), whatever the site has under /.well-known/.
+bool source_ending(std::string_view path);
 // The exact paths an application-server preset answers 404 itself (rails and redmine: config/master.key,
 // config/database.yml, ...; django and wagtail: manage.py, db.sqlite3, ...; node: package.json, node_modules/,
 // ...; a trailing slash a directory), empty for any other app: what static would serve in their place.
 const std::vector<const char*>& preset_refused_paths(std::string_view app);
-// The directories a PHP preset never answers (Grav's logs/, cache/, backup/; empty for any other
-// app): a location or a rules.cache directory below one is refused (apply_preset, control's check_rules).
-std::vector<std::string> preset_never_dirs(std::string_view app);
-// What a site of this app refuses by name in a directory it serves from disk (`dir`, ending in '/'),
-// as the preset's own locations do there: the PHP spellings and the preset's refused endings (Drupal's
-// .module, .theme, .yml, /composer.json ...), and at or below a directory it shields that shield's
-// endings, with `allow` the endings it serves alone (Grav's user/accounts/). Any other app: the PHP
-// spellings and the shared list. What a managed site's cache rule writes out (control/sites.cpp) where it
-// makes a location of its own, so it carries no less (2026-12-19); at or below a shield (`shield`) it
-// makes none, the preset's location standing there (alpha.161).
-struct PresetRefusals {
-    std::vector<std::string> deny;   // deny_suffixes
-    std::vector<std::string> allow;  // allow_suffixes, empty for none
-    bool shield = false;             // `dir` lies at or below a directory the preset shields
-};
-PresetRefusals preset_refusals_at(std::string_view app, std::string_view dir);
+// What a site of this app refuses whatever its locations are, as `refuse` patterns (docs/design-refusals.md
+// 8): the list -t --explain prints and presets_list gives. Empty for an app that refuses nothing.
+std::vector<std::string> preset_patterns(const std::string& app);
 // What each `app` value does, for `agensio ctl presets` and the MCP tool: served root,
 // which .php runs, front controller, refused suffixes, shielded directories, files never served.
 json::Value preset_catalog();

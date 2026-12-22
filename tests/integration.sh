@@ -94,6 +94,7 @@ import sys
 path, www, root = sys.argv[1], sys.argv[2], sys.argv[3]
 block = f"""default = true
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock", read_timeout = 3 }}
+refuse = ["/uploads/**/*.php"]
 
 [[site.location]]
 path = "/php/"
@@ -158,8 +159,6 @@ try_files = ["=403"]
 [[site.location]]
 path = "/uploads/"
 alias = "{root}/tests/php"
-final = true
-deny_suffixes = [".php"]
 
 [[site.location]]
 path = "/readonly/"
@@ -212,7 +211,7 @@ listen = ["127.0.0.1:8096"]
 root = "{root}/tests/wordpress"
 app = "wordpress"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
-refuse = ["*.yaml", "/held/"]   # the site's own beside the preset's (docs/design-refusals.md step 3)
+refuse = ["*.yaml", "/held/", "/wp-content/private/"]   # the site's own beside the preset's (docs/design-refusals.md step 3)
 
 [[site.location]]   # a location of the site's own, outside the preset's
 path = "/docs/"
@@ -222,13 +221,10 @@ try_files = ["$uri", "=404"]
 path = "/api/"
 upstream = "http://127.0.0.1:18097"
 
-[[site.location]]   # written below the uploads shield, without final (the alpha.160 report's F2)
+[[site.location]]   # written below the uploads shield (the alpha.160 report's F2)
 path = "/wp-content/uploads/pub/"
 try_files = ["$uri", "=404"]
 
-[[site.location]]   # 404 for every path below it, a script too (a deny prefix is final)
-path = "/wp-content/private/"
-handler = "deny"
 """
 # A Grav-shaped project through its preset, and the same files on the drupal preset: the
 # 2026-09-23 live report's shape (logs/grav.log named the backup archive, both served).
@@ -247,8 +243,7 @@ try_files = ["$uri", "=404"]
 
 [[site.location]]   # a location the site writes below the user/ shield (the alpha.119 report; the row by the shield checks)
 path = "/user/themes/"
-final = true
-deny_suffixes = [".php", ".bak"]
+index = ["index.html"]
 
 [[site.response_headers]]
 path = "/user/themes/"
@@ -863,7 +858,7 @@ check "response_headers: a pattern rule (match = \"regex\") gives a name with it
 check "location: exact does not prefix-match" "404" "$(code http://127.0.0.1:8080/sub/index.htmlx)"
 check "location: root prefix still serves the site" "$IDX" "$(curl -sS http://127.0.0.1:8080/ | sum)"
 check "location: try_files =403" "403" "$(code http://127.0.0.1:8080/private/anything)"
-check "location: final prefix keeps .php out of the suffix location, deny_suffixes gives 404" "404" "$(code http://127.0.0.1:8080/uploads/index.php)"
+check "location: a script below a prefix the site refuses it under (refuse = /uploads/**/*.php) never reaches the suffix location, 404" "404" "$(code http://127.0.0.1:8080/uploads/index.php)"
 check "location: fallback result served again (cache hit on the target)" "app shell" "$(curl -sS http://127.0.0.1:8080/app/some/route | sed 's/<[^>]*>//g')"
 check "dotfile hidden (404)" "404" "$(code http://127.0.0.1:8080/.env)"
 check "dot-directory hidden (404)" "404" "$(code http://127.0.0.1:8080/.git/config)"
@@ -1367,7 +1362,7 @@ check "a django site: created with its project, its account the one the server r
 mkdir -p bench/tmp/sites/nd.test/app
 check "a node site: created with its entry; HOST in its environment is refused (the unit binds the upstream's loopback), DATA_DIR is its own; an entry outside the project is refused" "201 400 200 400" "$(cpost /v1/sites "{\"domain\":\"nd.test\",\"https\":\"none\",\"user\":null,\"app\":\"node\",\"entry\":\"server/server.js\",\"root\":\"$ROOT/bench/tmp/sites/nd.test/app\",\"upstream\":\"http://127.0.0.1:18098\",\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"node\"}") $(cpost /v1/sites/nd.test/env '{"set":{"HOST":"0.0.0.0"},"confirm":true,"reason":"node"}') $(cpost /v1/sites/nd.test/env '{"set":{"DATA_DIR":"/tmp/x"},"confirm":true,"reason":"node"}') $(cpost /v1/sites/nd.test '{"entry":"../x.js","confirm":true,"reason":"node"}')"
 check "without the helper: a delete with files and the trash listing say they need it, the site stays; the trash reference row exists" "409 yes 409 yes" "$(cpost /v1/sites/nd.test/delete '{"files":true,"confirm":true,"reason":"trash"}') $(grep -q 'needs the provisioning helper' bench/tmp/ctl-reply.json && ctl_ok=1; curl -sS --unix-socket $CS http://control/v1/sites | grep -q '"nd.test"' && echo yes) $(curl -sS -o bench/tmp/trash.json -w '%{http_code}' --unix-socket $CS http://control/v1/trash) $(curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; r=[k for k in json.load(sys.stdin)["keys"] if k["key"] == "trash_keep"]; print("yes" if r and r[0]["default"] == "60" else r)')"
-# An application's own rules (2026-10-01): private paths, entry points, a cached directory and a
+# An application's own rules (2026-10-01): refused paths, entry points, a cached directory and a
 # front controller through site_create, rendered into the managed file and enforced at the edge.
 mkdir -p bench/tmp/sites/kb.test/web/app/Core bench/tmp/sites/kb.test/web/data bench/tmp/sites/kb.test/web/assets/css bench/tmp/sites/kb.test/web/libs
 printf '<?php echo "index ", $_SERVER["REQUEST_URI"];\n' > bench/tmp/sites/kb.test/web/index.php; printf '<?php echo "other";\n' > bench/tmp/sites/kb.test/web/other.php
@@ -1375,9 +1370,9 @@ printf '<?php echo "base";\n' > bench/tmp/sites/kb.test/web/app/Core/Base.php; e
 echo 'body{}' > bench/tmp/sites/kb.test/web/assets/css/app.css; printf '<?php echo "lib";\n' > bench/tmp/sites/kb.test/web/assets/css/x.php; echo '<x/>' > bench/tmp/sites/kb.test/web/web.config
 find bench/tmp/sites/kb.test -type f -exec touch -d '-1 minute' {} +  # deployed before it is served: a file written a second ago is not cached (alpha.110)
 if [ -n "$PHPFPM" ]; then
-  check "rules: a php site with private paths, two entry points, a cached directory and a front controller is created; site_show reports the rules and labels the nine locations they made" "201 2 9 yes" "$(cpost /v1/sites "{\"domain\":\"kb.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"listen_plain\":\"127.0.0.1:8096\",\"rules\":{\"private\":[\"/app/\",\"/data/\",\"/libs/\",\"/cli\",\"/web.config\"],\"entry_points\":[\"/index.php\",\"/jsonrpc.php\"],\"cache\":[{\"path\":\"/assets/\",\"max_age\":604800}],\"front_controller\":\"/index.php\"},\"confirm\":true,\"reason\":\"rules\"}") $(curl -sS --unix-socket $CS http://control/v1/sites/kb.test | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["rules"]["entry_points"]), len([l for l in d["locations"] if l.get("from") == "rules"]))') $(grep -q 'handler = "deny"' bench/tmp/sites.d/kb.test.toml && echo yes)"
-  check "rules on the wire: only the entry points run, every other .php is 404, private paths are 404 whatever they hold, the cached directory serves files with its header and runs nothing, a missing path reaches the front controller" "200 index /index.php 404 404 404 404 404 404 200 public, max-age=604800 404 200 index /board/1" "$(curl -sS -w ' %{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/index.php | awk '{print $NF, $1, $2}') $(for p in /other.php /app/Core/Base.php /data/db.sqlite /data/other.db /libs/ /web.config; do curl -sS -o /dev/null -w '%{http_code} ' -H 'Host: kb.test' http://127.0.0.1:8096$p; done)$(curl -sS -D bench/tmp/kb.h -o /dev/null -w '%{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/assets/css/app.css) $(grep -i '^cache-control:' bench/tmp/kb.h | sed 's/^[^:]*: //' | tr -d '\r') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/assets/css/x.php) $(curl -sS -w ' %{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/board/1 | awk '{print $NF, $1, $2}')"
-  check "rules that would widen the site are refused: an entry point on a static site, a cache on a proxy site, a front controller that is no entry point, a rule under a private path; an app change the rules no longer fit" "400 400 400 400 400" "$(cpost /v1/sites "{\"domain\":\"r1.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"rules\":{\"entry_points\":[\"/index.php\"]},\"confirm\":true}") $(cpost /v1/sites "{\"domain\":\"r2.test\",\"https\":\"none\",\"user\":null,\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"rules\":{\"cache\":[{\"path\":\"/x/\",\"max_age\":1}]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"entry_points\":[\"/index.php\"],\"front_controller\":\"/admin.php\"},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"private\":[\"/api/\"],\"entry_points\":[\"/api/x.php\"]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"confirm\":true}")"
+  check "rules: a php site with refused paths, two entry points, a cached directory and a front controller is created; site_show reports the rules and labels the three locations they made" "201 2 3 yes" "$(cpost /v1/sites "{\"domain\":\"kb.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"listen_plain\":\"127.0.0.1:8096\",\"rules\":{\"refuse\":[\"/app/\",\"/data/\",\"/libs/\",\"/cli\"],\"entry_points\":[\"/index.php\",\"/jsonrpc.php\"],\"cache\":[{\"path\":\"/assets/\",\"max_age\":604800}],\"front_controller\":\"/index.php\"},\"confirm\":true,\"reason\":\"rules\"}") $(curl -sS --unix-socket $CS http://control/v1/sites/kb.test | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["rules"]["entry_points"]), len([l for l in d["locations"] if l.get("from") == "rules"]))') $(grep -q '^refuse = \["/app/", "/data/", "/libs/", "/cli"\]' bench/tmp/sites.d/kb.test.toml && echo yes)"
+  check "rules on the wire: only the entry points run, every other .php is 404, refused paths are 404 whatever they hold, the cached directory serves files with its header and runs nothing, a missing path reaches the front controller" "200 index /index.php 404 404 404 404 404 404 200 public, max-age=604800 404 200 index /board/1" "$(curl -sS -w ' %{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/index.php | awk '{print $NF, $1, $2}') $(for p in /other.php /app/Core/Base.php /data/db.sqlite /data/other.db /libs/ /web.config; do curl -sS -o /dev/null -w '%{http_code} ' -H 'Host: kb.test' http://127.0.0.1:8096$p; done)$(curl -sS -D bench/tmp/kb.h -o /dev/null -w '%{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/assets/css/app.css) $(grep -i '^cache-control:' bench/tmp/kb.h | sed 's/^[^:]*: //' | tr -d '\r') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/assets/css/x.php) $(curl -sS -w ' %{http_code}' -H 'Host: kb.test' http://127.0.0.1:8096/board/1 | awk '{print $NF, $1, $2}')"
+  check "rules that would widen the site are refused: an entry point on a static site, a cache on a proxy site, a front controller that is no entry point, an entry point under a refused path; an app change the rules no longer fit" "400 400 400 400 400" "$(cpost /v1/sites "{\"domain\":\"r1.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/tmp/sites/kb.test/web\",\"rules\":{\"entry_points\":[\"/index.php\"]},\"confirm\":true}") $(cpost /v1/sites "{\"domain\":\"r2.test\",\"https\":\"none\",\"user\":null,\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"rules\":{\"cache\":[{\"path\":\"/x/\",\"max_age\":1}]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"entry_points\":[\"/index.php\"],\"front_controller\":\"/admin.php\"},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"rules\":{\"refuse\":[\"/api/\"],\"entry_points\":[\"/api/x.php\"]},\"confirm\":true}") $(cpost /v1/sites/kb.test "{\"app\":\"proxy\",\"upstream\":\"http://127.0.0.1:9\",\"confirm\":true}")"
   cpost /v1/sites/kb.test/delete '{"confirm":true,"reason":"rules"}' > /dev/null
 fi
 echo 'wal' > bench/tmp/sites/kb.test/web/data/db.sqlite-wal; echo 'shm' > bench/tmp/sites/kb.test/web/data/db.sqlite-shm; touch -d '-1 minute' bench/tmp/sites/kb.test/web/data/db.sqlite-*
@@ -1390,8 +1385,8 @@ RA=bench/tmp/sites.d/frag.test.root.toml
 check "root additions: site_show names the file before it exists, with the first line it needs" "false $ROOT/$RA yes" "$(curl -sS --unix-socket $CS http://control/v1/sites/frag.test | python3 -c 'import json,sys; d=json.load(sys.stdin)["root_additions"]; print(str(d["present"]).lower(), d["file"], "yes" if "site = \"frag.test\"" in d["note"] else d["note"])')"
 printf 'site = "frag.test"\n\n[[location]]\npath = "/outside/"\nalias = "%s/bench/www/"\n\n[[location]]\npath = "/assets/"\ntry_files = ["$uri", "=404"]\n' "$ROOT" > $RA; chmod 644 $RA
 check "root additions: after a reload the alias outside the root is served, site_show reports the file and its two locations, explain marks their origin" "200 200 yes true 2 0 yes" "$(cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(curl -sS -o bench/tmp/ra.body -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cmp -s bench/tmp/ra.body bench/www/index.html && echo yes) $(curl -sS --unix-socket $CS http://control/v1/sites/frag.test | python3 -c 'import json,sys; d=json.load(sys.stdin)["root_additions"]; print(str(d["present"]).lower(), int(d["locations"]))') $("$BIN" -t --explain -c bench/tmp/agensio-test.toml > bench/tmp/ra-explain.out 2> bench/tmp/ra-explain.err; echo -n "$? "; grep -q '# from root:frag.test.root.toml' bench/tmp/ra-explain.out && echo yes || tail -c 400 bench/tmp/ra-explain.err)"
-check "root additions: the site stays managed (site_update works, the additions stay served); a rule at an added path is refused naming the file and undone; a group-writable file sets the site's file aside, its running version serving" "200 200 409 yes 200 200 yes 200 200" "$(cpost /v1/sites/frag.test '{"aliases":["www.frag.test"],"confirm":true,"reason":"ra"}') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/sites/frag.test '{"rules":{"private":["/assets/"]},"confirm":true,"reason":"ra"}') $(grep -q 'frag.test.root.toml \[\[location\]\] #2: duplicate location' bench/tmp/ctl-reply.json && echo yes) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(chmod 664 $RA; cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(grep -q 'writable by its group' bench/tmp/ctl-reply.json && echo yes; chmod 644 $RA) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/reload '{"confirm":true,"reason":"ra"}')"
-check "root additions: that change as a dry run says the reload would refuse it (ok false, load_refused naming the file's duplicate); nothing written" "200 False load_refused yes no" "$(cpost /v1/sites/frag.test '{"rules":{"private":["/assets/"]},"dry_run":true,"reason":"ra"}') $(python3 -c 'import json; d=json.load(open("bench/tmp/ctl-reply.json")); p=[x for x in d.get("problems", []) if x.get("code") == "load_refused"]; print(d.get("ok"), p[0]["code"] if p else d, "yes" if p and "frag.test.root.toml [[location]] #2: duplicate location" in p[0]["detail"] else "no")') $(grep -q '/assets/' bench/tmp/sites.d/frag.test.toml && echo yes || echo no)"
+check "root additions: the site stays managed (site_update works, the additions stay served); a pattern that covers an added location whole is refused naming the file and undone; a group-writable file sets the site's file aside, its running version serving" "200 200 409 yes 200 200 yes 200 200" "$(cpost /v1/sites/frag.test '{"aliases":["www.frag.test"],"confirm":true,"reason":"ra"}') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/sites/frag.test '{"rules":{"refuse":["/assets/"]},"confirm":true,"reason":"ra"}') $(grep -q 'the location /assets/ in frag.test.root.toml can never answer: refuse ./assets/. refuses every path it takes' bench/tmp/ctl-reply.json && echo yes) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(chmod 664 $RA; cpost /v1/reload '{"confirm":true,"reason":"ra"}') $(grep -q 'writable by its group' bench/tmp/ctl-reply.json && echo yes; chmod 644 $RA) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: frag.test' http://127.0.0.1:8096/outside/index.html) $(cpost /v1/reload '{"confirm":true,"reason":"ra"}')"
+check "root additions: that change as a dry run says the reload would refuse it (ok false, load_refused naming the location); nothing written" "200 False load_refused yes no" "$(cpost /v1/sites/frag.test '{"rules":{"refuse":["/assets/"]},"dry_run":true,"reason":"ra"}') $(python3 -c 'import json; d=json.load(open("bench/tmp/ctl-reply.json")); p=[x for x in d.get("problems", []) if x.get("code") == "load_refused"]; print(d.get("ok"), p[0]["code"] if p else d, "yes" if p and "the location /assets/ in frag.test.root.toml can never answer" in p[0]["detail"] else "no")') $(grep -q '/assets/' bench/tmp/sites.d/frag.test.toml && echo yes || echo no)"
 check "root additions: a disabled site leaves an orphan the load keeps with a warning; health says so with the fix; enabling brings it back" "200 yes yes 200 0" "$(cpost /v1/sites/frag.test/disable '{"confirm":true,"reason":"ra"}') $(curl -sS --unix-socket $CS http://control/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); f=[x for x in d["findings"] if x["code"] == "root_additions_orphan"]; print("yes" if len(f) == 1 and f[0]["site"] == "frag.test" and "disabled" in f[0]["message"] and "site-enable frag.test" in f[0]["fix"] else f)') $(t=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1 >/dev/null); grep -q 'frag.test.root.toml holds root additions for site frag.test' <<< "$t" && echo yes) $(cpost /v1/sites/frag.test/enable '{"confirm":true,"reason":"ra"}') $(curl -sS --unix-socket $CS http://control/v1/health | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len([x for x in d["findings"] if x["code"] == "root_additions_orphan"]))')"
 check "root additions: a plain delete sets the file aside as .bak beside the site file's .bak, still there to rename back, names it in the answer; no orphan warning follows" "200 yes yes yes yes 0" "$(cpost /v1/sites/frag.test/delete '{"confirm":true,"reason":"ra"}') $([ -f $RA.bak ] && [ ! -e $RA ] && echo yes) $([ -f bench/tmp/sites.d/frag.test.toml.bak ] && echo yes) $(python3 -c "import json; d=json.load(open('bench/tmp/ctl-reply.json')); print('yes' if d['root_additions_set_aside'] == ['$ROOT/$RA.bak'] and 'rename both back' in d['root_additions_note'] else d)") $(grep -q "sites/frag.test/delete (ra): delete .*; root additions set aside: $ROOT/$RA -> $ROOT/$RA.bak" bench/tmp/audit.log && echo yes) $("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1 >/dev/null | grep -c 'holds root additions')"
 rm -f $RA.bak
@@ -1667,7 +1662,7 @@ check "rewrite rules: what each handler is told, the protections on both paths, 
 # One broken site file never stops the others (design section 26; tests/isolation.sh, its own server).
 check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
   "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
-check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 270 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
+check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 268 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
 check "secrets: the presets catalogue lists each preset's credential files" "/wp-config.php /sites/default/settings.php" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(p["wordpress"]["secrets"][0], p["drupal"]["secrets"][0])')"
 check "install: uploads-delete removes the file; the list is empty" "0 no 0" "$(ctl uploads-delete wp.tgz --yes --reason done --socket $CS > /dev/null; echo -n "$? "; [ -e bench/tmp/state/uploads/wp.tgz ] && echo -n yes || echo -n no; echo -n " "; ctl uploads --socket $CS | grep -o '"file":' | wc -l | tr -d ' ')"
 check "install: every step is in the audit log" "yes yes yes" "$(grep -q 'uploads/wp.tgz: stored' bench/tmp/audit.log && echo yes) $(grep -q 'sites/inst.test/install (t): installed' bench/tmp/audit.log && echo yes) $(grep -q 'uploads/wp.tgz/delete (done): deleted' bench/tmp/audit.log && echo yes)"
@@ -2175,10 +2170,10 @@ check "access: ctl --restrict sets a rule, --no-restrict clears it" "1 0" "$(ctl
 check "trusted_proxies on a managed site: --trusted-proxy writes it, one outside the server's list is refused, --no-trusted-proxies is [], --trusted-proxies-default removes it" "1 400 yes 1 0" \
   "$(ctl site-update acc.test --trusted-proxy 127.0.0.1 --yes --reason tp --socket $CS > /dev/null; grep -c '^trusted_proxies = \["127.0.0.1"\]' bench/tmp/sites.d/acc.test.toml) $(cpost /v1/sites/acc.test '{"trusted_proxies":["10.0.0.1"],"confirm":true,"reason":"tp"}') $(grep -q 'is not within \[server\] trusted_proxies' bench/tmp/ctl-reply.json && echo yes) $(ctl site-update acc.test --no-trusted-proxies --yes --reason tp --socket $CS > /dev/null; grep -c '^trusted_proxies = \[\]' bench/tmp/sites.d/acc.test.toml) $(ctl site-update acc.test --trusted-proxies-default --yes --reason tp --socket $CS > /dev/null; grep -c '^trusted_proxies' bench/tmp/sites.d/acc.test.toml)"
 # A rule flag given alone replaces its own part of the rules and keeps the rest (2026-10-09, the
-# cookbook's finding: --cache or --private alone sent a rules object without the others, which the
+# cookbook's finding: --cache or --entry-point alone sent a rules object without the others, which the
 # server replaces whole, so the site's address rules and refused paths were dropped unseen).
-check "access: ctl --cache and --private given alone keep the site's address rules and refused paths" "cache private refuse restricted" \
-  "$(ctl site-update acc.test --restrict /admin=127.0.0.1 --refuse /secret/ --yes --reason acc --socket $CS > /dev/null; ctl site-update acc.test --cache /assets/=60 --yes --reason acc --socket $CS > /dev/null; ctl site-update acc.test --private /private/ --yes --reason acc --socket $CS > /dev/null; ctl site acc.test --socket $CS | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin).get("rules") or {})))')"
+check "access: ctl --cache and --refuse given alone keep the site's address rules, and the other's part" "cache refuse restricted ['/private/']" \
+  "$(ctl site-update acc.test --restrict /admin=127.0.0.1 --yes --reason acc --socket $CS > /dev/null; ctl site-update acc.test --cache /assets/=60 --yes --reason acc --socket $CS > /dev/null; ctl site-update acc.test --refuse /private/ --yes --reason acc --socket $CS > /dev/null; ctl site acc.test --socket $CS | python3 -c 'import json,sys; r=json.load(sys.stdin).get("rules") or {}; print(" ".join(sorted(r)), r.get("refuse"))')"
 ctl site-update acc.test --no-rules --yes --reason acc --socket $CS > /dev/null
 # rules.cache's immutable (0.1.0-alpha.101, RFC 8246; the review's D8): written, served; refused without
 # a lifetime; a misspelt field refused naming it (it was dropped before, the file carrying nothing).
@@ -2589,6 +2584,26 @@ cpost /v1/reload '{"confirm":true,"reason":"old"}' > /dev/null
 check "site-update: a managed file in a form this version refuses is set aside; health names site-update, which renders it again from its first line and serves the site" \
   "000 yes 200 200 no" \
   "$(code -H 'Host: old.wild.test' http://127.0.0.1:8459/ 2>/dev/null) $(curl -sS --unix-socket $CS http://control/v1/health | grep -q 'agensio ctl site-update old.wild.test --yes' && echo yes || echo no) $(cpost /v1/sites/old.wild.test '{"confirm":true,"reason":"old"}') $(code -H 'Host: old.wild.test' http://127.0.0.1:8459/) $(grep -q 'redirect = ' bench/tmp/sites.d/old.wild.test.toml && echo yes || echo no)"
+# The same for a file whose rules hold a key this version does not take (rules.private, until alpha.165):
+# a bare site-update would leave those paths open, so it is refused; ctl writes the rules whole with
+# --no-rules and the flags. Before, ctl asked for the site's current rules first and stopped at the 404
+# of a site that is set aside. The site is deleted first, so that none of its versions serves, as after
+# the restart of an upgrade.
+python3 - "$ROOT" <<'PYT'
+import json, sys
+p = f"{sys.argv[1]}/bench/tmp/sites.d/old.wild.test.toml"
+first, rest = open(p).read().split("\n", 1)
+mark, spec = first.split("{", 1)
+spec = json.loads("{" + spec)
+spec["rules"] = {"private": ["/app.html"]}
+open(f"{sys.argv[1]}/bench/tmp/old-private.toml", "w").write(mark + json.dumps(spec) + "\n" + rest + "\n[[site.location]]\npath = \"/app.html\"\nfinal = true\n")
+PYT
+cpost /v1/sites/old.wild.test/delete '{"confirm":true,"reason":"old"}' > /dev/null
+mv bench/tmp/old-private.toml bench/tmp/sites.d/old.wild.test.toml
+cpost /v1/reload '{"confirm":true,"reason":"old"}' > /dev/null
+check "site-update: a managed file whose rules this version does not take is refused bare, the rules asked for whole; ctl --no-rules with --refuse writes them" \
+  "400 yes 1 yes|0 404 200" \
+  "$(cpost /v1/sites/old.wild.test '{"confirm":true,"reason":"old"}') $(grep -q "unknown key 'private'.*send the site's rules whole" bench/tmp/ctl-reply.json && echo yes || echo no) $(ctl site-update old.wild.test --refuse /app.html --yes --reason old --socket $CS > bench/tmp/ctl.err 2>&1; echo $?) $(grep -q 'with --no-rules' bench/tmp/ctl.err && echo yes || echo no)|$(ctl site-update old.wild.test --no-rules --refuse /app.html --yes --reason old --socket $CS > bench/tmp/ctl.err 2>&1; echo $?) $(code -H 'Host: old.wild.test' http://127.0.0.1:8459/app.html) $(code -H 'Host: old.wild.test' http://127.0.0.1:8459/)"
 cpost /v1/sites/old.wild.test/delete '{"confirm":true,"reason":"old"}' > /dev/null
 rm -f bench/tmp/sites.d/old.wild.test.toml bench/tmp/sites.d/old.wild.test.toml.bak
 # A managed file as alpha.99 wrote it, with hsts = true (the alpha.101 and .102 reports): set aside,
@@ -2914,14 +2929,14 @@ PYT
     "$(cpost /v1/sites/served.test '{"app":"static","served_dir":"","dry_run":true,"confirm":true,"reason":"s2"}') $(python3 -c 'import json,sys; d=json.load(open("bench/tmp/ctl-reply.json")); n=" ".join(d.get("needs_approval", [])); p=sys.argv[1] + "/bench/tmp/served"; print("yes" if "files from another directory of the project: the project directory " + p + " itself, in place of " + p + "/public" in n else n or d)' "$ROOT") $(grep -q '^served_dir = "public"' bench/tmp/sites.d/served.test.toml && echo yes || echo no)"
   cpost /v1/sites/served.test/delete '{"confirm":true,"reason":"served"}' > /dev/null
   cpost /v1/sites/later.test/delete '{"confirm":true,"reason":"served"}' > /dev/null
-  # rules.private on a .php file holds for its path-info form too (2026-10-22): before, /install.php/x
+  # rules.refuse on a .php file holds for its path-info form too (2026-10-22): before, /install.php/x
   # reached the .php suffix location and ran the script the rule refuses.
   rm -rf bench/tmp/private-php; mkdir -p bench/tmp/private-php
   printf '<?php echo "install-ran";' > bench/tmp/private-php/install.php
   printf '<?php echo "index ", $_SERVER["PATH_INFO"] ?? "-";' > bench/tmp/private-php/index.php
-  check "rules.private on a .php file: the file and its path-info forms are 404 and never run; another script with path info runs with its PATH_INFO" \
+  check "rules.refuse on a .php file: the file and its path-info forms are 404 and never run; another script with path info runs with its PATH_INFO" \
     "201 404 404 404 no-run index /x" \
-    "$(cpost /v1/sites "{\"domain\":\"private.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/private-php\",\"rules\":{\"private\":[\"/install.php\"]},\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"private\"}") $(sd_code private.test /install.php) $(sd_code private.test /install.php/x) $(sd_code private.test /install.php/a/b) $(sd_get private.test /install.php/x | grep -q install-ran && echo RAN || echo no-run) $(sd_get private.test /index.php/x)"
+    "$(cpost /v1/sites "{\"domain\":\"private.test\",\"https\":\"none\",\"user\":null,\"app\":\"php\",\"php_socket\":\"unix:$ROOT/bench/tmp/php/fpm.sock\",\"root\":\"$ROOT/bench/tmp/private-php\",\"rules\":{\"refuse\":[\"/install.php\"]},\"listen_plain\":\"127.0.0.1:8096\",\"confirm\":true,\"reason\":\"private\"}") $(sd_code private.test /install.php) $(sd_code private.test /install.php/x) $(sd_code private.test /install.php/a/b) $(sd_get private.test /install.php/x | grep -q install-ran && echo RAN || echo no-run) $(sd_get private.test /index.php/x)"
   cpost /v1/sites/private.test/delete '{"confirm":true,"reason":"private"}' > /dev/null
   # [[site.response_headers]] (alpha.89, docs/headers.md 2): per field the most specific rule naming
   # it decides; set replaces every copy (the application's too), default only fills a gap, remove
@@ -3415,22 +3430,23 @@ if [ -n "$FPM_PID" ]; then
     "$(curl -sS $W/index.php/5/dump.sql) $(curl -sS $W/index.php/x.yaml) $(code $W/dump.sql) $(code $W/x.yaml) $(code $W/index.php/held/x)"
   check "wordpress: path-check names the pattern and whose it is" "refused *.sql preset:wordpress refused *.yaml site" \
     "$(for p in /docs/dump.sql /x.yaml; do curl -sS --unix-socket bench/tmp/control.sock "http://control/v1/sites/wp.test/path?path=$p" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["decision"], d.get("refused_by"), d.get("refused_from"), end=" ")'; done | sed 's/ $//')"
-  # A location the site wrote below the uploads shield is final as the shield is (alpha.161, the
-  # alpha.160 report's F2): before, the .php location ran an uploaded script there.
+  # The uploads shield holds below a location the site wrote there too (alpha.161, the alpha.160
+  # report's F2): before, the .php location ran an uploaded script there.
   mkdir -p tests/wordpress/wp-content/uploads/pub
   printf '<?php echo "uploaded script ran";' > tests/wordpress/wp-content/uploads/pub/shell.php; printf 'img' > tests/wordpress/wp-content/uploads/pub/a.jpg
-  check "wordpress: a location written below uploads/ without final runs no PHP; its files are served" "404 no-run 200 img" \
+  check "wordpress: a location written below uploads/ runs no PHP; its files are served" "404 no-run 200 img" \
     "$(code $W/wp-content/uploads/pub/shell.php) $(curl -sS $W/wp-content/uploads/pub/shell.php | grep -q 'uploaded script ran' && echo RAN || echo no-run) $(code $W/wp-content/uploads/pub/a.jpg) $(curl -sS $W/wp-content/uploads/pub/a.jpg)"
   rm -rf tests/wordpress/wp-content/uploads/pub
-  # handler = "deny" on a prefix is final (alpha.161): before, a file there was 404 and a script ran.
+  # A directory never served is a refuse pattern (a prefix location with handler = "deny" until
+  # alpha.165, below which a script ran before alpha.161).
   mkdir -p tests/wordpress/wp-content/private
   printf '<?php echo "private script ran";' > tests/wordpress/wp-content/private/x.php; printf 'txt' > tests/wordpress/wp-content/private/a.txt
-  check "wordpress: a deny location answers 404 for a script below it too, which never runs" "404 no-run 404" \
+  check "wordpress: a refused directory answers 404 for a script below it too, which never runs" "404 no-run 404" \
     "$(code $W/wp-content/private/x.php) $(curl -sS $W/wp-content/private/x.php | grep -q 'private script ran' && echo RAN || echo no-run) $(code $W/wp-content/private/a.txt)"
-  # Whatever the method (alpha.163): a deny location is 404 whatever exists, so a POST is a 404 as a GET
+  # Whatever the method (alpha.163): a refused path is 404 whatever exists, so a POST is a 404 as a GET
   # is (RFC 9110 15.5.5). It was a 405, which told a scanner the path is there and which the scan jail
   # does not count.
-  check "wordpress: a POST or a DELETE to a deny location, a prefix or an exact one, is 404 as a GET is" "404 404 404" \
+  check "wordpress: a POST or a DELETE to a refused path, a directory's or a file's, is 404 as a GET is" "404 404 404" \
     "$(code -X POST -d x=1 $W/wp-content/private/a.txt) $(code -X POST -d x=1 $W/wp-config.php) $(code -X DELETE $W/wp-config.php)"
   rm -rf tests/wordpress/wp-content/private
   # WordPress's hardening guide (developer.wordpress.org/advanced-administration/security/hardening):

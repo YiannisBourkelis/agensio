@@ -2524,7 +2524,7 @@ static void test_cache_carry() {
         "[[site]]\nserver_name = [\"a.test\", \"www.a.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
         "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\n"
         "[[site.location]]\npath = \"/x/\"\nroot = \"www1\"\nhidden_files = true\n"
-        "[[site.location]]\npath = \"/gone/\"\nhandler = \"deny\"\n";
+        "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";
     const std::string b_site = "[[site]]\nserver_name = [\"b.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
                                "response_compression = { enabled = true, min_size = 512 }\n";
     const std::string c_site = "[[site]]\nserver_name = [\"c.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\nsymlinks = \"deny\"\n";
@@ -2553,17 +2553,17 @@ static void test_cache_carry() {
         CHECK_EQ(c.words(), std::string("cache kept across the reload for 3 site(s), 5 location(s)"));
         CHECK_EQ(cache_scopes(fresh).size(), cache_scopes(running).size());  // the deny location alone has a fresh id (no entries)
     }
-    // What a request checks on its own (response-header rules, hidden_files, deny_suffixes, access rules, a
+    // What a request checks on its own (response-header rules, hidden_files, refuse, access rules, a
     // location added elsewhere) changes nothing for the entries: kept. A changed root, alias, index,
     // try_files or symlink policy, or the site's compression: that location starts over, the rest kept.
     {
         const std::string a2 =
-            "[[site]]\nserver_name = [\"www.a.test\", \"a.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
-            "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\ndeny_suffixes = [\".map\"]\n"
+            "[[site]]\nserver_name = [\"www.a.test\", \"a.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\nrefuse = [\"/assets/**/*.map\"]\n"
+            "[[site.location]]\npath = \"/assets/\"\nalias = \"www1/assets\"\n"
             "[[site.response_headers]]\npath = \"/assets/\"\nwhen = \"success\"\nset = { \"Cache-Control\" = \"max-age=600\" }\n"
             "[[site.location]]\npath = \"/x/\"\nroot = \"www2\"\n"
             "[[site.location]]\npath = \"/new/\"\nroot = \"www1\"\n"
-            "[[site.location]]\npath = \"/gone/\"\nhandler = \"deny\"\n"
+            "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"deny\"\n"
             "[[site.access]]\npath = \"/\"\nallow = [\"10.0.0.0/8\"]\n";
         const std::string b2 = "[[site]]\nserver_name = [\"b.test\"]\nlisten = [\"127.0.0.1:18771\"]\nroot = \"www1\"\n"
                                "response_compression = { enabled = true, min_size = 256 }\n";
@@ -2572,7 +2572,7 @@ static void test_cache_carry() {
         Config fresh = load("f1.toml", a2 + b2 + c2 + d2);
         const CacheCarry c = carry_cache_scopes(fresh, running);
         CHECK_EQ(loc(fresh, "a.test", "/").id, loc(running, "a.test", "/").id);                // names in another order: the same site
-        CHECK_EQ(loc(fresh, "a.test", "/assets/").id, loc(running, "a.test", "/assets/").id);  // headers and endings are per request
+        CHECK_EQ(loc(fresh, "a.test", "/assets/").id, loc(running, "a.test", "/assets/").id);  // headers and patterns are per request
         CHECK(loc(fresh, "a.test", "/x/").id != loc(running, "a.test", "/x/").id);              // root changed
         CHECK(loc(fresh, "a.test", "/new/").id != 0);
         CHECK(loc(fresh, "b.test", "/").id != loc(running, "b.test", "/").id);  // min_size changed
@@ -2801,17 +2801,18 @@ static void test_route_and_etag() {
     CHECK(Router::location(s, "/static/app/").exact);
     CHECK(Router::location(s, "/index.html").exact);
     CHECK_EQ(Router::location(s, "/index.htmlx").path, "/");  // exact does not prefix-match
-    // final (nginx ^~): a shielded prefix keeps suffix locations out of its subtree.
+    // A static prefix takes no script's ending from its suffix location; one that runs something takes its
+    // whole subtree (docs/design-refusals.md 7.2).
     SiteConfig w;
     w.root = "/srv";
     LocationConfig php = loc(".php", false);
     php.suffix = true;
-    LocationConfig uploads = loc("/uploads/", false);
-    uploads.final = true;
-    w.locations = {php, uploads, loc("/plugins/", false)};
+    LocationConfig api = loc("/uploads/api/", false);
+    api.kind = HandlerKind::proxy;
+    w.locations = {php, loc("/uploads/", false), api};
     finalize_site(w);
-    CHECK_EQ(Router::location(w, "/uploads/x.php").path, "/uploads/");
-    CHECK_EQ(Router::location(w, "/plugins/x.php").path, ".php");  // not final: suffix wins
+    CHECK_EQ(Router::location(w, "/uploads/x.php").path, ".php");
+    CHECK_EQ(Router::location(w, "/uploads/api/x.php").path, "/uploads/api/");
     CHECK_EQ(Router::location(w, "/uploads/a.jpg").path, "/uploads/");
     CHECK_EQ(Router::location(w, "/x.php").path, ".php");
     CHECK_EQ(Router::location(w, "/x.txt").path, "/");
@@ -3342,21 +3343,21 @@ static void test_presets() {
         CHECK_EQ(refused_at(wcfg2.sites[0], file), file + std::string(" (preset)"));
     // An exact .php location decides its script's path-info form too (2026-10-22): FastCGI cuts
     // "/x.php/rest" at the first ".php/" (core/script_split.hpp), so the location that decides
-    // "/x.php" decides "/x.php/rest". Before, an exact deny was only its literal path, and the
-    // .php suffix location ran the refused script with PATH_INFO; an entry point's path-info URLs
-    // went the long way round its try_files and lost their PATH_INFO.
+    // "/x.php" decides "/x.php/rest". Before, an exact location was only its literal path, and the
+    // .php suffix location ran a script it kept from running, with PATH_INFO; an entry point's path-info
+    // URLs went the long way round its try_files and lost their PATH_INFO.
     {
         fs::create_directories(dir / "pi");
         write("pi.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"pi\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                         "[[site.location]]\npath = \"/install.php\"\nmatch = \"exact\"\nhandler = \"deny\"\n"
-                         "[[site.location]]\npath = \"/install.php/help\"\nmatch = \"exact\"\nhandler = \"deny\"\n"
+                         "[[site.location]]\npath = \"/install.php\"\nmatch = \"exact\"\ntry_files = [\"=404\"]\n"
+                         "[[site.location]]\npath = \"/install.php/help\"\nmatch = \"exact\"\ntry_files = [\"=404\"]\n"
                          "[[site.location]]\npath = \"/run.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n"
-                         "[[site.location]]\npath = \"/a.php/b.php\"\nmatch = \"exact\"\nhandler = \"deny\"\n"
-                         "[[site.location]]\npath = \"/robots.txt\"\nmatch = \"exact\"\nhandler = \"deny\"\n");
+                         "[[site.location]]\npath = \"/a.php/b.php\"\nmatch = \"exact\"\ntry_files = [\"=404\"]\n"
+                         "[[site.location]]\npath = \"/robots.txt\"\nmatch = \"exact\"\ntry_files = [\"=404\"]\n");
         const Config pic = load_config(dir / "pi.toml");
         const SiteConfig& ps = pic.sites[0];
         auto at = [&](const char* path) -> const LocationConfig& { return Router::location(ps, path); };
-        CHECK(at("/install.php").handler == "deny" && at("/install.php/x").handler == "deny" && at("/install.php/x").path == "/install.php" &&
+        CHECK(at("/install.php").exact && at("/install.php/x").kind == HandlerKind::static_ && at("/install.php/x").path == "/install.php" &&
               at("/install.php/a/b.php").path == "/install.php");
         // A longer exact location naming the whole path still wins; one that names it only up to a
         // segment does not.
@@ -3471,8 +3472,8 @@ static void test_presets() {
     // what it refuses there, so .php ran below wp-content/uploads/ and .sql was served. The same at the
     // .php suffix (its source would be sent); a location that writes what it does there still replaces
     // the preset's, and one with only its path anywhere else loads. Whatever that location says, what
-    // the preset refuses below it stays refused (the alpha.163 report's F1: with priority = 1, or
-    // final = true, .php ran below wp-content/uploads/ or was sent as its source, and .sql was served).
+    // the preset refuses below it stays refused (the alpha.163 report's F1: with priority = 1, .php ran
+    // below wp-content/uploads/, and .sql was served).
     auto bare_refused = [&](const std::string& locations, const char* want) {
         write("wpbare.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
                              "php = { socket = \"unix:/run/php/fpm.sock\" }\n" + locations);
@@ -3493,7 +3494,7 @@ static void test_presets() {
                          "[[site.location]]\npath = \"/wp-content/uploads/\"\ntry_files = [\"$uri\", \"=404\"]\n[[site.location]]\npath = \"/own/\"\n");
     const Config barecfg = load_config(dir / "wpbare.toml");
     CHECK(Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").origin.empty() && Router::location(barecfg.sites[0], "/own/x").path == "/own/");
-    for (const char* one_key : {"try_files = [\"$uri\", \"=404\"]", "priority = 1", "final = true"}) {
+    for (const char* one_key : {"try_files = [\"$uri\", \"=404\"]", "priority = 1", "index = [\"index.html\"]"}) {
         write("wpbare.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
                                          "[[site.location]]\npath = \"/wp-content/uploads/\"\n") + one_key + "\n");
         const Config c = load_config(dir / "wpbare.toml");
@@ -3515,43 +3516,6 @@ static void test_presets() {
     CHECK(bare_refused("[[site.location]]\npath = \"/wp-admin/includes/x/\"\n", "the location /wp-admin/includes/x/ can never answer"));
     CHECK(bare_refused("[[site.location]]\npath = \".phtml\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n",
                        "the location .phtml (suffix) can never answer: the wordpress preset's refuse '*.phtml'"));
-    // handler = "deny" on a prefix answers 404 for every path below it (docs/configuration.md 6), a
-    // script too: it is final (2026-12-21; the alpha.160 report, found while reproducing F2). Before,
-    // /private/a.txt was 404 and the .php location ran /private/evil.php. An exact or suffix deny is
-    // as it was, and final may not be written on them.
-    write("denypre.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                          "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n"
-                          "[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n"
-                          "[[site.location]]\npath = \"/one.php\"\nmatch = \"exact\"\nhandler = \"deny\"\n");
-    const Config denycfg = load_config(dir / "denypre.toml");
-    const SiteConfig& dsite = denycfg.sites[0];
-    for (const char* p : {"/private/evil.php", "/private/a/b.php", "/private/a.txt"}) {
-        const LocationConfig& l = Router::location(dsite, p);
-        CHECK(l.path == "/private/" && l.handler == "deny" && l.final);
-    }
-    CHECK(Router::location(dsite, "/one.php").exact && !Router::location(dsite, "/one.php").final && Router::location(dsite, "/two.php").kind == HandlerKind::fastcgi);
-    write("wpden.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
-                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/wp-content/uploads/den/\"\nhandler = \"deny\"\n");
-    const Config wdcfg = load_config(dir / "wpden.toml");
-    CHECK(never_answers(wdcfg.sites[0], "/wp-content/uploads/den/evil.php") && never_answers(wdcfg.sites[0], "/wp-content/uploads/den/a.jpg"));
-    CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
-                                   "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
-    CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
-                                  "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [\"php\"]\n"));
-    // A file name in any directory below the location ("/composer.json"), the form Drupal's preset
-    // refuses its manifests in, written by hand too (2026-12-19): one name, no directory in it.
-    for (const char* bad : {"\"/\"", "\"/a/b.json\"", "\"/*.json\"", "\"/a\\tb\""})
-        CHECK(rejects("baddenyname.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
-                                                      "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [") + bad + "]\n"));
-    write("denyname.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
-                           "[[site.location]]\npath = \"/u/\"\ndeny_suffixes = [\".php\", \"/composer.json\"]\n");
-    {
-        const Config dcfg = load_config(dir / "denyname.toml");
-        const LocationConfig& u = Router::location(dcfg.sites[0], "/u/x/composer.json");
-        CHECK(u.path == "/u/" && refused_by_name(u, "/u/x/composer.json") && refused_by_name(u, "/u/Composer.JSON") && !refused_by_name(u, "/u/x/mycomposer.json") &&
-              !refused_by_name(u, "/u/x/composer.json.txt"));
-    }
     CHECK(rejects("badallow.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \"/u/\"\nallow_suffixes = [\"png\"]\n"));
     write("allow.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
@@ -3559,7 +3523,7 @@ static void test_presets() {
     {
         const Config acfg = load_config(dir / "allow.toml");
         const LocationConfig& u = Router::location(acfg.sites[0], "/u/x.pdf");
-        CHECK(u.path == "/u/" && u.allow_suffixes.size() == 2 && u.allow_suffixes[1] == ".pdf" && u.deny_suffixes.empty());
+        CHECK(u.path == "/u/" && u.allow_suffixes.size() == 2 && u.allow_suffixes[1] == ".pdf" && refused_by_name(u, "/u/x.txt") && !refused_by_name(u, "/u/x.PDF."));
     }
 
     // Grav (2026-09-23 live report, run on the borrowed drupal preset): only index.php runs;
@@ -3623,18 +3587,19 @@ static void test_presets() {
     // alpha.119 report: a cache rule on user/themes/ won as the longest prefix and served the themes'
     // blueprints.yaml, README.md and twig templates with a week's public lifetime), one at a shield's own
     // path included; the endings a directory serves alone become its own when it names none.
-    write("grav2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
+    write("grav2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\nrefuse = [\"/user/themes/**/*.xml\"]\n"
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/user/themes/\"\nfinal = true\ndeny_suffixes = [\".xml\"]\n"
+                        "[[site.location]]\npath = \"/user/themes/\"\n"
                         "[[site.location]]\npath = \"/user/accounts/avatars/\"\n"
                         "[[site.location]]\npath = \"/user/data/media/\"\nallow_suffixes = [\".pdf\"]\n"
-                        "[[site.location]]\npath = \"/system/\"\nfinal = true\n");
+                        "[[site.location]]\npath = \"/system/\"\nindex = [\"index.html\"]\n");
     const Config g2cfg = load_config(dir / "grav2.toml");
     const SiteConfig& g2 = g2cfg.sites[0];
-    expect(g2, {{"/user/themes/quark/blueprints.yaml", "/user/**/*.yaml"}, {"/user/themes/x.json", "/user/**/*.json"}, {"/user/themes/x.php", "/user/**/*.php"},
+    expect(g2, {{"/user/themes/quark/blueprints.yaml", "/user/**/*.yaml"}, {"/user/themes/x.json", "/user/**/*.json"}, {"/user/themes/x.php", ""},
                 {"/user/themes/x.phtml", "*.phtml"}, {"/user/themes/x.log", "*.log"}, {"/user/themes/quark/css/theme.css", ""}, {"/user/themes/x.jpg", ""},
                 {"/user/accounts/avatars/admin.yaml", "/user/**/*.yaml"}, {"/user/data/media/x.json", "/user/**/*.json"}, {"/system/x.yaml", "/system/**/*.yaml"},
-                {"/system/x.php", "/system/**/*.php"}});
+                {"/system/x.php", ""}});
+    CHECK(Router::location(g2, "/user/themes/x.php").handler == "deny" && Router::location(g2, "/system/x.php").handler == "deny");  // the .php location's 404, not the source
     CHECK(Router::location(g2, "/user/themes/x.css").path == "/user/themes/" && Router::location(g2, "/user/themes/x.css").origin.empty() && never_answers(g2, "/user/themes/x.xml"));
     CHECK(Router::location(g2, "/user/accounts/avatars/admin.png").allow_suffixes == gacc.allow_suffixes);
     CHECK(Router::location(g2, "/user/data/media/x.pdf").allow_suffixes == std::vector<std::string>{".pdf"});  // its own serves-only list kept
@@ -3653,7 +3618,7 @@ static void test_presets() {
          {std::pair{"[[site.location]]\npath = \"/logs/archive/\"\n", "the location /logs/archive/ can never answer: the grav preset's refuse '/logs/'"},
           std::pair{"[[site.location]]\npath = \"/logs/\"\ntry_files = [\"$uri\", \"=404\"]\n", "the location /logs/ can never answer"},
           std::pair{"[[site.location]]\npath = \"/logs/keep.txt\"\nmatch = \"exact\"\n", "the location /logs/keep.txt (exact) can never answer"},
-          std::pair{"[[site.location]]\npath = \"/user/\"\nfinal = true\n[[site.location]]\npath = \"/user/config/themes/\"\n",
+          std::pair{"[[site.location]]\npath = \"/user/\"\ntry_files = [\"$uri\", \"=404\"]\n[[site.location]]\npath = \"/user/config/themes/\"\n",
                     "the location /user/config/themes/ can never answer: the grav preset's refuse '/user/config/'"}}) {
         write("grav3.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n") + locations);
         std::string why;
@@ -8107,8 +8072,11 @@ static void test_acme() {
         // only, nothing that runs, no fallback; path_check says it beside the HTTPS steps.
         const LocationConfig& v = s.validation;
         CHECK(v.kind == HandlerKind::static_ && v.root == s.root && !v.root.empty() && v.id != 0 && v.index.empty() && v.try_files.size() == 2 &&
-              v.try_files[0].kind == TryStep::Kind::uri && v.try_files[1].kind == TryStep::Kind::status && v.try_files[1].status == 404 &&
-              std::find(v.deny_suffixes.begin(), v.deny_suffixes.end(), ".php") != v.deny_suffixes.end());
+              v.try_files[0].kind == TryStep::Kind::uri && v.try_files[1].kind == TryStep::Kind::status && v.try_files[1].status == 404);
+        // No script's source and no backup there either (Dispatcher::route; tests/integration.sh asks for one).
+        for (const char* p : {"/.well-known/x.php", "/.well-known/x.PHP", "/.well-known/a/x.phtml.", "/.well-known/x.inc", "/.well-known/x~", "/.well-known/dump.sql"})
+            CHECK(source_ending(p));
+        for (const char* p : {"/.well-known/acme-challenge/token", "/.well-known/pki-validation/x.txt", "/.well-known/x.php.txt", "/"}) CHECK(!source_ending(p));
         std::string why;
         CHECK_EQ(std::string(control::path_check(c, s, "/.well-known/acme-challenge/x", why).get("plain_http")),
                  std::string("a regular file under the root, else 404: certificate validation over plain HTTP, nothing runs and nothing falls back"));
@@ -9483,7 +9451,8 @@ static void test_control_sites() {
             }
         }
         // The application's own rules (2026-10-01, the Kanboard proposal): checked against the
-        // preset, rendered as locations the loader already knows, only ever narrowing the site.
+        // preset, rendered as keys, locations and header rules the loader already knows, only ever
+        // narrowing the site. What is never served is rules.refuse (rules.private until alpha.165).
         {
             const std::size_t npos = std::string::npos;
             SiteSpec kb = ok;
@@ -9496,27 +9465,29 @@ static void test_control_sites() {
                 CHECK(json::parse(text, r, e));
                 return check_rules(r, sp ? *sp : kb, n);
             };
-            CHECK(rules(R"({"private":["/app/","/data/","/cli","/composer.json"],"entry_points":["/index.php","/jsonrpc.php"],"cache":[{"path":"/assets/","max_age":604800}],"front_controller":"/index.php"})").empty() &&
-                  n["private"].items().size() == 4 && n["entry_points"].items().size() == 2 && n["cache"].items()[0]["max_age"].num() == 604800 && n.get("front_controller") == "/index.php");
+            CHECK(rules(R"({"refuse":["/app/","/data/","/cli","/composer.json"],"entry_points":["/index.php","/jsonrpc.php"],"cache":[{"path":"/assets/","max_age":604800}],"front_controller":"/index.php"})").empty() &&
+                  n["refuse"].items().size() == 4 && n["entry_points"].items().size() == 2 && n["cache"].items()[0]["max_age"].num() == 604800 && n.get("front_controller") == "/index.php");
             CHECK(rules(R"({})").empty() && n.members().empty());
-            CHECK(rules(R"({"private":["/app/","/app/"]})").empty() && n["private"].items().size() == 1);
-            for (const char* bad : {R"({"private":["app/"]})", R"({"private":["/"]})", R"({"private":["/a//b"]})", R"({"private":["/a/../b"]})", R"({"private":["/a b/"]})",
-                                    R"({"private":["/x;y"]})", R"({"rewrite":["x"]})", R"({"private":"/app/"})", R"({"entry_points":["/index.html"]})", R"({"entry_points":["/x/"]})",
+            CHECK(rules(R"({"refuse":["/app/","/app/"]})").empty() && n["refuse"].items().size() == 1);
+            for (const char* bad : {R"({"entry_points":["/a//b.php"]})", R"({"entry_points":["/a/../b.php"]})", R"({"entry_points":["/a b.php"]})",
+                                    R"({"entry_points":["/x;y.php"]})", R"({"rewrite":["x"]})", R"({"refuse":"/app/"})", R"({"entry_points":["/index.html"]})", R"({"entry_points":["/x/"]})",
                                     R"({"cache":[{"path":"/assets","max_age":10}]})", R"({"cache":[{"path":"/assets/","max_age":-1}]})", R"({"cache":[{"path":"/assets/","max_age":40000000}]})",
                                     R"({"cache":[{"path":"/assets/","max_age":1.5}]})", R"({"cache":["/assets/"]})", R"({"front_controller":"/index.php"})",
-                                    R"({"entry_points":["/x.php"],"front_controller":"/index.php"})", R"({"private":["/api/"],"entry_points":["/api/x.php"]})",
-                                    R"({"private":["/static/"],"cache":[{"path":"/static/js/","max_age":1}]})"})
-                if (rules(bad).empty()) std::printf("rules accepted %s\n", bad);
-            CHECK(!rules(R"({"private":["/"]})").empty() && !rules(R"({"entry_points":["/x.php"],"front_controller":"/index.php"})").empty());
-            // A cached directory below one a preset never answers (Grav's logs/, cache/) is refused here,
-            // before the loader would (2026-11-02); one below a shield is taken, the loader keeping the
-            // shield's refusals on it (test_presets).
+                                    R"({"entry_points":["/x.php"],"front_controller":"/index.php"})", R"({"refuse":["/api/"],"entry_points":["/api/x.php"]})",
+                                    R"({"refuse":["/static/"],"cache":[{"path":"/static/js/","max_age":1}]})"}) {
+                const bool accepted = rules(bad).empty();
+                if (accepted) std::printf("rules accepted %s\n", bad);
+                CHECK(!accepted);
+            }
+            CHECK(!rules(R"({"entry_points":["/x.php"],"front_controller":"/index.php"})").empty());
+            // A cached directory below one a preset never answers (Grav's logs/, cache/) is refused with the
+            // pattern (2026-11-02): the header rule would only never apply. One below a shield is taken.
             {
                 SiteSpec gv = ok;
                 gv.app = "grav";
                 gv.php_socket = "unix:/run/php/fpm.sock";
                 const std::string under = rules(R"({"cache":[{"path":"/cache/assets/","max_age":60}]})", &gv);
-                CHECK(under.find("/cache/assets/") != npos && under.find("never answers") != npos && !rules(R"({"cache":[{"path":"/logs/","max_age":60}]})", &gv).empty() &&
+                CHECK(under.find("/cache/assets/") != npos && under.find("the grav preset's refuse '/cache/'") != npos && !rules(R"({"cache":[{"path":"/logs/","max_age":60}]})", &gv).empty() &&
                       rules(R"({"cache":[{"path":"/user/themes/","max_age":604800}]})", &gv).empty() && rules(R"({"cache":[{"path":"/cache/","max_age":60}]})", &kb).empty());
             }
             // immutable (RFC 8246, the review's D8): kept and rendered; meaningless without a lifetime,
@@ -9533,8 +9504,8 @@ static void test_control_sites() {
             SiteSpec px = ok;
             px.app = "rails";
             px.upstream = "http://127.0.0.1:3000";
-            CHECK(rules(R"({"private":["/app/"],"cache":[{"path":"/assets/","max_age":60}]})", &sst).empty() && !rules(R"({"entry_points":["/index.php"]})", &sst).empty() &&
-                  rules(R"({"private":["/storage/"]})", &px).empty() && !rules(R"({"cache":[{"path":"/public/","max_age":60}]})", &px).empty() &&
+            CHECK(rules(R"({"refuse":["/app/"],"cache":[{"path":"/assets/","max_age":60}]})", &sst).empty() && !rules(R"({"entry_points":["/index.php"]})", &sst).empty() &&
+                  rules(R"({"refuse":["/storage/"]})", &px).empty() && !rules(R"({"cache":[{"path":"/public/","max_age":60}]})", &px).empty() &&
                   !rules(R"({"entry_points":["/index.php"],"front_controller":"/index.php"})", &px).empty());
             // Through apply_request: the whole object replaces, {} clears, and a rule that no longer fits the app refuses the change.
             json::Value b;
@@ -9549,10 +9520,10 @@ static void test_control_sites() {
                 apply_request(b, loaded, sp, e);
                 return e;
             };
-            CHECK(apply(R"({"rules":{"private":["/data/"],"entry_points":["/index.php"],"cache":[{"path":"/assets/","max_age":3600}]}})", rs).empty() && rs.rules["private"].items().size() == 1);
+            CHECK(apply(R"({"rules":{"refuse":["/data/"],"entry_points":["/index.php"],"cache":[{"path":"/assets/","max_age":3600}]}})", rs).empty() && rs.rules["refuse"].items().size() == 1);
             CHECK(apply(R"({"app":"proxy","upstream":"http://127.0.0.1:9000"})", rs).find("no longer fit") != npos);
             CHECK(apply(R"({"rules":{}})", rs).empty() && rs.rules.members().empty());
-            // Rendered and loaded back: deny locations, the entry points, the .php refusal, the cache shield, the front controller.
+            // Rendered and loaded back: the refused paths, the entry points, the .php refusal, the cached directories' lifetimes, the front controller.
             SiteSpec full = ok;
             full.domain = "kb.test";  // its own name: shop.test's managed file (no rules) is what site_show would read otherwise
             full.app = "php";
@@ -9560,27 +9531,26 @@ static void test_control_sites() {
             full.https = "none";
             full.root = (dir / "kb").string();
             std::filesystem::create_directories(dir / "kb");
-            CHECK(apply(R"({"rules":{"private":["/app/","/data/","/cli","/web.config"],"entry_points":["/index.php","/jsonrpc.php"],"cache":[{"path":"/assets/","max_age":604800},{"path":"/build/","max_age":31536000,"immutable":true}],"front_controller":"/index.php"}})", full).empty());
+            CHECK(apply(R"({"rules":{"refuse":["/app/","/data/","/cli"],"entry_points":["/index.php","/jsonrpc.php"],"cache":[{"path":"/assets/","max_age":604800},{"path":"/build/","max_age":31536000,"immutable":true}],"front_controller":"/index.php"}})", full).empty());
             const std::string text = render_site(full, "x");
-            CHECK(text.find("handler = \"deny\"") != npos && text.find("try_files = [\"$uri\", \"$uri/\", \"/index.php?$query_string\"]") != npos &&
+            CHECK(text.find("refuse = [\"/app/\", \"/data/\", \"/cli\"]   # rules: ") != npos && text.find("try_files = [\"$uri\", \"$uri/\", \"/index.php?$query_string\"]") != npos &&
                   text.find("path = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"") != npos && text.find("max-age=604800") != npos);
             std::ofstream(dir / "kb.toml") << text;
             SiteSpec back;
             CHECK(read_managed(dir / "kb.toml", back) && back.rules["entry_points"].items().size() == 2 && back.rules["cache"].items().size() == 2);
             const Config kc = load_config(dir / "kb.toml");
             const SiteConfig& ks = kc.sites[0];
-            CHECK(Router::location(ks, "/app/Core/Base.php").handler == "deny" && Router::location(ks, "/data/db.sqlite").handler == "deny" &&
-                  Router::location(ks, "/cli").handler == "deny" && Router::location(ks, "/web.config").handler == "deny" && Router::location(ks, "/clients").handler != "deny");
+            CHECK(refused_at(ks, "/app/Core/Base.php") == "/app/" && refused_at(ks, "/data/files/x.txt") == "/data/" && refused_at(ks, "/cli") == "/cli" &&
+                  refused_at(ks, "/web.config") == "/web.config (preset)" && refused_at(ks, "/clients").empty());
             CHECK(Router::location(ks, "/index.php").kind == HandlerKind::fastcgi && Router::location(ks, "/jsonrpc.php").kind == HandlerKind::fastcgi &&
                   Router::location(ks, "/other.php").handler == "deny" && Router::location(ks, "/libs/x.php").handler == "deny");
             const LocationConfig& ca = Router::location(ks, "/assets/css/app.css");
-            // The lifetime is a [[site.response_headers]] rule of its own (alpha.161; the location's add_headers
-            // before), the location what stops PHP there.
-            CHECK(ca.kind == HandlerKind::static_ && ca.final && answer_field(ks, "/assets/css/app.css", "Cache-Control") == "default:public, max-age=604800" &&
-                  refused_suffix("/assets/x.php", ca.deny_suffixes) && refused_suffix("/assets/x.phtml", ca.deny_suffixes) && refused_suffix("/assets/x.bak", ca.deny_suffixes) &&
-                  !refused_suffix("/assets/app.css", ca.deny_suffixes));
-            const LocationConfig& im = Router::location(ks, "/build/app.3f9a1c.js");
-            CHECK(im.final && answer_field(ks, "/build/app.3f9a1c.js", "Cache-Control") == "default:public, max-age=31536000, immutable");
+            // The lifetime is a [[site.response_headers]] rule and nothing else (a location of its own until
+            // alpha.165): the site's locations serve the directory, and a script there is not one the rules name.
+            CHECK(ca.path == "/" && ca.origin == "preset:php" && answer_field(ks, "/assets/css/app.css", "Cache-Control") == "default:public, max-age=604800" &&
+                  Router::location(ks, "/assets/x.php").handler == "deny" && refused_at(ks, "/assets/x.phtml") == "*.phtml (preset)" && refused_at(ks, "/assets/x.bak") == "*.bak (preset)" &&
+                  !never_answers(ks, "/assets/app.css"));
+            CHECK(answer_field(ks, "/build/app.3f9a1c.js", "Cache-Control") == "default:public, max-age=31536000, immutable");
             CHECK(text.find("[[site.response_headers]]   # rules: cached\npath = \"/assets/\"") != npos);
             const LocationConfig& root = Router::location(ks, "/board/1");
             CHECK(root.try_files.size() == 3 && root.try_files[2].kind == TryStep::Kind::fallback && root.try_files[2].target == "/index.php");
@@ -9590,9 +9560,8 @@ static void test_control_sites() {
             // The rule-made locations as the loader sees them, and site_show's "rules" label on
             // exactly those (2026-10-02 report), a managed file in sites.d standing for the site.
             const std::vector<RuleLocation> rl = rule_locations(full);
-            CHECK(rl.size() == 9 && rl[0].kind == RuleLocation::Kind::private_ && !rl[0].exact && rl[2].path == "/cli" && rl[2].exact && rl[4].kind == RuleLocation::Kind::entry && rl[4].exact &&
-                  rl[6].kind == RuleLocation::Kind::no_other_php && rl[6].suffix && rl[6].path == ".php" && rl[7].kind == RuleLocation::Kind::cache && rl[7].max_age == 604800 &&
-                  !rl[7].immutable && rl[8].immutable);
+            CHECK(rl.size() == 3 && rl[0].kind == RuleLocation::Kind::entry && rl[0].exact && rl[0].path == "/index.php" && rl[1].path == "/jsonrpc.php" &&
+                  rl[2].kind == RuleLocation::Kind::no_other_php && rl[2].suffix && rl[2].path == ".php");
             std::ofstream(dir / "sites.d" / "kb.test.toml") << text;
             const json::Value shown = control::site(kc, ks, std::time(nullptr));
             std::filesystem::remove(dir / "sites.d" / "kb.test.toml");
@@ -9601,19 +9570,18 @@ static void test_control_sites() {
                 if (l.get("from") == "rules") ++ruled;
                 if (l["from"].is_null()) ++unlabelled;
             }
-            CHECK(ruled == 9 && unlabelled == 0);  // "/" is the php preset's front controller (preset:php): every location says where it is from
+            CHECK(ruled == 3 && unlabelled == 0);  // "/" is the php preset's front controller (preset:php): every location says where it is from
             // The rules rules.cache renders are shown there, not again under response_headers (alpha.161).
             CHECK(shown["response_headers"].is_null() && shown["response_headers_preset"].is_null());
-            if (ruled != 9 || unlabelled != 0) {
+            if (ruled != 3 || unlabelled != 0) {
                 std::printf("rules label: ruled %zu unlabelled %zu of %zu\n", ruled, unlabelled, shown["locations"].items().size());
                 for (const auto& l : shown["locations"].items()) std::printf("  %s %s from=%s\n", std::string(l.get("path")).c_str(), std::string(l.get("match")).c_str(), std::string(l.get("from")).c_str());
             }
             CHECK(rule_locations(ok).empty());
-            // A cached directory refuses what the preset refuses there, written out in the managed file
-            // (docs/design-preset-keys.md 8, 2026-12-19): it refused the PHP endings and the shared
-            // backups whatever the preset, so on Drupal a cached /themes/ served x.theme (PHP source) and
-            // x.info.yml, and at a shield's own path the shield's endings were gone (Grav's /user/ served
-            // page markdown and theme blueprints), each with the rule's public lifetime.
+            // A cached directory answers what the site answers there without the rule, with a lifetime: the
+            // preset's patterns and locations stand (docs/design-refusals.md 8). With a location of its own,
+            // until alpha.165, it had to write them out, and at first forgot some (2026-12-19: on Drupal a cached
+            // /themes/ served x.theme, PHP source; Grav's /user/ served page markdown and theme blueprints).
             {
                 auto cached = [&](const char* app, const char* name, const char* rules_json, const std::string& extra = "") {
                     SiteSpec cs = ok;
@@ -9632,7 +9600,7 @@ static void test_control_sites() {
                 auto refused = [](const SiteConfig& s, const char* path) { return never_answers(s, path); };
                 const Config dc = cached("drupal", "dr", R"({"rules":{"cache":[{"path":"/themes/","max_age":604800}]}})");
                 const SiteConfig& ds = dc.sites[0];
-                CHECK(Router::location(ds, "/themes/custom/x/x.theme").path == "/themes/" && refused(ds, "/themes/custom/x/x.theme") &&
+                CHECK(Router::location(ds, "/themes/custom/x/style.css").path == "/" && refused(ds, "/themes/custom/x/x.theme") &&
                       refused(ds, "/themes/custom/x/x.info.yml") && refused(ds, "/themes/custom/x/templates/page.html.twig") &&
                       refused(ds, "/themes/custom/x/package.json") && refused(ds, "/themes/custom/x/x.php") && refused(ds, "/themes/custom/x/x.bak") &&
                       !refused(ds, "/themes/custom/x/style.css") && !refused(ds, "/themes/custom/x/logo.svg") && !refused(ds, "/themes/custom/x/xpackage.json"));
@@ -9651,7 +9619,7 @@ static void test_control_sites() {
                 CHECK(Router::location(ws, "/wp-content/uploads/a.jpg").path == "/wp-content/uploads/" && refused(ws, "/wp-content/uploads/x.php") &&
                       refused(ws, "/wp-content/uploads/x.phtml") && refused(ws, "/wp-content/uploads/dump.sql") && !refused(ws, "/wp-content/uploads/a.jpg") &&
                       !refused(ws, "/wp-content/uploads/doc.txt"));
-                // At a directory the preset serves itself (a shield, or below one) the rule alone (alpha.161): the
+                // At a directory the preset serves itself (a shield, or below one) the
                 // preset's location stays with its fallback (the alpha.160 report's F4: Drupal's image styles and
                 // Grav's assets were 404 behind a cached directory's own location), and the rule's lifetime takes
                 // the place of the preset's there; elsewhere the preset's own stands.
@@ -9674,7 +9642,7 @@ static void test_control_sites() {
                 const LocationConfig& files = Router::location(fc.sites[0], "/sites/default/files/styles/thumb/a.jpg");
                 CHECK(files.origin == "preset:drupal" && files.try_files.size() == 2 && files.try_files[1].kind == TryStep::Kind::fallback &&
                       answer_field(fc.sites[0], "/sites/default/files/a.jpg", "Cache-Control") == "default:public, max-age=86400");
-                CHECK(Router::location(ds, "/themes/a.css").origin != "preset:drupal" && Router::location(ds, "/themes/a.css").final &&
+                CHECK(Router::location(ds, "/themes/a.css").origin == "preset:drupal" &&
                       answer_field(ds, "/themes/a.css", "Cache-Control") == "default:public, max-age=604800");
                 // A response_headers rule naming Cache-Control at a cached directory is refused with both named;
                 // another field there, or Cache-Control for some endings of it, is the site's to add.
@@ -9732,7 +9700,7 @@ static void test_control_sites() {
                     std::printf("root additions: %s\n", h ? h->error.c_str() : "nothing set aside");
                     return false;
                 };
-                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 const Config rc = load_config(ra / "agensio.toml");
                 const SiteConfig& rs = rc.sites[1];
@@ -9741,7 +9709,7 @@ static void test_control_sites() {
                 CHECK(up.origin == "preset:wordpress" && refused_at(rs, "/wp-content/uploads/x.php") == "/wp-content/uploads/**/*.php (preset)");
                 const LocationConfig& inc = Router::location(rs, "/wp-includes/js/x.js");  // replaces the preset's; the preset's patterns stay
                 CHECK(refused_at(rs, "/wp-includes/x.php") == "/wp-includes/**/*.php (preset)");
-                CHECK(inc.origin == "root:shop.test.root.toml" && inc.deny_suffixes.empty() && inc.final &&
+                CHECK(inc.origin == "root:shop.test.root.toml" && inc.try_files.size() == 2 &&
                       answer_field(rs, "/wp-includes/js/x.js", "Cache-Control").empty() &&
                       answer_field(rs, "/wp-content/uploads/x.jpg", "Cache-Control") == "default:public, max-age=604800 (preset)");
                 // add_headers in an additions file is refused as in a site file, as any unknown key.
@@ -9773,11 +9741,14 @@ static void test_control_sites() {
                     if (!h || h->error.find("a root additions file holds") != npos) std::printf("root additions: %s\n", h ? h->error.c_str() : "nothing set aside");
                     CHECK(h && h->error.find("shop.test.root.toml:3: ") != npos && h->error.find("a root additions file holds") == npos);
                 }
+                // A location that answers nothing is a pattern of the site's: said for the additions file too.
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/private/\"\nhandler = \"deny\"\n");
+                CHECK(held_for_additions("shop.test.root.toml [[location]] #1: handler = \"deny\" is for a suffix location") && held_for_additions("rules.refuse on a managed site"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\n");
                 CHECK(held_for_additions("the location /wp-content/uploads/ in shop.test.root.toml holds nothing but its path"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-admin/includes/x/\"\ntry_files = [\"$uri\", \"=404\"]\n");
                 CHECK(held_for_additions("the location /wp-admin/includes/x/ in shop.test.root.toml can never answer: the wordpress preset's refuse '/wp-admin/includes/'"));
-                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 CHECK(Router::location(rs, "/extra/f").origin == "root:shop.test.root.toml" && Router::location(rs, "/extra/f").alias.find("www") != npos &&
                       Router::location(rs, "/one").exact && Router::location(rs, "/one").origin == "root:shop.test.root.toml" &&
@@ -9811,7 +9782,7 @@ static void test_control_sites() {
                 }
                 put(frag, "site = \"shop.test\"\n[[location]\n");
                 CHECK(set_aside("shop.test.toml", "its root additions file could not be loaded"));
-                put(frag, "site = \"shop.test\"\n[[location]]\npath = \"/own/\"\nfinal = true\n");
+                put(frag, "site = \"shop.test\"\n[[location]]\npath = \"/own/\"\nhidden_files = true\n");
                 CHECK(set_aside("shop.test.toml", "shop.test.root.toml [[location]] #1: duplicate location '/own/'"));
                 put(frag, "site = \"shop.test\"\n[[location]]\npath = \"/x/\"\n");
                 fs::permissions(frag, fs::perms::group_write, fs::perm_options::add);
@@ -14254,7 +14225,7 @@ static void test_load_refusal() {
     const fs::path file = control::site_file(cfg, "p.test");
     CHECK(control::load_refusal(cfg, file, site).empty());
     // A location of its own at a path the root additions hold: the reload sets the file aside, naming them.
-    const std::string why = control::load_refusal(cfg, file, site + "[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n");
+    const std::string why = control::load_refusal(cfg, file, site + "[[site.location]]\npath = \"/private/\"\nhidden_files = true\n");
     if (why.find("p.test.root.toml") == std::string::npos) std::printf("load_refusal: %s\n", why.c_str());
     CHECK(why.find("p.test.root.toml [[location]] #1: duplicate location") != std::string::npos);
     // A text that does not parse, and one that loads: the file on disk read by neither.
@@ -15129,7 +15100,7 @@ static void test_rewrite_config() {
     // One path whatever the pattern matched, its group in the query alone (WordPress's rule of before 3.5 for
     // ms-files.php, a script the preset refuses).
     CHECK_EQ(load("refuse = [\"/vendor/\"]\n", re("^/files/(.+)$", "/vendor/tool.php?file=$1")), std::string("ok:rewrite_result_refused;"));
-    CHECK_EQ(load("[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n", rw("/a", "/private/x", "remainder = \"drop\"\n")),
+    CHECK_EQ(load("[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"deny\"\n", rw("/a", "/private/x.cgi", "remainder = \"drop\"\n")),
              std::string("ok:rewrite_result_refused;"));
     CHECK_EQ(load("refuse = [\"/vendor/\"]\n", rw("/a", "/vendor")), std::string("ok:"));  // the remainder kept: no fixed result to judge
     CHECK_EQ(load("refuse = [\"/vendor/\"]\n", re("^/a/(.*)$", "/vendor/$1")), std::string("ok:"));
@@ -15168,10 +15139,11 @@ static void test_rewrite_config() {
             return notes;
         };
         CHECK_EQ(alone("app = \"proxy\"\nupstream = \"http://127.0.0.1:9\"\n"), std::string("rewrite_no_lookup;"));
-        const std::string deny_all = "root = \"www\"\n[[site.location]]\npath = \"/\"\nhandler = \"deny\"\n";  // every path 404 whatever exists
+        const std::string deny_all = "app = \"proxy\"\nupstream = \"http://127.0.0.1:9\"\n"  // proxied, and one ending 404 whatever exists
+                                     "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";
         CHECK_EQ(alone(deny_all), std::string("rewrite_no_lookup;"));
         CHECK_EQ(alone("root = \"www\"\n"), std::string(""));
-        CHECK_EQ(alone(deny_all + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:9\" }\n"),
+        CHECK_EQ(alone(deny_all + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:10\" }\n"),
                  std::string(""));  // a script is looked for
     }
 
@@ -15414,7 +15386,7 @@ static void test_rewrite_no_file() {
            "[[site.location]]\npath = \"/ud/\"\ntry_files = [\"$uri\", \"$uri/\", \"/fallback.html\"]\n"
            "[[site.location]]\npath = \"/s/\"\ntry_files = [\"$uri\", \"=404\"]\n"
            "[[site.location]]\npath = \"/t/\"\ntry_files = [\"$uri\"]\n"
-           "[[site.location]]\npath = \"/z/\"\nhandler = \"deny\"\n"
+           "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"deny\"\n"
            "[[site.location]]\npath = \"/ix/\"\nindex = [\"index.htm\"]\n"
            "[[site.location]]\npath = \"/ix/index.htm\"\nmatch = \"exact\"\n"
            "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { socket = \"127.0.0.1:9\" }\n" +
@@ -15479,7 +15451,7 @@ static void test_rewrite_no_file() {
     // Before a status step, at the end of a list without a last step; never where every path is 404.
     CHECK_EQ(run("/s/n"), std::string("rule:/made/s/n"));
     CHECK_EQ(run("/t/n"), std::string("rule:/made/t/n"));
-    CHECK_EQ(run("/z/f.html"), std::string("404 open"));
+    CHECK_EQ(run("/z/f.cgi"), std::string("404 open"));
     // A file the server cannot open is a file not found (as root every file opens).
     if (::geteuid() != 0) {
         CHECK_EQ(run("/locked.html"), std::string("rule:/made/locked.html"));
@@ -15501,7 +15473,7 @@ static void test_rewrite_no_file() {
     CHECK_EQ(run("/pipe", true, Method::post), std::string("rule:/made/pipe"));
     CHECK_EQ(run("/f.html", true, Method::post), std::string("405 open"));
     CHECK_EQ(run("/e", true, Method::post), std::string("405 open"));
-    CHECK_EQ(run("/z/f.html", true, Method::post), std::string("405 open"));
+    CHECK_EQ(run("/z/f.cgi", true, Method::post), std::string("405 open"));
     CHECK_EQ(run("/s/keep", true, Method::patch), std::string("405"));
     CHECK_EQ(run("/n", false, Method::post), std::string("405"));
     // The query: the request's own behind the rule's, or what an always rule made of it (6.1).
@@ -15541,7 +15513,7 @@ static void test_rewrite_no_file() {
     CHECK(has(steps_of(v), "rewrite rule from \"^/doc/(.*)$\" (no_file, regex) answers it as /f.html?doc=x&y=1"));
     v = control::path_check(cfg, site, "/f.html", err);
     CHECK(v.get("decision") == "static" && v["rewrite_no_file"].is_null());
-    v = control::path_check(cfg, site, "/z/f.html", err);
+    v = control::path_check(cfg, site, "/z/f.cgi", err);
     CHECK(v.get("decision") == "not_found" && v["rewrite_no_file"].is_null());
     CHECK(control::path_check(cfg, site, "/e/", err).get("decision") == "forbidden" && control::path_check(cfg, site, "/e/", err)["rewrite_no_file"].is_null());
     v = control::path_check(cfg, site, "/ud/e/", err);
@@ -18646,7 +18618,7 @@ static void test_exact_script_rules() {
                                      "php = { socket = \"unix:/run/none.sock\" }\n"
                                      "[[site.location]]\npath = \"/cgi-bin/\"\nhandler = \"cgi\"\n"
                                      "[[site.location]]\npath = \"/legacy/\"\nhandler = \"fastcgi\"\nindex = [\"index.php\"]\n"
-                                     "[[site.location]]\npath = \"/app/\"\nfinal = true\nupstream = \"http://127.0.0.1:9\"\n" + rules +
+                                     "[[site.location]]\npath = \"/app/\"\nupstream = \"http://127.0.0.1:9\"\n" + rules +
                                      "[[site]]\nserver_name = [\"nopi.test\"]\nlisten = [\"127.0.0.1:18600\"]\nroot = \"www\"\napp = \"php\"\n"
                                      "php = { socket = \"unix:/run/none.sock\" }\n"
                                      "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nfastcgi = { path_info = false }\n" + rules;
@@ -21007,13 +20979,13 @@ static void test_hpack() {
     }
 }
 
-static void test_refused_suffix() {
-    const std::vector<std::string> deny = {".php", ".phtml", ".inc", "~"};
+static void test_has_ending() {
+    const std::vector<std::string> endings = {".php", ".phtml", ".inc", "~"};
     for (const char* p : {"/files/x.php", "/files/x.PHP", "/files/x.PhP", "/files/x.php.", "/files/x.PHP..", "/files/x.phtml", "/files/x.INC", "/files/x.php~", "/files/x.jpg.php", "/x.php"})
-        CHECK(refused_suffix(p, deny));
+        CHECK(has_ending(p, endings));
     for (const char* p : {"/files/x.php.jpg", "/files/x.jpg", "/files/php", "/files/x.ph", "/files/xphp", "/", ""})
-        CHECK(!refused_suffix(p, deny));
-    CHECK(!refused_suffix("/files/x.php", {}));
+        CHECK(!has_ending(p, endings));
+    CHECK(!has_ending("/files/x.php", {}));
 }
 
 // What a preset refuses is `refuse` patterns of the site, its own beside the site's (docs/design-refusals.md
@@ -21079,7 +21051,7 @@ static void test_preset_refusals() {
         CHECK(n > 0 && n <= refuse::kMaxInAll - refuse::kMaxPatterns);
         CHECK(std::all_of(c.sites[0].refuse.patterns.begin(), c.sites[0].refuse.patterns.end(), [](const RefusePattern& p) { return p.preset; }));
         // Nothing the preset adds as a location says a refusal but the .php location's 404.
-        for (const LocationConfig& l : c.sites[0].locations) CHECK(l.deny_suffixes.empty() && !l.final && (l.handler != "deny" || (l.suffix && l.path == ".php")));
+        for (const LocationConfig& l : c.sites[0].locations) CHECK(l.handler != "deny" || (l.suffix && l.path == ".php"));
     }
     for (const char* app : {"static", "proxy"}) CHECK(loads(text_of(app, "")).sites[0].refuse.empty());
     // Past them the load says what to do: 128 of the site's own, Grav's, and one for each ending the site
@@ -21170,7 +21142,136 @@ static void test_preset_refusals() {
     // An ending refused below one directory only is no ending the site never serves.
     CHECK(load(text_of("grav", "[[site.response_headers]]\npath = \"/\"\nendings = [\"json\"]\nset = { \"X-A\" = \"1\" }\n")).has_value());
     // A location that agrees, a deny, is no contradiction.
-    CHECK(load(text_of("wordpress", "[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\nhandler = \"deny\"\n")).has_value());
+    CHECK(load(text_of("wordpress", "[[site.location]]\npath = \".sql\"\nmatch = \"suffix\"\nhandler = \"deny\"\n")).has_value());
+    fs::remove_all(dir);
+}
+
+// A refusal is a line of `refuse` and nothing else (docs/design-refusals.md step 4, 2026-12-22): `final`,
+// `deny_suffixes`, a deny on an exact or prefix location and a managed site's rules.private are gone, each
+// refused at load with the line that says it now where the administrator would look for it.
+static void test_refusals_are_refuse() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-refuseonly-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* d : {"w/docs/sub", "w/private", "w/public/docs", "w/assets", "outside/sub", "sites.d"}) fs::create_directories(dir / d);
+    for (const char* f : {"index.php", "index.html", "docs/x.php", "docs/a.txt", "private/a.txt", "public/index.php", "public/docs/x.php", "public/docs/a.txt", "assets/a.css", "assets/x.php"})
+        std::ofstream(dir / "w" / f) << "x";
+    const std::string head = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\n";
+    const std::string php = "php = { socket = \"unix:/run/php/fpm.sock\" }\n";
+    const std::string php_location = "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n";
+    std::string why;
+    auto load = [&](const std::string& text) -> std::optional<Config> {
+        std::ofstream(dir / "a.toml") << text;
+        why.clear();
+        try {
+            return load_config(dir / "a.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+            return std::nullopt;
+        }
+    };
+    auto refused = [&](const std::string& text, std::initializer_list<std::string_view> needles) {
+        const bool loaded = load(text).has_value();
+        bool ok = !loaded;
+        for (const std::string_view n : needles) ok = ok && why.find(n) != std::string::npos;
+        if (!ok) std::printf("  refuse alone, wanted \"%s\": %s\n", std::string(*needles.begin()).c_str(), loaded ? "loaded" : why.c_str());
+        CHECK(ok);
+    };
+    auto loads = [&](const std::string& text) {
+        const bool loaded = load(text).has_value();
+        if (!loaded) std::printf("  refuse alone, wanted it to load: %s\n", why.c_str());
+        CHECK(loaded);
+    };
+    auto decision = [&](const std::string& text, const char* path) {
+        const std::optional<Config> c = load(text);
+        std::string err;
+        return c ? std::string(control::path_check(*c, c->sites[0], path, err).get("decision")) : "load: " + why;
+    };
+    auto location = [](const char* path, const char* more) { return std::string("[[site.location]]\npath = \"") + path + "\"\n" + more; };
+
+    // handler = "deny" is a suffix location's (the .php that runs nowhere else); a path is a pattern.
+    refused(head + location("/private/", "handler = \"deny\"\n"), {"handler = \"deny\" is for a suffix location", "refuse = [\"/private/\"]", "rules.refuse"});
+    refused(head + location("/private", "handler = \"deny\"\n"), {"refuse = [\"/private\"]"});
+    refused(head + location("/one.php", "match = \"exact\"\nhandler = \"deny\"\n"), {"handler = \"deny\" is for a suffix location", "refuse = [\"/one.php\"]"});
+    refused(head + location("/", "handler = \"deny\"\n"), {"try_files = [\"=404\"]"});  // the rest of a site is no pattern
+    loads(head + php + location("/index.php", "match = \"exact\"\nhandler = \"fastcgi\"\n") + location(".php", "match = \"suffix\"\nhandler = \"deny\"\n"));
+    CHECK_EQ(decision(head + location(".php", "match = \"suffix\"\nhandler = \"deny\"\n"), "/docs/x.php"), std::string("not_found"));
+    // The same thing spelled try_files = ["=404"] on a prefix: one way to say it. The catch-all "/", an exact
+    // location, another status, and a list the site itself has say something else, and stay.
+    refused(head + location("/private/", "try_files = [\"=404\"]\n"), {"try_files = [\"=404\"]", "refuse = [\"/private/\"]", "rules.refuse"});
+    loads(head + location("/", "try_files = [\"=404\"]\n") + location("/assets/", "try_files = [\"$uri\", \"=404\"]\n"));
+    loads(head + location("/private/", "match = \"exact\"\ntry_files = [\"=404\"]\n"));
+    loads(head + location("/private/", "try_files = [\"=403\"]\n"));
+    loads(head + "try_files = [\"=404\"]\n" + location("/assets/", "index = [\"a.html\"]\n"));
+    // The keys are no keys any more.
+    refused(head + location("/docs/", "final = true\n"), {"unknown key 'final'"});
+    refused(head + location("/docs/", "deny_suffixes = [\".php\"]\n"), {"unknown key 'deny_suffixes'"});
+
+    // A static location sends no script's source (the alpha.163 report's F3: with final = true it did, and
+    // nothing said so): where every .php runs it runs below it too, else it is a 404.
+    CHECK_EQ(decision(head + "app = \"laravel\"\n" + php + location("/docs/", ""), "/docs/x.php"), std::string("not_found"));
+    CHECK_EQ(decision(head + "app = \"laravel\"\n" + php + location("/docs/", ""), "/docs/a.txt"), std::string("static"));
+    CHECK_EQ(decision(head + "app = \"php\"\n" + php + location("/docs/", ""), "/docs/x.php"), std::string("runs"));
+    CHECK_EQ(decision(head + "app = \"php\"\nrefuse = [\"/docs/**/*.php\"]\n" + php + location("/docs/", ""), "/docs/x.php"), std::string("refused"));
+
+    // An alias on a site whose .php location takes any directory: a script below it is looked for under the
+    // site's root, not the alias. Said at load with the pattern to write, and not where one is written, none
+    // runs there, or the location is no alias.
+    auto alias_note = [&](const std::string& text) {
+        const std::optional<Config> c = load(text);
+        if (!c) return "load: " + why;
+        for (const AccessNotice& n : access_notices(*c))
+            if (n.code == "alias_script_location") return n.severity + ": " + n.text;
+        return std::string("none");
+    };
+    const std::string alias = location("/downloads/", "alias = \"outside\"\n");
+    const std::string note = alias_note(head + php + php_location + alias);
+    if (note.find("refuse = [\"/downloads/**/*.php\"]") == std::string::npos) std::printf("  alias note: %s\n", note.c_str());
+    CHECK(note.starts_with("info: ") && note.find("/downloads/") != std::string::npos && note.find("refuse = [\"/downloads/**/*.php\"]") != std::string::npos);
+    CHECK(alias_note(head + "app = \"wordpress\"\n" + php + alias).starts_with("info: "));
+    CHECK_EQ(alias_note(head + "refuse = [\"/downloads/**/*.php\"]\n" + php + php_location + alias), std::string("none"));
+    CHECK_EQ(alias_note(head + "refuse = [\"*.php\"]\n" + php + location(".cgi", "match = \"suffix\"\nhandler = \"cgi\"\n") + "[[site.location]]\npath = \"/x/\"\n"), std::string("none"));
+    CHECK_EQ(alias_note(head + "app = \"laravel\"\n" + php + alias), std::string("none"));  // its .php location answers 404
+    CHECK_EQ(alias_note(head + alias), std::string("none"));
+    CHECK_EQ(alias_note(head + php + php_location + location("/downloads/", "root = \"outside\"\n")), std::string("none"));
+    // A script location that takes one directory's scripts alone takes none of the alias's.
+    CHECK_EQ(alias_note(head + php + location(".php", "match = \"suffix\"\nhandler = \"fastcgi\"\nscripts_only_directly_in = \"/\"\n") + alias), std::string("none"));
+
+    // A managed site: rules.private is rules.refuse; a cached directory is its header rule and no location,
+    // so what the site does with a .php there is what it does elsewhere.
+    {
+        control::SiteSpec spec;
+        spec.domain = "m.test";
+        spec.app = "php";
+        spec.https = "none";
+        spec.root = (dir / "w").string();
+        spec.php_socket = "unix:/run/php/fpm.sock";
+        spec.listen_plain = "127.0.0.1:18080";
+        json::Value given, normalised;
+        std::string err;
+        CHECK(json::parse(R"({"private":["/app/"]})", given, err));
+        CHECK(control::check_rules(given, spec, normalised).find("unknown key 'private'") != std::string::npos);
+        CHECK(json::parse(R"({"cache":[{"path":"/assets/","max_age":600}],"refuse":["/app/"]})", given, err));
+        CHECK_EQ(control::check_rules(given, spec, normalised), std::string());
+        spec.rules = normalised;
+        CHECK(control::rule_locations(spec).empty());
+        const std::string text = control::render_site(spec, "x");
+        CHECK(text.find("[[site.location]]") == std::string::npos && text.find("[[site.response_headers]]   # rules: cached\npath = \"/assets/\"") != std::string::npos);
+        CHECK_EQ(decision(text, "/assets/x.php"), std::string("runs"));
+        CHECK_EQ(decision(text, "/assets/a.css"), std::string("static"));
+        CHECK_EQ(decision(text, "/app/x"), std::string("refused"));
+        // A cached directory the site's own refuse, or its preset, answers 404 is refused with the pattern.
+        auto cache_problem = [&](const char* app, const char* rules) {
+            spec.app = app;
+            CHECK(json::parse(rules, given, err));
+            return control::check_rules(given, spec, normalised);
+        };
+        const std::string own = cache_problem("php", R"({"cache":[{"path":"/data/x/","max_age":600}],"refuse":["/data/"]})");
+        CHECK(own.find("rules.cache: the directory /data/x/ is refused by rules.refuse '/data/'") != std::string::npos);
+        const std::string preset = cache_problem("grav", R"({"cache":[{"path":"/logs/","max_age":600}]})");
+        CHECK(preset.find("rules.cache: the directory /logs/ is refused by the grav preset's refuse '/logs/'") != std::string::npos);
+        CHECK_EQ(cache_problem("php", R"({"cache":[{"path":"/data/","max_age":600}],"refuse":["/data/**/*.php","/data/x/","*.sql"]})"), std::string());
+    }
     fs::remove_all(dir);
 }
 
@@ -22811,8 +22912,9 @@ int main() {
     test_server_account_and_rules();
     test_strict_hosts();
     test_parser_prefixes();
-    test_refused_suffix();
+    test_has_ending();
     test_preset_refusals();
+    test_refusals_are_refuse();
     test_never_served();
     test_h2_frame_and_settings();
     test_hpack();

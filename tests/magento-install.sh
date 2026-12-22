@@ -107,10 +107,10 @@ cat > $T/rewrites.json <<'RULES'
 ]
 RULES
 ENTRIES=""; for e in index get static errors/report errors/404 errors/503 health_check; do ENTRIES="$ENTRIES --entry-point /$e.php"; done
-ctl site-update mag.test $ENTRIES --front-controller /index.php --private /media/customer/ --private /media/downloadable/ \
-  --private /media/import/ --private /media/custom_options/ --refuse '/media/theme_customization/**/*.xml' --refuse '/errors/**/*.xml' \
+ctl site-update mag.test $ENTRIES --front-controller /index.php --refuse /media/customer/ --refuse /media/downloadable/ \
+  --refuse /media/import/ --refuse /media/custom_options/ --refuse '/media/theme_customization/**/*.xml' --refuse '/errors/**/*.xml' \
   --refuse '*.phtml' --rewrites-file $T/rewrites.json --yes --reason live > $T/out
-check "site-update with the entry points, the front controller, the private and refused paths and three rewrite rules: ok" \
+check "site-update with the entry points, the front controller, the refused paths and three rewrite rules: ok" \
   "True 3" "$(j 'd["ok"]') $(grep -c '^\[\[site.rewrite\]\]' $T/sites.d/mag.test.toml)"
 sleep 2.1  # files written just now are served uncached for two seconds (file_settled)
 

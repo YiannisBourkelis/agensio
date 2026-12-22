@@ -1273,8 +1273,6 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             return loc.alias.empty() ? loc.root + p : loc.alias + p.substr(std::min(p.size(), loc.path.size() - 1));
         };
         if (loc.kind == HandlerKind::proxy) {
-            if (!loc.deny_suffixes.empty() && refused_suffix(path, loc.deny_suffixes))
-                return finish("refused", 404, "404: " + path + " ends with an ending " + describe(loc) + " refuses before the application sees it");
             v.set("upstream", upstream_json(loc.proxy));
             if (rewritten) {  // the target the application is sent: the new path escaped again, then the new query (6.4)
                 std::string target;
@@ -1288,8 +1286,6 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             return finish("proxied", 0, path + " goes to the application (" + describe(loc) + "), which answers it");
         }
         if (loc.kind == HandlerKind::fastcgi || loc.kind == HandlerKind::cgi) {
-            if (!loc.deny_suffixes.empty() && refused_suffix(path, loc.deny_suffixes))
-                return finish("refused", 404, "404: " + path + " ends with an ending " + describe(loc) + " refuses");
             // The script and its path info as the handler splits them (core/script_split.hpp, one place:
             // before alpha.71 a CGI path with path info was taken whole for the script here).
             std::string script = path, info;
@@ -1328,9 +1324,7 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         if (loc.kind != HandlerKind::static_) return finish("handled", 0, path + " is answered by the " + loc.handler + " handler (" + describe(loc) + ")");
         // The static handler: its refusals by name, then try_files or the plain rule.
         if (!loc.hidden_files && has_hidden_segment(path)) return finish("refused", 404, "404: " + path + " has a dot segment (a hidden file), which " + describe(loc) + " never serves");
-        if (!loc.deny_suffixes.empty() && refused_suffix(path, loc.deny_suffixes))
-            return finish("refused", 404, "404: " + path + " ends with an ending " + describe(loc) + " refuses (deny_suffixes)");
-        if (!loc.allow_suffixes.empty() && !refused_suffix(path, loc.allow_suffixes))
+        if (!loc.allow_suffixes.empty() && !has_ending(path, loc.allow_suffixes))
             return finish("refused", 404, "404: " + describe(loc) + " serves certain endings only (allow_suffixes), and " + path + " has none of them");
         const bool dir_uri = path.back() == '/';
         // The index of a directory, as StaticHandler::index_lookup decides it: one the site
@@ -1529,7 +1523,6 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         json::Value loc = json::Value::object().set("path", l.path);
         loc.set("match", l.exact ? "exact" : l.suffix ? "suffix" : "prefix").set("handler", l.handler);
         if (!l.script_dir.empty()) loc.set("scripts_only_directly_in", l.script_dir);  // Drupal: PHP below any other directory refused
-        if (!l.deny_suffixes.empty()) loc.set("refuses", strings(l.deny_suffixes));  // endings answered 404 here
         if (!l.allow_suffixes.empty()) loc.set("serves_only", strings(l.allow_suffixes));  // no other ending is
         if (!l.origin.empty()) loc.set("from", l.origin);
         else if (!l.suffix && l.kind == HandlerKind::proxy &&
@@ -1871,17 +1864,14 @@ ArchivesInRoot archives_in_root(const SiteConfig& site, std::size_t budget) {
     }
     std::error_code ec;
     if (!fs::is_directory(site.root, ec)) return r;
-    // Directories never answered, by a refuse pattern (Grav's preset refuses backup/ and logs/) or a deny
-    // location, are not one path away from public; they are not searched.
-    std::vector<std::string> skip;
-    for (const auto& loc : site.locations)
-        if (loc.handler == "deny" && !loc.exact && loc.path.size() > 1 && loc.path.back() == '/') skip.push_back(site.root + loc.path.substr(0, loc.path.size() - 1));
+    // A directory a refuse pattern keeps from everyone (Grav's preset refuses backup/ and logs/) is not one
+    // path away from public; it is not searched.
     for (fs::recursive_directory_iterator it(site.root, fs::directory_options::skip_permission_denied, ec), end; it != end && r.seen < budget; it.increment(ec)) {
         if (ec) break;
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) {
             const std::string dir = it->path().string();
-            if ((!name.empty() && name[0] == '.') || it.depth() >= 8 || std::find(skip.begin(), skip.end(), dir) != skip.end() ||
+            if ((!name.empty() && name[0] == '.') || it.depth() >= 8 ||
                 (dir.size() > root.size() && refuse::match(site.refuse, std::string_view(dir).substr(root.size()))))
                 it.disable_recursion_pending();
             continue;
@@ -2758,6 +2748,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         else if (n.code == "php_keep_conn_exceeds_children") fix = "remove keep_conn from the site's php table (off by default when the pool has fewer children than workers), or raise children to max_connections x workers";
         else if (n.code == "php_keep_conn_ondemand") fix = "remove keep_conn from the site's php table (off by default with pm = \"ondemand\"), or set pm to \"dynamic\" or \"static\" to keep it";
         else if (n.code == "auth_users_mixed_methods") fix = "give every user of the file one method and cost: agensio passwd NAME writes yescrypt (a managed site's tools always do), then reload";
+        else if (n.code == "alias_script_location") fix = "a directory of files only: write that pattern (managed: rules.refuse); scripts under the site's root at that path are meant: nothing to do";
         else if (n.code == "mime_type_scriptable") fix = "root's main file: take the entry out of [mime_types], or keep it only when no site lets visitors upload a file of that ending; a site that needs it for its own files can rename them to an ending that has the type built in (docs/configuration.md 6c)";
         add(n.severity == "warning" ? "warn" : "info", n.code, n.site, n.text, n.fix.empty() ? fix : n.fix);  // the notice's own where it knows it (the listen ones)
     }

@@ -97,9 +97,9 @@ enabled = false          # response_compression = true / false / { ... } overrid
 # Directory URIs use the location's `index` (set index = ["index.php"]). A missing script is
 # 404 without asking fpm. Every 502/503/504 is logged with its reason and a fix hint.
 #
-# Location extras: `final = true` on a prefix location is nginx's ^~: when it is the longest
-# prefix match, suffix locations are not consulted (keeps .php under uploads static);
-# `deny_suffixes = [".php"]` answers 403 for those endings.
+# What a site never answers is one list of patterns on the site, judged before any location is
+# chosen: refuse = ["/private/", "*.sql", "/uploads/**/*.php"] (docs/configuration.md 6b). A `.php`
+# suffix location with handler = "deny" is the 404 of every script no other location runs.
 #
 # Locations: [[site.location]] blocks under a site. `path` is a prefix ("/static/"), with
 # match = "exact" the whole path, or with match = "suffix" an ending such as ".php". Exact

@@ -130,10 +130,10 @@ rules.append({"from": admin, "when": "no_file", "to": admin + "index.php", "rema
 rules.append({"from": "/", "when": "no_file", "to": "/index.php", "remainder": "drop"})
 print(json.dumps(rules, indent=1))
 PY
-PRIVATE=""; for d in app bin cache classes config controllers docs localization override src tests tools translations var vendor; do PRIVATE="$PRIVATE --private /$d/"; done
+DIRS=""; for d in app bin cache classes config controllers docs localization override src tests tools translations var vendor; do DIRS="$DIRS --refuse /$d/"; done
 REFUSE="--refuse /modules/**/vendor/ --refuse *.tpl --refuse *.twig --refuse *.sass --refuse *.yml --refuse /img/**/*.php --refuse /upload/**/*.php"
-ctl site-update shop.test $PRIVATE $REFUSE --rewrites-file $T/rewrites.json --yes --reason live > $T/out
-check "site-update with the private paths, the refused endings and twelve rewrite rules: ok, the site file has twelve rewrite tables" \
+ctl site-update shop.test $DIRS $REFUSE --rewrites-file $T/rewrites.json --yes --reason live > $T/out
+check "site-update with the refused directories and endings and twelve rewrite rules: ok, the site file has twelve rewrite tables" \
   "True 12" "$(j 'd["ok"]') $(grep -c '^\[\[site.rewrite\]\]' $T/sites.d/shop.test.toml)"
 sleep 2.1  # files written just now are served uncached for two seconds (file_settled)
 

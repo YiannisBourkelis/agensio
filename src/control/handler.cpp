@@ -1722,7 +1722,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
                     // First of the steps (2026-10-02 report): the site is exposed until the rule runs.
                     json::Value first = json::Value::array().push(
                         "first, before the site is opened: the application's own .htaccess files deny " + list +
-                        " to the web (Apache's rule; agensio never reads .htaccess when serving): site_update with rules: {\"private\": [" + list +
+                        " to the web (Apache's rule; agensio never reads .htaccess when serving): site_update with rules: {\"refuse\": [" + list +
                         "]} denies them here, and rules.entry_points names the only .php files that run when its documentation lists them");
                     for (const auto& x : steps.items()) first.push(x);
                     steps = std::move(first);

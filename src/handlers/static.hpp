@@ -35,13 +35,13 @@ inline bool file_settled(const FileInfo& before, const FileInfo& after, std::int
     return before.mtime < now - 1 || before.mtime > now + 1;
 }
 
-// The refused-endings rule: a path ends with one of `deny` when its last characters match
-// case-insensitively, trailing dots ignored (`x.PHP`, `x.PhP`, `x.php.` are all `x.php`;
-// Drupal's .htaccess spells the same rule). `x.php.jpg` is a .jpg and passes. Pure, so
-// it is unit tested with the spellings a live report found served as source (2026-09-20).
-inline bool refused_suffix(std::string_view path, const std::vector<std::string>& deny) noexcept {
+// Whether a path ends with one of `endings`: its last characters compared without regard to case,
+// trailing dots dropped, as `refuse` compares (`x.PHP`, `x.PhP`, `x.php.` are all `x.php`; Drupal's
+// .htaccess spells the same rule). `x.php.jpg` is a .jpg. Pure, so it is unit tested with the spellings
+// a live report found served as source (2026-09-20).
+inline bool has_ending(std::string_view path, const std::vector<std::string>& endings) noexcept {
     while (!path.empty() && path.back() == '.') path.remove_suffix(1);
-    for (const std::string& d : deny) {
+    for (const std::string& d : endings) {
         if (d.size() > path.size()) continue;
         const std::string_view tail = path.substr(path.size() - d.size());
         bool same = true;
@@ -54,26 +54,23 @@ inline bool refused_suffix(std::string_view path, const std::vector<std::string>
     return false;
 }
 
-// What a location refuses by name before any file is looked up, each answered 404: dotfiles
-// (unless it opts in), its refused endings, and the endings it serves alone. One rule for a
+// What a static location refuses by name before any file is looked up, each answered 404: dotfiles
+// (unless it opts in) and, where it serves some endings alone, every other. One rule for a
 // request and for the index file found for a directory, so an index the location refuses by
 // name is never served from the directory either (alpha.53 report: /sub/ served sub/index.php
 // as source on the drupal, laravel and grav presets while /sub/index.php was 404).
 inline bool refused_by_name(const LocationConfig& loc, std::string_view path) noexcept {
-    return (!loc.hidden_files && has_hidden_segment(path)) || (!loc.deny_suffixes.empty() && refused_suffix(path, loc.deny_suffixes)) ||
-           (!loc.allow_suffixes.empty() && !refused_suffix(path, loc.allow_suffixes));
+    return (!loc.hidden_files && has_hidden_segment(path)) || (!loc.allow_suffixes.empty() && !has_ending(path, loc.allow_suffixes));
 }
 
 // Whether a GET for `path` by name would be refused before anything is read or run: the site's
-// refuse patterns, a location that answers 404 whatever exists (handler = "deny"), the refusals
-// by name of the static location that owns the path, or the refused endings the dispatcher
-// applies to another handler's. A directory's index this says is refused is passed over as if
-// it were missing (alpha.55), so the index is never served or run and try_files goes on, to the
-// front controller where there is one.
+// refuse patterns, a location that answers 404 whatever exists (handler = "deny"), or the refusals
+// by name of the static location that owns the path. A directory's index this says is refused is
+// passed over as if it were missing (alpha.55), so the index is never served or run and try_files
+// goes on, to the front controller where there is one.
 inline bool refused_request(const SiteConfig& site, const LocationConfig& owner, std::string_view path) noexcept {
     if (!site.refuse.empty() && refuse::match(site.refuse, path)) return true;
-    if (owner.kind == HandlerKind::static_) return owner.handler == "deny" || refused_by_name(owner, path);
-    return !owner.deny_suffixes.empty() && refused_suffix(path, owner.deny_suffixes);
+    return owner.kind == HandlerKind::static_ && (owner.handler == "deny" || refused_by_name(owner, path));
 }
 
 class CopyMaker;

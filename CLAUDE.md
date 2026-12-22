@@ -214,8 +214,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   text as OpenSSL's name checks read one; nothing of it runs per request),
   `router.hpp/.cpp` (`Router`: site by Host, then `Router::location`: exact, then the longest
   prefix when it runs something (proxy, FastCGI, CGI: its whole subtree, alpha.164, the
-  alpha.163 report's F4), then suffix, then the longest prefix, implicit `/` last; `final` keeps
-  the suffixes out of a static prefix; an exact `.php` location also takes its
+  alpha.163 report's F4), then suffix, then the longest prefix, implicit `/` last; no
+  static prefix keeps a suffix out (`final` did until alpha.165 and sent the source): what is never
+  answered is `refuse`; an exact `.php` location also takes its
   script's path-info form, `LocationConfig::script_exact`, alpha.109; `try_files` fallbacks
   re-enter it, at most 8 hops; a suffix takes its ending in any case and with trailing dots, the
   spelling as written searched inline and the others in `router_spellings.cpp`, linked after the
@@ -833,7 +834,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   try_files, symlinks, the merged MIME table, the site's compression facts: what `fill_entry` and
   `copies_wanted` bake in) takes the running location's id in `prepare_reload`, so its entries and
   copies are found again; anything else, a new or renamed site (matched by its names, listen
-  deciding between two) gets fresh ids; what a request checks itself (deny/allow suffixes,
+  deciding between two) gets fresh ids; what a request checks itself (`refuse`, `allow_suffixes`,
   hidden files, the rules) is not in an entry. After the switch the last worker to take
   the generation sweeps the store (`FileCache::retain_scopes`, dead scopes marked stale) and every
   worker drops its index's stale pointers (`LocalIndex::drop_stale`); before, a reload lost every
@@ -1170,30 +1171,28 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `LogRegistry::unmark_all` so a deleted site's log is not recreated on reload. Security
   page row 34, `tests/trash.sh` (root devbox).
 - **Application rules** (2026-10-01, the Kanboard proposal, design section 19,
-  `docs/configuration.md` 15): a managed PHP or static site carries `rules` (`private`
-  paths, `entry_points`, `cache` directories with a `max_age`, `front_controller`), one
-  bounded object `control::check_rules` validates against the preset (entry points and the
-  front controller on PHP presets only, the controller one of the entry points, a cache on
-  PHP and static sites, nothing under a private path, counts and path syntax bounded, `/`
-  refused) and `render_site` turns into ordinary locations marked `# rules:` (`handler =
-  "deny"` is the one new site-file value: 404 whatever exists; a denying `.php` suffix
-  location when entry points are named; a cached directory's lifetime a `[[site.response_headers]]`
-  rule marked `# rules: cached` (`cache_header_rules`, alpha.161; a Cache-Control rule of the site's at
-  the same directory refused), its location only where the preset serves it not itself (no shield at
-  or above it, `PresetRefusals::shield`), `final` with what the preset
-  refuses there written out (the preset's patterns refuse it too since alpha.165; both keys go with
-  step 4 of `docs/design-refusals.md`), `preset_refusals_at`: the PHP endings, the preset's own list and
-  at or below a shield the shield's endings and serves-only list, 2026-12-19, before which a
-  cached Drupal `/themes/` served `.theme` and `.yml` files; `"~"` and a name in any directory,
-  `"/composer.json"`, accepted in `deny_suffixes`), so a rule only ever
+  `docs/configuration.md` 15): a managed PHP or static site carries `rules` (`entry_points`,
+  `cache` directories with a `max_age`, `front_controller`, and `refuse`, below; `private` paths until
+  alpha.165, `refuse`'s job now), one bounded object `control::check_rules` validates against the preset
+  (entry points and the front controller on PHP presets only, the controller one of the entry points, a
+  cache on PHP and static sites, no entry point or cached directory a refused path covers, counts and
+  path syntax bounded, `/` refused) and `render_site` turns into what the loader already reads, marked
+  `# rules:`: an exact location per entry point, a `.php` suffix location with `handler = "deny"` for
+  every other script, and for a cached directory a `[[site.response_headers]]` rule alone
+  (`cache_header_rules`, alpha.161; its location gone since alpha.165, so a `.php` there runs where the
+  site runs every one; a Cache-Control rule of the site's at the same directory refused). Refusals are
+  `refuse`'s alone since alpha.165 (`docs/design-refusals.md` step 4): `final` and `deny_suffixes` are
+  unknown keys, `handler = "deny"` is a suffix location's, and an exact or prefix one, or a prefix but
+  `/` whose only `try_files` step is `"=404"`, is refused at load with the pattern to write
+  (`refuse_line`). A rule only ever
   narrows the site and the request path is unchanged; kept rules are re-checked on every
   later change, so an `app` they no longer fit is refused until `rules: {}`. The php preset
   refuses `.sqlite`, `.sqlite3`, `.db` (`kSourceBackups`, so every PHP preset) and
   `/web.config`. `install::htaccess_denies_all` reads an archive's `.htaccess` files once,
   at install, for whole-directory denials outside `<Files>` blocks (`<IfVersion>` and
-  `<IfModule>` transparent); `facts.htaccess_denied` and a next step suggest the `private`
-  rule, never applied by the server, never read when serving. `agensio ctl site-update
-  --private / --entry-point / --cache PATH=SECONDS / --front-controller / --no-rules`, MCP
+  `<IfModule>` transparent); `facts.htaccess_denied` and a next step suggest the
+  `refuse` patterns, never applied by the server, never read when serving. `agensio ctl site-update
+  --refuse / --entry-point / --cache PATH=SECONDS / --front-controller / --no-rules`, MCP
   `site_update` `rules`, `site_show` shows them. `tests/kanboard-install.sh` (the
   `agensio-devbox:php` image: agensio-devbox plus php8.4-sqlite3, mbstring, gd, xml, zip,
   curl) installs Kanboard 1.2.54 through the control plane. Security page row 35.

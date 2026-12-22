@@ -67,9 +67,9 @@ struct SiteSpec {
     std::string php_version;
     json::Value settings;    // the allowlisted per-site limits (control/settings.hpp), normalised: {key: value}
     // An application's own server rules (2026-10-01, the Kanboard proposal), bounded so a
-    // caller can only make the site serve less: {"private": [paths], "entry_points": [the
+    // caller can only make the site serve less: {"refuse": [patterns], "entry_points": [the
     // only .php that run], "cache": [{"path", "max_age"}], "front_controller": "/index.php"};
-    // normalised by check_rules, rendered as locations of the managed file.
+    // normalised by check_rules, rendered as keys, locations and header rules of the managed file.
     json::Value rules;
     // Path redirects (docs/redirects.md 5, alpha.83): [[site.redirect]] rules as objects (from,
     // match, to, status, remainder, query, cache), the list sent whole; judged by the loader's own
@@ -167,11 +167,12 @@ struct PresetFit {
 PresetFit preset_fit(std::string_view app, const std::string& detected, bool serves_project_dir);
 
 // A site's rules against the preset they apply to: every path a URL path below the root
-// (plain characters, no "..", no "//", never "/" alone); `private` prefixes (ending in "/")
-// and exact paths; `entry_points` exact .php paths, PHP presets only; `cache` prefixes with a
+// (plain characters, no "..", no "//", never "/" alone); `refuse` patterns (core/refuse.hpp), any
+// app; `entry_points` exact .php paths, PHP presets only; `cache` directories with a
 // max_age of 0 to 31536000, PHP and static presets only (a proxy preset's root is the
 // application's directory, which must never be served); `front_controller` one of the entry
-// points, PHP presets only. An entry point under a private path is a contradiction, refused.
+// points, PHP presets only. An entry point or a cached directory that `refuse` answers 404 is a
+// contradiction, refused.
 // "" with `normalised` filled, else why. An empty object clears the rules.
 // `cfg`, when given, also checks that every "@set" a restricted rule names is in [addresses].
 std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Value& normalised, const Config* cfg = nullptr);
@@ -211,11 +212,9 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp);
 // without its leading slash): the renderer writes them, site_show labels them "rules"
 // (2026-10-02 report: they said nothing, like hand-written ones).
 struct RuleLocation {
-    enum class Kind { private_, entry, no_other_php, cache } kind;
+    enum class Kind { entry, no_other_php } kind;
     std::string path;
     bool exact = false, suffix = false;
-    long max_age = 0;  // cache only
-    bool immutable = false;  // cache only: Cache-Control's immutable (RFC 8246), for names that change with their content
 };
 std::vector<RuleLocation> rule_locations(const SiteSpec& spec);
 // The [[site.response_headers]] rules a site's rules.cache renders (alpha.161), in the form site_update takes:

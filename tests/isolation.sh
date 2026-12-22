@@ -89,7 +89,7 @@ rm -f "$T/sites.d/0c.toml"
 
 # A site whose root additions file cannot be loaded is set aside whole, never served without it.
 site d.test 18304 "$T/www/d" > "$T/sites.d/d.toml"
-printf 'site = "d.test"\n[[location]]\npath = "/private/"\nhandler = "deny"\n' > "$T/sites.d/d.test.root.toml"
+printf 'site = "d.test"\n[[location]]\npath = "/files/"\ntry_files = ["$uri", "=404"]\n' > "$T/sites.d/d.test.root.toml"
 chmod 666 "$T/sites.d/d.test.root.toml"   # writable by others: the loader refuses it
 reload
 check "a site whose root additions file is refused is not served, and health says why" "none yes" \
