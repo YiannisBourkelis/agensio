@@ -734,7 +734,8 @@ int main(int argc, char** argv) {
                              "                    the application's copy, default only fills a gap, remove deletes; the flags of one path\n"
                              "                    make one rule. --response-headers-file F adds a JSON list ([{\"path\", \"set\", \"default\",\n"
                              "                    \"remove\", \"match\", \"when\", \"endings\"}]; match \"regex\": path is a pattern of the whole\n"
-                             "                    path, for a build's hashed names). Given together they replace the site's list;\n"
+                             "                    path, for a build's hashed names; a cache lifetime needs \"when\": \"success\", which only\n"
+                             "                    the file can say). Given together they replace the site's list;\n"
                              "                    --no-response-headers clears it. --no-response-headers-baseline turns the preset's own\n"
                              "                    fields off (Referrer-Policy, nosniff on its files, no X-Powered-By), --response-headers-baseline\n"
                              "                    back on. Check with path-check NAME PATH (response_headers, response_headers_offer);\n"
@@ -1758,6 +1759,12 @@ int main(int argc, char** argv) {
                 std::string perr;
                 if (agensio::json::parse(reply.body, u, perr)) std::cout << u.get("summary") << "\n";
             }
+            // A cache lifetime needs a rule for 2xx and 304 only, which --response-header cannot make (its rules
+            // hold for every answer): the refusal asks for when = "success", the file's rules can say it (the
+            // test VPS's report on alpha.163, F8).
+            if (!header_rules.empty() && reply.status >= 300 && reply.body.find("when = \\\"success\\\"") != std::string::npos)
+                std::cerr << "ctl: --response-header makes a rule for every answer; a rule with when = \"success\" goes in --response-headers-file "
+                             "([{\"path\": \"/build/\", \"when\": \"success\", \"set\": {\"Cache-Control\": \"public, max-age=60\"}}])\n";
             std::cout << reply.body;
             return reply.status < 300 ? 0 : 1;
         }

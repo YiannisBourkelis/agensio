@@ -46,6 +46,11 @@
   affected. Its files were never served, but `/vendor` and every path below it are now agensio's
   404 in that layout too, where before they reached Drupal's front controller, which answered with
   its own page (a 404 unless a route of the site took the path).
+- **`agensio ctl` names `--response-headers-file` when a `--response-header` rule is refused for want
+  of `when = "success"`.** A cache lifetime (`/build/ set Cache-Control=public, max-age=60`) needs a
+  rule for 2xx and 304 only, which no flag makes: the flags' rules hold for every answer, so
+  `site-update` and `path-check` were refused with a request the command could not meet (the test
+  VPS's report on alpha.163, F8). The help says so too.
 
 ## 0.1.0-alpha.163 (2026-12-22)
 
