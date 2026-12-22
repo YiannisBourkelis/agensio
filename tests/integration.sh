@@ -4179,6 +4179,14 @@ check "request cap: 2 responses then close" "2" "$(echo "$three" | grep -c '^HTT
 check "request cap: Connection: close on last" "1" "$(echo "$three" | grep -c '^Connection: close')"
 sleep 1.2
 check "access log: json format" "yes" "$(grep -q '^{"time":"[0-9T:+-]*","remote":"127.0.0.1","host":"127.0.0.1:8080","method":"GET","target":"/","proto":"HTTP/1.1","status":200,"bytes":[0-9]*,"referer":"","user_agent":"curl/[^"]*"}$' bench/tmp/access.log && echo yes)"
+# The .php location takes its ending in any case and with trailing dots, as refuse does, and runs only the
+# spelling it names (docs/design-refusals.md 7.2, 2026-12-22): before, these went past it, and this site,
+# which refuses no ending on /, sent them as files, the PHP source with them.
+printf '<?php echo 1;' > bench/www/Spell.PHP
+printf '<?php echo 1;' > 'bench/www/spell.php.'
+check "php: a script spelled otherwise than its location's ending (Spell.PHP, spell.php.) is 404, never sent as a file" "404 404 no-source" \
+  "$(code http://127.0.0.1:8080/Spell.PHP) $(code 'http://127.0.0.1:8080/spell.php.') $(curl -sS http://127.0.0.1:8080/Spell.PHP 'http://127.0.0.1:8080/spell.php.' | grep -q '<?php' && echo LEAK || echo no-source)"
+rm -f bench/www/Spell.PHP 'bench/www/spell.php.'
 if [ -n "$FPM_PID" ]; then
   check "php: suffix location under the site root" "hello GET 5" "$(curl -sS 'http://127.0.0.1:8080/hello.php?x=5')"
   check "php: the executed script never shows its source" "no-source" "$(curl -sS http://127.0.0.1:8080/hello.php | grep -q '<?php' && echo LEAK || echo no-source)"

@@ -1315,6 +1315,9 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
                 }
                 return finish("not_found", 404, "404: no script " + file + " for " + describe(loc) + ", answered before the application");
             }
+            if (loc.suffix && !script.ends_with(loc.path))  // the handlers' rule (FcgiHandler::start, CgiHandler::start)
+                return finish("refused", 404, "404: " + describe(loc) + " takes " + loc.path + " in any case and with trailing dots, and runs only a script whose name ends with " +
+                                                  loc.path + " as written, which " + script + " does not");
             if (rewritten) {  // what the script is told (6.4): the new query, and the target as the client sent it
                 v.set("query_string", query);
                 return finish("runs", 0, "runs " + script + (info.empty() ? "" : " with PATH_INFO " + info) + " (" + describe(loc) + "), with QUERY_STRING \"" + query +

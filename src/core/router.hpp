@@ -55,33 +55,50 @@ public:
         return suffix ? *suffix : site.locations.back();
     }
 
-    // The script a suffix names (the path up to its first hit at the end or before a '/', as
-    // FastCGI splits PATH_INFO) sits directly in `dir`: "/index.php" and "/index.php/x" in "/",
-    // "/core/install.php" in "/core/", never "/modules/x/evil.php".
-    static bool script_in(std::string_view path, std::string_view suffix, std::string_view dir) noexcept {
-        for (std::size_t p = path.find(suffix); p != std::string_view::npos; p = path.find(suffix, p + 1)) {
-            const std::size_t end = p + suffix.size();
-            if (end != path.size() && path[end] != '/') continue;
-            const std::string_view script = path.substr(0, end);
-            return script.starts_with(dir) && script.find('/', dir.size()) == std::string_view::npos;
-        }
-        return false;
-    }
-
-    // A suffix matches at the end of the path or before a '/' ("/index.php/extra": PATH_INFO).
+    // A suffix matches a segment's name at the end of the path or before a '/' ("/index.php/extra":
+    // PATH_INFO), in any ASCII case and with the segment's trailing dots dropped, as `refuse` and the
+    // refused endings compare (docs/design-refusals.md 7.2): "/x.PHP" and "/x.php." are ".php" paths.
+    // A location that runs scripts runs only the spelling it names (the FastCGI and CGI handlers).
+    // Until 0.1.0-alpha.164 the bytes as written: those two went past the .php location and a site
+    // that refused no ending on "/" sent them as files, the PHP source with them.
     static bool suffix_hit(std::string_view path, std::string_view suffix) noexcept {
         for (std::size_t p = path.find(suffix); p != std::string_view::npos; p = path.find(suffix, p + 1)) {
             const std::size_t end = p + suffix.size();
             if (end == path.size() || path[end] == '/') return true;
         }
-        return false;
+        return other_spelling(path, suffix) != std::string_view::npos;
     }
+
+    // The script a suffix names sits directly in `dir`: "/index.php" and "/index.php/x" in "/",
+    // "/core/install.php" in "/core/", never "/modules/x/evil.php". The script is the one the handler
+    // runs: the path up to its first ending spelled as written (as FastCGI splits PATH_INFO), so
+    // "/A.PHP/x.php" is A.PHP/x.php; only where none is, the first in another spelling, which the
+    // handler refuses ("/X.PHP" is a 404 of this location's, not a file sent by the next).
+    static bool script_in(std::string_view path, std::string_view suffix, std::string_view dir) noexcept {
+        for (std::size_t p = path.find(suffix); p != std::string_view::npos; p = path.find(suffix, p + 1)) {
+            const std::size_t end = p + suffix.size();
+            if (end != path.size() && path[end] != '/') continue;
+            return directly_in(path.substr(0, end), dir);
+        }
+        const std::size_t end = other_spelling(path, suffix);
+        return end != std::string_view::npos && directly_in(path.substr(0, end), dir);
+    }
+
+    // The end of the first segment of `path` whose name, its trailing dots dropped, ends with `suffix`
+    // in any ASCII case, or npos: what the two above ask when no ending is spelled as written. Out of
+    // line, in a file linked after the request path's (core/router_spellings.cpp): inline here it moved
+    // the HTTP/3 rows' code, 7 % more cycles with the same instructions (bench/results/layout-20261222-014101.md).
+    static std::size_t other_spelling(std::string_view path, std::string_view suffix) noexcept;
 
     // The listener's catch-all (`server_name = ["*"]` or `default = true`), or null: then a
     // Host no site lists is answered 421 Misdirected Request.
     const SiteConfig* default_site() const noexcept { return default_site_; }
 
 private:
+    static bool directly_in(std::string_view script, std::string_view dir) noexcept {
+        return script.starts_with(dir) && script.find('/', dir.size()) == std::string_view::npos;
+    }
+
     std::unordered_map<std::string, const SiteConfig*, StringViewHash, std::equal_to<>> by_name_;
     const SiteConfig* default_site_ = nullptr;
     bool single_ = false;  // every name resolves to the default site: no lookup per request

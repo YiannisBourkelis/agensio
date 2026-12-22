@@ -3,8 +3,8 @@
 Status: proposed 2026-12-22, after the alpha.162 report's question about `final = false` on a deny
 location (2026-12-21), a second opinion from another agent, and a check of the model against
 fourteen frameworks' own server rules. The owner's decisions are in section 5. Four bugs found on
-the way were fixed first, each its own commit, and are in alpha.163 (section 6); nothing of
-sections 7 to 13 is built.
+the way were fixed first, each its own commit, and are in alpha.163 (section 6). Step 1 of section
+12 is built for alpha.164; the rest of sections 7 to 13 is not.
 
 ## 1. The problem
 
@@ -356,10 +356,12 @@ site's; removing a pattern widens the site and waits for approval, as today.
 Each step its own commit, test first (a test that fails on the code before it), with its docs, its
 reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
 
-1. **Endings compare as `refuse` compares them** (decision 3). `Router::suffix_hit` ignores ASCII
-   case and trailing dots; a `fastcgi` or `cgi` suffix location answers 404 for a spelling other
-   than its own. Behaviour: on a hand-written site with a `.php` FastCGI location and no refused
-   endings, `/x.PHP` was sent as a file and is a 404. Gate: A/B.
+1. **Endings compare as `refuse` compares them** (decision 3; built for alpha.164).
+   `Router::suffix_hit` ignores ASCII case and trailing dots; a `fastcgi` or `cgi` suffix location
+   answers 404 to a script whose name does not end with its ending as written. Behaviour: on a
+   hand-written site with a `.php` FastCGI location and no refused endings, `/x.PHP` was sent as a
+   file and is a 404; an ending that ends in `.` is refused at load, and two spellings of one ending
+   are one location. Gate: A/B.
 2. **A prefix that runs something takes its subtree** (7.2 step 2). Behaviour: `/api/x.php` below a
    proxied `/api/` goes to the origin, as Apache's `ProxyPass` and Caddy's `reverse_proxy` send it;
    on Laravel, Grav and Drupal it has been a 404 since c272. Gate: A/B.

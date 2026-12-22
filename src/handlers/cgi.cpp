@@ -66,6 +66,14 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         done();
         return nullptr;
     }
+    // A suffix location runs only a script whose name ends with its ending as written: the router takes
+    // the ending in any case and with trailing dots (FcgiHandler::start says why).
+    if (loc.suffix && !ws.path.ends_with(loc.path)) [[unlikely]] {
+        upstream_error(s, 404);
+        s.response.upstream = "cgi:other_spelling";
+        done();
+        return nullptr;
+    }
     auto x = std::make_shared<Exchange>();
     x->stream = &s;
     x->site = &site;

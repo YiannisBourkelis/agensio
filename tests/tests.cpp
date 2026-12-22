@@ -19378,6 +19378,83 @@ static void test_packaged_docs() {
     CHECK(guides >= 7);
 }
 
+// A suffix location takes its ending in any case and with trailing dots, as refuse and the refused
+// endings compare, and one that runs scripts runs only the spelling it names: any other script it
+// takes is 404 (docs/design-refusals.md 7.2, step 1, 2026-12-22). Before, /x.PHP and /y.php. went past
+// the .php location, and a site that refused no ending on / sent them as files, the PHP source with
+// them; on a case-insensitive filesystem /X.PHP is x.php itself.
+static void test_suffix_spellings() {
+    namespace fs = std::filesystem;
+    CHECK(Router::suffix_hit("/x.PHP", ".php") && Router::suffix_hit("/x.Php/extra", ".php") && Router::suffix_hit("/y.php.", ".php"));
+    CHECK(Router::suffix_hit("/y.php../extra", ".php") && Router::suffix_hit("/a.b.PHP.", ".php"));
+    CHECK(!Router::suffix_hit("/x.phpx", ".php") && !Router::suffix_hit("/x.php.bak", ".php") && !Router::suffix_hit("/x.ph", ".php"));
+    CHECK(!Router::suffix_hit("/...", ".php") && !Router::suffix_hit("/php./x", ".php"));
+    const fs::path dir = fs::temp_directory_path() / ("agensio-spell-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "www" / "A.PHP");
+    for (const char* f : {"x.php", "x.PHP", "y.php.", "A.PHP/b", "z.cgi", "Z.CGI", "v.Cgi."}) std::ofstream(dir / "www" / f) << "<?php echo 1;";
+    const std::string head = "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n";
+    const std::string php = "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n";
+    const std::string cgi = "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"cgi\"\n";
+    std::ofstream(dir / "s.toml") << head + php + cgi;
+    auto load_why = [&](const std::string& text, std::string& why) -> std::optional<Config> {
+        std::ofstream(dir / "t.toml") << text;
+        try {
+            return load_config(dir / "t.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+            return std::nullopt;
+        }
+    };
+    const Config c = load_config(dir / "s.toml");
+    const SiteConfig& s = c.sites[0];
+    for (const char* p : {"/x.php", "/x.PHP", "/y.php.", "/x.Php./extra", "/A.PHP/b"}) {
+        if (Router::location(s, p).kind != HandlerKind::fastcgi) std::printf("  suffix spellings: %s not routed to the .php location\n", p);
+        CHECK(Router::location(s, p).kind == HandlerKind::fastcgi);
+    }
+    for (const char* p : {"/z.cgi", "/Z.CGI", "/v.Cgi."}) CHECK(Router::location(s, p).kind == HandlerKind::cgi);
+    CHECK(Router::location(s, "/x.php.bak").kind == HandlerKind::static_ && Router::location(s, "/x.phtml").kind == HandlerKind::static_);
+    // path_check says what the handlers do: the spelling it names runs, every other is refused.
+    std::string err;
+    for (const char* p : {"/x.php", "/z.cgi"}) {
+        const json::Value pc = control::path_check(c, s, p, err);
+        if (std::string(pc.get("decision")) != "runs") std::printf("  suffix spellings: %s: %s\n", p, std::string(pc.get("summary")).c_str());
+        CHECK(std::string(pc.get("decision")) == "runs");
+    }
+    for (const char* p : {"/x.PHP", "/y.php.", "/A.PHP/b", "/Z.CGI", "/v.Cgi."}) {
+        const json::Value pc = control::path_check(c, s, p, err);
+        const std::string summary(pc.get("summary"));
+        if (std::string(pc.get("decision")) != "refused" || summary.find("as written") == std::string::npos)
+            std::printf("  suffix spellings: %s: %s\n", p, summary.c_str());
+        CHECK(std::string(pc.get("decision")) == "refused" && pc["status"].num() == 404 && summary.find("as written") != std::string::npos);
+    }
+    // A location for scripts directly in a directory judges the script the handler runs: the first ending
+    // spelled as written ("/A.PHP/x.php" runs A.PHP/x.php, not directly in /), another spelling only where
+    // none is (the handler refuses it).
+    std::string why;
+    {
+        const std::string sodi = php;
+        const std::optional<Config> d = load_why(head + sodi + "scripts_only_directly_in = \"/\"\n" +
+                                                     "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n", why);
+        if (!d) std::printf("  suffix spellings, scripts_only_directly_in: %s\n", why.c_str());
+        CHECK(d.has_value());
+        if (d) {
+            const SiteConfig& ds = d->sites[0];
+            CHECK(Router::location(ds, "/A.PHP/x.php").handler == "deny" && Router::location(ds, "/a.Php./x.php").handler == "deny");
+            CHECK(Router::location(ds, "/x.php").kind == HandlerKind::fastcgi && Router::location(ds, "/X.PHP").kind == HandlerKind::fastcgi);
+            CHECK(Router::location(ds, "/sub/X.PHP").handler == "deny" && Router::location(ds, "/index.php/A.PHP/b").kind == HandlerKind::fastcgi);
+            CHECK(Router::script_in("/A.PHP/x.php", ".php", "/") == false && Router::script_in("/X.PHP/extra", ".php", "/"));
+        }
+    }
+    // Two spellings of one ending are one location, and an ending that ends in '.' would never match.
+    CHECK(!load_why(head + php + "[[site.location]]\npath = \".PHP\"\nmatch = \"suffix\"\nhandler = \"deny\"\n", why) &&
+          why.find("duplicate location") != std::string::npos);
+    why.clear();
+    CHECK(!load_why(head + "[[site.location]]\npath = \".php.\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n", why) &&
+          why.find("trailing dots are ignored") != std::string::npos);
+    if (why.find("trailing dots are ignored") == std::string::npos) std::printf("  suffix spellings, an ending with a trailing dot: %s\n", why.empty() ? "loaded" : why.c_str());
+    fs::remove_all(dir);
+}
+
 // The Drupal preset follows Drupal's own .htaccess (10.5 and 11): PHP runs directly under the
 // root (autoload.php excepted), directly under /core/ and in the named front controllers; any
 // other .php below a directory is refused (2026-10-07; before, every .php outside the shields ran).
@@ -22596,6 +22673,7 @@ int main() {
     test_mcp_texts();
     test_mcp_arguments();
     test_mcp_path_arguments();
+    test_suffix_spellings();
     test_drupal_php_rule();
     test_refusal_finding();
     test_protection();

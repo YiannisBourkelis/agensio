@@ -702,6 +702,9 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     if (loc.suffix) {
         if (loc.path.size() < 2) fail(where + ": a suffix location needs an ending such as \".php\"");
         loc.path.erase(0, 1);  // the leading '/' only marks it as a path; ".php" is what is matched
+        // Matched in any case and with a segment's trailing dots dropped (Router::suffix_hit), as refuse is.
+        if (loc.path.back() == '.')
+            fail(where + ": the ending \"" + loc.path + "\" never matches: trailing dots are ignored (x.php. is x.php), so write it without them");
     }
     loc.final = t["final"].value_or(false);
     if (const auto f = t["final"].value<bool>()) loc.final_off = !*f;
@@ -739,7 +742,9 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         fail(where + ": 'scripts_only_directly_in' must be a string");
     }
     for (const auto& other : site.locations) {
-        if (other.path != loc.path || other.exact != loc.exact || other.suffix != loc.suffix) continue;
+        // Two spellings of one ending are one ending: ".php" and ".PHP" take the same paths.
+        const bool same_path = loc.suffix ? Headers::iequals(other.path, loc.path) : other.path == loc.path;
+        if (!same_path || other.exact != loc.exact || other.suffix != loc.suffix) continue;
         if (other.script_dir == loc.script_dir)
             fail(where + ": duplicate location '" + loc.path + "'" + (loc.script_dir.empty() ? "" : " for scripts directly in " + loc.script_dir));
         // The first of one ending in the order written whose directory matches takes the request.
@@ -1213,7 +1218,7 @@ void apply_preset(SiteConfig& site, const std::string& where) {
     // its path alone is how a site serves the one file the preset answers 404 (readme.html, section 6).
     auto has = [&](const std::string& path, bool exact, bool suffix) {
         for (const auto& l : site.locations)
-            if (l.path == path && l.exact == exact && l.suffix == suffix) {
+            if ((suffix ? Headers::iequals(l.path, path) : l.path == path) && l.exact == exact && l.suffix == suffix) {  // an ending in any case
                 if (l.path_only && !l.exact)
                     throw LocationError(l.origin, where + ": the location " + named(l) + " holds nothing but its path, and the " + site.app +
                                                       " preset has a location of its own there, which it would replace, the preset's refusals "

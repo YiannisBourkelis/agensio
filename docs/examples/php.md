@@ -1560,7 +1560,7 @@ deny_suffixes = [".php", ".phtml", ".phar", ".inc"]
 [[site.location]]                # the one directory where PHP runs: the longest prefix there, and not final
 path = "/forms/"
 index = ["index.php", "index.html"]
-deny_suffixes = [".php", ".phtml", ".phar", ".inc"]   # the spellings the suffix location does not take: x.PHP, x.phtml
+deny_suffixes = [".php", ".phtml", ".phar", ".inc"]   # the endings the suffix location does not take: x.phtml, x.phar
 ```
 
 **What it does.** Locations are chosen in this order: an exact match, then a suffix location,
@@ -1570,8 +1570,9 @@ prefix for everything below it and not final, lets `/forms/send.php` and `/forms
 `index.php`) run.
 
 What is easy to get wrong: a static site sends every file it holds, a `.php` included, as a
-download with its source. The suffix location takes the exact ending `.php` only, so without the
-`deny_suffixes` lists `x.PHP`, `x.phtml` or an `.inc` would be sent as text. A `refuse = ["*.php"]`
+download with its source. The suffix location takes `.php` in any case and with trailing dots and
+runs only `x.php` as written (`x.PHP` is 404), but PHP's other endings are not its: without the
+`deny_suffixes` lists `x.phtml`, `x.phar` or an `.inc` would be sent as text. A `refuse = ["*.php"]`
 is no shortcut: refused paths are judged before any location, so it would refuse the scripts in
 `/forms/` too (and next to an exact location that runs a script, `-t` refuses it outright). For a
 single script an exact location is shorter (`path = "/contact.php"`, `match = "exact"`,

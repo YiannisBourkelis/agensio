@@ -178,6 +178,15 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         done();
         return nullptr;
     }
+    // A suffix location runs only a script whose name ends with its ending as written. The router takes
+    // the ending in any case and with trailing dots, as refuse does (docs/design-refusals.md 7.2), so
+    // "/x.PHP" and "/x.php." come here and are refused, never handed to php-fpm as a script's name.
+    if (loc.suffix && !ws.path.ends_with(loc.path)) [[unlikely]] {
+        error(s, 404);
+        s.response.upstream = "fastcgi:other_spelling";
+        done();
+        return nullptr;
+    }
     auto x = std::make_shared<Exchange>();
     x->stream = &s;
     x->site = &site;

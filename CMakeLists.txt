@@ -238,6 +238,7 @@ set(AGENSIO_CORE_SOURCES
   src/upstream/shared_pool.cpp
   src/upstream/cgi_client.cpp
   src/server.cpp
+  src/core/router_spellings.cpp  # after the request path's code, which it would move (its header says why)
   $<$<BOOL:${AGENSIO_HAS_TLS}>:src/core/openssl_compat.cpp>)
 add_library(agensio_core STATIC ${AGENSIO_CORE_SOURCES})
 # lib/linre: the engine behind [[site.rewrite]]'s patterns (core/rewrite.*), compiled into the core

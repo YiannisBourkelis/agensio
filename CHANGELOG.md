@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-alpha.164
+
+- **A suffix location takes its ending in any case and with trailing dots, and one that runs scripts
+  runs only the spelling it names.** The ending was matched as written, so on a hand-written site with
+  a `.php` FastCGI location and no ending refused on `/`, `/x.PHP` and `/y.php.` went past the
+  location and were sent as files, the PHP source with them; on a case-insensitive filesystem (macOS)
+  `/X.PHP` is `x.php` itself (found while writing `docs/design-refusals.md`, 2026-12-22). A suffix
+  location now compares as `refuse` and `deny_suffixes` do, and a `fastcgi` or `cgi` one answers 404
+  to a script whose name does not end with its ending as written (`/x.PHP`, `/x.php.`, and a file
+  below a directory named so, `/A.PHP/b`; RFC 3875 4.1.5: the script's name is the path as sent).
+  The presets answered these 404 already through the endings their `/` refuses, except below a
+  location a site writes. An ending that ends in `.` is refused at load (it would never match), and
+  two spellings of one ending are one location (`duplicate location`). `path_check` says so of such a
+  path; the access log's `upstream` field reads `fastcgi:other_spelling` or `cgi:other_spelling`.
+  Step 1 of `docs/design-refusals.md`.
+
 ## 0.1.0-alpha.163 (2026-12-22)
 
 - **`add_headers`, `hashed_names` and `add_headers_hashed` are refused as any unknown key.** Since

@@ -559,8 +559,8 @@ path = ".php"
 match = "suffix"
 handler = "fastcgi"
 
-[[site.location]]        # everything else: static files or the front controller; PHP in a spelling
-path = "/"               # the suffix location does not take (x.PHP, x.phtml), .inc and editor backups
+[[site.location]]        # everything else: static files or the front controller; PHP's other
+path = "/"               # endings (x.phtml, x.phar), .inc and editor backups
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
                  ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # the one list below
 
@@ -751,9 +751,10 @@ a Grav site's `logs/grav.log` named the backup archive next to it; WordPress's
 `-shm` and `-journal` since 0.1.0-alpha.156 (`-wal` holds the rows not yet written back to the
 database; before, `data/db.sqlite-wal` was served while `data/db.sqlite` was refused). A hand-written location still serves any of them
 where a site means to. Drupal's list is that plus its own spellings. The root refuses the PHP
-spellings too, on every preset: when every `.php` runs, the suffix location takes the
-exact spelling first, so what reaches the root is `x.PHP` or `x.phtml`, which nothing
-runs and which would otherwise be served as source. The integration suite plants one
+spellings too, on every preset: the `.php` suffix location takes `.php` in any case and with
+trailing dots and answers 404 to any spelling but its own (section 6; before 0.1.0-alpha.164 it
+took the exact spelling only and `x.PHP` reached the root), so what reaches the root is `x.phtml`
+or `x.phar`, which nothing runs and which would otherwise be served as source. The integration suite plants one
 table of spellings under every preset's shields and roots and asserts each is refused
 (2026-09-20: testing each preset against its own list had let WordPress fall behind
 Drupal, and `x.inc`, `x.php~` under `wp-content/uploads` were served as source). The common
@@ -1481,6 +1482,16 @@ Precedence: `exact` matches first, then `suffix` locations (an ending such as `.
 matched at the end of the path or before a `/`), then the longest `prefix`; an implicit
 `/` prefix with the site's settings always exists. A prefix location with `final = true`
 (nginx `^~`) that is the longest prefix match shields its subtree from suffix locations.
+
+A suffix location takes its ending in any case and with trailing dots, as `refuse` and
+`deny_suffixes` compare: `/x.PHP`, `/x.Php/extra` and `/x.php.` are `.php` paths. One that runs
+scripts (`fastcgi`, `cgi`) runs only a script whose name ends with its ending as written, and
+answers 404 to any other it takes, so `/x.PHP` is neither run nor sent as a file (RFC 3875 4.1.5:
+the script's name is the path as the client sent it; on a case-insensitive filesystem `/X.PHP` is
+`x.php` itself). Before 0.1.0-alpha.164 the ending was matched as written: `/x.PHP` and `/x.php.`
+went past the `.php` location, and a site that refused no ending on its `/` sent them as files,
+the PHP source with them. An ending that ends in `.` never matches and is refused at load, and
+two spellings of one ending (`.php`, `.PHP`) are one location.
 
 An exact location for a `.php` file also takes that script's path-info form: `/install.php/x`
 and `/install.php/a/b` are decided by the exact `/install.php`, because PHP runs them as

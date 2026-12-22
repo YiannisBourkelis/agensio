@@ -212,7 +212,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   `router.hpp/.cpp` (`Router`: site by Host, then `Router::location`: exact before
   prefix, longest prefix first, implicit `/` last; an exact `.php` location also takes its
   script's path-info form, `LocationConfig::script_exact`, alpha.109; `try_files` fallbacks
-  re-enter it, at most 8 hops).
+  re-enter it, at most 8 hops; a suffix takes its ending in any case and with trailing dots, the
+  spelling as written searched inline and the others in `router_spellings.cpp`, linked after the
+  request path's code because inline it moved the HTTP/3 rows' layout, alpha.164).
 - `http1/`: `parser` (request head into `Request`), `connection.hpp` (`Http1Connection`,
   the I/O loop: reads, parses, drives one `Stream`, keep-alive/pipelining/timer),
   `writer.hpp` (`Http1Writer`: `Response` to bytes, owns the writev/TLS-coalescing/
