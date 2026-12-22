@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "control/commands.hpp"
+#include "control/preset_copy.hpp"
 #include "core/log_exclude.hpp"
 #include "core/refuse.hpp"
 #include "services/dotenv.hpp"
@@ -483,20 +484,41 @@ const json::Value* rule_at(const json::Value& list, std::string_view path) {
 }
 
 // The patterns `before` refused that nothing refuses any more (docs/design-refusals.md 8.4): the ones gone from the
-// list, less a plain path or name that a pattern still there, or one of `app`'s preset, covers. A pattern with a
-// wildcard is compared by its text alone, since what it covers another may cover in part.
+// list, less one that a pattern still there, or one of `app`'s preset, covers (refusal_covered).
 std::vector<std::string> refusals_removed(const json::Value& before, const json::Value& after, const std::string& app) {
     std::vector<std::string> now = strings_of(after["refuse"]), out;
     for (std::string& text : preset_patterns(app)) now.push_back(std::move(text));
-    const auto covers = [](const std::string& kept, const std::string& gone) {
-        const bool anchored = gone.starts_with('/');
-        if (gone.find('*') != std::string::npos || (!anchored && kept.starts_with('/'))) return false;  // a name lies in any directory
-        RefusePattern p;
-        return refuse::compile(kept, p).empty() && refuse::matches(p, anchored ? gone : "/" + gone);
-    };
     for (const std::string& gone : strings_of(before["refuse"]))
-        if (!contains(now, gone) && std::none_of(now.begin(), now.end(), [&](const std::string& kept) { return covers(kept, gone); })) out.push_back(gone);
+        if (!refusal_covered(now, gone)) out.push_back(gone);
     return out;
+}
+
+// What rules.only_endings lets through that it did not: per directory a list names before or after, the endings of
+// the longest directory of the list over it, compared; none over it any more serves every kind of file there.
+void endings_widened(const json::Value& before, const json::Value& after, std::vector<std::string>& out) {
+    const auto over = [](const json::Value& list, std::string_view dir) {
+        const json::Value* best = nullptr;
+        for (const auto& o : list.items())
+            if (dir.starts_with(o.get("path")) && (!best || o.get("path").size() > best->get("path").size())) best = &o;
+        return best;
+    };
+    std::string every;
+    for (const json::Value* list : {&before, &after})
+        for (const auto& o : list->items()) {
+            const std::string dir(o.get("path"));
+            const json::Value *was = over(before, dir), *is = over(after, dir);
+            if (!was || (list == &after && rule_at(before, dir))) continue;  // free to narrow; said once
+            if (!is) {
+                every += (every.empty() ? "" : ", ") + dir;
+                continue;
+            }
+            const std::vector<std::string> had = strings_of((*was)["endings"]);
+            std::string more;
+            for (const std::string& e : strings_of((*is)["endings"]))
+                if (!contains(had, e)) more += (more.empty() ? "" : ", ") + e;
+            if (!more.empty()) out.push_back("serves " + more + " files below " + dir + ", which the site did not until now");
+        }
+    if (!every.empty()) out.push_back("serves every kind of file below " + every + ", where only some endings were until now");
 }
 
 // A site's protections before and after a site_update's `rules`: what the change removes or widens
@@ -510,6 +532,7 @@ void rules_widened(const json::Value& before, const json::Value& after, const st
         if (gone.size() > kNamed) line += " and " + std::to_string(gone.size() - kNamed) + " more";
         out.push_back(std::move(line));
     }
+    endings_widened(before["only_endings"], after["only_endings"], out);
     for (const auto& old : before["restricted"].items()) {
         const std::string path(old.get("path"));
         const json::Value* now = rule_at(after["restricted"], path);
@@ -641,6 +664,12 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
             }
             out.push_back(std::move(line));
         }
+        // A copy of the preset the site is on answers as the site did (docs/design-refusals.md 10): free. Of
+        // another, it is another application's rules over these files.
+        const std::string copy(body.get("from_preset"));
+        if (update && !copy.empty() && (!cur || copy != application(*cur)))
+            out.push_back("changes what the site runs: " + (!cur ? "it" : cur->copied_from.preset.empty() ? "app " + cur->app : "a copy of the " + cur->copied_from.preset + " preset") +
+                          " becomes a copy of the " + copy + " preset");
         if (update && changed("root", cur ? cur->root : "")) {
             std::string line = "serves, or runs, files from another directory: " + std::string(body["root"].str());
             // A static site's root moved (the alpha.132 report, F3b): what static serves there, said whatever the new root
@@ -660,7 +689,7 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
             out.push_back("serves, or runs, files from another directory of the project: " + served(root, std::string(body["served_dir"].str())) + ", in place of " +
                           served(was_root, cur ? cur->served_dir : std::string()));
         }
-        if (create && (php_app(body.get("app")) || body.get("app") == "static") && ctx.root != RootState::empty) {
+        if (create && (php_app(body.get("app")) || body.get("app") == "static" || !copy.empty()) && ctx.root != RootState::empty) {
             // Over a root that is not empty (2026-11-06, the owner's decision, and the alpha.135 report, F1 and F3): one read
             // of the root decides and nothing is walked, so no layout of the tree keeps a file from the person approving,
             // and the reason names none; a new or empty root is free.
@@ -674,8 +703,9 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
             const json::Value& r = ctx.rules_after ? *ctx.rules_after : body["rules"];
             const json::Value& before = cur ? cur->rules : json::Value();
             // Taken away altogether is a change too: without entry points every .php of an app = "php" site runs.
-            if (update && (r["entry_points"].dump() != before["entry_points"].dump() || r["front_controller"].dump() != before["front_controller"].dump()))
-                out.push_back("changes which PHP files of the site run (entry points, the front controller)");
+            if (update && (r["entry_points"].dump() != before["entry_points"].dump() || r["script_dirs"].dump() != before["script_dirs"].dump() ||
+                           r["front_controller"].dump() != before["front_controller"].dump()))
+                out.push_back("changes which PHP files of the site run (entry points, script directories, the front controller)");
             if (update && cur) rules_widened(before, r, body["app"].is_string() ? std::string(body["app"].str()) : cur->app, out);
         }
         if (body["upstream"].is_string()) {

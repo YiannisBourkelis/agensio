@@ -364,8 +364,8 @@ with `handler = "deny"`, or `rules.entry_points` on a managed site; section 15),
 configuration file goes there too, `/config.php` for the file alone or `/config.*` for every ending
 of its name), or, where the
 application's own rules run only the scripts directly in some directories, write a `.php` suffix
-location per directory with `scripts_only_directly_in` (section 6; on a managed site in its root
-additions file): health says `php_any_script_runs` (information) until a site does one of these.
+location per directory with `scripts_only_directly_in` (section 6; `rules.script_dirs` on a managed
+site): health says `php_any_script_runs` (information) until a site does one of these.
 
 **The project's public directory: `served_dir`.** An application that keeps `index.php` and
 its assets in `public/` and its code, `vendor/` and `.env` beside it names the project as `root`
@@ -722,8 +722,8 @@ rules (canonical redirects, caching headers) are optional and can be added as lo
 
 The preset is Drupal's. An application with a front controller and several `.php` entry
 points of its own that are not where Drupal keeps them (Kanboard, phpBB) takes `app =
-"php"`, where any `.php` runs, narrowed with `rules.entry_points` on a managed site
-(section 15).
+"php"`, where any `.php` runs, narrowed with `rules.entry_points` or `rules.script_dirs` on a
+managed site (section 15).
 
 A file below `sites/default/files/` that exists is served statically, cached like any
 asset; one that does **not** exist reaches `index.php` with its query string, because
@@ -1451,10 +1451,13 @@ refused, which the site can only add to.
   `/api/` forwards no request for one. A location, a `[[site.redirect]]` or a rewrite rule that such a
   pattern covers whole could never act and is refused at load with the pattern named
   (`/readme.html` on WordPress, anything below Grav's `/logs/`).
-- **A site that must answer a path its preset refuses** is written without `app`, from the lines
-  `agensio -t --explain` prints for it, less that pattern: the recipe
-  [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back). What it
-  refuses is then the file's own, and a later agensio's additions to the preset do not reach it.
+- **A site that must answer a path its preset refuses** has the preset's rules as its own, and
+  leaves that one out. A managed site takes its own copy with one field, `from_preset` (section 15,
+  "A site's own copy of a preset"); a site file is written without `app`, from the lines
+  `agensio -t --explain` prints for it, less that pattern. Both ways are in the recipe
+  [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back). What the
+  site refuses is then its own to change, and a later agensio's additions to the preset do not reach
+  it by themselves.
   Before 0.1.0-alpha.165 each refusal belonged to a location, and one the site wrote took the
   refusals away with the preset's location: `/readme.html` written to publish it, but also `/docs/`
   written for its files alone.
@@ -4019,7 +4022,7 @@ with `--out FILE`, never with `>` (section 18).
 |---|---|---|
 | `reload` | operator | the same as `agensio reload`: validate the file on disk, bind, switch; 409 with the reason when refused, nothing changed then |
 | `logs-reopen` | operator | reopen every log file (what `SIGUSR1` does) |
-| `site-create` | admin | writes `sites.d/<domain>.toml`, validates, reloads. Fields: `domain`, `aliases`, `https` (`auto`, `none`, or `{cert, key}`), `redirect_http` (default true: plain HTTP redirects; false is `http = "serve"`, refused with `hsts`), `hsts`, `canonical` (the domain or an alias the other names redirect to; `""` clears it), `redirects` (path redirects, section 14b: a list of `{from, to, status, match, remainder, query, cache}`, sent whole), `user` (an account name; `no_user: true` or JSON `null` for none; the words null, none, nil and system accounts are refused, never turned into commands), `group`, `app`, `root`, `upstream`, `project` (app = django or wagtail: the project's Python package), `php_socket`, `php_children`, `php_version`, `listen_plain`, `listen_tls`, `rules` (an application's own server guidelines as bounded rules, below). Until `https`, `root` (or `upstream`), `app`, `user` and, for a Django site, `project` are decided it answers 422 with the open questions and a suggestion each (a user name from the domain, the app the files under root suggest); when the account or the root directory does not exist it answers 409 with the commands to run as root and waits for the same command again. A new site is HTTPS-only, one block for both schemes: its plain port redirects (the site's `http`). |
+| `site-create` | admin | writes `sites.d/<domain>.toml`, validates, reloads. Fields: `domain`, `aliases`, `https` (`auto`, `none`, or `{cert, key}`), `redirect_http` (default true: plain HTTP redirects; false is `http = "serve"`, refused with `hsts`), `hsts`, `canonical` (the domain or an alias the other names redirect to; `""` clears it), `redirects` (path redirects, section 14b: a list of `{from, to, status, match, remainder, query, cache}`, sent whole), `user` (an account name; `no_user: true` or JSON `null` for none; the words null, none, nil and system accounts are refused, never turned into commands), `group`, `app`, or `from_preset` in its place (the site's own copy of the wordpress, laravel, drupal or grav preset, below), `root`, `upstream`, `project` (app = django or wagtail: the project's Python package), `php_socket`, `php_children`, `php_version`, `listen_plain`, `listen_tls`, `rules` (an application's own server guidelines as bounded rules, below). Until `https`, `root` (or `upstream`), `app`, `user` and, for a Django site, `project` are decided it answers 422 with the open questions and a suggestion each (a user name from the domain, the app the files under root suggest); when the account or the root directory does not exist it answers 409 with the commands to run as root and waits for the same command again. A new site is HTTPS-only, one block for both schemes: its plain port redirects (the site's `http`). |
 | `site-create` answers | | 422 with `needs` while decisions are open; 409 `prerequisites missing` with `problems` (every one at once, each with a `code`, a `detail` and its `run_as_root` command: `missing_account`, `missing_group`, `root_missing`, `root_unreadable`, `certificate_missing`) plus the flat `run_as_root` list; 409 `listen_unbound` when the site would take an address below 1024 the server does not hold (the main file's `listen_tls` and `listen_plain` with a restart, or a port above 1023, under `run_as_root`; before 0.1.0-alpha.120 a 202 promised a restart the reload could not keep); 201 with `next_steps` (separate commands: `agensio pools`, then the php-fpm reload) and `warnings`. `dry_run: true` runs every check and returns the file that would be written without writing or reloading |
 | `site-update NAME` | admin | the same fields on a site `site-create` wrote (the file carries its spec on its first line); a hand-written file is refused with 409, edit it yourself. It writes the file in this version's form whatever fields it is given, none included, also when the file was set aside (a form an earlier version wrote that this one refuses); a hand-written file set aside is refused with 409, naming the file and the loader's error. `settings = {key: value}` (CLI `--set KEY=VALUE`, repeatable) sets the per-site limits: `max_body_size` (any site), and for a PHP site with its own user (a generated pool) `memory_limit`, `max_execution_time`, `max_input_time`, `children`, `pm`, `max_requests`. Each value is checked against `[control] site_limits` and refused above it naming the key, the value and the ceiling; a key outside that list (`extra`, `open_basedir`, any ini name) is refused as unknown, whatever it is. The answer's `done` lists what was written and reloaded: the site file and agensio, and the php-fpm pool and php-fpm when a pool key changed (a php-fpm reload briefly affects every PHP site unless `process_control_timeout` is set) |
 | `site-disable NAME`, `site-enable NAME` | admin | renames the file to `.disabled` and back, reloads |
@@ -4065,7 +4068,15 @@ paths go into `refuse` as they are). `entry_points`
 (PHP presets only) are the only `.php` files that run, with their path-info URLs
 (`/index.php/old/link`); every other `.php` anywhere under
 the root is 404, never served as source (the preset's `.php` suffix location is replaced
-by a denying one). `cache` (PHP and static sites) gives directories `Cache-Control: public,
+by a denying one). `script_dirs` (PHP presets only, 0.1.0-alpha.165) names directories whose own
+`.php` files run, `["/", "/core/"]` as Drupal's do: `/core/install.php` runs, `/core/lib/x.php` is
+404. Each is a `.php` suffix location with `scripts_only_directly_in` (section 6), and beside
+`entry_points`, whose scripts run wherever they lie, the two lists together are what runs.
+`only_endings` (PHP and static sites, 0.1.0-alpha.165), a list of `{"path": "/user/data/",
+"endings": [".jpg", ".pdf"]}`, is for a directory that holds both what visitors fetch and what they
+must not: files with these endings are served from it, every other one is 404 (a static location with
+`allow_suffixes`). A `.php` ending is refused there, and on a site where every `.php` runs the
+directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer names. `cache` (PHP and static sites) gives directories `Cache-Control: public,
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
@@ -4083,23 +4094,68 @@ and Safari honour over HTTPS (Chrome no longer revalidates on a reload anyway). 
 directory whose file names change with their content (a build's `app.3f9a1c.js`), since a file
 that keeps its name would stay old for the whole lifetime; it needs `max_age` above 0, the one
 time it holds. An entry takes `path`, `max_age` and `immutable` only; another field is refused,
-naming the nearest (before alpha.101 it was dropped). `front_controller` (one of
-`entry_points`) makes a path the site has nothing to serve for (no file, and no directory
+naming the nearest (before alpha.101 it was dropped). `front_controller` (a script the site runs:
+one of `entry_points`, one directly in a `script_dirs` directory, or any where every `.php` runs;
+one of `entry_points` alone until 0.1.0-alpha.165) makes a path the site has nothing to serve for (no file, and no directory
 with an index it serves: a directory whose `index.php` is not an entry point included) reach
 that script with the query string (Kanboard's nice URLs, TYPO3's `/typo3/`). Every rule only
 narrows what the bare preset serves: a refused path cannot be an entry point or cached, at most 128
-patterns, 16 entry points and 16 cached directories, an entry point or a cached directory is
+patterns, 16 entry points, 16 script directories, 16 directories with endings and 16 cached ones, an entry point or a cached directory is
 `/`-rooted plain characters without `..`, and `/` itself is refused. `rules` replaces the whole object (`{}` clears it); a later `app` change the rules
 no longer fit is refused until they are cleared. `site-install` reports the directories an
 archive's own `.htaccess` files deny whole (`Require all denied`, `Deny from all`, outside
 `<Files>` blocks) as `facts.htaccess_denied` and suggests the matching `refuse` patterns in
 its next steps; agensio never reads `.htaccess` when serving and never applies them
-on its own. On the command line: `--refuse PATTERN`, `--entry-point /x.php`, `--cache
-PATH=SECONDS` or `--cache PATH=SECONDS,immutable` (repeatable), `--front-controller /x.php`, `--no-rules`. Each flag replaces its own
+on its own. On the command line: `--refuse PATTERN`, `--entry-point /x.php`, `--script-dir /core/`,
+`--only-endings /user/data/=.jpg,.pdf`, `--cache PATH=SECONDS` or `--cache PATH=SECONDS,immutable`
+(repeatable), `--front-controller /x.php`, `--no-rules`. Each flag replaces its own
 part and `agensio ctl` sends the site's other rules back with it, so `--cache` alone keeps the
 address rules, passwords and refused paths (before 0.1.0-alpha.61 the last three
 given alone dropped them); `--no-rules` clears every rule, and with other flags leaves theirs alone, which
 is how a site is written whose file the server set aside for its rules (`site_file_held_back`).
+
+**A site's own copy of a preset** (`from_preset`, 0.1.0-alpha.165). What a preset refuses no line of
+the site lifts (section 5). A site that needs one of those rules otherwise, WordPress's `readme.html`
+public say, takes the whole preset as its own rules, and then changes the one:
+
+```sh
+agensio ctl site-update blog.example.com --from-preset wordpress --yes --reason "our own copy of the rules"
+agensio ctl site-update blog.example.com --refuse-remove /readme.html --yes --reason "the readme is public"
+```
+
+The first answers every request as before: the site is `app = "php"` now, and what the preset did is
+written in its file as rules, each marked `# rules`. The second takes one pattern out, so it waits
+for a person's approval. `from_preset` takes the place of `app` in `site-create` and `site-update`
+(`wordpress`, `laravel`, `drupal`, `grav`), and `rules` cannot be in the same call. What it writes:
+
+| From the preset | On the site |
+|---|---|
+| what it refuses, less what `app = "php"` refuses itself | `rules.refuse` |
+| the scripts that run | `rules.entry_points` (Laravel, Grav: `/index.php`), `rules.script_dirs` (Drupal: `/`, `/core/`) |
+| where a missing path goes | `rules.front_controller` |
+| the directories that serve some endings alone | `rules.only_endings` (Grav's `/user/accounts/`, `/user/data/`) |
+| lifetimes | `response_headers` |
+| login paths, the served directory, Laravel's `.env` | `login_paths`, `served_dir`, `env_file` |
+
+What the site had already stays, and where both say something the site's own is kept. agensio still
+knows the files as that application's: which files hold credentials, which PHP versions and extensions
+it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `ctl site` says
+`copied_from` with the version it was copied from.
+
+- **A copy is the site's own from then on.** What a later agensio adds to the preset does not reach
+  it. Health compares the two and says `preset_copy_behind` (warn) with the patterns the copy lacks;
+  the same `--from-preset` again adds those and nothing else, so a pattern the site took out stays out.
+- **Back to the preset:** `--app wordpress --no-rules` (with what the site added itself given again;
+  a Drupal or Laravel site `--no-served-dir` too).
+- **What every PHP site refuses stays refused** on a copy: `*.sql`, `*.log`, editor backups, SQLite
+  files, PHP's other endings, `/web.config`.
+- **The other presets have no copy**: `php` and `static` are what a site's rules stand on, and
+  `rails`, `django`, `node` and the rest are more than their rules, since their tasks and their unit
+  belong to `app`.
+- **Two answers differ from the preset's.** A missing file in a directory where the preset runs no
+  script (`/wp-content/uploads/gone.jpg`) goes to the front controller, the application's own 404
+  page, where the preset answers 404 itself; and a directory that holds an `index.html` and no
+  `index.php` is answered with it.
 
 **Access by client address** (`rules.restricted`, 2026-10-07, section 19): on any app, a list
 of `{"path": "/wp-admin", "allow": ["203.0.113.7", "@office"]}` with optional `"match":
@@ -4135,7 +4191,8 @@ compiled when the change arrives, so a bad one is answered with what to write in
 inside without a leading one, a `?` or a brace, a percent escape), and one that would refuse
 the site's index, its front controller or an entry point is refused when the change is
 validated, the site keeping the rules it had. `--refuse PATTERN` (repeatable) replaces the
-list and keeps the other rules, `--no-refuse` clears it. A pattern is added at once; one taken out,
+list and keeps the other rules, `--refuse-remove PATTERN` takes one out and keeps the others,
+`--no-refuse` clears the list. A pattern is added at once; one taken out,
 unless another of the site's or its preset's covers the same path, has the site answer what it
 refused, so it waits for a person's approval (`docs/approvals.md`). It is where an application without a
 preset gets the deny rules its official server configuration lists; `path-check SITE PATH`
@@ -4357,9 +4414,10 @@ move a secret or data off the host, grant access or destroy beyond undo is not m
 `confirm` alone: it waits for a person's code from an authenticator app (`docs/approvals.md`). Among
 the commands here: `site-install`, `site-copy`, `site-env-set`, `site-env --reveal`,
 `site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` that
-changes `app`, `root`, `served_dir`, the entry points or the front controller, changes `upstream`,
+changes `app`, `root`, `served_dir` or which scripts run (`entry_points`, `script_dirs`, the front
+controller), changes `upstream`,
 redirects to a host that is none of the site's names, removes or widens a password or address
-rule, or takes a pattern out of `rules.refuse`; a `site-create` only when a static or PHP site's root is not empty, its upstream is off this
+rule, takes a pattern out of `rules.refuse` or serves more endings in `rules.only_endings`; a `site-create` only when a static or PHP site's root is not empty, its upstream is off this
 host, or a redirect leaves. Typed at a terminal, such a command asks for the code at once.
 
 **The site's environment.** An application reads settings and secrets from its

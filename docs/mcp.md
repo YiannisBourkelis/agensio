@@ -337,11 +337,20 @@ for an application that takes uploads the agent also sets `rules.entry_points` (
 `php_any_script_runs` until it does) and checks with `path_check` that `/index.php` runs and
 another `.php` does not. When the application's own rules let scripts run only directly in some
 directories (Drupal's are `/` and `/core/`; Apache writes it as a `RewriteRule` that refuses
-`^(.+/.*)\.php` with a `RewriteCond` for each directory allowed), the agent hands you one `.php`
-location per directory with `scripts_only_directly_in`, for the root additions file below.
+`^(.+/.*)\.php` with a `RewriteCond` for each directory allowed), they go in `rules.script_dirs`.
 
-When you ask for what no field covers (an alias outside the root, a second upstream, CGI, PHP
-only directly in some directories), the agent does not edit the site's file, which would
+A preset fits the application and one of its rules does not fit you:
+
+> **You:** our readme.html must be public, the theme's documentation links to it.
+>
+> **Agent:** `path_check` says the WordPress preset refuses it, which nothing added to the site
+> lifts. It offers a copy under another name first (`site_copy`), the preset kept. If the address
+> matters, it explains that the site can have its own copy of the preset's rules, which agensio no
+> longer keeps up to date by itself, and with your agreement calls `site_update` with `from_preset:
+> "wordpress"`, then with the site's `rules` less `/readme.html`. The second waits for your code, and
+> its reason names the path. `path_check` then shows the file served and `/license.txt` still refused.
+
+When you ask for what no field covers (an alias outside the root, a second upstream, CGI), the agent does not edit the site's file, which would
 unmanage it. (A field on one path, or a year only for the names a build hashes, is a
 `response_headers` rule, `match = "regex"` for the second: a field of `site_update`.) It
 hands you the exact `[[location]]` block for the site's root additions file,

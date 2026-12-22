@@ -4,8 +4,8 @@ Status: proposed 2026-12-22, after the alpha.162 report's question about `final 
 location (2026-12-21), a second opinion from another agent, and a check of the model against
 fourteen frameworks' own server rules. The owner's decisions are in section 5. Four bugs found on
 the way were fixed first, each its own commit, and are in alpha.163 (section 6). Steps 1 and 2 of
-section 12 are built for alpha.164, steps 3 and 4 for alpha.165 (sections 8.3 and 8.4 say where they
-differ from what was proposed); step 5, the copy of section 10, is not.
+section 12 are built for alpha.164, steps 3 to 5 for alpha.165 (sections 8.3, 8.4 and 10.1 say where
+they differ from what was proposed).
 
 ## 1. The problem
 
@@ -382,7 +382,7 @@ renders its header rule alone. `site_show` lists the preset's patterns apart fro
 **`from_preset`** (a field of `site_create` and `site_update`; `agensio ctl site-update NAME
 --from-preset wordpress`): writes the preset's rules into the site as its own and sets `app` to the
 preset's base, `php` or `static`, after which the site's `rules.refuse` can be edited like any
-site's; removing a pattern widens the site and waits for approval, as today.
+site's; removing a pattern widens the site and waits for approval (built with step 5, 8.4 item 6).
 
 ```json
 {"domain": "blog.example.com", "from_preset": "wordpress", "confirm": true, "reason": "publish readme.html"}
@@ -405,6 +405,38 @@ site's; removing a pattern widens the site and waits for approval, as today.
   says it and `preset_mismatch` does not ask the site to go back to the preset.
 - **Health `preset_copy_behind`** (warn): the patterns the preset refuses now that the copy does not,
   so a fix to a preset reaches the copies' owners. One list comparison at health time.
+
+### 10.1 As built (step 5)
+
+`control/preset_copy.*`: functions over the managed specification, called by `apply_request`. The
+preset's routing is read as data (`preset_rules` in `config.cpp`, a view of the same table the preset
+expands from), so a preset row changed later is copied as it is then.
+
+1. **The copy is what the site would do on the preset with the rules it has, written out.** The site's
+   own patterns come first, then the preset's less the ones `app = "php"` brings. Entry points are
+   united; `script_dirs` is written only where the site names neither; a directory's endings, a
+   lifetime and a front controller of the site's own stay. A copy made on a site that has the preset
+   answers a table of paths as before (`test_preset_copy`, each of the four presets).
+2. **`static` and `php` have no copy.** They are what a site's rules stand on; the note's "PHP presets
+   and `static`" would have been a copy of nothing. Both are refused with that reason.
+3. **A field of its own call.** `from_preset` beside `app` or `rules` is refused: two calls, the copy and
+   then the change, so the person who approves the second sees that one line in the diff and not the
+   forty of the copy.
+4. **Copying again** adds the patterns the preset refuses since and nothing else. The copied list is kept
+   in `copied_from`, so a pattern the owner took out is not put back, and `preset_copy_behind` does not
+   ask for it.
+5. **What agensio knows of the files goes by the copied preset's name** (`application(site)`), never by a
+   guess from the rules: the credential files (made private, read by approval), the requirements on PHP,
+   `rules.admin`, the login jail, the archives' source, `preset_mismatch`. Routing never asks it.
+6. **WordPress's public pages below a protected `/wp-admin`** (`admin-ajax.php`, the login page's files)
+   are opened by the loader for `app = "wordpress"`. A copy has them as tables of its own, written while
+   an address or a password rule covers them, so the file says what it does.
+7. **Not the same as the preset:** a missing file below a shield (`/wp-content/uploads/gone.jpg`) reaches
+   the front controller, since a rule has no way to say "404 here" and `refuse` would refuse the files
+   that exist; and a copy writes no `index`, so a directory with an `index.html` alone is answered with
+   it. A root additions location below an `only_endings` directory does not inherit its endings.
+8. **`ctl --refuse-remove`** was added: `--refuse` replaces the list, so taking one pattern out of a copy
+   meant repeating forty.
 
 ## 11. Cost and measurement
 
@@ -455,7 +487,7 @@ reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
    refusals of section 9, and a cached directory that runs, refuses and falls back as the rest of its
    site. Gate: A/B (the router's `final` branch and the static handler's endings check leave the
    request path).
-5. **`from_preset`** (section 10). Load and control plane only.
+5. **`from_preset`** (section 10; built for alpha.165, section 10.1). Load and control plane only.
 
 Steps 3 to 5 go out in one alpha tag, so no release leaves a managed site that must publish a file
 its preset refuses without the copy (question 3).

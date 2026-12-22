@@ -878,6 +878,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
                 if (action.empty() && body["rules"].is_object()) {  // the rules as the spec would store them, for the comparison
                     control::SiteSpec after = current;
                     if (body["app"].is_string()) after.app = std::string(body["app"].str());
+                    if (after.app != "php") after.copied_from = {};
                     if (control::check_rules(body["rules"], after, rules_after, &backend_->running()).empty()) actx.rules_after = &rules_after;
                 }
             }
@@ -886,7 +887,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         if (path == "/v1/sites") {
             actx.site_names.push_back(std::string(body.get("domain")));
             // Whether a PHP preset or a static site would serve, or run, files already there: one read of the root.
-            if (php_app(body.get("app")) || body.get("app") == "static") actx.root = control::root_state(std::string(body.get("root")));
+            if (php_app(body.get("app")) || body.get("app") == "static" || !body["from_preset"].is_null()) actx.root = control::root_state(std::string(body.get("root")));
         }
         for (const auto& a : body["aliases"].items())
             if (a.is_string()) actx.site_names.push_back(std::string(a.str()));
@@ -1442,7 +1443,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
         done();
         return;
     }
-    const std::string app = site->app.empty() ? "static" : site->app;
+    const std::string app = site->app.empty() ? "static" : application(*site);  // a copy of a preset is filled as the preset's site is
     // A site whose tasks and units are its own takes no install without an account of its own (0.1.0-alpha.156, the owner's
     // decision): the files would be the server account's, which neither its tasks (refused, security page row 26) nor an
     // account given later (site_layout takes over the site's directories, never the files in them) could work on. First, so
@@ -1854,9 +1855,9 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
     // public/ and app = "php" its served_dir; Drupal's web/ is taken for a Drupal project alone.
     if (!spec.root.empty()) {
         const std::string detected = control::detect_app(spec.root);
-        const control::PresetFit fit = control::preset_fit(spec.app, detected, spec.app != "laravel" && spec.served_dir.empty());
+        const control::PresetFit fit = control::preset_fit(control::application(spec), detected, spec.app != "laravel" && spec.served_dir.empty());
         if (!fit.level.empty())
-            warnings.push("the files under " + spec.root + " look like " + detected + " (" + control::detect_app_marker(detected) + "), not " + spec.app + ": " +
+            warnings.push("the files under " + spec.root + " look like " + detected + " (" + control::detect_app_marker(detected) + "), not " + control::application(spec) + ": " +
                           fit.reason + " (health reports it as preset_mismatch); use app: " + detected);
     }
     // Each address the site listens on, the server's when it names none (the spec's "" printed "requests to  with",

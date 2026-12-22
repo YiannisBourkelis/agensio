@@ -157,7 +157,7 @@ std::vector<CanonicalProbe> canonical_probes(const Config& cfg) {
         CanonicalProbe p;
         p.site = s.server_names.front();
         p.canonical = s.canonical;
-        p.app = s.app;
+        p.app = application(s);
         p.names = s.server_names;
         p.tls = s.tls.has_value();
         probe_address(s, p);
@@ -271,7 +271,7 @@ std::optional<CanonicalProbe> application_hsts_probe(const SiteConfig& s) {
     CanonicalProbe p;
     p.site = s.server_names.front();
     p.canonical = s.canonical_redirect ? s.canonical : p.site;  // another name is redirected before the application sees it
-    p.app = s.app;
+    p.app = application(s);
     p.names = s.server_names;
     p.tls = true;
     p.note_hsts = s.hsts == SiteConfig::Hsts::unset || s.hsts == SiteConfig::Hsts::application;  // the field goes out: read it there
@@ -306,7 +306,7 @@ std::vector<CanonicalProbe> header_probes(const Config& cfg, const TlsFacts& tls
         CanonicalProbe p;
         p.site = name;
         p.canonical = s.canonical_redirect ? s.canonical : name;  // another name is redirected before the page
-        p.app = s.app;
+        p.app = application(s);
         p.names = s.server_names;
         p.tls = true;
         p.declined = s.response_headers_offer_declined;

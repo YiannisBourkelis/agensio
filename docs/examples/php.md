@@ -1636,17 +1636,19 @@ agensio ctl path-check gallery.example.com /admin/lib/db.php         # 404
 agensio ctl path-check gallery.example.com /uploads/2026/shell.php   # 404
 ```
 
-**On a managed site.** No field covers it: both locations go into the site's root additions
-file, root's (`[[location]]` tables after `site = "gallery.example.com"`, as in
-[Serve files a preset keeps back](#serve-files-a-preset-keeps-back-at-an-address-of-their-own)), and
-`agensio ctl site gallery.example.com` lists what it added. Not beside the rules' `entry_points`:
-the `.php` location they render refuses every script they do not name, in any directory, and
-comes before the additions, so `-t` refuses these.
+**On a managed site.** The directories are a rule, `script_dirs`; no root additions:
 
-**MCP:** `site_show` names the root additions file; `path_check` asks the four paths above;
-`presets_list` shows Drupal's directories. The `rules` field of `site_update` and health's
-`php_any_script_runs` send an agent here when an application's own rules allow scripts by
-directory, and the agent hands the two blocks to root.
+```sh
+agensio ctl site-update gallery.example.com --script-dir / --script-dir /admin/ --yes --reason "scripts directly in these two"
+```
+
+The file it writes holds the two locations above and the denying one. Beside `--entry-point`, which
+names one script wherever it lies, the two lists together are what runs. A change of either waits for
+approval.
+
+**MCP:** `site_update` with `rules.script_dirs` = `["/", "/admin/"]`; `path_check` asks the four paths
+above; `presets_list` shows Drupal's directories. Health's `php_any_script_runs` sends an agent here
+when an application's own rules allow scripts by directory.
 
 **Reference:** [Locations, the reference](../configuration.md#6-locations-the-reference),
 [Drupal](../configuration.md#4c-drupal-app--drupal).
@@ -1782,14 +1784,27 @@ agensio ctl path-check blog.example.com /wp-content/uploads/2026/shell.php    # 
 agensio ctl path-check blog.example.com /wp-login.php                         # runs the script
 ```
 
-**On a managed site.** `site-copy` publishes the file under another name, the preset kept (the
-line at the top). At its own address the site is a file of root's, as above.
+**On a managed site.** The site takes its own copy of the preset's rules, and then leaves one out:
 
-**MCP:** `presets_list` lists what each preset refuses (`refuse`); `path_check` names the pattern
-behind a 404 and whose it is (`refused_by`, `refused_from`); `site_copy` makes the copy.
+```sh
+agensio ctl site-update blog.example.com --from-preset wordpress --yes --reason "our own copy of the rules"
+agensio ctl site-update blog.example.com --refuse-remove /readme.html --yes --reason "the readme is public"
+```
+
+The first changes no answer: the site is `app = "php"` with everything the preset did written as its
+own `rules`. The second waits for a person's approval, whose reason names the path. Here agensio still
+knows the files as WordPress's (the credentials, `site-install`, the login jail), so only the updates
+of the preset are the site's to fetch: health says `preset_copy_behind` with what is missing, and the
+first line again adds it. Back: `agensio ctl site-update blog.example.com --app wordpress --no-rules
+--yes --reason "the preset again"`.
+
+**MCP:** `path_check` names the pattern behind a 404 and whose it is; `site_copy` makes the file's
+copy; `site_update` with `from_preset`: `"wordpress"`, then with the `rules` `site_show` gives less
+`/readme.html`; `health_check` says `preset_copy_behind` when the preset refuses more than the copy.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
 [Refused paths](../configuration.md#6b-refused-paths-refuse),
+[A site's own copy of a preset](../configuration.md#15-control-socket),
 [WordPress](../configuration.md#4-wordpress-app--wordpress).
 
 ## Serve files a preset keeps back at an address of their own

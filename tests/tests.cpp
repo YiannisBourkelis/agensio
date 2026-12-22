@@ -3507,7 +3507,7 @@ static void test_presets() {
     // ms-files.php), a proxied one, a directory below a refused one, a suffix one for a refused ending.
     CHECK(bare_refused("[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\n",
                        "the location /readme.html (exact) can never answer: the wordpress preset's refuse '/readme.html' refuses every path it takes; what "
-                       "the wordpress preset refuses stays refused whatever the site adds; to answer there, write the site without app"));
+                       "the wordpress preset refuses stays refused whatever the site adds; to answer there, a managed site takes its own copy of the preset"));
     CHECK(bare_refused("[[site.location]]\npath = \"/wp-includes/ms-files.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n",
                        "the wordpress preset's refuse '/wp-includes/**/*.php' refuses every path it takes"));
     CHECK(bare_refused("[[site.location]]\npath = \"/wp-config.php\"\nmatch = \"exact\"\n",  // sent as its source, DB_PASSWORD with it (the alpha.163 report's F2)
@@ -4526,7 +4526,7 @@ static void test_served_dir() {
         // once per site as information, with the rule that narrows it.
         const auto any = finding("php_any_script_runs", "app.test");
         CHECK(any != hf.end() && any->severity == "info" && any->fix.find("entry_points") != npos && any->fix.find("refuse") != npos &&
-              any->fix.find("scripts_only_directly_in") != npos);
+              any->fix.find("script_dirs") != npos);
     }
     // The rules' narrowing silences it: entry points (the .php ending denied but for them), a refused
     // .php pattern (PHP refused where the application writes), or scripts only directly in some
@@ -9472,7 +9472,7 @@ static void test_control_sites() {
             for (const char* bad : {R"({"entry_points":["/a//b.php"]})", R"({"entry_points":["/a/../b.php"]})", R"({"entry_points":["/a b.php"]})",
                                     R"({"entry_points":["/x;y.php"]})", R"({"rewrite":["x"]})", R"({"refuse":"/app/"})", R"({"entry_points":["/index.html"]})", R"({"entry_points":["/x/"]})",
                                     R"({"cache":[{"path":"/assets","max_age":10}]})", R"({"cache":[{"path":"/assets/","max_age":-1}]})", R"({"cache":[{"path":"/assets/","max_age":40000000}]})",
-                                    R"({"cache":[{"path":"/assets/","max_age":1.5}]})", R"({"cache":["/assets/"]})", R"({"front_controller":"/index.php"})",
+                                    R"({"cache":[{"path":"/assets/","max_age":1.5}]})", R"({"cache":["/assets/"]})", R"({"front_controller":"/index.html"})",
                                     R"({"entry_points":["/x.php"],"front_controller":"/index.php"})", R"({"refuse":["/api/"],"entry_points":["/api/x.php"]})",
                                     R"({"refuse":["/static/"],"cache":[{"path":"/static/js/","max_age":1}]})"}) {
                 const bool accepted = rules(bad).empty();
@@ -13541,9 +13541,9 @@ static void test_pending_changes() {
         control::ApprovalContext ectx = ctx;
         ectx.current = &ep;
         CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ectx).empty());
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, the front controller) | "));
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
         CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"]}})", ectx),
-                 std::string("changes which PHP files of the site run (entry points, the front controller) | "));
+                 std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
     }
     // As the gate compares: the spec holds the rules as check_rules stored them ("/admin", no slash),
     // the body says "/admin/"; the raw body against the stored spec would read as a rule removed, the
@@ -19286,10 +19286,11 @@ static void test_mcp_texts() {
     CHECK(ask.find("approvals_list with that change's id hands the value out, once") != std::string::npos &&
           approvals.find("an approved secret (a reveal's values, a generated password, a credential file's content) is handed out there, once") != std::string::npos);
     CHECK(texts.instructions.find("site_update (HTTPS, PHP versions,") != std::string::npos);
-    // PHP that runs only directly in some directories (2026-12-19): no field says it, so site_update names
-    // the key among what no field covers, the root additions file's, with how an application's own rules
-    // spell it.
-    CHECK(update.find("PHP that runs only directly in some directories (scripts_only_directly_in") != std::string::npos);
+    // PHP that runs only directly in some directories is rules.script_dirs (docs/design-refusals.md 10), so the
+    // text that sent an agent to root's file for it (2026-12-19) is gone, and a preset's refusal in the way has
+    // the site's own copy of the preset.
+    CHECK(update.find("scripts_only_directly_in") == std::string::npos && update.find("entry_points and script_dirs (the only .php that run)") != std::string::npos &&
+          update.find("takes its own copy of the preset (from_preset") != std::string::npos);
     CHECK(php_versions.find("never root's work or a terminal's: call site_update with php_version") != std::string::npos &&
           php_versions.find("Only installing or removing a version is root's") != std::string::npos);
     {
@@ -21185,6 +21186,401 @@ static void test_preset_refusals() {
     fs::remove_all(dir);
 }
 
+// from_preset (docs/design-refusals.md 10, 2026-12-22): a managed site gets its own copy of a preset, app =
+// "php" with every rule of the preset written as the site's own, so that a line of it can be changed. Judged
+// here by what the two sites answer, path by path, both loaded from the file the control plane writes.
+static void test_preset_copy() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-copy-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "sites.d");
+    std::ofstream(dir / "agensio.toml") << "include = [\"sites.d/*.toml\"]\n";
+    struct App {
+        const char* name;
+        std::vector<const char*> files;    // under the project directory
+        std::vector<const char*> missing;  // asked too, no file there: the front controller answers, or a refusal
+    };
+    const std::vector<App> apps = {
+        {"wordpress",
+         {"index.php", "wp-login.php", "wp-config.php", "wp-config.txt", "xmlrpc.php", "readme.html", "license.txt", "wp-content/db.php", "wp-content/uploads/a.jpg", "wp-content/uploads/a.php",
+          "wp-content/uploads/a.svg", "wp-content/uploads/a.log", "wp-content/plugins/p/p.php", "wp-content/plugins/p/p.css", "wp-content/debug.log", "wp-includes/x.js", "wp-includes/x.php",
+          "wp-includes/theme-compat/x.php", "wp-admin/index.php", "wp-admin/admin-ajax.php", "wp-admin/load-styles.php", "wp-admin/css/login.css", "wp-admin/css/x.php", "wp-admin/images/a.png",
+          "wp-admin/includes/x.php", "dump.sql", "x.phtml", ".htaccess", ".env"},
+         {"/", "/a-post/", "/a-post", "/x.php", "/WP-CONTENT/uploads/a.PHP", "/wp-config.php.bak", "/index.php/a.sql", "/wp-content/none.css", "/.git/config"}},
+        {"laravel",
+         {"public/index.php", "public/other.php", "public/build/a.js", "public/build/a.php", "public/css/a.css", "public/robots.txt", "public/dump.sql", ".env", "storage/logs/laravel.log", "config/app.php"},
+         {"/", "/posts/1", "/x.php", "/.env", "/storage/a.jpg", "/build", "/index.php/a", "/../.env"}},
+        {"drupal",
+         {"web/index.php", "web/update.php", "web/autoload.php", "web/core/install.php", "web/core/lib/Drupal.php", "web/core/lib/x.txt", "web/core/misc/a.js", "web/core/modules/statistics/statistics.php",
+          "web/core/modules/a/a.php", "web/core/modules/a/a.module", "web/core/modules/a/a.info.yml", "web/themes/t/t.theme", "web/themes/t/t.css", "web/themes/t/package.json",
+          "web/sites/default/settings.php", "web/sites/default/files/a.jpg", "web/sites/default/files/a.php", "web/modules/m/m.php", "web/vendor/composer/installed.json", "web/robots.txt",
+          "composer.json", "vendor/autoload.php"},
+         {"/", "/node/1", "/user/login", "/sites/default/files/styles/a.jpg", "/x.php", "/core/x.php", "/composer.json", "/Vendor/x", "/index.php/node/1"}},
+        {"grav",
+         {"index.php", "setup.php", "logs/grav.log", "backup/a.zip", "cache/a.css", "bin/grav", "system/defines.php", "system/assets/a.js", "system/assets/a.yaml", "vendor/a/a.css", "vendor/a/a.md",
+          "user/pages/01.home/a.md", "user/pages/01.home/a.jpg", "user/themes/t/a.css", "user/themes/t/a.php", "user/themes/t/a.twig", "user/accounts/admin.yaml", "user/accounts/a.png",
+          "user/accounts/a.svg", "user/accounts/a.html", "user/data/a.pdf", "user/data/a.json", "user/data/a.svg", "user/config/site.yaml", "user/env/s/config/x.css", "images/a.jpg", "images/a.sh",
+          "assets/a.css", "assets/a.php", "LICENSE.txt", "robots.txt"},
+         {"/", "/blog/post", "/admin", "/images/none.jpg", "/assets/none.css", "/x.php", "/tmp/x", "/USER/accounts/admin.YAML"}},
+    };
+    for (const App& a : apps)
+        for (const char* f : a.files) {
+            fs::create_directories((dir / a.name / f).parent_path());
+            std::ofstream(dir / a.name / f) << "x";
+        }
+    Config cfg;
+    cfg.config_path = dir / "agensio.toml";
+    std::string err;
+    auto parsed = [](const std::string& text) {
+        json::Value v;
+        std::string why;
+        CHECK(json::parse(text, v, why));
+        return v;
+    };
+    // One request applied, as site_create and site_update apply it: "" or why it is refused.
+    auto apply = [&](control::SiteSpec& spec, const std::string& text) {
+        err.clear();
+        const auto needs = control::apply_request(parsed(text), cfg, spec, err);
+        if (!err.empty()) return err;
+        std::string open;
+        for (const auto& d : needs) open += "needs " + d.field + " (" + d.suggestion + ") ";
+        return open;
+    };
+    auto created = [&](const std::string& app, const std::string& more = "") {
+        control::SiteSpec spec;
+        const std::string why = apply(spec, "{\"domain\":\"a.test\",\"https\":\"none\",\"no_user\":true,\"php_socket\":\"unix:/run/php/fpm.sock\",\"listen_plain\":\"127.0.0.1:18080\",\"root\":\"" +
+                                                (dir / app).string() + "\"" + more + "}");
+        if (!why.empty()) std::printf("  preset copy: %s: %s\n", app.c_str(), why.c_str());
+        CHECK_EQ(why, std::string());
+        return spec;
+    };
+    auto load = [&](const control::SiteSpec& spec) {
+        std::ofstream(dir / "sites.d" / "a.test.toml") << control::render_site(spec, "x");
+        Config c = load_config(dir / "agensio.toml");
+        for (const auto& h : c.held_back) std::printf("  preset copy: %s\n%s\n", h.error.c_str(), control::render_site(spec, "x").c_str());
+        CHECK(c.sites.size() == 1);
+        return c;
+    };
+    // What a path gets: the decision, the file, the script, the rule on the client's address, the fields.
+    auto answer = [&](const Config& c, const std::string& path) {
+        std::string why;
+        const json::Value v = control::path_check(c, c.sites.at(0), path, why);
+        std::string out(v.get("decision"));
+        for (const char* k : {"file", "script", "refused_by"})
+            if (v[k].is_string()) out += std::string(" ") + k + "=" + std::string(v.get(k));
+        if (!v["access"].is_null()) out += " access=" + std::string(v["access"].get("path")) + (v["access"]["allow"].items().empty() ? "" : std::string(v["access"]["allow"].items()[0].str()));
+        if (!v["auth"].is_null()) out += " auth=" + std::string(v["auth"].get("path"));
+        std::vector<std::string> fields;
+        for (const auto& f : v["response_headers"].items()) fields.push_back(" " + std::string(f.get("field")) + "=" + std::string(f.get("verb")) + ":" + std::string(f.get("value")));
+        std::sort(fields.begin(), fields.end());
+        for (const auto& f : fields) out += f;
+        return out;
+    };
+    // The paths of an application's tree as asked: a file outside the served directory is not one.
+    auto paths = [&](const App& a) {
+        const std::string served = a.name == std::string("laravel") ? "public" : a.name == std::string("drupal") ? "web" : "";
+        std::vector<std::string> out(a.missing.begin(), a.missing.end());
+        for (const std::string f : a.files)
+            if (served.empty() || f.starts_with(served + "/")) out.push_back(served.empty() ? "/" + f : f.substr(served.size()));
+        return out;
+    };
+    auto same = [&](const char* what, const App& a, const Config& preset, const Config& copy) {
+        for (const std::string& p : paths(a)) {
+            const std::string x = answer(preset, p), y = answer(copy, p);
+            if (x != y) std::printf("  preset copy, %s, %s: %s\n    preset %s\n    copy   %s\n", a.name, what, p.c_str(), x.c_str(), y.c_str());
+            CHECK(x == y);
+        }
+        auto a1 = secret_paths(preset.sites.at(0)), a2 = secret_paths(copy.sites.at(0));
+        std::sort(a1.begin(), a1.end());
+        std::sort(a2.begin(), a2.end());
+        // What is a credential does not depend on who wrote the rules; a copy that names web/ guards the project's
+        // own .env and .git too, as any site with a served directory does.
+        CHECK(std::includes(a2.begin(), a2.end(), a1.begin(), a1.end()));
+    };
+    // Each preset's site copied, and the same site made as a copy at once: the answers of the preset's own.
+    for (const App& a : apps) {
+        const std::string app = a.name;
+        control::SiteSpec spec = created(app, ",\"app\":\"" + app + "\"");
+        const Config preset = load(spec);
+        const std::string rules_before = spec.rules.dump();
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"" + app + "\"}"), std::string());
+        CHECK(spec.app == "php" && spec.rules.dump() != rules_before);
+        const Config copy = load(spec);
+        same("copied", a, preset, copy);
+        const control::SiteSpec at_once = created(app, ",\"from_preset\":\"" + app + "\"");
+        CHECK(at_once.rules.dump() == spec.rules.dump() && at_once.served_dir == spec.served_dir && at_once.to_json()["copied_from"].dump() == spec.to_json()["copied_from"].dump());
+        // Everything it says is the site's own: no pattern is the preset's but the plain PHP ones, no location of
+        // it, and the file names what it is a copy of.
+        const json::Value shown = control::site(copy, copy.sites[0], 0);
+        CHECK(shown.get("app") == "php" && shown.get("copied_from") == app && shown.get("copied_from_version") == AGENSIO_VERSION);
+        for (const auto& p : shown["refuse_preset"].items()) {
+            const std::vector<std::string> base = preset_patterns("php");
+            CHECK(std::find(base.begin(), base.end(), std::string(p.str())) != base.end());
+        }
+        for (const auto& l : shown["locations"].items())
+            if (l.get("from") != "rules" && l.get("from") != "preset:php") std::printf("  preset copy, %s: %s from '%s'\n", a.name, std::string(l.get("path")).c_str(), std::string(l.get("from")).c_str());
+        const std::string text = control::render_site(spec, "x");
+        CHECK(text.find("a copy of the " + app + " preset, agensio " + AGENSIO_VERSION) != std::string::npos && text.find("\napp = \"php\"\n") != std::string::npos);
+        // The first line gives the same site back.
+        control::SiteSpec back;
+        CHECK(control::SiteSpec::from_json(spec.to_json(), back) && control::render_site(back, "x") == text);
+        // Health knows what runs there: the files are the preset's application, its credentials its credentials.
+        for (const auto& f : control::health_findings(copy, copy, false, std::time(nullptr)))
+            if (f.code == "preset_mismatch" || f.code == "php_any_script_runs" || f.code == "preset_copy_behind") {
+                std::printf("  preset copy, %s: health says %s: %s\n", a.name, f.code.c_str(), f.message.c_str());
+                CHECK(false);
+            }
+    }
+    const App &wp = apps[0], &gv = apps[3];
+
+    // The reason to copy: a line of the preset's is the site's to take out.
+    {
+        control::SiteSpec spec = created("wordpress", ",\"from_preset\":\"wordpress\"");
+        CHECK(answer(load(spec), "/readme.html").starts_with("refused"));
+        json::Value rules = json::Value::object(), refuse = json::Value::array();
+        for (const auto& [k, v] : spec.rules.members())
+            if (k != "refuse") rules.set(k, v);
+        for (const auto& p : spec.rules["refuse"].items())
+            if (p.str() != "/readme.html") refuse.push(p);
+        rules.set("refuse", refuse);
+        CHECK_EQ(apply(spec, "{\"rules\":" + rules.dump() + "}"), std::string());
+        const Config c = load(spec);
+        CHECK(answer(c, "/readme.html").starts_with("static") && answer(c, "/license.txt").starts_with("refused"));
+        // Its own decision: nothing the preset gained since, so health says nothing, and copying again leaves it.
+        auto behind = [&](const Config& cc) {
+            for (const auto& f : control::health_findings(cc, cc, false, std::time(nullptr)))
+                if (f.code == "preset_copy_behind") return f.message + " | " + f.fix;
+            return std::string();
+        };
+        CHECK_EQ(behind(c), std::string());
+        const std::string kept = spec.rules.dump();
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"wordpress\"}"), std::string());
+        CHECK_EQ(spec.rules.dump(), kept);
+        // A copy made by an agensio whose preset did not refuse license.txt yet: said, with the way, and copying
+        // again brings that pattern alone; not said where a pattern of the site's covers it.
+        json::Value v = spec.to_json(), from = v["copied_from"], had = json::Value::array(), older = json::Value::array();
+        for (const auto& p : from["refuse"].items())
+            if (p.str() != "/license.txt") had.push(p);
+        CHECK(had.items().size() + 1 == from["refuse"].items().size());
+        for (const auto& p : v["rules"]["refuse"].items())
+            if (p.str() != "/license.txt") older.push(p);
+        from.set("refuse", had).set("version", "0.1.0-alpha.1");
+        json::Value r2 = v["rules"];
+        r2.set("refuse", older);
+        v.set("copied_from", from).set("rules", r2);
+        control::SiteSpec old;
+        CHECK(control::SiteSpec::from_json(v, old));
+        const std::string said = behind(load(old));
+        CHECK(said.find("/license.txt") != std::string::npos && said.find("0.1.0-alpha.1") != std::string::npos && said.find("from_preset") != std::string::npos && said.find("readme.html") == std::string::npos);
+        control::SiteSpec again = old;
+        CHECK_EQ(apply(again, "{\"from_preset\":\"wordpress\"}"), std::string());
+        CHECK(again.rules["refuse"].items().size() == older.items().size() + 1 && again.to_json()["copied_from"].get("version") == AGENSIO_VERSION && behind(load(again)).empty());
+        CHECK(answer(load(again), "/readme.html").starts_with("static") && answer(load(again), "/license.txt").starts_with("refused"));
+        older.push("/license.*");
+        r2.set("refuse", older);
+        v.set("rules", r2);
+        CHECK(control::SiteSpec::from_json(v, old));
+        CHECK_EQ(behind(load(old)), std::string());
+        // Another app is no copy any more; php, which it is, keeps it one.
+        CHECK_EQ(apply(again, "{\"app\":\"php\"}"), std::string());
+        CHECK(!again.to_json()["copied_from"].is_null());
+        CHECK_EQ(apply(again, "{\"app\":\"wordpress\"}"), std::string());
+        CHECK(again.to_json()["copied_from"].is_null());
+    }
+
+    // What the site had stays: its rules, its admin rule with what the login page needs, its lifetimes, its login paths.
+    {
+        control::SiteSpec spec = created("wordpress", ",\"app\":\"wordpress\",\"login_paths\":[\"/members/login\"],\"rules\":{\"refuse\":[\"/private/\"],\"admin\":{\"allow\":[\"203.0.113.7\"]},"
+                                                      "\"cache\":[{\"path\":\"/wp-includes/\",\"max_age\":60}]},\"response_headers\":[{\"path\":\"/wp-content/uploads\",\"set\":{\"X-A\":\"1\"}}]");
+        const Config preset = load(spec);
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"wordpress\"}"), std::string());
+        const Config copy = load(spec);
+        same("with rules", wp, preset, copy);
+        CHECK(answer(copy, "/wp-admin/index.php").find("access=/wp-admin203.0.113.7") != std::string::npos && answer(copy, "/wp-admin/admin-ajax.php").find("203.0.113.7") == std::string::npos);
+        CHECK(answer(copy, "/wp-content/uploads/a.jpg").find("max-age=604800") != std::string::npos && answer(copy, "/wp-content/uploads/a.jpg").find("X-A=set:1") != std::string::npos);
+        const json::Value shown = control::site(copy, copy.sites[0], 0);
+        std::string lp;
+        for (const auto& p : shown["login_paths"].items()) lp += std::string(p.str()) + " ";
+        CHECK_EQ(lp, std::string("/members/login /wp-login.php /xmlrpc.php "));
+        CHECK(shown["refuse"].items().size() > 1 && shown["refuse"].items()[0].str() == "/private/");
+        // An address rule of the site's own on /wp-admin gets the same openings, and one the site names wins.
+        spec = created("wordpress", ",\"app\":\"wordpress\",\"rules\":{\"restricted\":[{\"path\":\"/wp-admin\",\"allow\":[\"203.0.113.7\"]},{\"path\":\"/wp-admin/css\",\"allow\":[\"203.0.113.8\"]}]}");
+        const Config p2 = load(spec);
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"wordpress\"}"), std::string());
+        same("restricted", wp, p2, load(spec));
+        // Entry points the site had already decide which .php run, beside the preset's own (Drupal's one script).
+        spec = created("drupal", ",\"app\":\"drupal\",\"rules\":{\"entry_points\":[\"/index.php\",\"/update.php\"]}");
+        const Config p3 = load(spec);
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"drupal\"}"), std::string());
+        CHECK(spec.rules["script_dirs"].is_null());
+        const Config c3 = load(spec);
+        for (const char* p : {"/index.php", "/update.php", "/core/install.php", "/core/modules/statistics/statistics.php", "/node/1"}) CHECK_EQ(answer(c3, p), answer(p3, p));
+    }
+
+    // Drupal's served directory: web/ where index.php is there, the root where it is there, else asked.
+    {
+        CHECK(created("drupal", ",\"from_preset\":\"drupal\"").served_dir == "web");
+        fs::create_directories(dir / "flat");
+        std::ofstream(dir / "flat" / "index.php") << "x";
+        CHECK(created("flat", ",\"from_preset\":\"drupal\"").served_dir.empty());
+        fs::create_directories(dir / "empty");
+        control::SiteSpec spec;
+        const std::string base = "{\"domain\":\"a.test\",\"https\":\"none\",\"no_user\":true,\"php_socket\":\"unix:/run/php/fpm.sock\",\"root\":\"" + (dir / "empty").string() + "\",\"from_preset\":\"drupal\"";
+        CHECK_EQ(apply(spec, base + "}"), std::string("needs served_dir (web) "));
+        spec = {};
+        CHECK_EQ(apply(spec, base + ",\"served_dir\":\"web\"}"), std::string());
+        spec = {};
+        CHECK_EQ(apply(spec, base + ",\"served_dir\":\"\"}"), std::string());
+        // Laravel's is always public/; its .env is the project's, as the preset has it.
+        const control::SiteSpec lv = created("laravel", ",\"from_preset\":\"laravel\"");
+        CHECK(lv.served_dir == "public" && lv.env_file == ".env");
+    }
+
+    // What it refuses, with the way to what was meant.
+    auto refused = [&](const std::string& more, std::initializer_list<std::string_view> needles) {
+        control::SiteSpec spec;
+        const std::string why = apply(spec, "{\"domain\":\"a.test\",\"https\":\"none\",\"no_user\":true,\"php_socket\":\"unix:/run/php/fpm.sock\",\"root\":\"" + (dir / "grav").string() + "\"" + more + "}");
+        bool ok = !err.empty();
+        for (const std::string_view n : needles) ok = ok && why.find(n) != std::string::npos;
+        if (!ok) std::printf("  preset copy, wanted \"%s\": %s\n", std::string(*needles.begin()).c_str(), why.empty() ? "taken" : why.c_str());
+        CHECK(ok);
+    };
+    refused(",\"from_preset\":\"php\"", {"nothing to copy", "app"});
+    refused(",\"from_preset\":\"static\"", {"nothing to copy"});
+    refused(",\"from_preset\":\"rails\"", {"rails", "tasks", "app"});
+    refused(",\"from_preset\":\"proxy\"", {"proxy"});
+    refused(",\"from_preset\":\"joomla\"", {"wordpress, laravel, drupal or grav"});
+    refused(",\"from_preset\":7", {"wordpress, laravel, drupal or grav"});
+    refused(",\"from_preset\":\"grav\",\"app\":\"grav\"", {"from_preset", "app"});
+    refused(",\"from_preset\":\"grav\",\"rules\":{\"refuse\":[\"/a/\"]}", {"from_preset", "rules", "a call of its own"});
+    CHECK(std::find(control::site_request_fields().begin(), control::site_request_fields().end(), "from_preset") != control::site_request_fields().end());
+
+    // The two fields the copies need, usable by any site.
+    auto rules_of = [&](const std::string& app, const std::string& rules) {
+        control::SiteSpec spec = created("grav", ",\"app\":\"" + app + "\"");
+        const std::string why = apply(spec, "{\"rules\":" + rules + "}");
+        return err.empty() ? std::string() : why;
+    };
+    auto rule_refused = [&](const std::string& app, const std::string& rules, std::initializer_list<std::string_view> needles) {
+        const std::string why = rules_of(app, rules);
+        bool ok = !why.empty();
+        for (const std::string_view n : needles) ok = ok && why.find(n) != std::string::npos;
+        if (!ok) std::printf("  preset copy, %s %s, wanted \"%s\": %s\n", app.c_str(), rules.c_str(), std::string(*needles.begin()).c_str(), why.empty() ? "taken" : why.c_str());
+        CHECK(ok);
+    };
+    auto rule_taken = [&](const std::string& app, const std::string& rules) {
+        const std::string why = rules_of(app, rules);
+        if (!why.empty()) std::printf("  preset copy, %s %s: %s\n", app.c_str(), rules.c_str(), why.c_str());
+        CHECK(why.empty());
+    };
+    // script_dirs: the scripts directly in a directory run, no other .php anywhere.
+    {
+        control::SiteSpec spec = created("grav", ",\"app\":\"php\",\"rules\":{\"script_dirs\":[\"/\",\"/system/\"],\"entry_points\":[\"/user/themes/t/a.php\"],\"front_controller\":\"/index.php\"}");
+        const Config c = load(spec);
+        auto decided = [&](const char* p) { return answer(c, p).substr(0, answer(c, p).find(' ')); };
+        CHECK(decided("/index.php") == "runs" && decided("/setup.php") == "runs" && decided("/system/defines.php") == "runs" && decided("/user/themes/t/a.php") == "runs");
+        CHECK(decided("/assets/a.php") == "not_found" && decided("/user/themes/a.php") == "not_found" && decided("/blog/post") == "runs");
+        const json::Value shown = control::site(c, c.sites[0], 0);
+        std::size_t dirs = 0;
+        for (const auto& l : shown["locations"].items())
+            if (!l["scripts_only_directly_in"].is_null()) {
+                ++dirs;
+                CHECK_EQ(std::string(l.get("from")), std::string("rules"));
+            }
+        CHECK(dirs == 2);
+    }
+    rule_taken("php", R"({"script_dirs":["/","/"]})");
+    rule_refused("static", R"({"script_dirs":["/"]})", {"rules.script_dirs", "PHP preset"});
+    rule_refused("php", R"({"script_dirs":"/"})", {"rules.script_dirs", "list"});
+    rule_refused("php", R"({"script_dirs":["/system"]})", {"'/system/'"});
+    rule_refused("php", R"({"script_dirs":["system/"]})", {"rules.script_dirs"});
+    rule_refused("php", R"({"script_dirs":["/a/../b/"]})", {"rules.script_dirs"});
+    rule_refused("php", R"({"script_dirs":["/system/"],"refuse":["/system/"]})", {"rules.script_dirs", "refuse '/system/'"});
+    // only_endings: below a directory nothing else is served.
+    {
+        control::SiteSpec spec = created("grav", ",\"app\":\"php\",\"rules\":{\"only_endings\":[{\"path\":\"/user/data/\",\"endings\":[\".pdf\",\".JPG\"]}],\"refuse\":[\"/user/data/**/*.php\"]}");
+        CHECK(spec.rules["only_endings"].items().size() == 1 && spec.rules["only_endings"].items()[0]["endings"].items()[1].str() == ".jpg");
+        const Config c = load(spec);
+        CHECK(answer(c, "/user/data/a.pdf").starts_with("static") && answer(c, "/user/data/a.json").starts_with("refused") && answer(c, "/user/data/a.svg").starts_with("refused"));
+        const json::Value shown = control::site(c, c.sites[0], 0);
+        for (const auto& l : shown["locations"].items())
+            if (l.get("path") == "/user/data/") CHECK(l.get("from") == "rules" && l["serves_only"].items().size() == 2);
+    }
+    rule_taken("static", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}]})");
+    rule_taken("laravel", R"({"only_endings":[{"path":"/media/","endings":[".pdf"]}]})");  // no .php but the front controller runs
+    rule_taken("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}],"entry_points":["/index.php"]})");
+    // A .php there would still run: said with the pattern.
+    rule_refused("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}]})", {"/user/data/**/*.php"});
+    rule_refused("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}],"entry_points":["/user/data/a.php"]})", {"rules.only_endings", "/user/data/a.php"});
+    rule_refused("node", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}]})", {"rules.only_endings"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data","endings":[".pdf"]}]})", {"'/user/data/'"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","endings":["pdf"]}]})", {"'.pdf'"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","endings":[".php"]}]})", {".php"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","endings":[]}]})", {"rules.only_endings"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","endings":[".p*"]}]})", {"rules.only_endings"});
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","ending":[".pdf"]}]})", {"did you mean 'endings'"});
+    rule_refused("static", R"({"only_endings":[{"path":"/a/","endings":[".pdf"]},{"path":"/a/","endings":[".jpg"]}]})", {"twice"});
+    rule_refused("static", R"({"only_endings":[{"path":"/a/","endings":[".pdf"]}],"refuse":["/a/"]})", {"refuse '/a/'"});
+    // Where the preset itself says which endings a directory serves, the site's copy is where to change it.
+    rule_refused("grav", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf",".svg"]}]})", {"grav preset", "from_preset"});
+    // A front controller the site runs already needs no entry point named; one it does not run is refused.
+    rule_taken("php", R"({"front_controller":"/index.php"})");
+    rule_taken("php", R"({"front_controller":"/index.php","script_dirs":["/"]})");
+    rule_taken("grav", R"({"front_controller":"/index.php"})");
+    rule_refused("grav", R"({"front_controller":"/setup.php"})", {"rules.front_controller", "/setup.php"});
+    rule_refused("php", R"({"front_controller":"/index.php","script_dirs":["/system/"]})", {"rules.front_controller", "/index.php"});
+    rule_refused("php", R"({"front_controller":"/index.php","entry_points":["/x.php"]})", {"rules.front_controller", "/index.php"});
+    rule_refused("php", R"({"front_controller":"/index.php","refuse":["/index.php"]})", {"/index.php"});
+
+    // What waits for a person's code: a copy of what the site runs already does not, another application does, and
+    // so does what a copy's own lists let through afterwards.
+    {
+        control::SiteSpec cur = created("grav", ",\"app\":\"grav\"");
+        control::ApprovalContext ctx;
+        ctx.current = &cur;
+        auto reasons = [&](const std::string& path, const std::string& text) {
+            std::string all;
+            for (const auto& r : control::approval_reasons(path, "", parsed(text), ctx)) all += r + " | ";
+            return all;
+        };
+        CHECK_EQ(reasons("/v1/sites/a.test", R"({"from_preset":"grav"})"), std::string());
+        CHECK(reasons("/v1/sites/a.test", R"({"from_preset":"wordpress"})").find("app grav becomes a copy of the wordpress preset") != std::string::npos);
+        CHECK_EQ(apply(cur, R"({"from_preset":"grav"})"), std::string());
+        CHECK_EQ(reasons("/v1/sites/a.test", R"({"from_preset":"grav"})"), std::string());
+        CHECK(reasons("/v1/sites/a.test", R"({"from_preset":"drupal"})").find("a copy of the grav preset becomes a copy of the drupal preset") != std::string::npos);
+        auto with = [&](const char* key, const json::Value* value) {  // the copy's rules, one of them another or gone
+            json::Value r = json::Value::object();
+            for (const auto& [k, v] : cur.rules.members())
+                if (k != key) r.set(k, v);
+            if (value) r.set(key, *value);
+            return reasons("/v1/sites/a.test", "{\"rules\":" + r.dump() + "}");
+        };
+        const json::Value same_list = cur.rules["only_endings"];
+        CHECK_EQ(with("only_endings", &same_list), std::string());
+        const json::Value fewer = parsed(R"([{"path":"/user/accounts/","endings":[".png"]},{"path":"/user/data/","endings":[".pdf"]}])");
+        CHECK_EQ(with("only_endings", &fewer), std::string());
+        const json::Value more = parsed(R"([{"path":"/user/accounts/","endings":[".png",".yaml"]},{"path":"/user/data/","endings":[".pdf"]}])");
+        CHECK(with("only_endings", &more).find("serves .yaml files below /user/accounts/") != std::string::npos);
+        CHECK(with("only_endings", nullptr).find("serves every kind of file below /user/accounts/, /user/data/") != std::string::npos);
+        const json::Value dirs = parsed(R"(["/"])");
+        CHECK(with("script_dirs", &dirs).find("changes which PHP files of the site run") != std::string::npos);
+        // A new site over files: the copy runs what is there, as the preset would.
+        control::ApprovalContext full;
+        full.root = control::RootState::holds_files;
+        ctx = full;
+        CHECK(reasons("/v1/sites", "{\"domain\":\"b.test\",\"root\":\"/srv/b\",\"from_preset\":\"grav\"}").find("the directory /srv/b is not empty") != std::string::npos);
+    }
+
+    // The differences there are, held as documented (docs/configuration.md 4d): below a directory where the preset
+    // answers a missing file itself, the copy's front controller does.
+    {
+        const Config preset = load(created("wordpress", ",\"app\":\"wordpress\"")), copy = load(created("wordpress", ",\"from_preset\":\"wordpress\""));
+        CHECK(answer(preset, "/wp-content/uploads/none.jpg").starts_with("not_found") && answer(copy, "/wp-content/uploads/none.jpg").starts_with("runs"));
+    }
+    (void)gv;
+    fs::remove_all(dir);
+}
+
 // A refusal is a line of `refuse` and nothing else (docs/design-refusals.md step 4, 2026-12-22): `final`,
 // `deny_suffixes`, a deny on an exact or prefix location and a managed site's rules.private are gone, each
 // refused at load with the line that says it now where the administrator would look for it.
@@ -22954,6 +23350,7 @@ int main() {
     test_has_ending();
     test_preset_refusals();
     test_refusals_are_refuse();
+    test_preset_copy();
     test_never_served();
     test_h2_frame_and_settings();
     test_hpack();

@@ -1073,7 +1073,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   password once by id), the trash's deletes, and a `site_update` judged against the managed spec
   (`ApprovalContext`: `app`/`root`/`served_dir`/entry points/front controller changed, `upstream`
   changed, a redirect to a host not the site's, a protection removed or widened, since alpha.165 a pattern
-  taken out of `rules.refuse` that nothing left covers, `refusals_removed`) or a `site_create`
+  taken out of `rules.refuse` that nothing left covers, `refusals_removed`, or more endings in
+  `rules.only_endings`, `endings_widened`; a copy of the same application's preset is free) or a `site_create`
   whose root runs files, whose upstream is off the host or with a redirect elsewhere; the suites
   approve through `tests/approve-lib.sh` (`gated`, `cpost`) and `tests/approve-code.py`.
 - **The site's files** (F12, alpha.120, `services/files.*`, `services/history.*`, design section 3
@@ -1197,6 +1198,16 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `site_update` `rules`, `site_show` shows them. `tests/kanboard-install.sh` (the
   `agensio-devbox:php` image: agensio-devbox plus php8.4-sqlite3, mbstring, gd, xml, zip,
   curl) installs Kanboard 1.2.54 through the control plane. Security page row 35.
+  Since step 5 (alpha.165, `docs/design-refusals.md` 10 and 10.1) also `script_dirs` (a `.php` suffix
+  location with `scripts_only_directly_in` each) and `only_endings` (a static location with
+  `allow_suffixes`), `front_controller` any script the site runs, and **a site's own copy of a preset**:
+  the request field `from_preset` (wordpress, laravel, drupal, grav; ctl `--from-preset`; never beside
+  `app` or `rules`) has `control/preset_copy.*` write the preset (`preset_patterns`, `preset_rules`) into
+  the site's rules on `app = "php"`, the site's own staying; `SiteSpec::copied_from` keeps the preset, the
+  version and the copied patterns, so a second copy adds only what the preset refuses since, and health
+  says `preset_copy_behind`. What agensio knows about the files (credentials, requirements, admin paths,
+  jails, the source) asks `application(site)`, the copied preset or `app`; routing never does. ctl
+  `--refuse-remove` takes one pattern out and keeps the others.
 - **Root additions** (2026-10-02, design section 20, `docs/configuration.md` 15): a root-owned
   `sites.d/<domain>.root.toml` (top-level `site = "<domain>"`, then `[[location]]` tables with
   any location key) extends a managed site with what no field covers, the ISPConfig

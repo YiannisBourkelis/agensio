@@ -568,7 +568,7 @@ ProtectionInput protection_input(const Config& cfg, const UidLookup& uid_of, std
         FailureJail fj;
         std::string root;
         for (const auto& s : cfg.sites)
-            if (s.app == t.app && !s.server_names.empty()) {
+            if (application(s) == t.app && !s.server_names.empty()) {
                 add_unique(fj.sites, s.server_names.front());
                 if (root.empty()) root = s.root;
             }
@@ -604,7 +604,7 @@ ProtectionInput protection_input(const Config& cfg, const UidLookup& uid_of, std
             };
             std::vector<std::string> groups;
             for (const auto& s : cfg.sites) {
-                if (s.app != t.app || s.server_names.empty()) continue;
+                if (application(s) != t.app || s.server_names.empty()) continue;
                 const std::string& name = s.server_names.front();
                 if (s.user.empty()) {
                     fj.unidentified.push_back(name + " (no account of its own: the site's user is not set)");

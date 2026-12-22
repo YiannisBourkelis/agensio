@@ -230,7 +230,7 @@ std::vector<std::string> secret_paths(const SiteConfig& site) {
     if (site.root.empty()) return out;
     const std::string project = site.pool.open_basedir.empty() ? (site.project_root.empty() ? site.root : site.project_root) : site.pool.open_basedir.front();
     out.push_back(site.root + "/.git");
-    if (site.app == "laravel") {
+    if (application(site) == "laravel") {
         for (const char* rel : {"/.env", "/config", "/storage", "/.git"}) out.push_back(project + rel);
     } else {
         out.push_back(site.root + "/.env");
@@ -239,7 +239,7 @@ std::vector<std::string> secret_paths(const SiteConfig& site) {
         if (!site.served_dir.empty())
             for (const char* rel : {"/.env", "/.git"}) out.push_back(project + rel);
     }
-    for (const auto& rel : preset_secrets(site.app)) out.push_back(site.root + rel);
+    for (const auto& rel : preset_secrets(application(site))) out.push_back(site.root + rel);
     // The application's .env wherever it lives (shared/.env beside the releases, 2026-11-04).
     if (!site.env_file.empty() && std::find(out.begin(), out.end(), project + "/" + site.env_file) == out.end()) out.push_back(project + "/" + site.env_file);
     return out;
@@ -782,7 +782,7 @@ std::vector<PoolSwitch> pool_switches(const Config& running, const Config& fresh
     std::vector<PoolSwitch> out;
     for (const auto& s : fresh.sites) {
         if (!s.pool.generated || sockets.count(s.pool.socket)) continue;
-        PoolSwitch w{s.server_names.front(), "", s.pool.version, false, s.app, {}};
+        PoolSwitch w{s.server_names.front(), "", s.pool.version, false, application(s), {}};
         if (!s.project_root.empty()) w.dirs.push_back(s.project_root);
         if (s.root != s.project_root) w.dirs.push_back(s.root);
         for (const auto& r : running.sites)

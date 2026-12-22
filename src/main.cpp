@@ -72,6 +72,7 @@ void usage(std::ostream& out = std::cout) {
                  "                      Change (need --yes, take --reason TEXT): reload | logs-reopen |\n"
                  "                      site-create --domain D [--alias A]... [--https auto|none] [--cert F --key F]\n"
                  "                           [--user U|--no-user] [--group G] [--app static|php|laravel|drupal|wordpress|grav|proxy|rails|redmine|django|wagtail|node|laravel-rust|laravel-go]\n"
+                 "                           [--from-preset wordpress|laravel|drupal|grav] (the site's own copy of that preset's rules, in place of --app)\n"
                  "                           [--root DIR] [--served-dir DIR] [--env-file F] [--upstream URL] [--project NAME] [--entry FILE] [--php-socket S] [--php-children N]\n"
                  "                           [--no-served-dir] [--no-env-file] [--no-project] [--no-entry] (site-update: emptied, with a change of app)\n"
                  "                           [--queue-worker|--no-queue-worker] [--scheduler|--no-scheduler] (laravel-rust, laravel-go: those units too)\n"
@@ -114,7 +115,10 @@ void usage(std::ostream& out = std::cout) {
                  "                      site-update NAME --auth PATH | --auth-exact PATH | --auth-open PATH ... [--auth-realm TEXT]\n"
                  "                           [--auth-skip ADDR[,ADDR...]] [--auth-plain-http] | --no-auth (a password; the site's users first)\n"
                  "                           (WordPress, Drupal: only those addresses reach the admin; --no-restrict-admin)\n"
-                 "                      site-update NAME --refuse PATTERN ... (paths answered 404, gitignore-style; --no-refuse)\n"
+                 "                      site-update NAME --refuse PATTERN ... (paths answered 404, gitignore-style; --no-refuse) |\n"
+                 "                           --refuse-remove PATTERN ... (taken out of the site's list, the others kept)\n"
+                 "                      site-update NAME --entry-point /x.php ... | --script-dir /core/ ... (the only .php that run)\n"
+                 "                           [--front-controller /index.php] [--only-endings /files/=.jpg,.pdf] [--cache /assets/=604800]\n"
                  "                      access-check NAME PATH ADDRESS: what the site's access rules decide for that client\n"
                  "                      path-check NAME PATH: what the site does with PATH and why (refuse, rewrite rule, location, file, script)\n"
                  "                      protection [--nft | --jail | --unit | --filter NAME] [--out FILE]: the firewall\n"
@@ -613,7 +617,7 @@ int main(int argc, char** argv) {
                              "        site-restore ENTRY | trash-delete ENTRY | trash-expire (the trash's entries: `trash` lists them)\n"
                              "        site-create --domain D [--alias A]... [--https auto|none] [--cert F --key F] [--user U|--no-user]\n"
                              "                    (--user: the site's own account, never root, another system account or server.user)\n"
-                             "                    [--group G] [--app NAME] [--root DIR] [--served-dir DIR] [--env-file F] [--upstream URL] [--project NAME] [--entry FILE] [--php-socket S]\n"
+                             "                    [--group G] [--app NAME | --from-preset NAME] [--root DIR] [--served-dir DIR] [--env-file F] [--upstream URL] [--project NAME] [--entry FILE] [--php-socket S]\n"
                              "                    [--php-children N] [--php-version V] [--no-redirect] [--canonical NAME] [--listen-plain A] [--listen-tls A]\n"
                              "                    [--no-served-dir] [--no-env-file] [--no-project] [--no-entry] (site-update: each emptied, as a change\n"
                              "                    of app away from the preset it belongs to needs)\n"
@@ -674,10 +678,18 @@ int main(int argc, char** argv) {
                              "                    @set of [server] trusted_proxies that speaks for this site (a CDN in front of it);\n"
                              "                    given together they replace the site's list; --no-trusted-proxies believes none\n"
                              "                    (visitors connect directly), --trusted-proxies-default goes back to the server's list\n"
-                             "        --entry-point /x.php, --cache PATH=SECONDS[,immutable], --front-controller /x.php\n"
-                             "                    (site-create and site-update, repeatable): an application's own rules, which only\n"
-                             "                    make the site serve less; each replaces its own part (the entry points, the cached\n"
-                             "                    directories, the front controller) and keeps the site's other rules (what is never\n"
+                             "        --from-preset wordpress|laravel|drupal|grav (site-create and site-update, in place of --app): the\n"
+                             "                    preset's rules written into the site as its own, on app = \"php\", so that one of them can\n"
+                             "                    be changed (a file the preset refuses published); the site keeps the rules it has. What the\n"
+                             "                    preset refuses later does not reach a copy by itself: health's preset_copy_behind names it,\n"
+                             "                    and the same flag again adds it. site-create, or a change to another application's rules,\n"
+                             "                    waits for approval where the site's directory holds files\n"
+                             "        --entry-point /x.php, --script-dir DIR, --only-endings DIR=.jpg[,.pdf...], --cache PATH=SECONDS[,immutable],\n"
+                             "                    --front-controller /x.php (site-create and site-update, all but the last repeatable): an\n"
+                             "                    application's own rules. --entry-point and --script-dir name the only .php that run: that\n"
+                             "                    script, or the scripts directly in that directory (/ or /core/), none below it.\n"
+                             "                    --only-endings: below DIR those files are served and nothing else. Each replaces its own\n"
+                             "                    part and keeps the site's other rules (what is never\n"
                              "                    served: --refuse); --no-rules clears them all, with other flags all but theirs;\n"
                              "                    ',immutable' after the seconds (/build/=31536000,immutable)\n"
                              "                    only for a directory whose file names change with their content (RFC 8246)\n"
@@ -706,6 +718,7 @@ int main(int argc, char** argv) {
                              "                    (/ext/*/Resources/Private/), ** any number of directories (/a/**/*.ts); at most\n"
                              "                    128, beside the preset's own, which nothing lifts (site-show); given\n"
                              "                    together they replace the site's list and keep its other rules; --no-refuse clears it.\n"
+                             "                    --refuse-remove PATTERN (site-update, repeatable) takes that one out and keeps the others.\n"
                              "                    A pattern taken out waits for approval, unless another still covers its path\n"
                              "        --redirect \"FROM TO STATUS\", --redirect-exact \"FROM TO STATUS\", --gone FROM (site-create,\n"
                              "                    site-update and path-check, repeatable): path redirects. FROM and everything below it\n"
@@ -844,6 +857,7 @@ int main(int argc, char** argv) {
             bool admin_given = false;  // rules.admin is replaced (--no-restrict-admin: removed)
             agensio::json::Value refuse_list = agensio::json::Value::array();  // --refuse
             bool refuse_given = false;  // --refuse or --no-refuse: rules.refuse is replaced
+            std::vector<std::string> refuse_removed;  // --refuse-remove: taken out of the site's own list
             agensio::json::Value auth_rules = agensio::json::Value::array();  // --auth, --auth-exact, --auth-open
             agensio::json::Value auth_skip = agensio::json::Value::array();   // --auth-skip: every password rule of this command
             std::string auth_realm;                                           // --auth-realm: likewise
@@ -905,6 +919,7 @@ int main(int argc, char** argv) {
                 else if (b == "--ignore-requirements") body.set("ignore_requirements", true);
                 else if (b == "--group") field("group");
                 else if (b == "--app") field("app");
+                else if (b == "--from-preset") field("from_preset");
                 else if (b == "--root") field("root");
                 else if (b == "--upstream") field("upstream");
                 else if (b == "--project") field("project");
@@ -928,6 +943,30 @@ int main(int argc, char** argv) {
                     agensio::json::Value list = rules["entry_points"].is_array() ? rules["entry_points"] : agensio::json::Value::array();
                     list.push(v);
                     rules.set("entry_points", list);
+                    body.set("rules", rules);
+                } else if (b == "--script-dir") {
+                    std::string v; value(v);
+                    app_rules_given = true;
+                    agensio::json::Value rules = body["rules"].is_object() ? body["rules"] : agensio::json::Value::object();
+                    agensio::json::Value list = rules["script_dirs"].is_array() ? rules["script_dirs"] : agensio::json::Value::array();
+                    list.push(v);
+                    rules.set("script_dirs", list);
+                    body.set("rules", rules);
+                } else if (b == "--only-endings") {
+                    std::string v; value(v);
+                    app_rules_given = true;
+                    const std::size_t eq = v.find('=');
+                    if (eq == std::string::npos || eq == 0 || eq + 1 == v.size()) { std::cerr << "ctl: --only-endings needs DIR=.jpg[,.pdf...]\n"; return 2; }
+                    agensio::json::Value endings = agensio::json::Value::array();
+                    for (std::size_t from = eq + 1; from <= v.size();) {
+                        const std::size_t comma = std::min(v.find(',', from), v.size());
+                        if (comma > from) endings.push(v.substr(from, comma - from));
+                        from = comma + 1;
+                    }
+                    agensio::json::Value rules = body["rules"].is_object() ? body["rules"] : agensio::json::Value::object();
+                    agensio::json::Value list = rules["only_endings"].is_array() ? rules["only_endings"] : agensio::json::Value::array();
+                    list.push(agensio::json::Value::object().set("path", v.substr(0, eq)).set("endings", endings));
+                    rules.set("only_endings", list);
                     body.set("rules", rules);
                 } else if (b == "--cache") {
                     std::string v; value(v);
@@ -1013,6 +1052,7 @@ int main(int argc, char** argv) {
                     refuse_list.push(v);
                     refuse_given = true;
                 } else if (b == "--no-refuse") refuse_given = true;
+                else if (b == "--refuse-remove") value(refuse_removed.emplace_back());
                 else if (b == "--login-path") {
                     std::string v; value(v);
                     agensio::json::Value list = body["login_paths"].is_array() ? body["login_paths"] : agensio::json::Value::array();
@@ -1582,10 +1622,14 @@ int main(int argc, char** argv) {
                     return 2;
                 }
             }
-            if (restrict_given || admin_given || refuse_given || auth_given || (app_rules_given && command == "site-update")) {
+            if (restrict_given || admin_given || refuse_given || !refuse_removed.empty() || auth_given || (app_rules_given && command == "site-update")) {
                 if (command != "site-update" || site_name.empty()) {
-                    std::cerr << "ctl: --restrict, --restrict-exact, --no-restrict, the --restrict-admin flags, the --auth flags and --refuse go with"
-                                 " site-update NAME (--refuse with site-create too)\n";
+                    std::cerr << "ctl: --restrict, --restrict-exact, --no-restrict, the --restrict-admin flags, the --auth flags, --refuse and --refuse-remove"
+                                 " go with site-update NAME (--refuse with site-create too)\n";
+                    return 2;
+                }
+                if (!refuse_removed.empty() && (refuse_given || no_rules)) {
+                    std::cerr << "ctl: --refuse-remove takes patterns out of the site's list, --refuse, --no-refuse and --no-rules replace it: give one or the other\n";
                     return 2;
                 }
                 if (admin_given && !admin_rule.members().empty() && admin_rule["allow"].is_null()) {
@@ -1614,8 +1658,22 @@ int main(int argc, char** argv) {
                         if (!(restrict_given && m.first == "restricted") && !(admin_given && m.first == "admin") &&
                             !(refuse_given && m.first == "refuse") && !(auth_given && m.first == "auth") && given[m.first].is_null())
                             merged.set(m.first, m.second);
+                    if (!refuse_removed.empty()) {
+                        agensio::json::Value kept = agensio::json::Value::array();
+                        std::vector<std::string> missing = refuse_removed;
+                        for (const auto& p : site_json["rules"]["refuse"].items()) {
+                            if (std::find(refuse_removed.begin(), refuse_removed.end(), p.str()) == refuse_removed.end()) kept.push(p);
+                            else std::erase(missing, p.str());
+                        }
+                        if (!missing.empty()) {
+                            std::cerr << "ctl: '" << missing.front() << "' is not one of the site's own patterns (ctl site " << site_name
+                                      << ": rules, refuse; a preset's, refuse_preset there, are changed on a copy of it: --from-preset)\n";
+                            return 2;
+                        }
+                        merged.set("refuse", kept);
+                    }
                 }
-                for (const auto& m : given.members()) merged.set(m.first, m.second);  // the parts --entry-point, --cache, --front-controller name
+                for (const auto& m : given.members()) merged.set(m.first, m.second);  // the parts --entry-point, --script-dir, --only-endings, --cache, --front-controller name
                 if (!restrict_rules.items().empty()) merged.set("restricted", restrict_rules);
                 if (!refuse_list.items().empty()) merged.set("refuse", refuse_list);
                 if (admin_given && !admin_rule.members().empty()) merged.set("admin", admin_rule);

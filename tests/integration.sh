@@ -3261,6 +3261,31 @@ check "refuse: a pattern with a '/' inside but none in front is refused with the
 check "refuse: a pattern that refuses the site's index is refused when the change is validated; the site keeps its rules" "yes 404" "$(cpost /v1/sites/rfm.test '{"rules":{"refuse":["*.html"]},"confirm":true,"reason":"rf"}' > /dev/null; grep -q "refuses /index.html" bench/tmp/ctl-reply.json && echo yes) $(rfm /vendor/autoload.php)"
 check "refuse: ctl --refuse replaces the list (/vendor/ is served again, /docs/ refused); --no-refuse clears it" "404 200 200" "$(ctl site-update rfm.test --refuse '/docs/' --yes --reason rf --socket $CS > /dev/null 2>&1; rfm /docs/guide.html) $(rfm /vendor/autoload.php) $(ctl site-update rfm.test --no-refuse --yes --reason rf --socket $CS > /dev/null 2>&1; rfm /docs/guide.html)"
 cpost /v1/sites/rfm.test/delete '{"confirm":true,"reason":"rf"}' > /dev/null
+# A site's own copy of a preset (from_preset, docs/design-refusals.md 10): WordPress's readme.html published by
+# a site whose other refusals stay. The copy changes nothing by itself; the pattern taken out waits for approval.
+wpc() { code -H 'Host: wpcopy.test' "http://127.0.0.1:8109$1"; }
+WPC=$ROOT/bench/tmp/wpcopy; mkdir -p "$WPC/wp-admin"
+for f in index.php wp-login.php wp-config.php readme.html license.txt wp-admin/index.php dump.sql; do echo "$f" > "$WPC/$f"; done
+cpost /v1/sites "{\"domain\":\"wpcopy.test\",\"https\":\"none\",\"user\":null,\"app\":\"wordpress\",\"php_socket\":\"unix:/nonexistent/fpm.sock\",\"root\":\"$WPC\",\"listen_plain\":\"127.0.0.1:8109\",\"confirm\":true,\"reason\":\"copy\"}" > /dev/null
+wpcs() { curl -sS --unix-socket $CS http://control/v1/sites/wpcopy.test | python3 -c 'import json,sys
+d=json.load(sys.stdin); r=d.get("rules", {}).get("refuse", []); print(d["app"], d.get("copied_from"), "/readme.html" in r, "/license.txt" in r)'; }
+check "from_preset: the preset's rules become the site's own and answer the same: readme.html, license.txt, wp-config.php and a dump 404, a script still handed to PHP (502: none runs here)" \
+  "404 200 404 404 404 404 502 php wordpress True True" \
+  "$(wpc /readme.html) $(cpost /v1/sites/wpcopy.test '{"from_preset":"wordpress","confirm":true,"reason":"copy"}') $(wpc /readme.html) $(wpc /license.txt) $(wpc /wp-config.php) $(wpc /dump.sql) $(wpc /wp-login.php) $(wpcs)"
+check "from_preset: the pattern taken out of the copy waits for a person's approval, and then that file alone is public" \
+  "202 answers paths the site refused until now: /readme.html 0 200 404 404 404 php wordpress False True" \
+  "$(curl -sS -o bench/tmp/wpc.json -w '%{http_code}' --unix-socket $CS -X POST -H 'Content-Type: application/json' -d "{\"rules\":$(curl -sS --unix-socket $CS http://control/v1/sites/wpcopy.test | python3 -c 'import json,sys; r=json.load(sys.stdin)["rules"]; r["refuse"].remove("/readme.html"); print(json.dumps(r))'),\"confirm\":true,\"reason\":\"publish\"}" http://control/v1/sites/wpcopy.test) $(python3 -c 'import json; d=json.load(open("bench/tmp/wpc.json")); print(d["needs_approval"][0])'; curl -sS -o /dev/null --unix-socket $CS -X POST -d '{}' "http://control/v1/approvals/$(python3 -c 'import json; print(json.load(open("bench/tmp/wpc.json"))["id"])')/reject") $(ctl site-update wpcopy.test --refuse-remove /readme.html --yes --reason publish --socket $CS > /dev/null 2>&1; echo $?) $(wpc /readme.html) $(wpc /license.txt) $(wpc /wp-config.php) $(wpc /dump.sql) $(wpcs)"
+check "from_preset: ctl --refuse-remove of a pattern the site has not says so and changes nothing" "2 yes 200" \
+  "$(ctl site-update wpcopy.test --refuse-remove /nothing/ --yes --reason x --socket $CS > /dev/null 2> bench/tmp/wpc.err; echo $?) $(grep -q "'/nothing/' is not one of the site's own patterns" bench/tmp/wpc.err && echo yes) $(wpc /readme.html)"
+check "from_preset: refused beside app and beside rules, for php and for a preset that is more than its rules; the site is as it was" "400 400 400 400 yes 200" \
+  "$(cpost /v1/sites/wpcopy.test '{"from_preset":"wordpress","app":"php","confirm":true,"reason":"x"}') $(cpost /v1/sites/wpcopy.test '{"from_preset":"wordpress","rules":{},"confirm":true,"reason":"x"}') $(cpost /v1/sites/wpcopy.test '{"from_preset":"php","confirm":true,"reason":"x"}') $(cpost /v1/sites/wpcopy.test '{"from_preset":"rails","confirm":true,"reason":"x"}') $(grep -q 'a copy would lose them' "$GATED_REPLY" && echo yes) $(wpc /readme.html)"
+check "from_preset: back on the preset the file is refused again, by the preset" "200 404 wordpress None" \
+  "$(cpost /v1/sites/wpcopy.test '{"app":"wordpress","rules":{},"confirm":true,"reason":"back"}') $(wpc /readme.html) $(wpcs | cut -d' ' -f1,2)"
+# The scripts a directory runs, and a directory that serves some endings alone, as ctl writes them.
+printf x > "$WPC/wp-admin/tool.php"; mkdir -p "$WPC/files/deep"; echo x > "$WPC/files/a.pdf"; echo x > "$WPC/files/a.yaml"; echo x > "$WPC/files/deep/x.php"
+check "rules.script_dirs and only_endings from ctl: scripts directly in / and /wp-admin/ run, one below another directory is 404; /files/ serves its .pdf and no .yaml" "0 502 502 404 200 404" \
+  "$(ctl site-update wpcopy.test --app php --script-dir / --script-dir /wp-admin/ --only-endings /files/=.pdf,.jpg --yes --reason dirs --socket $CS > /dev/null 2>&1; echo $?) $(wpc /index.php) $(wpc /wp-admin/tool.php) $(wpc /files/deep/x.php) $(wpc /files/a.pdf) $(wpc /files/a.yaml)"
+cpost /v1/sites/wpcopy.test/delete '{"confirm":true,"reason":"copy"}' > /dev/null
 check "access: the presets catalogue lists each preset's admin paths, the login one marked" "/wp-admin /wp-login.php|login /admin /user/login|login" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; f=lambda a: " ".join(x["path"]+("|login" if x.get("login") else "") for x in p[a]["admin_paths"] if x["path"] in ("/wp-admin","/wp-login.php","/admin","/user/login")); print(f("wordpress"), f("drupal"))')"
 
 # Static rules of the control plane (F7): nothing there spawns a process or opens a port.

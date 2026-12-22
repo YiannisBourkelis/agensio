@@ -95,9 +95,9 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Run one site on another PHP version](examples/php.md#run-one-site-on-another-php-version): `php = { version }` beside `[server] php_version`, a pool per site in its version's php-fpm, `php_versions`.
 - [Send PHP's output as it is produced](examples/php.md#send-phps-output-as-it-is-produced): `buffering = false` and what it costs in PHP children.
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
-- [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. Root additions on a managed site.
+- [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. On a managed site, `--script-dir`.
 - [Add response fields to a preset's directory](examples/php.md#add-response-fields-to-a-presets-directory): a `[[site.response_headers]]` rule at its path; the preset's location and its own rules stay. On a managed site, the `response_headers` field.
-- [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): WordPress's `readme.html` under another name with `site-copy`, or the site written without `app` from what `--explain` prints.
+- [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): WordPress's `readme.html` under another name with `site-copy`, or at its own address: a managed site's own copy of the preset (`--from-preset`), a site file written without `app` from what `--explain` prints.
 - [Serve files a preset keeps back at an address of their own](examples/php.md#serve-files-a-preset-keeps-back-at-an-address-of-their-own): an `alias` location with `allow_suffixes` (a Grav theme's `.json`), the preset kept. Root additions on a managed site.
 
 ## Applications behind the proxy

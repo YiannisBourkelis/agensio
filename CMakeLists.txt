@@ -211,6 +211,7 @@ set(AGENSIO_CORE_SOURCES
   src/control/protection.cpp
   src/control/probe.cpp
   src/control/sites.cpp
+  src/control/preset_copy.cpp
   src/control/settings.cpp
   src/control/reference.cpp
   src/control/mcp.cpp

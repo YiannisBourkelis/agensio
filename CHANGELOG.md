@@ -26,8 +26,9 @@
   - **A preset's refusal is not lifted by a location of the site** at the same path (WordPress's
     `/readme.html`, Grav's `/logs/`). Such a location is refused at load, with the pattern that
     covers it named; so is a `[[site.redirect]]` or `[[site.rewrite]]` rule from such a path. A
-    site that must answer one is written without `app`, from what `-t --explain` prints
-    (`docs/examples/php.md`, "Publish a file a preset keeps back").
+    site that must answer one is written without `app`, from what `-t --explain` prints, or, a
+    managed one, takes its own copy of the preset (`from_preset`, below; `docs/examples/php.md`,
+    "Publish a file a preset keeps back").
   - **A directory's pattern covers its bare name and everything below** (`/storage` on Rails and
     `/node_modules` on Node went to the application), and an ending counts in any segment of the path:
     `/blog/file.sql/comments` went to the application and is 404.
@@ -109,6 +110,27 @@
   password or address rule does. A path that another pattern still covers, the site's own or its
   preset's, goes at once. The same for the entry points: `rules` without them did not wait, though
   every `.php` of an `app = "php"` site runs again after it. `docs/approvals.md`.
+
+- **A managed site can take its own copy of a preset: `from_preset`.** What a preset refuses no line
+  of a site lifts, so a site that must publish WordPress's `readme.html` at its address had to become a
+  file of root's. `agensio ctl site-update blog.example.com --from-preset wordpress` (MCP `site_update`
+  or `site_create` with `from_preset` in place of `app`; `wordpress`, `laravel`, `drupal`, `grav`)
+  writes everything the preset does into the site as its own rules, on `app = "php"`, and changes no
+  answer; one of them is then changed as any rule is, and a pattern taken out waits for approval:
+  `--refuse-remove /readme.html`, a new flag that takes one pattern out of the list and keeps the
+  others. The site keeps the rules it had. agensio still knows the files as that application's: the
+  files that hold credentials, the PHP it needs, `rules.admin`, the login jail, `site-install`. A copy
+  is the site's own from then on, so health says `preset_copy_behind` when a later agensio's preset
+  refuses what the copy does not, and the same `from_preset` again adds those patterns and nothing
+  else. No configuration key is added. Step 5 of `docs/design-refusals.md`; `docs/configuration.md` 15.
+- **Three rules for a managed site, which the copy needs and any PHP application can use.**
+  `rules.script_dirs` (`--script-dir /core/`): only the scripts directly in these directories run,
+  Drupal's own rule, for which an application on `app = "php"` had to have a root additions file.
+  `rules.only_endings` (`--only-endings /user/data/=.jpg,.pdf`): a directory serves files with these
+  endings and answers 404 for every other. And `rules.front_controller` is taken without
+  `entry_points` where the site runs that script anyway (every `.php` of an `app = "php"` site, one in
+  a script directory). They render the location keys `scripts_only_directly_in` and `allow_suffixes`.
+  A change of the scripts that run, or more endings served, waits for approval.
 
 ## 0.1.0-alpha.164 (2026-12-22)
 

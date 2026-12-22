@@ -21,6 +21,13 @@ struct Row;
 
 namespace agensio::control {
 
+// The preset a site is its own copy of (from_preset, docs/design-refusals.md 10): which, the agensio that wrote
+// the copy and what the preset refused then, so that health can say what it refuses since.
+struct PresetCopy {
+    std::string preset, version;
+    std::vector<std::string> refuse;
+};
+
 struct SiteSpec {
     std::string domain;
     std::vector<std::string> aliases;
@@ -54,6 +61,7 @@ struct SiteSpec {
     bool user_decided = false;  // "user" was given (possibly as none); a managed file always has it
     bool no_user = false;       // `no_user: true`: decided, and no account (the same as user null)
     std::string app;  // static | php | laravel | wordpress | proxy
+    PresetCopy copied_from;  // app = php with a preset's rules written as the site's own; preset "" for none
     std::string root;
     std::string upstream;    // app = proxy, rails, redmine, django, wagtail
     std::string project;     // app = django | wagtail: the project's Python package
@@ -68,7 +76,8 @@ struct SiteSpec {
     json::Value settings;    // the allowlisted per-site limits (control/settings.hpp), normalised: {key: value}
     // An application's own server rules (2026-10-01, the Kanboard proposal), bounded so a
     // caller can only make the site serve less: {"refuse": [patterns], "entry_points": [the
-    // only .php that run], "cache": [{"path", "max_age"}], "front_controller": "/index.php"};
+    // only .php that run], "script_dirs": [directories whose own .php run too], "only_endings":
+    // [{"path", "endings"}], "cache": [{"path", "max_age"}], "front_controller": "/index.php"};
     // normalised by check_rules, rendered as keys, locations and header rules of the managed file.
     json::Value rules;
     // Path redirects (docs/redirects.md 5, alpha.83): [[site.redirect]] rules as objects (from,
@@ -168,10 +177,12 @@ PresetFit preset_fit(std::string_view app, const std::string& detected, bool ser
 
 // A site's rules against the preset they apply to: every path a URL path below the root
 // (plain characters, no "..", no "//", never "/" alone); `refuse` patterns (core/refuse.hpp), any
-// app; `entry_points` exact .php paths, PHP presets only; `cache` directories with a
+// app; `entry_points` exact .php paths and `script_dirs` directories whose own .php run, PHP presets only: with
+// either, no other .php of the site's runs; `only_endings` directories that serve files with the endings named
+// alone, PHP and static presets, refused where a .php would run there; `cache` directories with a
 // max_age of 0 to 31536000, PHP and static presets only (a proxy preset's root is the
-// application's directory, which must never be served); `front_controller` one of the entry
-// points, PHP presets only. An entry point or a cached directory that `refuse` answers 404 is a
+// application's directory, which must never be served); `front_controller` a script the site
+// runs, PHP presets only. An entry point or a cached directory that `refuse` answers 404 is a
 // contradiction, refused.
 // "" with `normalised` filled, else why. An empty object clears the rules.
 // `cfg`, when given, also checks that every "@set" a restricted rule names is in [addresses].
@@ -212,9 +223,12 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp);
 // without its leading slash): the renderer writes them, site_show labels them "rules"
 // (2026-10-02 report: they said nothing, like hand-written ones).
 struct RuleLocation {
-    enum class Kind { entry, no_other_php } kind;
+    enum class Kind { entry, script_dir, no_other_php, only_endings } kind;
     std::string path;
     bool exact = false, suffix = false;
+    std::string dir = {};                   // script_dir: scripts_only_directly_in
+    std::vector<std::string> endings = {};  // only_endings: allow_suffixes
+    bool same(const LocationConfig& l) const { return l.path == path && l.exact == exact && l.suffix == suffix && l.script_dir == dir; }
 };
 std::vector<RuleLocation> rule_locations(const SiteSpec& spec);
 // The [[site.response_headers]] rules a site's rules.cache renders (alpha.161), in the form site_update takes:
@@ -235,6 +249,9 @@ std::vector<StreamLocation> stream_locations(const SiteSpec& spec);
 // rules.admin expanded into restricted-shaped rules ({path, allow, match?, mode?}): the preset's
 // administration paths, the login page with login: true, Drupal's language prefixes.
 json::Value admin_rules(const SiteSpec& spec);
+// What a site's files are: its app's, or those of the preset it is a copy of (config.hpp's application(), of a
+// specification).
+const std::string& application(const SiteSpec& spec) noexcept;
 // What -t would note about a managed site's rules.restricted (config.hpp access_notices): a site
 // restricted as a whole, an entry holding a trusted proxy or loopback, an IPv4-only list on an
 // IPv6 listener, a single IPv6 address. site_create and site_update answer them as warnings,

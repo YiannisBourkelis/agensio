@@ -1744,11 +1744,19 @@ void parse_refuse(const toml::node_view<const toml::node>& n, SiteConfig& site, 
 }
 
 // What to do about a pattern in the way: the site's own is the site's to change, a preset's is not
-// (docs/design-refusals.md, decision 2).
+// (docs/design-refusals.md, decision 2), unless the site has its own copy of the preset (section 10), which
+// stands on app = "php" and so keeps what that one refuses.
 std::string refuse_advice(const SiteConfig& site, const RefusePattern& p) {
     if (!p.preset) return "name what to refuse more narrowly";
-    return "what the " + site.app + " preset refuses stays refused whatever the site adds; to answer there, write the site " +
-           (proxy_app(site.app) ? "on app = \"proxy\" with the refuse lines" : "without app, from the lines") + " agensio -t --explain prints, less that pattern";
+    std::string out = "what the " + site.app + " preset refuses stays refused whatever the site adds; to answer there, ";
+    if (copyable_preset(site.app)) {
+        const std::vector<std::string> base = preset_patterns("php");
+        if (std::find(base.begin(), base.end(), p.text) == base.end())
+            out += "a managed site takes its own copy of the preset (site_update's from_preset, agensio ctl site-update --from-preset " + site.app +
+                   ") and leaves that pattern out of its rules.refuse; a site file is written ";
+        else out += "write the site ";
+    } else out += "write the site ";
+    return out + (proxy_app(site.app) ? "on app = \"proxy\" with the refuse lines" : "without app, from the lines") + " agensio -t --explain prints, less that pattern";
 }
 
 // The pattern that refuses every path a rule or location for `path` takes, or null: the path itself
@@ -3618,6 +3626,7 @@ void parse_sites_from(const toml::table& tbl, const fs::path& base_dir, Config& 
                 cfg.sites[i].source = source;
                 cfg.sites[i].source_digest = d == cfg.file_digests.end() ? 0 : d->second;
                 cfg.sites[i].managed = cfg.managed_files.count(source) > 0;
+                if (const auto copy = cfg.preset_copies.find(source); copy != cfg.preset_copies.end()) cfg.sites[i].copied_from = copy->second;
             }
         }
     } stamp{cfg, first, source};
@@ -3836,6 +3845,37 @@ bool source_ending(std::string_view path) { return has_ending(path, kPhpSuffixes
 const std::vector<const char*>& preset_refused_paths(std::string_view app) {
     static const std::vector<const char*> none;
     return rails_app(app) ? kRailsRefused : python_app(app) ? kDjangoRefused : node_app(app) ? kNodeRefused : binary_app(app) ? kBinaryRefused : none;
+}
+
+bool copyable_preset(std::string_view app) { return php_app(app) && app != "php"; }
+
+const std::string& application(const SiteConfig& site) noexcept { return site.copied_from.empty() ? site.app : site.copied_from; }
+
+std::string copied_preset(std::string_view text) {
+    text = text.substr(0, text.find('\n'));
+    json::Value spec;
+    std::string error;
+    if (text.find("\"copied_from\"") == std::string_view::npos || !json::parse(text.substr(text.find('{')), spec, error)) return "";
+    const std::string preset(spec["copied_from"].get("preset"));
+    return spec.get("app") == "php" && copyable_preset(preset) ? preset : std::string();
+}
+
+std::optional<PresetRules> preset_rules(const std::string& app) {
+    const PhpPreset* p = php_preset(app);
+    if (!p) return std::nullopt;
+    PresetRules r;
+    r.subdir = p->subdir;
+    r.subdir_required = p->subdir_required;
+    r.any_php = p->any_php;
+    r.front_controller = p->front_controller;
+    for (const char* dir : p->php_dirs) r.script_dirs.emplace_back(dir);
+    for (const char* e : p->entries) r.entry_points.emplace_back(e);
+    if (!p->any_php) r.entry_points.emplace_back("/index.php");
+    for (const Shield& sh : p->shields) {
+        if (sh.allow) r.only_endings.emplace_back(sh.path, *sh.allow);
+        if (sh.cache) r.lifetimes.emplace_back(sh.path, sh.cache);
+    }
+    return r;
 }
 
 // What a preset refuses wherever the site's locations lie, as `refuse` patterns (docs/design-refusals.md
@@ -4906,19 +4946,26 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
 // which the login page is unstyled or asks for the password; two core scripts WordPress keeps
 // public, which load no plugin, no database and no login and print only core files named in the
 // query. Exact, so a path-info form (/wp-admin/load-styles.php/x) stays /wp-admin's.
-struct WordPressOpening {
-    const char* path;
-    bool exact;
-    const char* probe;  // a path the opening covers, to find the rule over it
+constexpr PathRule kWordPressOpenings[] = {
+    {"/wp-admin/admin-ajax.php", true, true}, {"/wp-admin/load-styles.php", true, true}, {"/wp-admin/load-scripts.php", true, true},
+    {"/wp-admin/css", false, true},           {"/wp-admin/js", false, true},             {"/wp-admin/images", false, true},
 };
-constexpr WordPressOpening kWordPressOpenings[] = {
-    {"/wp-admin/admin-ajax.php", true, "/wp-admin/admin-ajax.php"},
-    {"/wp-admin/load-styles.php", true, "/wp-admin/load-styles.php"},
-    {"/wp-admin/load-scripts.php", true, "/wp-admin/load-scripts.php"},
-    {"/wp-admin/css", false, "/wp-admin/css/x.css"},
-    {"/wp-admin/js", false, "/wp-admin/js/x.js"},
-    {"/wp-admin/images", false, "/wp-admin/images/x.png"},
-};
+
+std::vector<PathRule> wordpress_openings(const std::vector<PathRule>& rules) {
+    std::vector<PathRule> out;
+    if (std::any_of(rules.begin(), rules.end(), [](const PathRule& r) { return !r.exact && r.path == "/" && !r.open; })) return out;  // the whole site
+    for (const PathRule& o : kWordPressOpenings) {
+        // The rule over the opening, the longest: /wp-admin's own, or one that decides nearer to it and stays.
+        const PathRule* over = nullptr;
+        for (const PathRule& r : rules) {
+            const bool covers = access::iequal_prefix(o.path, r.path) &&
+                                (r.exact ? o.exact && r.path.size() == o.path.size() : r.path == "/" || r.path.size() == o.path.size() || o.path[r.path.size()] == '/');
+            if (covers && (!over || r.path.size() > over->path.size() || (r.exact && !over->exact))) over = &r;
+        }
+        if (over && !over->exact && !over->open && over->path.size() == 9) out.push_back(o);  // 9: "/wp-admin", the one prefix of that length it covers
+    }
+    return out;
+}
 
 void finalize_site(SiteConfig& site) {
     if (!site.server_names.empty()) site.tls_fields.site = site.server_names.front();  // what its answers note names it by
@@ -4982,15 +5029,10 @@ void finalize_site(SiteConfig& site) {
     // [[site.access]]: with /wp-admin alone restricted (not the whole site), what the public
     // site and the login page still need below it stays open to anyone (kWordPressOpenings).
     if (site.app == "wordpress" && !site.access.empty()) {
-        bool whole = false;
-        for (const auto& r : site.access) whole = whole || (!r.exact && r.path == "/");
+        std::vector<PathRule> rules;
+        for (const auto& r : site.access) rules.push_back({r.path, r.exact, r.any && r.path != "/"});  // a rule on "/" is the whole site, whoever it admits
         std::vector<AccessRule> add;
-        for (const WordPressOpening& o : kWordPressOpenings) {
-            if (whole) break;
-            const AccessRule* best = nullptr;
-            for (const auto& r : site.access)
-                if (access::covers(r, o.probe) && (!best || r.path.size() > best->path.size() || (r.exact && !best->exact))) best = &r;
-            if (!best || best->exact || best->any || best->path.size() != 9 || !access::iequal_prefix(best->path, "/wp-admin")) continue;
+        for (const PathRule& o : wordpress_openings(rules)) {
             AccessRule open;
             open.path = o.path;
             open.exact = o.exact;
@@ -5016,15 +5058,10 @@ void finalize_site(SiteConfig& site) {
     // names for one of these paths winning; credentials pass to PHP (WordPress's loopback calls
     // carry them) and are stripped before any other application; longest path first.
     if (site.app == "wordpress" && !site.auth.empty()) {
-        bool whole = false;
-        for (const auto& r : site.auth) whole = whole || (!r.exact && r.path == "/" && !r.open);
+        std::vector<PathRule> rules;
+        for (const auto& r : site.auth) rules.push_back({r.path, r.exact, r.open});
         std::vector<AuthRule> add;
-        for (const WordPressOpening& o : kWordPressOpenings) {
-            if (whole) break;
-            const AuthRule* best = nullptr;
-            for (const auto& r : site.auth)
-                if (access::covers(r, o.probe) && (!best || r.path.size() > best->path.size() || (r.exact && !best->exact))) best = &r;
-            if (!best || best->exact || best->open || best->path.size() != 9 || !access::iequal_prefix(best->path, "/wp-admin")) continue;
+        for (const PathRule& o : wordpress_openings(rules)) {
             AuthRule open;
             open.path = o.path;
             open.exact = o.exact;
@@ -5862,7 +5899,10 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                     text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 }
                 cfg.file_digests[file.string()] = file_digest(text);
-                if (text.starts_with("# agensio:managed ")) cfg.managed_files.insert(file.string());  // sites.cpp kManagedMarker
+                if (text.starts_with("# agensio:managed ")) {  // sites.cpp kManagedMarker
+                    cfg.managed_files.insert(file.string());
+                    if (std::string preset = copied_preset(text); !preset.empty()) cfg.preset_copies[file.string()] = std::move(preset);
+                }
                 // A boundary exists where the server runs as `server.user` under a main file of root's;
                 // without one the server is whoever started it, and every file is the owner's word.
                 if (cfg.user.empty() || file_of_owner(file, cfg.config_path)) cfg.owner_files.insert(file.string());
@@ -6360,7 +6400,7 @@ json::Value preset_catalog() {
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("refuse", refused(app)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would, as refuse patterns (refuse above): 404 for the path a pattern names and everything below it, in any case of its letters, whichever location would have answered. Nothing a site adds lifts one: a location, a redirect or a rewrite rule that such a pattern covers whole is refused when the site loads. The site's own refuse adds to them; site_show lists the two apart (refuse, refuse_preset) and path_check names the pattern and whose it is. An ending (*.sql) names files, so it is not asked of what follows a script that runs: /index.php/x.sql is the script's to answer. serves_only: below these directories a file with any other ending is 404. missing_reaches_front_controller: below these a missing file goes to the application, which makes it. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields); what the preset refuses there stays. A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. To publish a file the preset refuses (WordPress's readme.html), the site is written without app, from the lines agensio -t --explain prints, less that pattern. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are in the list, and a copy that ends in .bak, .orig, .save, .swp or ~ or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would, as refuse patterns (refuse above): 404 for the path a pattern names and everything below it, in any case of its letters, whichever location would have answered. Nothing a site adds lifts one: a location, a redirect or a rewrite rule that such a pattern covers whole is refused when the site loads. The site's own refuse adds to them; site_show lists the two apart (refuse, refuse_preset) and path_check names the pattern and whose it is. An ending (*.sql) names files, so it is not asked of what follows a script that runs: /index.php/x.sql is the script's to answer. serves_only: below these directories a file with any other ending is 404. missing_reaches_front_controller: below these a missing file goes to the application, which makes it. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields); what the preset refuses there stays. A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. To publish a file the preset refuses (WordPress's readme.html), a managed site takes its own copy of the preset (site_update's from_preset: wordpress, laravel, drupal, grav), whose patterns are then the site's rules.refuse, and leaves that one out; a site file is written without app, from the lines agensio -t --explain prints, less that pattern. What every PHP site refuses (*.sql, *.log, backups, SQLite files) stays on a copy. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are in the list, and a copy that ends in .bak, .orig, .save, .swp or ~ or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

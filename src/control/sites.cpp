@@ -5,7 +5,7 @@
 #include "core/site_fields.hpp"
 
 #include "control/commands.hpp"
-
+#include "control/preset_copy.hpp"
 #include "control/settings.hpp"
 #include "file.hpp"
 
@@ -97,6 +97,8 @@ json::Value SiteSpec::to_json() const {
     if (!canonical.empty()) v.set("canonical", canonical);
     if (own_trusted_proxies) v.set("trusted_proxies", strings(trusted_proxies));
     v.set("app", app).set("root", root);
+    if (!copied_from.preset.empty())
+        v.set("copied_from", json::Value::object().set("preset", copied_from.preset).set("version", copied_from.version).set("refuse", strings(copied_from.refuse)));
     if (!upstream.empty()) v.set("upstream", upstream);
     if (!project.empty()) v.set("project", project);
     if (!entry.empty()) v.set("entry", entry);
@@ -161,6 +163,8 @@ bool SiteSpec::from_json(const json::Value& v, SiteSpec& out) {
     out.no_user = out.user.empty();
     out.group = v.get("group");
     out.app = v.get("app");
+    if (const json::Value& c = v["copied_from"]; out.app == "php" && copyable_preset(c.get("preset")))
+        out.copied_from = {std::string(c.get("preset")), std::string(c.get("version")), string_list(c["refuse"])};
     out.root = v.get("root");
     out.upstream = v.get("upstream");
     out.project = v.get("project");
@@ -440,9 +444,9 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
     normalised = json::Value::object();
     if (!given.is_object()) return "rules must be an object: {\"refuse\": [...], \"entry_points\": [...], \"cache\": [...], \"front_controller\": \"/index.php\", \"restricted\": [...]}";
     for (const auto& m : given.members())
-        if (m.first != "entry_points" && m.first != "cache" && m.first != "front_controller" && m.first != "restricted" && m.first != "admin" &&
-            m.first != "refuse" && m.first != "auth")
-            return "rules: unknown key '" + m.first + "' (refuse, entry_points, cache, front_controller, restricted, admin, auth)";
+        if (m.first != "entry_points" && m.first != "script_dirs" && m.first != "only_endings" && m.first != "cache" && m.first != "front_controller" &&
+            m.first != "restricted" && m.first != "admin" && m.first != "refuse" && m.first != "auth")
+            return "rules: unknown key '" + m.first + "' (refuse, entry_points, script_dirs, front_controller, only_endings, cache, restricted, admin, auth)";
     // rules.refuse (2026-10-08, docs/configuration.md 6b): path patterns rendered as the site's
     // `refuse`, on any app; compiled here so a bad one is answered with what it would mean.
     RefuseSet refused;
@@ -544,7 +548,7 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
         for (const auto& m : a.members())
             if (m.first != "allow" && m.first != "login" && m.first != "languages" && m.first != "mode")
                 return "rules.admin: unknown key '" + m.first + "' (allow, login, languages, mode)";
-        if (preset_admin_paths(spec.app).empty())
+        if (preset_admin_paths(application(spec)).empty())
             return "rules.admin restricts a preset's administration and applies to app = wordpress or drupal; for another application name its paths with rules.restricted";
         json::Value allow;
         if (const std::string why = allow_list(a["allow"], "rules.admin", allow); !why.empty()) return "rules.admin: " + why;
@@ -554,7 +558,7 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (a["login"].boolean()) admin.set("login", true);
         }
         if (!a["languages"].is_null()) {
-            if (spec.app != "drupal") return "rules.admin: languages are Drupal's URL prefixes (/fr/admin); WordPress's admin has none";
+            if (application(spec) != "drupal") return "rules.admin: languages are Drupal's URL prefixes (/fr/admin); WordPress's admin has none";
             if (!a["languages"].is_array() || a["languages"].items().size() > 16) return "rules.admin: languages is a list of at most 16 language codes, such as [\"fr\", \"pt-br\"]";
             json::Value langs = json::Value::array();
             for (const auto& l : a["languages"].items()) {
@@ -668,11 +672,89 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (std::find(entries.begin(), entries.end(), p) == entries.end()) entries.push_back(p);
         }
     }
+    // What the site's preset refuses, beside the site's own patterns, for the rules that name what it serves;
+    // refused_by names the pattern `path` falls under, "" for none.
+    RefuseSet by_preset;
+    for (const std::string& text : preset_patterns(spec.app)) refuse::compile(text, by_preset.patterns.emplace_back());
+    refuse::index(by_preset);
+    const auto refused_by = [&](const std::string& path) -> std::string {
+        if (const RefusePattern* r = refuse::match(refused, path)) return "rules.refuse '" + r->text + "'";
+        if (const RefusePattern* r = refuse::match(by_preset, path)) return "the " + spec.app + " preset's refuse '" + r->text + "'";
+        return "";
+    };
+    // rules.script_dirs (2026-12-22, docs/design-refusals.md 10): the directories whose own scripts run, none
+    // further below one: Drupal's .htaccess, "PHP files in /core" and in the root.
+    std::vector<std::string> dirs;
+    if (!given["script_dirs"].is_null()) {
+        if (!given["script_dirs"].is_array()) return "rules.script_dirs must be a list of directories whose own .php files run, such as [\"/\", \"/core/\"]";
+        if (given["script_dirs"].items().size() > 16) return "rules.script_dirs: at most 16 directories";
+        if (!given["script_dirs"].items().empty() && !php)
+            return "rules.script_dirs name the directories whose .php files run: they apply to a PHP preset (app = php, laravel, drupal, wordpress, grav), not to app = \"" +
+                   (spec.app.empty() ? std::string("static") : spec.app) + "\"";
+        for (const auto& v : given["script_dirs"].items()) {
+            if (v.is_string() && v.str() == "/") p = "/";
+            else if (!(why = rule_path(v, p)).empty()) return "rules.script_dirs: " + why;
+            if (p.back() != '/') return "rules.script_dirs: '" + p + "' must be a directory, '" + p + "/'";
+            if (const std::string by = refused_by(p + "x.php"); !by.empty()) return "rules.script_dirs: no script directly in " + p + " can run, refused by " + by;
+            if (std::find(dirs.begin(), dirs.end(), p) == dirs.end()) dirs.push_back(p);
+        }
+    }
+    // Which .php run once these rules stand: every one, the scripts named and those directly in the
+    // directories named, or, where the rules name none, what the preset runs.
+    const PresetRules preset = preset_rules(spec.app).value_or(PresetRules{});
+    const bool named = !entries.empty() || !dirs.empty(), every_php = php && !named && preset.any_php && preset.script_dirs.empty();
+    const std::vector<std::string>& run_dirs = named ? dirs : preset.script_dirs;
+    const auto runs = [&](const std::string& script) {
+        const auto in = [](const std::vector<std::string>& list, const std::string& x) { return std::find(list.begin(), list.end(), x) != list.end(); };
+        return in(entries, script) || in(preset.entry_points, script) || (script.ends_with(".php") && (every_php || in(run_dirs, script.substr(0, script.rfind('/') + 1))));
+    };
+    // rules.only_endings (the same day): below a directory, files with these endings are served and nothing
+    // else (Grav's user/accounts/ and user/data/). A location of the site, so a script would still run there:
+    // refused with the pattern to add.
+    json::Value only = json::Value::array();
+    if (!given["only_endings"].is_null()) {
+        const char* shape = "rules.only_endings must be a list of {\"path\": \"/user/data/\", \"endings\": [\".jpg\", \".pdf\"]}";
+        if (!given["only_endings"].is_array()) return shape;
+        if (given["only_endings"].items().size() > 16) return "rules.only_endings: at most 16 directories";
+        if (!given["only_endings"].items().empty() && !php && !static_site)
+            return "rules.only_endings serves a directory from disk: it applies to a PHP or static preset, never to app = \"" + spec.app + "\", whose root is the application's directory";
+        for (const auto& o : given["only_endings"].items()) {
+            if (!o.is_object()) return shape;
+            for (const auto& [k, _] : o.members())
+                if (k != "path" && k != "endings") {
+                    const std::string near = nearest_name(k, {"path", "endings"});
+                    return "rules.only_endings: an entry takes path and endings, not '" + k + "'" + (near.empty() ? std::string() : " (did you mean '" + near + "'?)");
+                }
+            if (!(why = rule_path(o["path"], p)).empty()) return "rules.only_endings: " + why;
+            if (p.back() != '/') return "rules.only_endings: '" + p + "' must be a directory, '" + p + "/'";
+            if (std::any_of(only.items().begin(), only.items().end(), [&](const json::Value& e) { return e.get("path") == p; })) return "rules.only_endings: " + p + " is there twice";
+            if (!o["endings"].is_array() || o["endings"].items().empty() || o["endings"].items().size() > 64)
+                return "rules.only_endings: " + p + " needs endings, a list of 1 to 64 such as [\".jpg\", \".pdf\"]; a directory that serves nothing is rules.refuse '" + p + "'";
+            std::vector<std::string> endings;
+            for (const auto& v : o["endings"].items()) {
+                std::string e = v.is_string() ? std::string(v.str()) : std::string();
+                for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (e.size() < 2 || e.size() > 32 || e.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos || e.back() == '.')
+                    return "rules.only_endings: '" + e.substr(0, 40) + "' is not an ending, such as '.pdf'";
+                if (e[0] != '.') return "rules.only_endings: an ending begins with its dot: '." + e + "'";
+                if (php_ending("/x" + e)) return "rules.only_endings: " + e + " files are PHP source, which is run or refused, never served";
+                if (std::find(endings.begin(), endings.end(), e) == endings.end()) endings.push_back(std::move(e));
+            }
+            if (const std::string by = refused_by(p); !by.empty() && !refused_by(p + "x").empty()) return "rules.only_endings: the directory " + p + " is refused by " + by + ": nothing there is served";
+            for (const auto& [dir, _] : preset.only_endings)
+                if (p.starts_with(dir) || dir.starts_with(p))
+                    return "rules.only_endings: the " + spec.app + " preset says itself which endings " + dir + " serves; a site that needs other ones there takes its own copy of the "
+                           "preset, whose lists are the site's to change: site_update with from_preset: \"" + spec.app + "\"";
+            for (const std::vector<std::string>* list : std::initializer_list<const std::vector<std::string>*>{&entries, &preset.entry_points, &run_dirs})
+                for (const std::string& e : *list)
+                    if (e.starts_with(p)) return "rules.only_endings: PHP runs below " + p + " (" + e + "), where only files with the endings named are to be served; take one of them out";
+            if (every_php && (refused_by(p + "x.php").empty() || refused_by(p + "x/x.php").empty()))
+                return "rules.only_endings: every .php file runs on this site, below " + p + " too; add \"" + p + "**/*.php\" to rules.refuse, or name the scripts that run in rules.entry_points";
+            only.push(json::Value::object().set("path", p).set("endings", strings(endings)));
+        }
+    }
     json::Value cache = json::Value::array();
     if (!given["cache"].is_null()) {
-        RefuseSet by_preset;
-        for (const std::string& text : preset_patterns(spec.app)) refuse::compile(text, by_preset.patterns.emplace_back());
-        refuse::index(by_preset);
         if (!given["cache"].is_array()) return "rules.cache must be a list of {\"path\": \"/assets/\", \"max_age\": 604800}";
         if (given["cache"].items().size() > 16) return "rules.cache: at most 16 directories";
         if (!given["cache"].items().empty() && !php && !static_site)
@@ -703,14 +785,8 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
                        "revalidates as before";
             // A directory refused whole, by the site or by its preset (Grav's logs/, cache/, backup/), serves
             // nothing to cache: said here with the pattern, where the header rule would only never apply.
-            const auto whole = [&](const RefuseSet& set) {
-                const RefusePattern* own = refuse::match(set, p);
-                return own && refuse::match(set, p + "x") ? own : nullptr;
-            };
-            const RefusePattern* own = whole(refused);
-            if (const RefusePattern* by = own ? own : whole(by_preset))
-                return "rules.cache: the directory " + p + " is refused by " + (own ? "rules.refuse '" : "the " + spec.app + " preset's refuse '") + by->text +
-                       "': nothing there is served, so nothing there is cached";
+            if (const std::string by = refused_by(p); !by.empty() && !refused_by(p + "x").empty())
+                return "rules.cache: the directory " + p + " is refused by " + by + ": nothing there is served, so nothing there is cached";
             json::Value entry = json::Value::object().set("path", p).set("max_age", age.num());
             if (immutable) entry.set("immutable", true);
             cache.push(std::move(entry));
@@ -723,8 +799,10 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (!(why = rule_path(given["front_controller"], front)).empty()) return "rules.front_controller: " + why;
             if (!php) return "rules.front_controller routes missing paths to a .php file: it applies to a PHP preset, not to app = \"" +
                              (spec.app.empty() ? std::string("static") : spec.app) + "\"";
-            if (std::find(entries.begin(), entries.end(), front) == entries.end())
-                return "rules.front_controller must be one of rules.entry_points (" + front + " is not), so a missing path never reaches a script the rules do not name";
+            if (!runs(front))
+                return "rules.front_controller must be a script the site runs, and " + front + " is not one (name it in rules.entry_points), so a missing path never reaches a "
+                       "script the rules do not name";
+            if (const std::string by = refused_by(front); !by.empty()) return "rules.front_controller: " + front + " is refused by " + by + "; name what to refuse more narrowly";
         }
     }
     // What the rules themselves name as running may not be refused; the preset's own index and
@@ -735,21 +813,31 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
     json::Value ev = json::Value::array();
     for (const auto& x : entries) ev.push(x);
     if (!entries.empty()) normalised.set("entry_points", ev);
+    if (!dirs.empty()) normalised.set("script_dirs", strings(dirs));
+    if (!only.items().empty()) normalised.set("only_endings", only);
     if (!cache.items().empty()) normalised.set("cache", cache);
     if (!front.empty()) normalised.set("front_controller", front);
     if (!refuse_list.items().empty()) normalised.set("refuse", refuse_list);
     if (!restricted.items().empty()) normalised.set("restricted", restricted);
     if (admin.is_object()) normalised.set("admin", admin);
     if (!auth.items().empty()) normalised.set("auth", auth);
+    // A copy of the WordPress preset writes out what stays open below /wp-admin, which the loader counts with
+    // the rest where it adds the preset's own beyond its limit.
+    SiteSpec probe = spec;
+    probe.rules = normalised;
+    if (const std::size_t n = restricted.items().size() + admin_rules(probe).items().size() + copied_openings(probe, false).items().size(); n > 32)
+        return "rules.restricted and rules.admin, with what WordPress needs open below /wp-admin, come to " + std::to_string(n) + " rules, at most 32";
     return "";
 }
+
+const std::string& application(const SiteSpec& spec) noexcept { return spec.copied_from.preset.empty() ? spec.app : spec.copied_from.preset; }
 
 json::Value admin_rules(const SiteSpec& spec) {
     json::Value out = json::Value::array();
     if (!spec.rules.is_object() || !spec.rules["admin"].is_object()) return out;
     const json::Value& a = spec.rules["admin"];
     const bool login = a["login"].boolean(), report = a.get("mode") == "report";
-    for (const auto& p : preset_admin_paths(spec.app)) {
+    for (const auto& p : preset_admin_paths(application(spec))) {
         if (p.login && !login) continue;
         std::vector<std::string> paths = {p.path};
         if (!p.exact)  // Drupal's routes answer under every language prefix too; its PHP files do not
@@ -788,7 +876,9 @@ std::vector<RuleLocation> rule_locations(const SiteSpec& spec) {
     const json::Value& r = spec.rules;
     if (!r.is_object()) return out;
     for (const auto& e : r["entry_points"].items()) out.push_back({RuleLocation::Kind::entry, std::string(e.str()), true, false});
-    if (!r["entry_points"].items().empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true});
+    for (const auto& d : r["script_dirs"].items()) out.push_back({RuleLocation::Kind::script_dir, ".php", false, true, std::string(d.str())});
+    if (!out.empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true});  // behind the directories': the first that takes a script decides
+    for (const auto& o : r["only_endings"].items()) out.push_back({RuleLocation::Kind::only_endings, std::string(o.get("path")), false, false, "", string_list(o["endings"])});
     return out;
 }
 
@@ -891,7 +981,7 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
 
 const std::vector<std::string_view>& site_request_fields() {
     static const std::vector<std::string_view> fields = {
-        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "scheduler", "user",
+        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "from_preset", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "scheduler", "user",
         "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "rewrites", "response_headers",
         "response_headers_baseline", "response_headers_offer_declined", "response_compression", "login_paths", "stream_paths", "public_archives", "mime_types", "trusted_proxies",
         "access_log_exclude_paths", "access_log_keep_days", "listen_plain", "listen_tls", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
@@ -1173,6 +1263,24 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         spec.encoded_slashes = es == "allow" ? "allow" : "";
     }
     if (has_key(body, "app")) spec.app = body.get("app");
+    // from_preset (docs/design-refusals.md 10): the site's own copy of a preset, on app = "php"; its rules are
+    // written further down, once the request's other fields are the site's.
+    const bool copy = given(body, "from_preset");
+    if (copy) {
+        if (const std::string why = preset_copy_refusal(body["from_preset"]); !why.empty()) {
+            error = why;
+            return needs;
+        }
+        if (has_key(body, "app") || has_key(body, "rules")) {
+            error = has_key(body, "app") ? std::string("from_preset makes the site app = \"php\" with the preset's rules written as its own: give from_preset or app, not both")
+                                         : std::string("from_preset writes the preset's rules beside the site's own, so rules is a call of its own: copy first, then send the rules whole "
+                                                       "as site_show gives them, changed");
+            return needs;
+        }
+        spec.app = "php";
+    } else if (spec.app != "php") {
+        spec.copied_from = {};  // another app: no copy any more
+    }
     if (has_key(body, "root")) spec.root = body.get("root");
     if (has_key(body, "upstream")) spec.upstream = body.get("upstream");
     if (has_key(body, "project")) spec.project = body.get("project");
@@ -1617,6 +1725,11 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
                 (spec.queue_worker ? "queue_worker" : "scheduler") + ": false with the change of app";
         return needs;
     }
+    if (copy)
+        if (const std::string bad = copy_preset(std::string(body["from_preset"].str()), body, cfg, spec, needs); !bad.empty()) {
+            error = bad;
+            return needs;
+        }
     if (!spec.served_dir.empty()) {
         if (spec.app != "php" && !spec.app.empty()) {
             error = "served_dir names the project's directory that is served: it goes with app = \"php\" (the other PHP presets know their own); "
@@ -1653,7 +1766,7 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     // rules.cache renders a [[site.response_headers]] rule per directory (cache_header_rules): judged with
     // the site's own rules whenever either changes, and a Cache-Control both give one directory refused
     // with both named, where the loader would say only that a field is named twice.
-    if (const json::Value cached = cache_header_rules(spec); !cached.items().empty() && (has_key(body, "rules") || given(body, "response_headers"))) {
+    if (const json::Value cached = cache_header_rules(spec); !cached.items().empty() && (copy || has_key(body, "rules") || given(body, "response_headers"))) {
         auto dir_of = [](std::string_view v) {
             std::string p(v);
             if (p.size() > 1 && p.back() == '/') p.pop_back();
@@ -1800,6 +1913,9 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
     out += "# " + spec.domain + ": written by agensio ctl on " + std::string(stamp) +
            ". `agensio ctl site-update` rewrites it from the line above; edit by hand and\n"
            "# remove that line to take it over.\n";
+    if (!spec.copied_from.preset.empty())
+        out += "# The rules below are a copy of the " + spec.copied_from.preset + " preset, agensio " + spec.copied_from.version +
+               ": the site's own from here on, each one changed with site_update's rules.\n";
     std::vector<std::string> names{spec.domain};
     names.insert(names.end(), spec.aliases.begin(), spec.aliases.end());
     const bool tls = spec.https != "none";
@@ -1872,6 +1988,14 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
                 case RuleLocation::Kind::entry:
                     s += "\n[[site.location]]   # rules: an entry point\npath = " + toml_string(rl.path) + "\nmatch = \"exact\"\nhandler = \"fastcgi\"\n";
                     break;
+                case RuleLocation::Kind::script_dir:
+                    s += "\n[[site.location]]   # rules: the scripts directly in this directory run\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nscripts_only_directly_in = " +
+                         toml_string(rl.dir) + "\n";
+                    break;
+                case RuleLocation::Kind::only_endings:
+                    s += "\n[[site.location]]   # rules: files with these endings alone\npath = " + toml_string(rl.path) + "\ntry_files = [\"$uri\", \"=404\"]\nallow_suffixes = " +
+                         toml_list(rl.endings) + "\n";
+                    break;
                 case RuleLocation::Kind::no_other_php:
                     s += "\n[[site.location]]   # rules: no other PHP runs\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";
                     break;
@@ -1915,6 +2039,13 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
             if (r.get("match") == "exact") s += "match = \"exact\"\n";
             s += "allow = " + toml_list(allow) + "\n";
             if (r.get("mode") == "report") s += "mode = \"report\"\n";
+        }
+        // A copy of the WordPress preset: what visitors and the login page need below a protected /wp-admin.
+        for (const bool passwords : {false, true}) {
+            const json::Value open = copied_openings(spec, passwords);
+            for (const auto& r : open.items())
+                s += std::string("\n[[site.") + (passwords ? "auth" : "access") + "]]   # rules: open, WordPress's public pages and its login page need it\npath = " +
+                     toml_string(r.get("path")) + "\n" + (r.get("match") == "exact" ? "match = \"exact\"\n" : "") + (passwords ? "open = true\n" : "allow = [\"any\"]\n");
         }
     };
     // One block for both schemes (docs/redirects.md 2, alpha.76): an HTTPS site answers its plain

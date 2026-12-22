@@ -457,6 +457,10 @@ struct SiteConfig {
     // kManagedMarker): site_update rewrites it, so a fix for the site is its command; a hand-written
     // site's fix is its file (the alpha.121 report: the fix sent a main-file site to a sites.d file).
     bool managed = false;
+    // The preset this site is its own copy of (from_preset, docs/design-refusals.md 10), from the managed
+    // file's first line; its app is "php" then and every rule of the copy is a line of the file. It tells
+    // what the files are (application()), never what a request gets.
+    std::string copied_from;
     // The digest (file_digest) of the text the site was parsed from: a carried site keeps its
     // own, so the record of the files served names the version that is served.
     std::size_t source_digest = 0;
@@ -740,6 +744,7 @@ struct Config {
     // a newcomer when two of them conflict (the running one keeps its place).
     std::map<std::string, std::size_t> file_digests;
     std::set<std::string> managed_files;  // the included files whose first line is the control plane's marker
+    std::map<std::string, std::string> preset_copies;  // of those, the ones that are a copy of a preset, and which
     // The included files that are the main configuration owner's word, as the main file is (docs/
     // configuration.md 8c): a regular file of the same uid, writable by nobody else. What root wrote by
     // hand; the control plane's files are the server account's, and so is anything that account put
@@ -1009,6 +1014,36 @@ struct AppContext {
 AppContext app_context(const Config& cfg, const SiteConfig& site);
 // A PHP preset (a row of the PHP preset table).
 bool php_app(std::string_view app);
+// A preset a site can have its own copy of (from_preset): a PHP application's. "php" is what a copy stands
+// on, and an application server's preset is more than its rules (its tasks, its unit).
+bool copyable_preset(std::string_view app);
+// What a site's files are: its preset's application, or that of the preset it is a copy of. For what
+// agensio knows about the files (credentials, requirements, the official source), never for routing.
+const std::string& application(const SiteConfig& site) noexcept;
+// The preset a managed site's file says it is a copy of, from the specification on its first line
+// (control::SiteSpec::copied_from); "" for a file that is none, or names no preset this agensio has.
+std::string copied_preset(std::string_view text);
+// A PHP preset's routing as data: what a site's own copy of it writes out, and what the checks of a managed
+// site's rules ask (does this script run already?). What it refuses is preset_patterns.
+struct PresetRules {
+    std::string subdir;  // the directory of the project it serves, "" the project itself
+    bool subdir_required = false;
+    bool any_php = false;  // every .php runs, or with script_dirs those directly in one of them
+    bool front_controller = false;
+    std::vector<std::string> script_dirs, entry_points;
+    std::vector<std::pair<std::string, std::vector<std::string>>> only_endings;  // directories that serve these endings alone
+    std::vector<std::pair<std::string, std::string>> lifetimes;                  // the Cache-Control of a directory's files
+};
+std::optional<PresetRules> preset_rules(const std::string& app);
+// A rule of a site by its path (an address rule or a password rule), and what WordPress's public pages and
+// its login page need open below /wp-admin when `rules` cover /wp-admin and not the whole site: the
+// loader adds these to a WordPress site, the control plane writes them into a copy of its preset.
+struct PathRule {
+    std::string_view path;
+    bool exact = false;
+    bool open = false;  // admits everyone
+};
+std::vector<PathRule> wordpress_openings(const std::vector<PathRule>& rules);
 // The endings a PHP engine would run (.php, .phtml, .phar, ...).
 const std::vector<std::string>& php_suffixes();
 // Whether the path ends as PHP source does, or as what every PHP preset refuses besides it (.inc, editor

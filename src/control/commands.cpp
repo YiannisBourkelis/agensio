@@ -13,6 +13,7 @@
 
 #include "control/protection.hpp"
 #include "control/settings.hpp"
+#include "control/preset_copy.hpp"
 #include "control/sites.hpp"
 #include "control/sql_scan.hpp"
 #include "file.hpp"
@@ -489,6 +490,7 @@ json::Value site_summary(const SiteConfig& s, std::time_t now, const TlsFacts* t
     json::Value v = json::Value::object();
     v.set("server_name", strings(s.server_names)).set("listen", strings(s.listen)).set("listen_default", s.listen_default);  // the server's addresses (1c)
     v.set("root", s.root).set("app", s.app).set("user", s.user).set("group", s.group);
+    if (!s.copied_from.empty()) v.set("copied_from", s.copied_from);  // app = php with this preset's rules as the site's own (from_preset)
     // The project directory when the served root is a directory of it (a preset's public/ or web/,
     // served_dir): site_install fills it, PHP's open_basedir starts there.
     if (!s.served_dir.empty()) v.set("served_dir", s.served_dir);
@@ -755,6 +757,12 @@ json::Value access_rule_json(const AccessRule& r, const std::string& from) {
     return v;
 }
 
+// Whether a copy of the WordPress preset writes this path open below its protected /wp-admin (copied_openings).
+bool opened(const SiteSpec& managed, std::string_view path, bool passwords) {
+    const json::Value open = copied_openings(managed, passwords);
+    return std::any_of(open.items().begin(), open.items().end(), [&](const json::Value& r) { return r.get("path") == path; });
+}
+
 // "rules" when the managed site's rules.restricted wrote it, the preset's name when a preset
 // added it, "" for a rule written by hand.
 std::string access_rule_from(const AccessRule& r, const SiteSpec* managed) {
@@ -769,6 +777,7 @@ std::string access_rule_from(const AccessRule& r, const SiteSpec* managed) {
             std::string p(m.get("path"));
             if ((m.get("match") == "exact") == r.exact && p.size() == r.path.size() && access::iequal_prefix(p, r.path)) return "rules.admin";
         }
+        if (opened(*managed, r.path, false)) return "rules";
     }
     return "";
 }
@@ -815,7 +824,7 @@ std::string auth_rule_from(const AuthRule& r, const SiteSpec* managed) {
             if ((m.get("match") == "exact") == r.exact && m["open"].boolean() == r.open && p.size() == r.path.size() && access::iequal_prefix(p, r.path))
                 return "rules";
         }
-    return "";
+    return managed && r.open && opened(*managed, r.path, true) ? "rules" : "";
 }
 
 }  // namespace
@@ -1021,7 +1030,7 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
     auto from_of = [&](const LocationConfig& l) -> std::string {
         if (!l.origin.empty()) return l.origin;
         for (const RuleLocation& rl : ruled)
-            if (rl.path == l.path && rl.exact == l.exact && rl.suffix == l.suffix) return "rules";
+            if (rl.same(l)) return "rules";
         return "";
     };
     auto describe = [&](const LocationConfig& l) {
@@ -1514,6 +1523,7 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
     if (is_managed) {
         ruled = rule_locations(managed);
         streamed = stream_locations(managed);
+        if (!s.copied_from.empty()) v.set("copied_from_version", managed.copied_from.version);  // the agensio whose preset it was
     }
     if (s.tls || s.hsts != SiteConfig::Hsts::unset) v.set("hsts", hsts_json(s, is_managed ? &managed : nullptr, now, tls));
     // The paths answered as they arrive (a managed site that proxies), so a change to the list sees what it replaces.
@@ -1530,7 +1540,7 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
             loc.set("from", "stream_paths");
         else
             for (const RuleLocation& rl : ruled)
-                if (rl.path == l.path && rl.exact == l.exact && rl.suffix == l.suffix) {
+                if (rl.same(l)) {
                     loc.set("from", "rules");
                     break;
                 }
@@ -1747,7 +1757,7 @@ UnreadableFiles unreadable_files(const SiteConfig& site, const std::vector<std::
     UnreadableFiles r;
     if (site.root.empty()) return r;
     std::vector<fs::path> starts;
-    const std::string up = preset_uploads(site.app);
+    const std::string up = preset_uploads(application(site));
     if (!up.empty()) starts.push_back(site.root + up);
     starts.push_back(site.root);
     std::error_code ec;
@@ -1797,7 +1807,7 @@ constexpr ProbeFile kProbeFiles[] = {
 
 bool application_probe(const SiteConfig& site, std::string_view served, std::uintmax_t bytes) {
     for (const ProbeFile& p : kProbeFiles)
-        if (site.app == p.app && served == p.served && bytes <= p.max_bytes) return true;
+        if (application(site) == p.app && served == p.served && bytes <= p.max_bytes) return true;
     return false;
 }
 
@@ -1922,7 +1932,7 @@ SecretCopies secret_copies(const Config& cfg, const SiteConfig& site, std::size_
         for (char& c : s) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
         return s;
     };
-    const std::vector<std::string> secrets = preset_secrets(site.app);
+    const std::vector<std::string> secrets = preset_secrets(application(site));
     std::vector<std::string> counted;  // a name two credential files share a stem with counts once
     for (const std::string& secret : secrets) {
         const std::size_t slash = secret.rfind('/');
@@ -2462,12 +2472,12 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                 std::vector<std::string> dirs;
                 if (!s.project_root.empty()) dirs.push_back(s.project_root);
                 if (s.root != s.project_root) dirs.push_back(s.root);
-                const php::AppRequirements* table = php::app_requirements(s.app);
+                const php::AppRequirements* table = php::app_requirements(application(s));
                 const php::Declared declared = php::declared_on_disk(dirs);
                 const std::string version = l.exact.empty() ? r->version : l.exact;
                 const php::RequirementCheck c = php::check_requirements(table, declared, version, l.modules, l.known);
                 if (!c.judged) continue;
-                const std::string what = s.app.empty() ? std::string("its application") : s.app;
+                const std::string what = s.app.empty() ? std::string("its application") : application(s);
                 auto list = [](const std::vector<std::string>& v) {
                     std::string out;
                     for (const auto& e : v) out += (out.empty() ? "" : ", ") + e;
@@ -2594,12 +2604,28 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         if (s.root.empty() || s.redirects_all || s.app.empty() || s.app == "proxy") continue;
         const std::string& project = s.project_root.empty() ? s.root : s.project_root;
         const std::string detected = detect_app(project);
-        const PresetFit fit = preset_fit(s.app, detected, s.root == project);
+        const PresetFit fit = preset_fit(application(s), detected, s.root == project);
         if (fit.level.empty()) continue;
         add(fit.level, "preset_mismatch", s.server_names.front(),
-            "the files under " + project + " look like " + detected + " (" + detect_app_marker(detected) + "), but app = \"" + s.app + "\": " + fit.reason +
+            "the files under " + project + " look like " + detected + " (" + detect_app_marker(detected) + "), but " +
+                (s.copied_from.empty() ? "app = \"" + s.app + "\"" : "the site is a copy of the " + s.copied_from + " preset") + ": " + fit.reason +
                 (php_app(s.app) && php_app(detected) ? ", and what " + detected + "'s own .htaccess would protect may be served" : ""),
             "set app = \"" + detected + "\" (site-update " + s.server_names.front() + " with app: " + detected + " for a managed site)");
+    }
+    // A site's own copy of a preset (from_preset, 2026-12-22) is read once, when it is made: what a later agensio
+    // refuses for that application, the site does not until it is copied again.
+    for (const auto& s : running.sites) {
+        SiteSpec spec;
+        if (s.copied_from.empty() || !read_managed(s.source, spec)) continue;
+        const std::vector<std::string> behind = preset_copy_behind(spec);
+        if (behind.empty()) continue;
+        std::string list;
+        for (const std::string& p : behind) list += (list.empty() ? "" : ", ") + p;
+        const std::string name = s.server_names.front();
+        add("warn", "preset_copy_behind", name,
+            "the site is its own copy of the " + s.copied_from + " preset as agensio " + spec.copied_from.version + " had it, and the preset refuses since what this site does not: " + list,
+            "copy it again: site_update with from_preset: \"" + s.copied_from + "\" (site-update " + name + " --from-preset " + s.copied_from +
+                ") adds these patterns and changes nothing else; one the site means to serve is then taken out of rules.refuse");
     }
     // A plain PHP site served from a directory of its project that is not there (2026-10-22): every
     // request is 404 until site_install fills the project or served_dir names the right directory.
@@ -2627,8 +2653,8 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             "every .php file under " + s.root + " runs, wherever it sits: one a user manages to upload into a directory of the site would run too",
             "name the scripts that run in rules.entry_points (site_update; at most 16, the front controller among them), or refuse PHP where the "
             "application stores uploads (rules.refuse, \"/uploads/**/*.php\"), or, where the application's own server rules run only the "
-            "scripts directly in some directories, write one .php location per directory with scripts_only_directly_in in the site's root "
-            "additions file (site_show names it); an application that lets nobody write under its served directory needs none of these");
+            "scripts directly in some directories, name those directories in rules.script_dirs; an application that lets nobody write under "
+            "its served directory needs none of these");
     }
     // What a site keeps out of its logs (access_log_exclude_paths, docs/configuration.md 8b): said, so an
     // agent reading the logs knows why requests there leave no line.
