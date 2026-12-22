@@ -91,6 +91,13 @@
   404 for every path below it and for `/vendor` itself. The composer layout keeps `vendor/` beside
   `web/` and is not affected. A location a site wrote below `/vendor/` is now refused at load, as one
   below Grav's `/logs/` is.
+- **A Node site's `entry` may lie in a directory whose name begins with a dot.** Next.js builds its
+  standalone server as `.next/standalone/server.js`, which `entry` refused ("no segment starting with
+  '.'"), the MCP field's pattern too, so a Next.js application could not run on `app = "node"`. A
+  segment `.` or `..` is still refused, and a Laravel Rust or Go binary still lies in no such
+  directory. `site-install`'s guess reads `node .next/standalone/server.js` in a start script now.
+  The Node recipe says what such a server needs besides: `HOSTNAME=127.0.0.1` in the site's
+  environment, as Next.js reads that and not `HOST`, and listens on every address without it.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

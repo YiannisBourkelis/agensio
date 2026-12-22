@@ -1208,8 +1208,9 @@ and Vite keep at the project's top: since 0.1.0-alpha.157, before which they wer
 `/npm-shrinkwrap.json`, `/yarn.lock`, `/pnpm-lock.yaml`, and any path ending in `.db`,
 `.sqlite`, `.sqlite3` (each with its `-wal`, `-shm` and `-journal`; `.sqlite`'s since
 0.1.0-alpha.155), `.log`, `.key`, `.sql` or `.env`. `root` is the project directory (where
-`package.json` lives) and `entry` the file `node` runs, relative to it. `entry` may wait
-until the application is installed: `site-install`'s facts guess it from `package.json`
+`package.json` lives) and `entry` the file `node` runs, relative to it, below a directory whose
+name begins with a dot too (Next.js's `.next/standalone/server.js`, since 0.1.0-alpha.163), never
+through a `.` or `..` segment. `entry` may wait until the application is installed: `site-install`'s facts guess it from `package.json`
 (the start script, one level of `npm run NAME`, else `main`).
 
 ```toml

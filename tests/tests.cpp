@@ -5287,6 +5287,8 @@ static void test_tasks() {
         }
         CHECK(json::parse(R"({"scripts":{"start":"node ./index.mjs --port 3"}})", pj, perr) && install::guess_node_entry(pj) == "index.mjs");
         CHECK(json::parse(R"({"main":"lib/app.js","scripts":{"start":"next start"}})", pj, perr) && install::guess_node_entry(pj) == "lib/app.js");
+        CHECK(json::parse(R"({"scripts":{"start":"node .next/standalone/server.js"}})", pj, perr) &&
+              install::guess_node_entry(pj) == ".next/standalone/server.js");
         CHECK(json::parse(R"({"main":"../x.js","scripts":{"start":"node /etc/x.js"}})", pj, perr) && install::guess_node_entry(pj).empty());
         CHECK(tasks::summarize(ci, "npm WARN deprecated x\nadded 512 packages in 45s\n", -1) == "added 512 packages in 45s" &&
               tasks::summarize(ci, "up to date in 2s\n", -1) == "up to date in 2s");
@@ -6008,9 +6010,18 @@ static void test_tasks() {
               nu.find("Environment=HOST=127.0.0.1 PORT=3009\n") != npos && nu.find("NODE_ENV=production") != npos &&
               nu.find("Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin\n") != npos && nu.find("(node)") != npos);
         CHECK(refused(nd + "entry = \"../x.js\"\n", "must be a path relative") && refused(nd + "entry = \"server/run.sh\"\n", ".js, .mjs or .cjs") &&
-              refused(nd + "entry = \"a/.hidden/x.js\"\n", "plain path") && refused(rails + "entry = \"x.js\"\n", "goes with app = \"node\""));
+              refused(nd + "entry = \"a/../x.js\"\n", "plain path") && refused(rails + "entry = \"x.js\"\n", "goes with app = \"node\""));
         CHECK(check_entry("server/server.js").empty() && check_entry("index.mjs").empty() && !check_entry("/abs.js").empty() && !check_entry("a b.js").empty() &&
               !check_entry("x.ts").empty() && !check_entry("-x.js").empty());
+        // A directory whose name begins with a dot (2026-12-22: Next.js's standalone server was refused); never . or ..
+        CHECK(check_entry(".next/standalone/server.js").empty() && check_entry("dist/.output/server/index.mjs").empty() &&
+              check_entry("./server.js").find("relative to the project directory") != std::string::npos &&
+              check_entry("../x.js").find("relative to the project directory") != std::string::npos &&
+              check_entry("a/../b.js").find("no segment '.' or '..'") != std::string::npos && !check_entry("a/./b.js").empty() &&
+              !check_entry("a/..").empty() && !check_entry(".next//server.js").empty());
+        // A binary's entry lies in no such directory: node_modules/.bin holds ELF programs that are no site's binary.
+        CHECK(check_entry(".bin/app", "laravel-go").find("relative to the project directory") != std::string::npos &&
+              check_entry("node_modules/.bin/esbuild", "laravel-rust").find("no segment starting with '.'") != std::string::npos);
         // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.2): everything to the upstream but /build/ from
         // public/build/ for a year, /.env and /.git/ refused at the edge, answers streamed and 16 MB bodies unless the
         // site says otherwise, entry the binary under any name of a plain path.

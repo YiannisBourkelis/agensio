@@ -71,6 +71,27 @@ account, with `HOST=127.0.0.1` and `PORT=3000` from the upstream. The applicatio
 where they say: one that binds every address is reachable without agensio, its TLS and its
 refusals.
 
+A Next.js application built with `output: "standalone"` runs as `entry =
+".next/standalone/server.js"`. Its server reads `PORT` but `HOSTNAME`, not `HOST`, and listens
+on every address without it: put `HOSTNAME=127.0.0.1` in the site's environment
+(`agensio ctl site-env-set notes.example.com --set HOSTNAME=127.0.0.1`, MCP `site_env_set`).
+The standalone build leaves its assets out (`.next/static/`, which Next.js expects a CDN or the
+web server to serve): they come from disk, a year in browsers, since their names hold a hash.
+Its pages stream as they render; `proxy = { buffering = false, idle_timeout = 4 }` hands them
+on as they come (`--set proxy_buffering=off` on a managed site).
+
+```toml
+[[site.location]]                          # a managed site: [[location]] in its root additions file
+path = "/_next/static/"
+alias = "/var/www/notes.example.com/app/.next/static"
+try_files = ["$uri", "=404"]
+
+[[site.response_headers]]                  # a managed site: site_update's response_headers
+path = "/_next/static/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=31536000, immutable" }
+```
+
 **On a managed site.** `site-install`'s answer guesses `entry` from `package.json`:
 
 ```sh
