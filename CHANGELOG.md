@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.165
+## 0.1.0-alpha.165 (2026-12-23)
 
 - **What a preset refuses is a list of `refuse` patterns, and no location of the site lifts it.** A
   preset kept its refusals in its own locations: the endings on `/`, a location for each directory
