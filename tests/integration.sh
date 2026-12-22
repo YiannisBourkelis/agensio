@@ -185,6 +185,10 @@ listen = ["127.0.0.1:8090"]
 root = "{root}/tests/laravel"
 app = "laravel"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
+
+[[site.location]]   # a location of the site's own, outside the preset's (alpha.163: a .php there was sent as source)
+path = "/docs/"
+try_files = ["$uri", "=404"]
 """
 # Drupal-shaped and WordPress-shaped projects through their presets (2026-09-19 source
 # disclosure regression), each on its own port.
@@ -196,6 +200,10 @@ listen = ["127.0.0.1:8095"]
 root = "{root}/tests/drupal"
 app = "drupal"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
+
+[[site.location]]   # a location of the site's own, outside the preset's (alpha.163: a .php there was sent as source)
+path = "/docs/"
+try_files = ["$uri", "=404"]
 
 [[site]]
 server_name = ["wp.test"]
@@ -223,6 +231,10 @@ listen = ["127.0.0.1:8098"]
 root = "{root}/tests/grav"
 app = "grav"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
+
+[[site.location]]   # a location of the site's own, outside the preset's (alpha.163: a .php there was sent as source)
+path = "/docs/"
+try_files = ["$uri", "=404"]
 
 [[site.location]]   # a location the site writes below the user/ shield (the alpha.119 report; the row by the shield checks)
 path = "/user/themes/"
@@ -964,6 +976,16 @@ check "php: forwarded headers still passed as HTTP_" "yes" "$(echo "$FW" | grep 
 else
   echo "skip php-fpm checks (php-fpm not installed)"
 fi
+# A location of the site's own serves no script's source (alpha.163): where only some .php run, the
+# preset's .php routing ends with a suffix location that answers 404 (handler = "deny"), as a managed
+# site's entry_points do. Before, only the preset's own locations refused .php.
+docs_check() {  # docs_check NAME BASE_URL DIRECTORY: a script and a text file below the site's /docs/
+  mkdir -p "$3/docs"
+  printf '<?php echo "docs script ran";' > "$3/docs/x.php"; printf 'doc' > "$3/docs/a.txt"
+  check "$1: a .php below a location the site wrote is 404, never run, never sent as source; its other files are served" "404 no-run 200 doc" \
+    "$(code $2/docs/x.php) $(curl -sS $2/docs/x.php | grep -q 'docs script ran\|<?php' && echo LEAK || echo no-run) $(code $2/docs/a.txt) $(curl -sS $2/docs/a.txt)"
+  rm -rf "$3/docs"
+}
 # ---- presets (C3): app = "laravel" ----
 if [ -n "$FPM_PID" ]; then
 check "laravel: any route reaches the front controller" "laravel /some/route?x=1 /index.php -" "$(curl -sS 'http://127.0.0.1:8090/some/route?x=1')"
@@ -989,6 +1011,7 @@ check "laravel: a .php that does not exist is refused, not routed" "404" "$(code
 check "laravel: an existing second .php is refused (404), never executed, never disclosed" "404 no-source" "$(code http://127.0.0.1:8090/admin.php) $(curl -sS http://127.0.0.1:8090/admin.php | grep -q '<?php\|hunter2\|second-entry' && echo LEAK || echo no-source)"
 # The front controller's exact location takes its path-info form itself (2026-10-22), as Laravel's own
 # nginx configuration does; before, the path went round try_files and arrived without PATH_INFO.
+docs_check laravel http://127.0.0.1:8090 tests/laravel/public
 check "laravel: /index.php/extra runs the front controller with PATH_INFO /extra" "laravel /index.php/extra /index.php /extra" "$(curl -sS 'http://127.0.0.1:8090/index.php/extra')"
 shield_check "laravel build/" http://127.0.0.1:8090/build tests/laravel/public/build
 shield_check "laravel root" http://127.0.0.1:8090 tests/laravel/public
@@ -3321,10 +3344,10 @@ if [ -n "$FPM_PID" ]; then
   check "drupal: a .sqlite dump and composer files are refused" "404 404" "$(code $D/data.sqlite) $(code $D/composer.json)"
   check "drupal: plain static files still serve" "public readme" "$(curl -sS $D/README.txt)"
   # What site-show reports as "deny" answers 404; what it reports as "static" with no refusal serves the file.
-  check "drupal: every location reported as deny answers 404; the reported names are exact" "25 25 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
+  check "drupal: every location reported as deny answers 404; the reported names are exact" "26 26 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
 import json,sys,urllib.request
 locs=json.load(sys.stdin)["locations"]
-deny=[l["path"] for l in locs if l["handler"]=="deny"]
+deny=[("/x/y" if l["match"]=="suffix" else "")+l["path"] for l in locs if l["handler"]=="deny"]
 n404=0
 for p in deny:
     try:
@@ -3339,6 +3362,7 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   # front controllers; any other .php below a directory is refused, and its FilesMatch
   # protects .sh, package.json, package-lock.json and yarn.lock (2026-10-07).
   check "drupal: PHP below a module directory is refused and never runs; core's own entry points and statistics.php run; PATH_INFO after a root script still runs" "404 no-source drupal rebuild entry point ok drupal statistics front controller ok drupal front /index.php/extra" "$(code $D/modules/custom/demo/evil.php) $(no_source $D/modules/custom/demo/evil.php) $(curl -sS $D/core/rebuild.php) $(curl -sS $D/core/modules/statistics/statistics.php) $(curl -sS $D/index.php/extra)"
+  docs_check drupal $D tests/drupal/web
   check "drupal: autoload.php, package.json, yarn.lock and a .sh script are 404, as Drupal's .htaccess refuses them" "404 no-source 404 404 404" "$(code $D/autoload.php) $(no_source $D/autoload.php) $(code $D/package.json) $(code $D/yarn.lock) $(code $D/deploy.sh)"
   W=http://127.0.0.1:8096
   check "wordpress: front controller and pretty permalink" "wordpress front / wordpress front /hello-world/" "$(curl -sS $W/) $(curl -sS $W/hello-world/)"
@@ -3388,6 +3412,7 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   ctype() { curl -sSi "$1" | tr -d '\r' | awk 'NR==1{c=$2} tolower($1)=="content-type:"{t=$2} END{printf "%s %s", c, t}' | tr -d ';'; }
   check "grav: the front controller executes; a missing page reaches it" "grav front / grav front /blog/post" "$(curl -sS $G/) $(curl -sS $G/blog/post)"
   check "grav: only index.php runs; another .php is 404, never source" "404 no-source" "$(code $G/other.php) $(no_source $G/other.php)"
+  docs_check grav $G tests/grav
   check "grav: logs/, backup/, cache/, bin/, tests/ and tmp/ are never answered, whatever they hold" "404 404 404 404 404 404" "$(code $G/logs/grav.log) $(code $G/backup/default_site_backup--20260923-101010.zip) $(code $G/cache/x.txt) $(code $G/bin/grav) $(code $G/tests/x.txt) $(code $G/tmp/x.txt)"
   check "grav: a jpg or css below those names is 404 too (a directory refusal, not an ending) and the directories themselves" "404 404 404 404" "$(printf 'x' > tests/grav/backup/pic.jpg; printf 'x' > tests/grav/logs/style.css; code $G/backup/pic.jpg; echo -n ' '; code $G/logs/style.css; rm -f tests/grav/backup/pic.jpg tests/grav/logs/style.css; echo -n ' '; code $G/backup/; echo -n ' '; code $G/logs)"
   check "grav: user/ serves images, css and js; pages, accounts and configuration are 404" "200 image/jpeg 200 text/css 404 404 404 404" "$(ctype $G/user/pages/01.home/pic.jpg) $(ctype $G/user/themes/quark/css/theme.css) $(code $G/user/pages/01.home/default.md) $(code $G/user/accounts/admin.yaml) $(code $G/user/config/system.yaml) $(code $G/user/config/security.yaml)"
@@ -3413,10 +3438,10 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
     "$(for f in $THEMED; do code $G/user/themes/quark/$f; echo -n ' '; done)$(curl -sS -D - -o /dev/null $G/user/themes/quark/css/theme.css | tr -d '\r' | sed -n 's/^HTTP\/1.1 \([0-9]*\).*/\1/p; s/^Cache-Control: //p' | tr '\n' ' ')$(for f in $THEMED; do curl -sS $G/user/themes/quark/$f; done | grep -c THEMESECRET)"
   for f in $THEMED; do rm -f "tests/grav/user/themes/quark/$f"; done; rmdir tests/grav/user/themes/quark/templates
   backup_check "grav" $G/user/config tests/grav/user/config security.yaml
-  check "grav: every location reported as deny answers 404, files, directories and their bare names; the presets catalogue lists the directories" "30 30 /logs/,/backup/,/cache/,/bin/,/tests/,/tmp/,/webserver-configs/,/user/config/,/user/env/" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/grav.test | python3 -c '
+  check "grav: every location reported as deny answers 404, files, directories and their bare names; the presets catalogue lists the directories" "31 31 /logs/,/backup/,/cache/,/bin/,/tests/,/tmp/,/webserver-configs/,/user/config/,/user/env/" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/grav.test | python3 -c '
 import json,sys,urllib.request
 locs=json.load(sys.stdin)["locations"]
-deny=[l["path"] for l in locs if l["handler"]=="deny"]
+deny=[("/x/y" if l["match"]=="suffix" else "")+l["path"] for l in locs if l["handler"]=="deny"]
 n404=0
 for p in deny:
     try:

@@ -1384,8 +1384,9 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         site.try_files = preset.front_controller ? parse_try_files({"$uri", "$uri/", "/index.php?$query_string"})
                                                  : parse_try_files({"$uri", "$uri/", "=404"});
     // What runs: every .php through FastCGI, or the front controller alone.
+    const bool site_php = has(".php", false, true);  // the site's own .php location decides .php itself
     if (preset.any_php) {
-        if (!has(".php", false, true)) {
+        if (!site_php) {
             if (preset.php_dirs.empty()) {
                 site.locations.push_back(fcgi_location(".php", false, true));
             } else {
@@ -1400,6 +1401,17 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             if (!has(e, true, false)) site.locations.push_back(fcgi_location(e, true, false));
     } else if (!has("/index.php", true, false)) {
         site.locations.push_back(fcgi_location("/index.php", true, false));
+    }
+    // Where only some .php run (the front controller alone, or the scripts of some directories), any other
+    // .php answers 404 wherever it lies: a suffix location after the ones that run, the shape a managed
+    // site's entry_points render. Before 2026-12-22 only the preset's own locations refused .php, so a
+    // .php below a static location the site wrote (/docs/x.php) was sent as its source.
+    if ((!preset.any_php || !preset.php_dirs.empty()) && !site_php) {
+        LocationConfig other = static_location(".php", false, false, {});
+        other.suffix = true;
+        other.try_files = parse_try_files({"=404"});
+        other.handler = "deny";
+        site.locations.push_back(std::move(other));
     }
     // What is refused on the root: PHP in every spelling, plus the preset's own list. When
     // every .php runs, the suffix location takes the exact spelling before the root is

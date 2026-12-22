@@ -72,6 +72,16 @@
   every method but OPTIONS, which is answered with `Allow` as on any path served from disk
   (RFC 9110 15.5.5: a 404 for what the server will not disclose). Found while preparing the next
   entry.
+- **Laravel, Grav and Drupal answer 404 for a `.php` below a location the site wrote.** Where only
+  some `.php` run (the front controller, or Drupal's scripts directly in `/` and `/core/`), the others
+  were refused by the preset's own locations alone, so below a static location of the site's own,
+  `[[site.location]] path = "/docs/"`, a `.php` was sent to anyone as its source. The preset's `.php`
+  routing now ends with a suffix location that answers 404 (`handler = "deny"`), as a managed site's
+  `rules.entry_points` already render; `agensio -t --explain` prints it. A site that writes its own
+  `.php` location decides `.php` itself, as before. Below a proxy, FastCGI or CGI location the site
+  wrote on these presets a path ending in `.php` is a 404 too: a suffix location is asked before a
+  prefix one that is not `final`, as nginx asks its regular expressions. The other spellings
+  (`x.PHP`, `x.phtml`) are still refused below the preset's own locations only.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

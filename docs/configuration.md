@@ -423,6 +423,11 @@ path = "/index.php"      # /index.php/extra, with PATH_INFO /extra: section 6)
 match = "exact"
 handler = "fastcgi"
 
+[[site.location]]        # any other .php, wherever it lies, below a location the site writes too:
+path = ".php"            # 404, never executed, never served as source (since 0.1.0-alpha.163)
+match = "suffix"
+handler = "deny"
+
 [[site.location]]        # everything else: static files, or the front controller; PHP in
 path = "/"               # any spelling is refused (404), never executed, never served as source,
 deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
@@ -656,6 +661,11 @@ path = "/core/modules/statistics/statistics.php"
 match = "exact"
 handler = "fastcgi"
 
+[[site.location]]        # any other .php, below a directory or a location the site writes: 404,
+path = ".php"            # never executed, never served as source (since 0.1.0-alpha.163; a suffix
+match = "suffix"         # location of one ending is asked in the order written, so it comes after
+handler = "deny"         # the two that run)
+
 [[site.location]]        # what Drupal's .htaccess protects, refused natively (404): PHP source in its
 path = "/"               # other spellings, templates, translations, dumps, editor backups
 deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql",   # the shared list (below),
@@ -803,10 +813,15 @@ than endings wherever a directory is private:
 index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # every page route reaches the front controller
 
-[[site.location]]        # only index.php runs; any other .php is refused (404), never served as source
+[[site.location]]        # only index.php runs
 path = "/index.php"
 match = "exact"
 handler = "fastcgi"
+
+[[site.location]]        # any other .php, wherever it lies, below a location the site writes too:
+path = ".php"            # 404, never executed, never served as source (since 0.1.0-alpha.163)
+match = "suffix"
+handler = "deny"
 
 [[site.location]]        # the root: PHP spellings, .inc, editor backups, .log, .sql and SQLite files refused
 path = "/"

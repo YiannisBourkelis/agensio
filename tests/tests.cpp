@@ -3135,10 +3135,13 @@ static void test_presets() {
           s.try_files[2].target == "/index.php");
     const LocationConfig& fc = Router::location(s, "/index.php");
     CHECK(fc.exact && fc.kind == HandlerKind::fastcgi && fc.origin == "preset:laravel" && fc.try_files.size() == 3);
-    // Only the front controller runs; any other .php is refused by the static handler, so
-    // it is neither executed nor served as source (2026-09-19).
+    // Only the front controller runs; any other .php answers 404, neither executed nor served as source
+    // (2026-09-19): the location that ends the preset's .php routing (2026-12-22, below). The root still
+    // refuses the other spellings.
     const LocationConfig& other = Router::location(s, "/other.php");
-    CHECK(other.kind == HandlerKind::static_ && std::find(other.deny_suffixes.begin(), other.deny_suffixes.end(), ".php") != other.deny_suffixes.end());
+    CHECK(other.suffix && other.handler == "deny" && other.origin == "preset:laravel");
+    const LocationConfig& otherp = Router::location(s, "/other.phtml");
+    CHECK(otherp.path == "/" && std::find(otherp.deny_suffixes.begin(), otherp.deny_suffixes.end(), ".phtml") != otherp.deny_suffixes.end());
     // The preset's year for /build/ is a rule of its own (alpha.161, docs/headers.md 4.3), ranked as a
     // written one; the site's rule at /build/ naming Cache-Control decides it there and leaves the
     // preset's location as it is.
@@ -3354,11 +3357,44 @@ static void test_presets() {
         const SiteConfig& site = c->sites[0];
         const bool runs_php = Router::location(site, "/x/y.php").kind == HandlerKind::fastcgi;
         bool refused_everywhere = true;
-        for (const auto& l : site.locations)  // the preset's locations; a hand-written one is the administrator's
-            if (l.kind == HandlerKind::static_ && !l.exact && l.origin.starts_with("preset:") &&
+        for (const auto& l : site.locations)  // the preset's locations; a deny one refuses everything
+            if (l.kind == HandlerKind::static_ && !l.exact && l.handler != "deny" && l.origin.starts_with("preset:") &&
                 std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") == l.deny_suffixes.end())
                 refused_everywhere = false;
         CHECK(runs_php || refused_everywhere);
+    }
+    // Where only some .php run (Laravel's and Grav's front controller, Drupal's scripts in two directories),
+    // the preset's .php routing ends with a suffix location that answers 404, the shape a managed site's
+    // entry_points render (2026-12-22): a .php below a location the site wrote is refused as one below the
+    // root is. Before, only the preset's own locations refused .php, so /docs/x.php under the site's own
+    // static location was sent as its source. A site that writes its own .php location decides .php
+    // itself; WordPress and php run every .php and have none.
+    {
+        const std::string docs = "[[site.location]]\npath = \"/docs/\"\ntry_files = [\"$uri\", \"=404\"]\n";
+        for (const auto& [app, root] : {std::pair{"laravel", "app"}, std::pair{"grav", "www"}, std::pair{"drupal", "drupal"}}) {
+            write("docs.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"") + root + "\"\napp = \"" + app +
+                                   "\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + docs);
+            const Config dc = load_config(dir / "docs.toml");
+            const SiteConfig& ds = dc.sites[0];
+            for (const char* p : {"/docs/x.php", "/docs/a/x.php/more", "/x/y.php"}) {
+                const LocationConfig& l = Router::location(ds, p);
+                if (!(l.suffix && l.handler == "deny" && l.origin == std::string("preset:") + app)) std::printf("  docs %s %s: %s\n", app, p, l.path.c_str());
+                CHECK(l.suffix && l.handler == "deny" && l.origin == std::string("preset:") + app);
+            }
+            CHECK(Router::location(ds, "/docs/a.txt").path == "/docs/" && Router::location(ds, "/index.php").kind == HandlerKind::fastcgi &&
+                  Router::location(ds, "/index.php/x").kind == HandlerKind::fastcgi);
+            std::ostringstream ex;
+            explain_config(dc, ex);
+            CHECK(ex.str().find(std::string("[[site.location]]  # from preset:") + app + "\npath = \".php\"\nmatch = \"suffix\"\n") != std::string::npos);
+        }
+        CHECK(Router::location(dcfg.sites[0], "/core/install.php").kind == HandlerKind::fastcgi &&
+              Router::location(dcfg.sites[0], "/core/modules/statistics/statistics.php").kind == HandlerKind::fastcgi);
+        write("docs.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\napp = \"laravel\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + docs +
+                               "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n");
+        const Config own = load_config(dir / "docs.toml");
+        CHECK(Router::location(own.sites[0], "/docs/x.php").kind == HandlerKind::fastcgi);
+        for (const Config* c : std::initializer_list<const Config*>{&own, &pcfg, &wcfg2})
+            CHECK(std::none_of(c->sites[0].locations.begin(), c->sites[0].locations.end(), [](const LocationConfig& l) { return l.suffix && l.handler == "deny"; }));
     }
 
     auto rejects = [&](const char* name, const std::string& text) {
@@ -3521,7 +3557,8 @@ static void test_presets() {
     auto refuses = [](const LocationConfig& l, const char* s) { return std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), s) != l.deny_suffixes.end(); };
     CHECK(g.app == "grav" && g.root == fs::canonical(dir / "grav").string() && g.try_files.size() == 3 && g.try_files[2].target == "/index.php");
     CHECK(Router::location(g, "/index.php").kind == HandlerKind::fastcgi && Router::location(g, "/index.php").exact);
-    const LocationConfig& gother = Router::location(g, "/other.php");
+    CHECK(Router::location(g, "/other.php").suffix && Router::location(g, "/other.php").handler == "deny");
+    const LocationConfig& gother = Router::location(g, "/other.log");
     CHECK(gother.path == "/" && gother.kind == HandlerKind::static_ && refuses(gother, ".php") && refuses(gother, ".log") && refuses(gother, ".sql"));
     const LocationConfig& glogs = Router::location(g, "/logs/grav.log");
     CHECK(glogs.path == "/logs/" && glogs.final && glogs.handler == "deny" && glogs.origin == "preset:grav" && glogs.try_files.size() == 1);
@@ -19330,7 +19367,8 @@ static void test_drupal_php_rule() {
     CHECK(kind("/index.php") == "fastcgi" && kind("/update.php") == "fastcgi" && kind("/index.php/node/1") == "fastcgi");
     CHECK(kind("/core/install.php") == "fastcgi" && kind("/core/authorize.php") == "fastcgi" && kind("/core/rebuild.php") == "fastcgi");
     CHECK(kind("/core/modules/statistics/statistics.php") == "fastcgi");
-    CHECK(kind("/modules/custom/x/evil.php") == "static" && kind("/themes/t/x.php") == "static" && kind("/core/modules/node/x.php") == "static");
+    // The preset's .php location after the ones that run (2026-12-22; the root's refused endings before).
+    CHECK(kind("/modules/custom/x/evil.php") == "deny" && kind("/themes/t/x.php") == "deny" && kind("/core/modules/node/x.php") == "deny");
     CHECK(kind("/autoload.php") == "deny" && kind("/package.json") == "deny" && kind("/package-lock.json") == "deny" && kind("/yarn.lock") == "deny");
     const LocationConfig& root = Router::location(s, "/deploy.sh");
     CHECK(std::find(root.deny_suffixes.begin(), root.deny_suffixes.end(), ".sh") != root.deny_suffixes.end());
