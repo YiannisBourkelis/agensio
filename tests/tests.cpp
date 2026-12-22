@@ -21692,6 +21692,7 @@ static void test_suffix_never_asked() {
         spec.rules = normalised;
         std::ofstream(dir / "sites.d" / "m.test.toml") << control::render_site(spec, "2026-12-22");
         std::ofstream(dir / "sites.d" / "m.test.root.toml") << "site = \"m.test\"\n[[location]]\npath = \"/\"\nupstream = \"http://127.0.0.1:18529\"\n";
+        fs::permissions(dir / "sites.d" / "m.test.root.toml", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read);  // whatever the umask: the loader refuses one its group may write
         const Config c = load_config(dir / "m.toml");
         CHECK(c.held_back.empty());
         bool said = false;
@@ -21759,6 +21760,7 @@ static void test_php_source_is_never_an_accident() {
         std::ofstream(dir / "sites.d" / "a.test.toml") << site("a.test");
         std::ofstream(dir / "sites.d" / "b.test.toml") << site("b.test");
         std::ofstream(dir / "sites.d" / "a.test.root.toml") << "site = \"a.test\"\n[[location]]\npath = \"/sse.php\"\nmatch = \"exact\"\n";
+        fs::permissions(dir / "sites.d" / "a.test.root.toml", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read);  // whatever the umask: the loader refuses one its group may write
         const Config c = load_config(dir / "m.toml");
         CHECK(c.sites.size() == 1 && c.held_back.size() == 1 && c.held_back[0].error.find("/sse.php (exact) in a.test.root.toml has no handler") != std::string::npos);
     }
