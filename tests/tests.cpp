@@ -21705,6 +21705,77 @@ static void test_suffix_never_asked() {
     fs::remove_all(dir);
 }
 
+// PHP source leaves the server only where a line says so (the owner's decision of 2026-12-22, docs/configuration.md
+// 6). First part: a location for .php files without a `handler` line sent every one of them as its source,
+// database passwords included, with nothing said.
+static void test_php_source_is_never_an_accident() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-phpsource-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* d : {"w/public", "w/core", "w/forms", "w/docs", "sites.d"}) fs::create_directories(dir / d);
+    const std::string head = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\n";
+    const std::string php = "php = { socket = \"unix:/run/php/fpm.sock\" }\n";
+    auto location = [](const std::string& path, const std::string& more) { return "[[site.location]]\npath = \"" + path + "\"\n" + more; };
+    std::string why;
+    auto load = [&](const std::string& text) {
+        std::ofstream(dir / "a.toml") << text;
+        why.clear();
+        std::optional<Config> c;
+        try {
+            c = load_config(dir / "a.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        return c;
+    };
+    auto refused = [&](const std::string& text, std::initializer_list<std::string_view> needles) {
+        const bool loaded = load(text).has_value();
+        bool ok = !loaded;
+        for (const std::string_view n : needles) ok = ok && why.find(n) != std::string::npos;
+        if (!ok) std::printf("  php source, wanted \"%s\": %s\n", std::string(*needles.begin()).c_str(), loaded ? "loaded" : why.c_str());
+        CHECK(ok);
+    };
+    auto loads = [&](const std::string& text) {
+        const bool ok = load(text).has_value();
+        if (!ok) std::printf("  php source, refused: %s\n", why.c_str());
+        CHECK(ok);
+    };
+    const std::string root = "root = \"w\"\n", suffix = "match = \"suffix\"\n", exact = "match = \"exact\"\n";
+    // Every way to write such a location, on a site without `app`, on a preset and in root's additions.
+    refused(head + php + location(".php", suffix + root), {"location .php (suffix) has no handler", "source", "handler = \"fastcgi\"", "handler = \"deny\"", "handler = \"static\""});
+    refused(head + php + location(".php", suffix), {"location .php (suffix) has no handler"});
+    refused(head + php + location(".PHP", suffix + root), {"location .PHP (suffix) has no handler"});
+    refused(head + php + location("/index.php", exact), {"location /index.php (exact) has no handler", "handler = \"fastcgi\""});
+    refused(head + php + location(".php", suffix + "scripts_only_directly_in = \"/forms/\"\n"), {"location .php (suffix) has no handler"});
+    refused(head + "app = \"php\"\n" + php + location("/upload.php", exact + "methods = [\"POST\", \"GET\"]\n"), {"does not implement POST"});  // as before
+    refused(head + "app = \"php\"\n" + php + location("/upload.php", exact + "methods = [\"GET\"]\n"), {"location /upload.php (exact) has no handler"});
+    refused(head + "app = \"wordpress\"\n" + php + location(".php", suffix + root), {"location .php (suffix) has no handler"});
+    refused(head + location("/index.php", exact), {"location /index.php (exact) has no handler"});
+    {
+        std::ofstream(dir / "m.toml") << "include = [\"sites.d/*.toml\"]\n";
+        auto site = [](const char* name) { return std::string("[[site]]\nserver_name = [\"") + name + "\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"../w\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"; };
+        std::ofstream(dir / "sites.d" / "a.test.toml") << site("a.test");
+        std::ofstream(dir / "sites.d" / "b.test.toml") << site("b.test");
+        std::ofstream(dir / "sites.d" / "a.test.root.toml") << "site = \"a.test\"\n[[location]]\npath = \"/sse.php\"\nmatch = \"exact\"\n";
+        const Config c = load_config(dir / "m.toml");
+        CHECK(c.sites.size() == 1 && c.held_back.size() == 1 && c.held_back[0].error.find("/sse.php (exact) in a.test.root.toml has no handler") != std::string::npos);
+    }
+    // What says itself what happens loads: a handler, an origin, CGI, or a location that serves nothing.
+    loads(head + php + location(".php", suffix + "handler = \"fastcgi\"\n"));
+    loads(head + php + location("/show.php", exact + "handler = \"static\"\n"));
+    loads(head + php + location(".php", suffix + "handler = \"static\"\n"));
+    loads(head + location("/x.php", exact + "upstream = \"http://127.0.0.1:18529\"\n"));
+    loads(head + location(".php", suffix + "cgi = { interpreter = \"/bin/sh\" }\n"));
+    loads(head + php + location("/x.php", exact + "try_files = [\"=404\"]\n"));
+    // Not a location for .php files.
+    loads(head + php + location(".css", suffix + root) + location("/index.html", exact) + location("/docs/", "index = [\"index.html\"]\n"));
+    // The better reasons stay first: a path refuse covers, a location that is nothing but its path on a preset.
+    refused(head + "app = \"wordpress\"\n" + php + location("/wp-config.php", exact), {"can never answer: the wordpress preset's refuse"});
+    refused(head + "app = \"wordpress\"\n" + php + location(".php", suffix), {"holds nothing but its path"});
+    refused(head + php + location(".php", suffix + "fastcgi = { buffering = false }\n"), {"add handler = \"fastcgi\""});
+    fs::remove_all(dir);
+}
+
 // A refusal is a line of `refuse` and nothing else (docs/design-refusals.md step 4, 2026-12-22): `final`,
 // `deny_suffixes`, a deny on an exact or prefix location and a managed site's rules.private are gone, each
 // refused at load with the line that says it now where the administrator would look for it.
@@ -23474,6 +23545,7 @@ int main() {
     test_has_ending();
     test_preset_refusals();
     test_suffix_never_asked();
+    test_php_source_is_never_an_accident();
     test_refusals_are_refuse();
     test_preset_copy();
     test_never_served();

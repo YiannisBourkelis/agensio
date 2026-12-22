@@ -147,6 +147,13 @@
   `entry_points` where the site runs that script anyway (every `.php` of an `app = "php"` site, one in
   a script directory). They render the location keys `scripts_only_directly_in` and `allow_suffixes`.
   A change of the scripts that run, or more endings served, waits for approval.
+- **A location for `.php` files without a `handler` line is refused at load.** `path = ".php"`, `match =
+  "suffix"` with the `handler = "fastcgi"` line forgotten was a location of files: every script of the
+  site was sent as its source, database passwords included, and `agensio -t` said nothing. So was an
+  exact location (`/index.php`) without one. The error names the location and the lines to choose from:
+  `"fastcgi"` runs the script, `"deny"` answers 404, `"static"` sends the source on purpose. A location
+  with `upstream` or `cgi`, or one that serves nothing (`try_files = ["=404"]`), needs no `handler`.
+  `docs/configuration.md` 6.
 
 ## 0.1.0-alpha.164 (2026-12-22)
 

@@ -94,6 +94,7 @@ struct LocationConfig {
     bool script_exact = false;
     bool suffix = false;
     bool path_only = false;  // nothing but its path (and match) written: refused where it would replace a preset's prefix or suffix (apply_preset)
+    bool no_handler = false;  // written without saying what answers (handler, upstream, cgi): refused for .php files (check_php_handlers)
     // Suffix only, the key scripts_only_directly_in: the script (the path up to the ending) must sit
     // directly in this directory, "/" for the root, "/core/" for Drupal's core entry points; "" =
     // anywhere. The Drupal preset writes two, after Drupal's own .htaccess, which refuses PHP below

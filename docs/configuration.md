@@ -1529,6 +1529,17 @@ match = "suffix"
 handler = "deny"
 ```
 
+**A location for `.php` files says what answers them.** An exact or suffix location for `.php` without a
+`handler` (or `upstream`, `cgi`) is refused at load, since 0.1.0-alpha.165. Before, the forgotten line
+made it a location of files, and every script it took was sent as its source, passwords in it included:
+
+```toml
+[[site.location]]
+path = ".php"
+match = "suffix"
+handler = "fastcgi"                  # run it; "deny" answers 404; "static" sends the source, on purpose
+```
+
 Until 0.1.0-alpha.165 a location had three more ways to refuse, all gone: `final = true` (nginx's
 `^~`), `deny_suffixes`, and `handler = "deny"` on an exact or prefix location. Each held for its own
 location alone, so what one refused another served, and `final` on a static location kept the `.php`
@@ -1602,7 +1613,7 @@ so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles
 | `root` | file = root + path (default: the site's root) |
 | `alias` | file = alias + (path minus the location prefix); prefix locations ending in `/` only |
 | `index`, `try_files`, `hidden_files`, `symlinks` | as on the site; the location's value wins |
-| `handler` | `"static"` (default), `"fastcgi"`, `"proxy"`, `"cgi"`, or `"deny"` on a suffix location only: 404 for every path with that ending no exact location takes, whatever exists and whatever the method (the `.php` that is not among those that run). A path or a directory never answered is a line of the site's `refuse` (section 6b), and `"deny"` on one is refused at load |
+| `handler` | `"static"` (default; written out on an exact or suffix location for `.php`), `"fastcgi"`, `"proxy"` (what `upstream` alone means), `"cgi"` (what `cgi` alone means), or `"deny"` on a suffix location only: 404 for every path with that ending no exact location takes, whatever exists and whatever the method (the `.php` that is not among those that run). A path or a directory never answered is a line of the site's `refuse` (section 6b), and `"deny"` on one is refused at load |
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other is 404 on a PHP preset, and a site without one writes a `.php` suffix location with `handler = "deny"` after these, or a static location sends the file as its source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |

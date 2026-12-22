@@ -774,6 +774,7 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     if (t.contains("upstream") && !t.contains("handler")) loc.handler = "proxy";  // the site's origin needs handler = "proxy"
     else if (t.contains("cgi") && !t.contains("handler")) loc.handler = "cgi";
     else loc.handler = to_lower(t["handler"].value_or(std::string("static")));
+    loc.no_handler = !t.contains("handler") && !t.contains("upstream") && !t.contains("cgi");
     if (loc.handler == "static") {
         loc.kind = HandlerKind::static_;
         // A subtree never answered is a line of `refuse`, however it is spelled (docs/design-refusals.md 9):
@@ -1787,6 +1788,22 @@ void check_covered_locations(const SiteConfig& site, const std::string& where) {
         if (p)
             throw LocationError(l.origin, where + ": the location " + location_name(l) + " can never answer: " + (p->preset ? "the " + site.app + " preset's " : "") +
                                               "refuse '" + p->text + "' refuses every path it takes; " + refuse_advice(site, *p) + ", or remove the location");
+    }
+}
+
+// A location for .php files says what answers them (the owner's decision, 2026-12-22): without `handler` it
+// is a static one, and a forgotten line sent every script as its source, the database password with it.
+// Sending the source is still one line, handler = "static". One that serves nothing sends nothing.
+void check_php_handlers(const SiteConfig& site, const std::string& where) {
+    for (const LocationConfig& l : site.locations) {
+        const std::size_t end = l.path.find_last_not_of('.');  // "/x.php." is x.php on the systems that drop the dots
+        const std::string_view name = std::string_view(l.path).substr(0, end == std::string::npos ? 0 : end + 1);
+        if (!l.no_handler || (!l.exact && !l.suffix) || name.size() < 4 || !Headers::iequals(name.substr(name.size() - 4), ".php")) continue;
+        if (l.try_files.size() == 1 && l.try_files.front().kind == TryStep::Kind::status) continue;
+        throw LocationError(l.origin, where + ": the location " + location_name(l) + " has no handler, and would send " +
+                                          (l.exact ? "that script" : "each script it takes") + " as a file, its source: write handler = \"fastcgi\" to run " +
+                                          (l.exact ? "it" : "them") + (l.suffix ? ", handler = \"deny\" to answer 404," : "") +
+                                          " or handler = \"static\" to send the source on purpose (docs/configuration.md 6)");
     }
 }
 
@@ -3589,6 +3606,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         apply_preset(site, where);
         finalize_site(site);
         check_covered_locations(site, where);
+        check_php_handlers(site, where);
     } catch (const LocationError& e) {  // a location of a root additions file: that file is root's to correct
         if (root_adds)
             for (RootAdditions& a : *root_adds) a.failed = a.failed || e.origin == "root:" + a.label;
