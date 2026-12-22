@@ -1,0 +1,15 @@
+/user/**/*.yaml
+/user/accounts/**/*.md
+/a/a/**/*.sql
+/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/**/*.x
+/user/config/
+**/q/r
+
+/user/themes/t/x.yaml
+/user/x.YAML.
+/user/accounts/x.md
+/x/user/x.yaml
+/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/x.sql
+/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/b/c/d.x
+/user/yaml
+/user/a.yaml/b

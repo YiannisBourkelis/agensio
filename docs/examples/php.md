@@ -44,7 +44,8 @@ those two. The preset
 decides what runs: any `.php` (`wp-login.php`, `wp-admin/`, `wp-cron.php`, plugin endpoints),
 and a path without a file reaches `/index.php` (permalinks). Nothing under
 `wp-content/uploads/` or `wp-includes/` ever runs or is sent as source, in any spelling
-(`x.PHP`, `x.phtml`, `x.php~`), and both are cached (7 and 30 days). `wp-admin/includes/`,
+(`x.PHP`, `x.phtml`, `x.php~`), and both are cached (7 and 30 days). What the preset refuses holds
+below a location you add too, and `--explain` lists it all as `refuse` patterns. `wp-admin/includes/`,
 `wp-includes/theme-compat/`, `wp-config.php`, `readme.html`, `license.txt` and the `wp-content`
 drop-ins (`db.php`, `advanced-cache.php`, `object-cache.php`) answer 404, and so do the common
 copies of the password file: `wp-config.txt`, `wp-config.old`, `wp-config.php.txt`,
@@ -150,22 +151,23 @@ try_files = ["$uri", "$uri/", "/network/index.php?$query_string"]
 ```
 
 A network made before WordPress 3.5 also serves its uploads through `wp-includes/ms-files.php`
-(`/files/2020/01/photo.jpg`, `/shop2/files/...`). The preset runs no script below `wp-includes/`,
-but an exact location naming that one script is the site's own decision, and a third rule sends
-the addresses there. As in WordPress's `.htaccess` of that time, it comes before any file test
-(`when` left at `always`) and drops the request's own query (no `QSA`):
+(`/files/2020/01/photo.jpg`, `/shop2/files/...`), a script below a directory where the preset runs
+none, and nothing a site adds lifts that. WordPress's own hardening guide says the same of its rule
+for `wp-includes/`: a multisite of that time leaves it out. Such a network is written without
+`app`, with the preset's patterns as its own, as in [Publish a file a preset keeps
+back](#publish-a-file-a-preset-keeps-back), where `"/wp-includes/**/*.php"` becomes
+`"/wp-includes/*/**/*.php"`: the scripts directly in `wp-includes/` run, any deeper is still 404.
+A third rule sends the addresses there. As in WordPress's `.htaccess` of that time, it comes before
+any file test (`when` left at `always`) and drops the request's own query (no `QSA`); on the
+preset itself `-t` notes that its result is refused:
 
 ```toml
+# expect: the wordpress preset's refuse '/wp-includes/**/*.php' answers 404 there
 [[site.rewrite]]               # /files/..., /shop2/files/...
 match = "regex"
 from = '^/(?:[_0-9a-zA-Z-]+/)?files/(.+)$'
 to = "/wp-includes/ms-files.php?file=$1"
 query = "drop"
-
-[[site.location]]              # this one script below wp-includes/ runs; any other there is still 404
-path = "/wp-includes/ms-files.php"
-match = "exact"
-handler = "fastcgi"
 ```
 
 **Check it.**
@@ -179,10 +181,9 @@ agensio ctl path-check example.com /shop2/wp-includes/js/jquery/jquery.min.js
 **On a managed site.** The rules are given in a file; the change waits for a person's code from
 an authenticator app ([approvals.md](../approvals.md)). WP-CLI, run as the site's account, makes
 the network (`wp core multisite-install`) and its sites (`wp site create --slug=shop2`). The
-`/network/` location, and for a network before 3.5 the `ms-files.php` location (its rule goes in
-the rules file with the others), go into the site's root additions file
-(`sites.d/example.com.root.toml`, root's; see [Publish a file a preset keeps
-back](#publish-a-file-a-preset-keeps-back)).
+`/network/` location goes into the site's root additions file
+(`sites.d/example.com.root.toml`, root's; [its form](#serve-files-a-preset-keeps-back-at-an-address-of-their-own)).
+A network from before 3.5 is a site file of root's.
 
 ```sh
 agensio ctl site-create --domain example.com --https auto --user net --app wordpress --root /var/www/example.com/web --yes --reason "the network"
@@ -333,12 +334,10 @@ agensio ctl path-check magazine.example.com /themes/custom/news/news.theme      
 agensio ctl path-check magazine.example.com /themes/custom/news/news.info.yml      # 404
 ```
 
-The location the rule writes refuses what Drupal refuses there, written out in the site file
-(`--explain` lists it): every PHP spelling, `.module`, `.theme`, `.install`, `.yml`, `.twig`,
-the backups and dumps, and `"/composer.json"`, `"/package.json"` and the other manifests in any
-directory below, the form `deny_suffixes` takes for a file name. Before 2026-12-19 it carried
-only the PHP spellings and the backups, so a theme's `.theme` and `.info.yml` were served with
-the week's lifetime; a site with such a rule gets the whole list at its next `site-update`.
+The rule gives a lifetime and opens nothing: what Drupal refuses below `/themes/`, every PHP
+spelling, `.module`, `.theme`, `.install`, `.yml`, `.twig`, the backups and dumps, `composer.json`,
+`package.json` and the other manifests, is the preset's `refuse` list (`--explain` prints it),
+which no location changes.
 MCP: `site_update` with `rules` `{"cache": [{"path": "/themes/", "max_age": 604800}]}`, the
 site's other rules sent with it.
 
@@ -1546,6 +1545,7 @@ server_name = ["info.example.com"]
 root = "/var/www/info.example.com/web"
 user = "info"                    # a fastcgi location without a socket of its own: agensio generates the pool
 tls = { cert = "/etc/ssl/info.example.com/fullchain.pem", key = "/etc/ssl/info.example.com/privkey.pem" }
+refuse = ["*.phtml", "*.phar", "*.inc", "*~", "*.bak"]   # PHP's other endings and backups: nothing runs them, so they would be sent as text
 
 [[site.location]]                # a .php runs wherever no final prefix shields it
 path = ".php"
@@ -1555,12 +1555,11 @@ handler = "fastcgi"
 [[site.location]]                # the whole site: static, and a .php here is 404, never run, never sent as text
 path = "/"
 final = true
-deny_suffixes = [".php", ".phtml", ".phar", ".inc"]
+deny_suffixes = [".php"]
 
 [[site.location]]                # the one directory where PHP runs: the longest prefix there, and not final
 path = "/forms/"
 index = ["index.php", "index.html"]
-deny_suffixes = [".php", ".phtml", ".phar", ".inc"]   # the endings the suffix location does not take: x.phtml, x.phar
 ```
 
 **What it does.** Locations are chosen in this order: an exact match, then a suffix location,
@@ -1572,7 +1571,7 @@ and not final, lets `/forms/send.php` and `/forms/` (its `index.php`) run.
 What is easy to get wrong: a static site sends every file it holds, a `.php` included, as a
 download with its source. The suffix location takes `.php` in any case and with trailing dots and
 runs only `x.php` as written (`x.PHP` is 404), but PHP's other endings are not its: without the
-`deny_suffixes` lists `x.phtml`, `x.phar` or an `.inc` would be sent as text. A `refuse = ["*.php"]`
+`refuse` line `x.phtml`, `x.phar` or an `.inc` would be sent as text. A `"*.php"` in that list
 is no shortcut: refused paths are judged before any location, so it would refuse the scripts in
 `/forms/` too (and next to an exact location that runs a script, `-t` refuses it outright). For a
 single script an exact location is shorter (`path = "/contact.php"`, `match = "exact"`,
@@ -1623,12 +1622,12 @@ scripts_only_directly_in = "/admin/"
 the `php` preset's `.php` location, which runs a script anywhere. Each takes a script only when
 it lies directly in its directory, the path info after it kept (`/index.php/album/3`). Any
 other `.php` (`/uploads/2026/shell.php`, `/plugins/x/y.php`, `/admin/lib/db.php`) is taken by
-neither and goes to the prefix locations, where the preset's `/` refuses every PHP spelling:
-404, never run, never sent as source.
+neither and is 404, never run, never sent as source: the preset adds a last `.php` location with
+`handler = "deny"` for them (`--explain` shows it).
 
 What is easy to get wrong: without a preset (no `app`) nothing refuses the other `.php` files,
-and the site's `/` sends them as text, source included; refuse `.php` there with
-`deny_suffixes`, as in [the recipe above](#php-in-one-directory-of-a-static-site). The directory
+and the site's `/` sends them as text, source included; write that last location yourself, after
+the two (`path = ".php"`, `match = "suffix"`, `handler = "deny"`). The directory
 is matched as written, case included, so `/Admin/` is another one. A `.php` location that takes
 every directory, a second pool for the rest say, comes after these: the first written whose
 directory matches takes the request, and `-t` refuses one written before them, which would
@@ -1645,7 +1644,7 @@ agensio ctl path-check gallery.example.com /uploads/2026/shell.php   # 404
 
 **On a managed site.** No field covers it: both locations go into the site's root additions
 file, root's (`[[location]]` tables after `site = "gallery.example.com"`, as in
-[Publish a file a preset keeps back](#publish-a-file-a-preset-keeps-back)), and
+[Serve files a preset keeps back](#serve-files-a-preset-keeps-back-at-an-address-of-their-own)), and
 `agensio ctl site gallery.example.com` lists what it added. Not beside the rules' `entry_points`:
 the `.php` location they render refuses every script they do not name, in any directory, and
 comes before the additions, so `-t` refuses these.
@@ -1681,13 +1680,14 @@ default = { "X-Content-Type-Options" = "nosniff", "Content-Security-Policy" = "s
 **What it does.** A response field is a rule for the addresses it names, every answer there, a
 404 too; `default` adds the field where an answer does not carry it already (a file there carries
 neither, so every file gets both), where `set` would replace what the application sends and `-t`
-says so. The preset's location for `/wp-content/uploads/` is not touched: `final`, the refused
-endings, and its own rule's 7-day `Cache-Control` (`--explain` prints it as `# preset:wordpress`).
+says so. The preset's location for `/wp-content/uploads/` is not touched, nor
+its own rule's 7-day `Cache-Control` (`--explain` prints it as `# preset:wordpress`).
 A rule of the site's naming `Cache-Control` at that path would decide it instead, field by field.
 
 What is easy to get wrong: a `[[site.location]]` at `/wp-content/uploads/` is a location of the
-site's own and replaces the preset's, the shield and the preset's rules for there with it: the
-`.php` suffix location reaches `wp-content/uploads/` again, and an uploaded script runs. Fields
+site's own and replaces the preset's, with the preset's rules for there: the week's lifetime is
+gone, and a missing file is asked of WordPress unless the location says `try_files = ["$uri",
+"=404"]`. (No script runs there all the same: that is the preset's `refuse`.) Fields
 need no location (`add_headers`, a location's key until 0.1.0-alpha.161, is refused as an unknown
 key).
 
@@ -1717,65 +1717,92 @@ preset's (`response_headers_preset`), `path_check` the field each decides.
 
 ## Publish a file a preset keeps back
 
-**When:** a file the preset answers 404 for should be public on this site: WordPress's
-`readme.html`, which the preset keeps back because it names the installed version.
+**When:** a path the preset answers 404 for should be public at that very address: WordPress's
+`readme.html`, which the preset keeps back because it names the installed version. If another
+address will do, keep the preset and copy the file to a name it does not refuse (`agensio ctl
+site-copy blog.example.com --from readme.html --to about-wordpress.html --yes --reason "the readme
+is public"`), or see [the next
+recipe](#serve-files-a-preset-keeps-back-at-an-address-of-their-own) for a directory.
 
 ```toml
-# /etc/agensio/sites.d/blog.example.com.toml
+# /etc/agensio/sites.d/blog.example.com.toml: WordPress without app, its preset written out
 [[site]]
 server_name = ["blog.example.com"]
 root = "/var/www/blog.example.com/web"
-app = "wordpress"
 user = "blog"
 tls = { cert = "/etc/ssl/blog.example.com/fullchain.pem", key = "/etc/ssl/blog.example.com/privkey.pem" }
+index = ["index.php"]
+try_files = ["$uri", "$uri/", "/index.php?$query_string"]
+login_paths = ["/wp-login.php", "/xmlrpc.php"]
+refuse = [                       # the preset's list as -t --explain prints it, less "/readme.html"
+  "*.phtml", "*.phar", "*.pht", "*.phtm", "*.php2", "*.php3", "*.php4", "*.php5", "*.php6", "*.php7", "*.php8", "*.phps",
+  "*.inc", "*.bak", "*.orig", "*.save", "*.swp", "*.swo", "*~", "*.log", "*.sql", "*.db", "*.db-wal", "*.db-shm", "*.db-journal",
+  "*.sqlite", "*.sqlite-wal", "*.sqlite-shm", "*.sqlite-journal", "*.sqlite3", "*.sqlite3-wal", "*.sqlite3-shm", "*.sqlite3-journal",
+  "/wp-admin/includes/", "/wp-includes/theme-compat/", "/wp-config.php", "/wp-config-sample.php", "/license.txt",
+  "/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php",
+  "/wp-config.txt", "/wp-config.old", "/wp-config.php.txt", "/wp-config.php.old",
+  "/wp-content/uploads/**/*.php", "/wp-includes/**/*.php",
+  "/wp-admin/css/**/*.php", "/wp-admin/js/**/*.php", "/wp-admin/images/**/*.php"]
 
-[[site.location]]                # the same path and match as the preset's 404: this one takes its place
-path = "/readme.html"
-match = "exact"
+[[site.location]]                # every other .php runs
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+
+[[site.location]]                # a missing upload is 404, not a page WordPress makes
+path = "/wp-content/uploads/"
+try_files = ["$uri", "=404"]
+
+[[site.location]]
+path = "/wp-includes/"
+try_files = ["$uri", "=404"]
+
+[[site.response_headers]]
+path = "/wp-content/uploads/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=604800" }
+
+[[site.response_headers]]
+path = "/wp-includes/"
+when = "success"
+default = { "Cache-Control" = "public, max-age=2592000" }
 ```
 
-**What it does.** Each file a preset never serves is an exact location that answers 404
-(`agensio -t --explain` prints them all), and a location the site writes at the same path replaces
-it, so `/readme.html` is served as any other file. The preset's other names stay 404:
-`/license.txt`, `/wp-config.php` and its copies.
+**What it does.** What a preset refuses is a list of patterns no line of the site lifts, so a site
+that must answer one of them does without the preset and says all of it itself: start from what
+`agensio -t --explain` prints for the site while it still has `app = "wordpress"`, and leave out
+the one pattern. Every other refusal stays, `/license.txt` and the copies of the password file too.
 
-What is easy to get wrong: such a location serves the file as it is. One at `/wp-config.php` would
-send the file's source, the database password in it, to anyone who asks.
+What is easy to get wrong: the site is on its own from here. A later agensio's additions to the
+WordPress preset do not reach it, and what hangs on `app` goes: the security baseline's fields
+(`nosniff`, `Referrer-Policy`), `-t`'s check that `wp-config.php` is readable by the site alone,
+health's search for copies of it, and what `site-install` knows of WordPress. A single file is
+seldom worth that.
 
 **Check it.**
 
 ```sh
-agensio ctl path-check blog.example.com /readme.html      # the file, by the site's own location
-agensio ctl path-check blog.example.com /license.txt      # 404: still the preset's
+agensio ctl path-check blog.example.com /readme.html                          # the file
+agensio ctl path-check blog.example.com /license.txt                          # 404: still in the list
+agensio ctl path-check blog.example.com /wp-content/uploads/2026/shell.php    # 404
+agensio ctl path-check blog.example.com /wp-login.php                         # runs the script
 ```
 
-**On a managed site.** No field covers it, and the managed file is rewritten by every change, so
-the location goes into the site's root additions file, root's and writable by root alone:
+**On a managed site.** `site-copy` publishes the file under another name, the preset kept (the
+line at the top). At its own address the site is a file of root's, as above.
 
-```sh
-cat > /etc/agensio/sites.d/blog.example.com.root.toml <<'EOF'
-site = "blog.example.com"
-
-[[location]]
-path = "/readme.html"
-match = "exact"
-EOF
-chmod 644 /etc/agensio/sites.d/blog.example.com.root.toml
-agensio reload
-agensio ctl site blog.example.com          # its root additions: the file and the location it added
-```
-
-**MCP:** `presets_list` lists the files each preset never serves; `site_show` names the root
-additions file, whose content an agent hands the user; `path_check` asks both paths.
+**MCP:** `presets_list` lists what each preset refuses (`refuse`); `path_check` names the pattern
+behind a 404 and whose it is (`refused_by`, `refused_from`); `site_copy` makes the copy.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
+[Refused paths](../configuration.md#6b-refused-paths-refuse),
 [WordPress](../configuration.md#4-wordpress-app--wordpress).
 
-## Take over a directory a preset shields
+## Serve files a preset keeps back at an address of their own
 
-**When:** one directory below a preset's shield must serve files the shield refuses: a Grav
-theme whose script fetches its search index, `user/themes/docs/data/search.json`, where Grav's
-`user/` refuses every `.json`.
+**When:** a few files the preset refuses by their ending are meant for visitors: a Grav theme
+whose script fetches its search index, `user/themes/docs/data/search.json`, where the preset
+refuses every `.json` below `user/`.
 
 ```toml
 # /etc/agensio/sites.d/docs.example.com.toml
@@ -1786,51 +1813,55 @@ app = "grav"
 user = "docs"
 tls = { cert = "/etc/ssl/docs.example.com/fullchain.pem", key = "/etc/ssl/docs.example.com/privkey.pem" }
 
-[[site.location]]                # the site's own user/: Grav's refusals, as -t --explain prints the preset's
-path = "/user/"
-final = true
+[[site.location]]                # /search/search.json is user/themes/docs/data/search.json
+path = "/search/"
+alias = "/var/www/docs.example.com/web/user/themes/docs/data/"
 try_files = ["$uri", "=404"]
-deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
-                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ".db-wal", ".db-shm", ".db-journal",
-                 ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal",
-                 ".txt", ".md", ".json", ".yaml", ".yml", ".pl", ".py", ".cgi", ".twig", ".sh", ".bat"]
-
-[[site.location]]                # below the site's own user/: taken as written, its JSON and nothing else
-path = "/user/themes/docs/data/"
-final = true
-try_files = ["$uri", "=404"]
-allow_suffixes = [".json"]
+allow_suffixes = [".json"]       # and nothing else of that directory
 ```
 
-**What it does.** A location the site writes below a preset's shield keeps that shield's
-refusals and is `final` as the shield is, so a location at `/user/themes/docs/data/` alone would still answer 404 for its
-`.json`: no location can open what the preset's `user/` refuses while that `user/` is the
-preset's. A location at the shield's own path replaces it, and with it the subtree: the
-locations below are taken as written. So the site writes its own `user/`, with the preset's list
-copied from `agensio -t --explain`, and the one directory below it serves its `.json` files and
-nothing else. What the preset keeps deeper stays: `user/accounts/` answers avatar images alone,
-`user/data/` public media alone, `user/config/` and `user/env/` nothing.
+**What it does.** The preset's patterns are about addresses: `/user/**/*.json` refuses what is asked
+for below `/user/`. The location gives the directory an address of its own, `/search/`, and
+`allow_suffixes` keeps it to the `.json` files there, so the site names exactly what it publishes
+and everything below `/user/` is answered as before. The theme's script then fetches
+`/search/search.json`, a line or a setting of the theme.
 
-What is easy to get wrong: the site's own `user/` with a shorter list. It decides for the whole
-of `user/` now, so a list without `.md` and `.yaml` serves every page's markdown and every
-plugin's configuration. Before 0.1.0-alpha.160 the preset's refusals reached below the site's own
-`user/` all the same, and the `.json` stayed 404.
+What is easy to get wrong: an address the preset refuses still. A location at
+`/user/themes/docs/data/` loads, since the directory's images may be served, but its `.json` stays
+404: `path-check` names the pattern. The endings the preset refuses everywhere (`.sql`, `.log`,
+`.bak`, `.inc`) are 404 below `/search/` too. A theme that cannot be told another address needs the
+site written out, as in [the recipe above](#publish-a-file-a-preset-keeps-back).
 
 **Check it.**
 
 ```sh
-agensio ctl path-check docs.example.com /user/themes/docs/data/search.json   # the file
-agensio ctl path-check docs.example.com /user/themes/docs/data/notes.md      # 404: only .json there
-agensio ctl path-check docs.example.com /user/pages/01.home/default.md       # 404: the site's own user/ refuses it
-agensio ctl path-check docs.example.com /user/accounts/admin.yaml            # 404: user/accounts/ is still the preset's
+agensio ctl path-check docs.example.com /search/search.json                  # the file
+agensio ctl path-check docs.example.com /search/notes.md                     # 404: only .json there
+agensio ctl path-check docs.example.com /user/themes/docs/data/search.json   # 404: "/user/**/*.json", preset:grav
+agensio ctl path-check docs.example.com /user/pages/01.home/default.md       # 404
 ```
 
-**On a managed site.** Both locations go into the site's root additions file, root's, as in the
-recipe above (`[[location]]` tables after `site = "docs.example.com"`); `agensio ctl site
-docs.example.com` lists what it added.
+**On a managed site.** No field covers it, and the managed file is rewritten by every change, so
+the location goes into the site's root additions file, root's and writable by root alone:
 
-**MCP:** `presets_list` gives what the preset refuses in each directory; `site_show` names the
-root additions file, and `path_check` asks the four paths above.
+```sh
+cat > /etc/agensio/sites.d/docs.example.com.root.toml <<'EOF'
+site = "docs.example.com"
+
+[[location]]
+path = "/search/"
+alias = "/var/www/docs.example.com/web/user/themes/docs/data/"
+try_files = ["$uri", "=404"]
+allow_suffixes = [".json"]
+EOF
+chmod 644 /etc/agensio/sites.d/docs.example.com.root.toml
+agensio reload
+agensio ctl site docs.example.com          # its root additions: the file and the location it added
+```
+
+**MCP:** `site_show` names the root additions file, whose content an agent hands the user, and
+lists what the site refuses (`refuse`, `refuse_preset`); `path_check` asks the paths.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
+[Locations, the reference](../configuration.md#6-locations-the-reference),
 [Grav](../configuration.md#4d-grav-app--grav).

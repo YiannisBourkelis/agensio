@@ -212,6 +212,15 @@ listen = ["127.0.0.1:8096"]
 root = "{root}/tests/wordpress"
 app = "wordpress"
 php = {{ socket = "unix:{root}/bench/tmp/php/fpm.sock" }}
+refuse = ["*.yaml", "/held/"]   # the site's own beside the preset's (docs/design-refusals.md step 3)
+
+[[site.location]]   # a location of the site's own, outside the preset's
+path = "/docs/"
+try_files = ["$uri", "=404"]
+
+[[site.location]]   # an application behind the site, nothing listening: 502 is a request that was forwarded
+path = "/api/"
+upstream = "http://127.0.0.1:18097"
 
 [[site.location]]   # written below the uploads shield, without final (the alpha.160 report's F2)
 path = "/wp-content/uploads/pub/"
@@ -984,7 +993,28 @@ docs_check() {  # docs_check NAME BASE_URL DIRECTORY: a script and a text file b
   printf '<?php echo "docs script ran";' > "$3/docs/x.php"; printf 'doc' > "$3/docs/a.txt"
   check "$1: a .php below a location the site wrote is 404, never run, never sent as source; its other files are served" "404 no-run 200 doc" \
     "$(code $2/docs/x.php) $(curl -sS $2/docs/x.php | grep -q 'docs script ran\|<?php' && echo LEAK || echo no-run) $(code $2/docs/a.txt) $(curl -sS $2/docs/a.txt)"
+  # What the preset refuses it refuses there too (2026-12-22): its endings were its own locations' alone, so a
+  # dump, a backup of a script or a log below a location the site wrote was served as it stands.
+  for f in dump.sql debug.log x.php.bak x.inc x.phtml; do printf 'DOCS-CANARY' > "$3/docs/$f"; done
+  check "$1: a dump, a log, a backup and PHP's other spellings below a location the site wrote are 404, nothing leaked" "404 404 404 404 404 0" \
+    "$(for f in dump.sql debug.log x.php.bak x.inc x.phtml; do code $2/docs/$f; echo -n ' '; done)$(for f in dump.sql debug.log x.php.bak x.inc x.phtml; do curl -sS $2/docs/$f; done | grep -c DOCS-CANARY)"
   rm -rf "$3/docs"
+}
+# patterns_check NAME BASE_URL SITE: every pattern site_show lists as the preset's refuses a path made from it
+# (a star some letters, "**" two directories, a name without '/' in a directory), and a directory's bare name.
+patterns_check() {
+  check "$1: every pattern site-show lists as the preset's answers 404 for a path it names, a directory's bare name too" "yes" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/$3 | python3 -c '
+import json,sys,urllib.request,urllib.error
+pats=json.load(sys.stdin).get("refuse_preset", [])
+bad=[]
+for p in pats:
+    path=p.replace("**/","a/b/").replace("*","x")
+    if not path.startswith("/"): path="/some/dir/"+path
+    for ask in ([path, path[:-1], path+"y/z"] if path.endswith("/") else [path, path.upper()]):
+        try: c=urllib.request.urlopen(sys.argv[1]+ask).status
+        except urllib.error.HTTPError as e: c=e.code
+        if c!=404: bad.append((ask,c))
+print("yes" if len(pats)>20 and not bad else (len(pats), bad), end="")' $2)"
 }
 # ---- presets (C3): app = "laravel" ----
 if [ -n "$FPM_PID" ]; then
@@ -1064,7 +1094,7 @@ check "control: logs finds the 404 just made; the catch-all writes into the serv
 below500() { python3 -c 'import json,sys; print(sum(1 for x in json.load(sys.stdin)["lines"] if 0 < x.get("status", 0) < 500))'; }
 check "logs: an explicit status=5xx shows no line below 500, like the default; 4xx still finds the 404; an unknown status is a 400 naming the forms" "0 0 yes 400 yes" \
   "$(curl -sS --unix-socket $CS 'http://control/v1/logs?since=1h&status=5xx' | below500) $(curl -sS --unix-socket $CS 'http://control/v1/logs?since=1h' | below500) $(curl -sS --unix-socket $CS 'http://control/v1/logs?since=1h&status=4xx' | grep -q 'control-probe-404' && echo yes) $(curl -sS -o bench/tmp/ctl-reply.json -w '%{http_code}' --unix-socket $CS 'http://control/v1/logs?status=oops') $(grep -q 'another class such as 4xx' bench/tmp/ctl-reply.json && echo yes)"
-check "control: presets catalogue comes from the preset table" "14 drupal yes" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; d=json.load(sys.stdin); p={x["app"]:x for x in d["presets"]}; print(len(p), "drupal" if "drupal" in p else "-", "yes" if "web/" in p["drupal"]["root"] and "/core/lib/" in p["drupal"]["no_php_under"] and p["laravel"]["php"].startswith("only /index.php") else "no")')"
+check "control: presets catalogue comes from the preset table" "14 drupal yes" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; d=json.load(sys.stdin); p={x["app"]:x for x in d["presets"]}; print(len(p), "drupal" if "drupal" in p else "-", "yes" if "web/" in p["drupal"]["root"] and "*.theme" in p["drupal"]["refuse"] and "/wp-includes/**/*.php" in p["wordpress"]["refuse"] and p["laravel"]["php"].startswith("only /index.php") else "no")')"
 check "control: health answers with findings" "yes" "$(curl -sS --unix-socket $CS http://control/v1/health | grep -q '"findings":\[' && echo yes)"
 check "control: ctl logs and health through the client" "0 0" "$(ctl logs --since 5m --status all --socket $CS > /dev/null; echo -n "$? "; ctl health --socket $CS > /dev/null; echo $?)"
 # Mutations (F3): confirm required, the decision form, create, update, disable, enable, delete, reload.
@@ -3347,19 +3377,7 @@ if [ -n "$FPM_PID" ]; then
   check "drupal: .ht.sqlite, .htaccess, .env, .git/config are 404" "404 404 404 404" "$(code $D/sites/default/files/.ht.sqlite) $(code $D/.htaccess) $(code $D/.env) $(code $D/.git/config)"
   check "drupal: a .sqlite dump and composer files are refused" "404 404" "$(code $D/data.sqlite) $(code $D/composer.json)"
   check "drupal: plain static files still serve" "public readme" "$(curl -sS $D/README.txt)"
-  # What site-show reports as "deny" answers 404; what it reports as "static" with no refusal serves the file.
-  check "drupal: every location reported as deny answers 404; the reported names are exact" "28 28 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
-import json,sys,urllib.request
-locs=json.load(sys.stdin)["locations"]
-deny=[("/x/y" if l["match"]=="suffix" else "")+l["path"] for l in locs if l["handler"]=="deny"]
-n404=0
-for p in deny:
-    try:
-        urllib.request.urlopen("http://127.0.0.1:8095"+p); 
-    except urllib.error.HTTPError as e:
-        n404+= e.code==404
-readme=[l for l in locs if l["path"]=="/" and l["handler"]=="static"]
-print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
+  patterns_check drupal $D drupal.test
   check "drupal: a missing .php is a 404 before php-fpm" "404" "$(code $D/nothere.php)"
   # Drupal's own .htaccess (10.5 and 11, core/assets/scaffold/files/htaccess): PHP runs only
   # directly under the root (autoload.php excepted), directly under /core/, and in its named
@@ -3385,6 +3403,18 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   check "wordpress: readme.html and license.txt (the version fingerprint) are 404 although present" "404 404 yes" "$(code $W/readme.html) $(code $W/license.txt) $([ -f tests/wordpress/readme.html ] && echo yes)"
   check "wordpress: the wp-content drop-ins (db.php, advanced-cache.php, object-cache.php) are 404, never executed; the SQLite file is hidden" "404 404 404 404 no" "$(code $W/wp-content/db.php) $(code $W/wp-content/advanced-cache.php) $(code $W/wp-content/object-cache.php) $(code $W/wp-content/database/.ht.sqlite) $(curl -sS $W/wp-content/db.php | grep -q 'drop-in ran' && echo yes || echo no)"
   check "wordpress: PHP under uploads and wp-includes refused, assets served" "404 404 200" "$(code $W/wp-content/uploads/shell.php) $(code $W/wp-includes/x.php) $(code $W/wp-includes/wp.js)"
+  patterns_check wordpress $W wp.test
+  mkdir -p tests/wordpress/docs; for f in dump.sql x.php.bak; do printf 'DOCS-CANARY' > tests/wordpress/docs/$f; done; printf 'doc' > tests/wordpress/docs/a.txt
+  check "wordpress: below a location the site wrote the preset's refusals hold, its other files are served; an application behind the site gets no refused ending either (502: forwarded)" "404 404 200 404 502" \
+    "$(code $W/docs/dump.sql) $(code $W/docs/x.php.bak) $(code $W/docs/a.txt) $(code $W/api/report.sql) $(code $W/api/report)"
+  rm -rf tests/wordpress/docs
+  # An ending names files: what follows a script that runs is the script's own (RFC 3875 4.1.5), Moodle's
+  # /pluginfile.php/5/dump.sql say; a directory's pattern judges that part too.
+  check "wordpress: a refused ending in a script's path info reaches the script, the site's own pattern as the preset's; the file of that name is 404, and /held/ after a script too" \
+    "wordpress front /index.php/5/dump.sql wordpress front /index.php/x.yaml 404 404 404" \
+    "$(curl -sS $W/index.php/5/dump.sql) $(curl -sS $W/index.php/x.yaml) $(code $W/dump.sql) $(code $W/x.yaml) $(code $W/index.php/held/x)"
+  check "wordpress: path-check names the pattern and whose it is" "refused *.sql preset:wordpress refused *.yaml site" \
+    "$(for p in /docs/dump.sql /x.yaml; do curl -sS --unix-socket bench/tmp/control.sock "http://control/v1/sites/wp.test/path?path=$p" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["decision"], d.get("refused_by"), d.get("refused_from"), end=" ")'; done | sed 's/ $//')"
   # A location the site wrote below the uploads shield is final as the shield is (alpha.161, the
   # alpha.160 report's F2): before, the .php location ran an uploaded script there.
   mkdir -p tests/wordpress/wp-content/uploads/pub
@@ -3412,7 +3442,7 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   copies_check "wordpress" $W tests/wordpress wp-config.php
   check "wordpress: readme.html.bak and license.txt~ are refused; /readme and /license stay permalinks" "404 404 wordpress front /readme/ wordpress front /license-agreement/" "$(printf 'v' > tests/wordpress/readme.html.bak; printf 'v' > 'tests/wordpress/license.txt~'; code $W/readme.html.bak; echo -n ' '; code "$W/license.txt~"; rm -f tests/wordpress/readme.html.bak 'tests/wordpress/license.txt~'; echo -n ' '; curl -sS $W/readme/; echo -n ' '; curl -sS $W/license-agreement/)"
   check "wordpress: a refused ending is refused in any case" "404" "$(printf 'x' > tests/wordpress/WP-CONFIG.PHP.BAK; code $W/WP-CONFIG.PHP.BAK; rm -f tests/wordpress/WP-CONFIG.PHP.BAK)"
-  check "wordpress: the presets catalogue names the copies of wp-config.php it never serves" "/wp-config.txt /wp-config.old /wp-config.php.txt /wp-config.php.old" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(" ".join(n for n in p["wordpress"]["never_served"] if n.startswith("/wp-config.") and n != "/wp-config.php"), end="")')"
+  check "wordpress: the presets catalogue names the copies of wp-config.php it never serves" "/wp-config.txt /wp-config.old /wp-config.php.txt /wp-config.php.old" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(" ".join(n for n in p["wordpress"]["refuse"] if n.startswith("/wp-config.") and n != "/wp-config.php"), end="")')"
   rm -rf tests/drupal/web/.git tests/drupal/web/.env tests/drupal/web/sites/default/files/.ht.sqlite
   check "wordpress: wp-content/debug.log and a dump at the root are 404 (.log and .sql are refused on every preset since alpha.20)" "404 404" "$(printf 'x' > tests/wordpress/wp-content/debug.log; printf 'x' > tests/wordpress/dump.sql; code $W/wp-content/debug.log; echo -n ' '; code $W/dump.sql; rm -f tests/wordpress/wp-content/debug.log tests/wordpress/dump.sql)"
 
@@ -3448,17 +3478,7 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
     "$(for f in $THEMED; do code $G/user/themes/quark/$f; echo -n ' '; done)$(curl -sS -D - -o /dev/null $G/user/themes/quark/css/theme.css | tr -d '\r' | sed -n 's/^HTTP\/1.1 \([0-9]*\).*/\1/p; s/^Cache-Control: //p' | tr '\n' ' ')$(for f in $THEMED; do curl -sS $G/user/themes/quark/$f; done | grep -c THEMESECRET)"
   for f in $THEMED; do rm -f "tests/grav/user/themes/quark/$f"; done; rmdir tests/grav/user/themes/quark/templates
   backup_check "grav" $G/user/config tests/grav/user/config security.yaml
-  check "grav: every location reported as deny answers 404, files, directories and their bare names; the presets catalogue lists the directories" "31 31 /logs/,/backup/,/cache/,/bin/,/tests/,/tmp/,/webserver-configs/,/user/config/,/user/env/" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/grav.test | python3 -c '
-import json,sys,urllib.request
-locs=json.load(sys.stdin)["locations"]
-deny=[("/x/y" if l["match"]=="suffix" else "")+l["path"] for l in locs if l["handler"]=="deny"]
-n404=0
-for p in deny:
-    try:
-        urllib.request.urlopen("http://127.0.0.1:8098"+p)
-    except urllib.error.HTTPError as e:
-        n404+= e.code==404
-print(len(deny), n404, end=" ")'; curl -sS --unix-socket bench/tmp/control.sock http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(",".join(p["grav"]["never_served_directories"]), end="")')"
+  patterns_check grav $G grav.test
   check "drupal preset on grav files (the report): the backup archive is served, the log is not (an ending every preset refuses now), the accounts are (Drupal refuses .yaml)" "200 404 404" "$(code $M/backup/default_site_backup--20260923-101010.zip) $(code $M/logs/grav.log) $(code $M/user/accounts/admin.yaml)"
   check "health: preset_mismatch names the site whose files are another application's, with the marker and the app to set; sites on their own preset are not named" "gravmis.test yes yes" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/health | python3 -c '
 import json,sys

@@ -707,7 +707,6 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
             fail(where + ": the ending \"" + loc.path + "\" never matches: trailing dots are ignored (x.php. is x.php), so write it without them");
     }
     loc.final = t["final"].value_or(false);
-    if (const auto f = t["final"].value<bool>()) loc.final_off = !*f;
     if (loc.final && (loc.exact || loc.suffix)) fail(where + ": 'final' applies to prefix locations only");
     if (t.contains("deny_suffixes")) {
         loc.deny_suffixes = string_list(t["deny_suffixes"], (where + ".deny_suffixes").c_str());
@@ -928,7 +927,7 @@ const std::vector<std::string> kPhpSuffixes = {".php",  ".phtml", ".phar", ".pht
                                                ".php4", ".php5",  ".php6", ".php7", ".php8", ".phps"};
 
 struct Shield {
-    const char* path;   // a `final` prefix (nginx ^~): files served, nothing PHP-like ever runs
+    const char* path;   // files served, nothing PHP-like ever runs: what may not be answered below it is patterns (preset_patterns, apply_preset)
     const char* cache;  // Cache-Control added, or nullptr
     bool fallback = false;  // a missing file goes to the front controller (Drupal makes image styles and aggregates on request)
     const std::vector<std::string>* extra = nullptr;  // endings refused below this shield besides the shared list (Grav's system/, user/)
@@ -1137,8 +1136,8 @@ const std::vector<PhpPreset> kPhpPresets = {
      {{"/system/", nullptr, false, &kGravSystemDeny},
       {"/vendor/", nullptr, false, &kGravSystemDeny},
       {"/user/", nullptr, false, &kGravUserDeny},
-      {"/user/accounts/", nullptr, false, &kGravUserDeny, &kGravAvatars},
-      {"/user/data/", nullptr, false, &kGravUserDeny, &kGravPublicMedia},
+      {"/user/accounts/", nullptr, false, nullptr, &kGravAvatars},  // user/'s patterns reach below these two
+      {"/user/data/", nullptr, false, nullptr, &kGravPublicMedia},
       {"/images/", nullptr, true, &kGravScripts},
       {"/assets/", nullptr, true, &kGravScripts}},
      {"/LICENSE.txt", "/composer.json", "/composer.lock", "/nginx.conf", "/web.config", "/htaccess.txt", "/CHANGELOG.md",
@@ -1201,29 +1200,87 @@ HeaderRule preset_rule(std::string_view dir, std::vector<std::pair<std::string, 
     return r;
 }
 
+// An ending as a `refuse` pattern: ".sql" is "*.sql", "~" is "*~", "/composer.json" (a file of that
+// name) is "composer.json"; below one directory when `dir` is given: "/user/**/*.yaml".
+std::string ending_pattern(const std::string& ending, const std::string& dir = {}) {
+    const std::string name = ending.front() == '/' ? ending.substr(1) : "*" + ending;
+    return dir.empty() ? name : dir + "**/" + name;
+}
+
+// What a preset refuses wherever the site's locations lie, as `refuse` patterns (docs/design-refusals.md
+// 8): its endings, the endings below one directory, the directories and the files never answered. A
+// path a pattern before it refuses already is left out (Drupal's /composer.json by composer.json). Any
+// other app has none. What the site itself runs below a shield is apply_preset's to add.
+std::vector<std::string> preset_patterns(const std::string& app) {
+    std::vector<std::string> out;
+    RefuseSet kept;
+    auto add = [&](const std::string& text) {
+        RefusePattern p;
+        if (const std::string why = refuse::compile(text, p); !why.empty()) fail("the " + app + " preset: " + why);  // a table's mistake: the unit tests load every preset
+        const bool covered = text.find('*') == std::string::npos &&
+                             std::any_of(kept.patterns.begin(), kept.patterns.end(), [&](const RefusePattern& k) { return refuse::matches(k, text); });
+        if (covered) return;
+        out.push_back(text);
+        kept.patterns.push_back(std::move(p));
+    };
+    auto endings = [&](const std::vector<std::string>& list, const std::string& dir = {}) {
+        for (const std::string& e : list) add(ending_pattern(e, dir));
+    };
+    if (const PhpPreset* p = php_preset(app)) {
+        for (const std::string& e : kPhpSuffixes)
+            if (e != ".php") add(ending_pattern(e));  // .php itself is the suffix locations': it runs, or it is their 404
+        endings(p->refuse);
+        for (const Shield& sh : p->shields)
+            if (sh.extra) endings(*sh.extra, sh.path);
+        for (const char* dir : p->never_dirs) add(dir);
+        for (const char* file : p->never) add(file);
+        if (p->any_php && p->php_dirs.empty())  // any .php runs, so none below a shield; elsewhere the .php location's 404 is enough
+            for (const Shield& sh : p->shields) add(ending_pattern(".php", sh.path));
+        return out;
+    }
+    if (rails_app(app)) endings(kRailsRefusedEndings);
+    if (python_app(app)) endings(kDjangoRefusedEndings);
+    if (node_app(app) || binary_app(app)) endings(kNodeRefusedEndings);
+    for (const char* path : preset_refused_paths(app)) add(path);
+    // Wagtail serves documents through its own view (/documents/ID/NAME), which checks a collection's
+    // privacy; the files themselves are never answered from disk.
+    if (app == "wagtail") add("/media/documents/");
+    return out;
+}
+
+// A location as a load error names it: its path, its kind, and the file of a root addition.
+std::string location_name(const LocationConfig& l) {
+    return l.path + (l.exact ? " (exact)" : l.suffix ? " (suffix)" : "") + (l.origin.starts_with("root:") ? " in " + l.origin.substr(5) : "");
+}
+
 }  // namespace
 
 
 void apply_preset(SiteConfig& site, const std::string& where) {
     site.preset_headers.clear();
     if (site.app.empty() || site.app == "static") return;
-    // A location the site wrote, its path, kind and file ("/x/ (exact) in <file>.root.toml"), for a load error.
-    auto named = [](const LocationConfig& l) {
-        return l.path + (l.exact ? " (exact)" : l.suffix ? " (suffix)" : "") + (l.origin.starts_with("root:") ? " in " + l.origin.substr(5) : "");
+    auto refuse_pattern = [&](const std::string& text) {
+        if (std::any_of(site.refuse.patterns.begin(), site.refuse.patterns.end(), [&](const RefusePattern& o) { return o.preset && o.text == text; })) return;
+        RefusePattern p;
+        if (const std::string why = refuse::compile(text, p); !why.empty()) fail(where + ": the " + site.app + " preset: " + why);
+        p.preset = true;
+        site.refuse.patterns.push_back(std::move(p));
+        if (site.refuse.patterns.size() > refuse::kMaxInAll)  // a site's own ending run as a script is a pattern for each of the preset's shields
+            fail(where + ": the site's refuse patterns, the " + site.app + " preset's and one for each ending the site runs below each directory where the preset "
+                         "runs nothing are more than " + std::to_string(refuse::kMaxInAll) + ": give the site fewer patterns or fewer suffix locations that run something");
     };
+    for (const std::string& text : preset_patterns(site.app)) refuse_pattern(text);
     // Whether the site wrote a location where the preset has one: the site's replaces the preset's. A
     // prefix or suffix one with nothing but its path is refused: its one effect would be the preset's
-    // location gone, with what that refuses below it or runs (the alpha.162 report's F1: left in a root
-    // additions file at wp-content/uploads/, .php ran below it and .sql was served). An exact one with
-    // its path alone is how a site serves the one file the preset answers 404 (readme.html, section 6).
+    // location gone, with what that runs or falls back to (the alpha.162 report's F1).
     auto has = [&](const std::string& path, bool exact, bool suffix) {
         for (const auto& l : site.locations)
             if ((suffix ? Headers::iequals(l.path, path) : l.path == path) && l.exact == exact && l.suffix == suffix) {  // an ending in any case
                 if (l.path_only && !l.exact)
-                    throw LocationError(l.origin, where + ": the location " + named(l) + " holds nothing but its path, and the " + site.app +
-                                                      " preset has a location of its own there, which it would replace, the preset's refusals "
-                                                      "there with it (agensio -t --explain without it prints them): remove it, or write what the "
-                                                      "location does there (docs/configuration.md 6)");
+                    throw LocationError(l.origin, where + ": the location " + location_name(l) + " holds nothing but its path, and the " + site.app +
+                                                      " preset has a location of its own there, which it would replace (agensio -t --explain "
+                                                      "without it prints what that does): remove it, or write what the location does there "
+                                                      "(docs/configuration.md 6)");
                 return true;
             }
         return false;
@@ -1266,9 +1323,6 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             loc.methods = kFcgiMethods;
             loc.allow = allow_header(kFcgiMethods);
             loc.origin = "preset:" + site.app;
-            if (rails_app(site.app)) loc.deny_suffixes = kRailsRefusedEndings;  // answered 404 by the dispatcher, never proxied
-            if (python_app(site.app)) loc.deny_suffixes = kDjangoRefusedEndings;
-            if (node_app(site.app) || binary_app(site.app)) loc.deny_suffixes = kNodeRefusedEndings;
             site.locations.push_back(std::move(loc));
         }
         if (binary_app(site.app) && !has("/build/", false, false)) {
@@ -1283,7 +1337,6 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             loc.hidden_files = false;  // a dot segment is 404
             loc.symlinks_deny = true;  // nothing outside public/ through a link someone put there
             loc.try_files = parse_try_files({"$uri", "=404"});
-            loc.deny_suffixes = kNodeRefusedEndings;
             loc.origin = "preset:" + site.app;
             site.locations.push_back(std::move(loc));
             site.preset_headers.push_back(preset_rule("/build/", {{"Cache-Control", "public, max-age=31536000, immutable"}}));
@@ -1303,7 +1356,6 @@ void apply_preset(SiteConfig& site, const std::string& where) {
                 loc.hidden_files = false;  // a dot segment is 404 (.env, .git)
                 loc.symlinks_deny = true;  // nothing outside the project through a link someone put there
                 loc.try_files = parse_try_files({"$uri", "=404"});
-                loc.deny_suffixes = kDjangoRefusedEndings;
                 loc.origin = "preset:" + site.app;
                 site.locations.push_back(std::move(loc));
                 site.preset_headers.push_back(preset_rule(path, std::move(headers)));
@@ -1333,57 +1385,20 @@ void apply_preset(SiteConfig& site, const std::string& where) {
             served("/media/", {{"X-Content-Type-Options", "nosniff"},
                                {"Content-Security-Policy", "script-src 'none'; form-action 'none'; base-uri 'none'"}});
         }
-        // A path refused whole: exact, a directory (a trailing '/') or every path that begins with it (a trailing '*').
-        auto refuse = [&](const char* p, const std::string& origin) {
-            std::string path = p;
-            const bool dir = path.back() == '/';
-            const bool prefix = path.back() == '*';
-            if (prefix) path.pop_back();
-            if (has(path, !dir && !prefix, false)) return;  // a hand-written location wins
-            LocationConfig loc;
-            loc.path = path;
-            loc.exact = !dir && !prefix;
-            loc.root = site.root;
-            loc.index = site.index;
-            loc.hidden_files = site.hidden_files;
-            loc.symlinks_deny = site.symlinks_deny;
-            loc.try_files = parse_try_files({"=404"});
-            loc.handler = "deny";
-            loc.kind = HandlerKind::static_;
-            loc.methods = kStaticMethods;
-            loc.allow = allow_header(kStaticMethods);
-            loc.origin = origin;
-            site.locations.push_back(std::move(loc));
-        };
-        if (python_app(site.app)) {
-            for (const char* p : kDjangoRefused) refuse(p, "preset:" + site.app);
-            // Wagtail serves documents through its own view (/documents/ID/NAME), which checks
-            // a collection's privacy; the files themselves are never answered from disk.
-            if (site.app == "wagtail") refuse("/media/documents/", "preset:wagtail");
-        }
-        if (node_app(site.app))
-            for (const char* p : kNodeRefused) refuse(p, "preset:node");
-        if (binary_app(site.app))
-            for (const char* p : kBinaryRefused) refuse(p, "preset:" + site.app);
-        if (rails_app(site.app))
-            for (const char* p : kRailsRefused) refuse(p, "preset:rails");
         return;
     }
     if (!site.php.configured)
         fail(where + ": app = \"" + site.app + "\" needs php = { socket = \"...\" } on the site");
     const PhpPreset& preset = *php_preset(site.app);
 
-    // A static location the preset adds: the site's root and policies plus what it refuses.
-    auto static_location = [&](std::string path, bool exact, bool final_prefix, std::vector<std::string> deny) {
+    // A static location the preset adds: the site's root and policies.
+    auto static_location = [&](std::string path) {
         LocationConfig loc;
         loc.path = std::move(path);
-        loc.exact = exact;
-        loc.final = final_prefix;
         loc.root = site.root;
         loc.index = site.index;
         loc.hidden_files = site.hidden_files;
         loc.symlinks_deny = site.symlinks_deny;
-        loc.deny_suffixes = std::move(deny);
         loc.origin = "preset:" + site.app;
         return loc;
     };
@@ -1409,110 +1424,65 @@ void apply_preset(SiteConfig& site, const std::string& where) {
     } else if (!has("/index.php", true, false)) {
         site.locations.push_back(fcgi_location("/index.php", true, false));
     }
-    // Where only some .php run (the front controller alone, or the scripts of some directories), any other
-    // .php answers 404 wherever it lies: a suffix location after the ones that run, the shape a managed
-    // site's entry_points render. Before 2026-12-22 only the preset's own locations refused .php, so a
-    // .php below a static location the site wrote (/docs/x.php) was sent as its source.
-    if ((!preset.any_php || !preset.php_dirs.empty()) && !site_php) {
-        LocationConfig other = static_location(".php", false, false, {});
+    // Where only some .php run (the front controller alone, or the scripts directly in some directories,
+    // by the preset's locations or the site's own), any other .php answers 404 wherever it lies: a suffix
+    // location after the ones that run, the shape a managed site's entry_points render. Before 2026-12-22
+    // only the preset's own locations refused .php, so a .php below a static location the site wrote
+    // (/docs/x.php) was sent as its source.
+    const bool php_decided = std::any_of(site.locations.begin(), site.locations.end(),
+                                         [](const LocationConfig& l) { return l.suffix && l.script_dir.empty() && Headers::iequals(l.path, ".php"); });
+    if (!php_decided) {
+        LocationConfig other = static_location(".php");
         other.suffix = true;
         other.try_files = parse_try_files({"=404"});
         other.handler = "deny";
         site.locations.push_back(std::move(other));
     }
-    // What is refused on the root: PHP in every spelling, plus the preset's own list. When
-    // every .php runs, the suffix location takes the exact spelling before the root is
-    // consulted, so what reaches the root is the other spellings (x.PHP, x.phtml, x.php7),
-    // which no handler runs and which would otherwise be served as source; when only the
-    // front controller runs, every spelling is refused here. The implicit "/" refuses nothing.
-    std::vector<std::string> root_deny = kPhpSuffixes;
-    root_deny.insert(root_deny.end(), preset.refuse.begin(), preset.refuse.end());
     if (!has("/", false, false)) {
-        LocationConfig root = static_location("/", false, false, root_deny);
+        LocationConfig root = static_location("/");
         root.try_files = site.try_files;
         site.locations.push_back(std::move(root));
     }
-    // Shielded directories: files served (and cached when asked), nothing PHP-like ever runs.
+    // Shielded directories: the site's files served (and cached when asked), a missing one answered here.
     for (const Shield& sh : preset.shields) {
         if (has(sh.path, false, false)) continue;
-        PresetRefusals r = refusals_of(preset, &sh);
-        LocationConfig loc = static_location(sh.path, false, true, std::move(r.deny));
-        loc.allow_suffixes = std::move(r.allow);  // media alone below it (Grav's user/accounts, user/data)
+        LocationConfig loc = static_location(sh.path);
+        if (sh.allow) loc.allow_suffixes = *sh.allow;  // media alone below it (Grav's user/accounts, user/data)
         // A shield that falls back: the file when it exists (fast, static), else the front
         // controller with the query string, which is what generates it (Drupal's image
         // styles with their itok, aggregated css/js after a cache rebuild; 2026-09-20: a
-        // deleted derivative was a 404 from us for ever). PHP-like endings stay refused.
+        // deleted derivative was a 404 from us for ever).
         loc.try_files = parse_try_files(sh.fallback && preset.front_controller ? std::vector<std::string>{"$uri", "/index.php?$query_string"}
                                                                                 : std::vector<std::string>{"$uri", "=404"});
         site.locations.push_back(std::move(loc));
         if (sh.cache) site.preset_headers.push_back(preset_rule(sh.path, {{"Cache-Control", sh.cache}}));
     }
-    // Directories answered 404 whole (logs, backups, caches): a final prefix, nothing below
-    // it is ever looked up, whatever it holds or is named.
-    for (const char* dir : preset.never_dirs) {
-        if (has(dir, false, false)) continue;
-        LocationConfig loc = static_location(dir, false, true, {});
-        loc.try_files = parse_try_files({"=404"});
-        loc.handler = "deny";
-        site.locations.push_back(std::move(loc));
-        // The bare name too (/logs): the root's directory redirect would confirm it exists.
-        const std::string bare(dir, std::strlen(dir) - 1);
-        if (has(bare, true, false)) continue;
-        LocationConfig exact = static_location(bare, true, false, {});
-        exact.try_files = parse_try_files({"=404"});
-        exact.handler = "deny";
-        site.locations.push_back(std::move(exact));
-    }
-    // Files that answer 404 whatever exists on disk (credentials and their common copies, lock files),
-    // each an exact location a site replaces by writing its own at that path.
-    for (const char* path : preset.never) {
-        if (has(path, true, false)) continue;
-        LocationConfig loc = static_location(path, true, false, {});
-        loc.try_files = parse_try_files({"=404"});
-        loc.handler = "deny";  // reported as such by -t --explain and site-show; the static handler answers the 404
-        site.locations.push_back(std::move(loc));
-    }
-    // A prefix location the site wrote below a shield, whoever wrote it (the file, a root addition, a
-    // managed site's rules), keeps the shield's refusals: the shield's endings join its own, and the
-    // endings a shield serves alone become its own when it names none (2026-11-02, the alpha.119
-    // report: a cache rule on Grav's user/themes/, rendered final with the PHP endings and the backups,
-    // won as the longest prefix and served the themes' blueprints.yaml, README.md and twig templates
-    // with a week's public lifetime). It is final, as the shield is, so the .php suffix location never
-    // reaches below it (2026-12-21, the alpha.160 report's F2: written without final, a location below
-    // wp-content/uploads/ refused .php by its endings and the suffix location ran the script first).
-    // One below a directory the preset never answers is refused: nothing
-    // there is meant to be served, cached or not. Both only while the preset's own location stands at
-    // that path (docs/design-preset-keys.md 3, 2026-12-19): a location the site wrote at the shield's or
-    // the directory's path replaces it, as documented, and the subtree is the site's, so one below it
-    // is taken as written unless a deeper shield the site left in place lies between (Grav's
-    // user/accounts/ below user/). A managed site's cache rule at a shield writes the shield's refusals
-    // out itself (preset_refusals_at), an exact location naming one file is the site's own decision,
-    // and another handler's location (fastcgi, proxy) or a denying one is left as written.
-    const std::string preset_origin = "preset:" + site.app;
+    // Nothing runs below a shield, an ending the site's own location runs included (a .cgi, a .php of the
+    // site's own where the preset runs named scripts alone).
+    for (const Shield& sh : preset.shields)
+        for (const LocationConfig& l : site.locations)
+            if (l.suffix && l.kind != HandlerKind::static_ && !l.origin.starts_with("preset:") && (l.script_dir.empty() || l.script_dir.starts_with(sh.path)))
+                refuse_pattern(ending_pattern(l.path, sh.path));
+    // One the site wrote with `final` at or below a shield skips the .php location's 404, so its source is
+    // refused by a pattern there (until `final` goes, docs/design-refusals.md step 4).
+    for (const LocationConfig& l : site.locations)
+        if (l.final && l.kind == HandlerKind::static_ && !l.origin.starts_with("preset:"))
+            if (const Shield* sh = nearest_shield(preset, l.path, true)) refuse_pattern(ending_pattern(".php", sh->path));
+    // A static prefix location the site wrote below a directory that serves certain endings alone (Grav's
+    // user/accounts/, user/data/) serves those alone too, unless it names its own or the site wrote its
+    // own location at that directory, which took the subtree (docs/design-preset-keys.md 3). What the
+    // preset refuses needs no such rule: a pattern covers its paths whoever wrote the location (before
+    // 2026-12-22 such a location inherited the shield's refused endings and was made final, and one
+    // that lay elsewhere had none: /custom/dump.sql was served on WordPress).
     auto preset_at = [&](std::string_view path) {
         for (const auto& l : site.locations)
-            if (l.path == path && !l.exact && !l.suffix) return l.origin == preset_origin;
+            if (l.path == path && !l.exact && !l.suffix) return l.origin == "preset:" + site.app;
         return false;
     };
     for (auto& loc : site.locations) {
-        if (loc.exact || loc.suffix || loc.kind != HandlerKind::static_ || loc.handler == "deny" || loc.origin.starts_with("preset:")) continue;
-        for (const char* dir : preset.never_dirs)
-            if (loc.path.size() > std::strlen(dir) && loc.path.starts_with(dir) && preset_at(dir))
-                throw LocationError(loc.origin, where + ": the location " + named(loc) + " lies below " + dir + ", which the " + site.app +
-                                                    " preset never answers (logs, caches, backups): nothing there is served; remove the location, "
-                                                    "write your own at " + dir + ", or remove the preset");
+        if (loc.exact || loc.suffix || loc.kind != HandlerKind::static_ || loc.origin.starts_with("preset:") || !loc.allow_suffixes.empty()) continue;
         const Shield* owner = nearest_shield(preset, loc.path, false);
-        if (!owner || !preset_at(owner->path)) continue;
-        if (loc.final_off)  // the alpha.162 report's F9: it was made final all the same, without a word
-            throw LocationError(loc.origin, where + ": the location " + named(loc) + " says final = false, and it lies below " + owner->path +
-                                                ", which the " + site.app + " preset shields: a location there is final, as the shield is, so that "
-                                                "no .php location runs a script below it; remove final = false, or write your own location at " +
-                                                owner->path + ", which takes the directory as written");
-        PresetRefusals r = refusals_of(preset, owner);
-        for (const auto& e : r.deny)
-            if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);
-        if (loc.allow_suffixes.empty()) loc.allow_suffixes = std::move(r.allow);
-        loc.final = true;
+        if (owner && owner->allow && preset_at(owner->path)) loc.allow_suffixes = *owner->allow;
     }
     // Locations the preset created inherit the site's try_files decided above.
     for (auto& loc : site.locations)
@@ -1838,14 +1808,55 @@ void parse_refuse(const toml::node_view<const toml::node>& n, SiteConfig& site, 
         fail(where + ".refuse: " + std::to_string(site.refuse.patterns.size()) + " patterns, at most " + std::to_string(refuse::kMaxPatterns));
 }
 
+// What to do about a pattern in the way: the site's own is the site's to change, a preset's is not
+// (docs/design-refusals.md, decision 2).
+std::string refuse_advice(const SiteConfig& site, const RefusePattern& p) {
+    if (!p.preset) return "name what to refuse more narrowly";
+    return "what the " + site.app + " preset refuses stays refused whatever the site adds; to answer there, write the site " +
+           (proxy_app(site.app) ? "on app = \"proxy\" with the refuse lines" : "without app, from the lines") + " agensio -t --explain prints, less that pattern";
+}
+
+// The pattern that refuses every path a rule or location for `path` takes, or null: the path itself
+// and, for one that takes a subtree, any path below it.
+const RefusePattern* refused_whole(const SiteConfig& site, const std::string& path, bool subtree, std::string& scratch) {
+    if (site.refuse.empty()) return nullptr;
+    const RefusePattern* own = refuse::decide(site, path, scratch);
+    return own && (!subtree || refuse::decide(site, path.back() == '/' ? path + "x" : path + "/x", scratch)) ? own : nullptr;
+}
+
+// A location of the site's that `refuse` covers whole can never answer (docs/design-refusals.md 9): a
+// preset's refusal the site meant to lift, or two lines of its own that say opposite things. The
+// site's locations only (a preset's are its own patterns' business), and not a deny, which agrees.
+void check_covered_locations(const SiteConfig& site, const std::string& where) {
+    if (site.refuse.empty()) return;
+    std::string scratch;
+    for (const LocationConfig& l : site.locations) {
+        if (l.handler == "deny" || l.origin.starts_with("preset:")) continue;
+        const RefusePattern* p = nullptr;
+        if (l.suffix) {
+            for (const RefusePattern& r : site.refuse.patterns)
+                if (!p && r.ending && refuse::segment_matches(r.tail.front(), l.path)) p = &r;
+        } else {
+            p = refused_whole(site, l.path, !l.exact, scratch);
+            // "/docs" takes "/docs-old/x" too, which "/docs/" does not refuse.
+            if (p && !l.exact && l.path.back() != '/' && !refuse::decide(site, l.path + "x", scratch)) p = nullptr;
+        }
+        if (p)
+            throw LocationError(l.origin, where + ": the location " + location_name(l) + " can never answer: " + (p->preset ? "the " + site.app + " preset's " : "") +
+                                              "refuse '" + p->text + "' refuses every path it takes; " + refuse_advice(site, *p) + ", or remove the location");
+    }
+}
+
 // A pattern may not refuse what the site serves on purpose: the index of its root, a path its
 // try_files sends a miss to (a front controller), or an exact location that runs something
 // (an entry point). Checked once the locations are final, so a preset's count too.
 void check_refuse_conflicts(const SiteConfig& site, const std::string& where) {
     if (site.refuse.empty()) return;
+    std::string scratch;
     auto check = [&](const std::string& path, const std::string& what) {
-        if (const RefusePattern* p = refuse::match(site.refuse, path))
-            fail(where + ".refuse: '" + p->text + "' refuses " + path + ", " + what + "; name what to refuse more narrowly");
+        if (const RefusePattern* p = refuse::decide(site, path, scratch))
+            fail(where + (p->preset ? ": the " + site.app + " preset's refuse '" : ".refuse: '") + p->text + "' refuses " + path + ", " + what + "; " +
+                 refuse_advice(site, *p));
     };
     for (const auto& loc : site.locations) {
         if (!loc.exact && !loc.suffix && loc.path == "/")
@@ -2158,8 +2169,8 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
 }
 
 // endings (docs/headers.md 7): an ending agensio never serves as a file on this site is a rule that
-// can never apply: PHP or another handler runs those files (a suffix location), or the root's
-// shield answers 404 for them (a preset's refused endings). Checked once the preset is expanded.
+// can never apply: PHP or another handler runs those files (a suffix location), or `refuse` answers
+// 404 for them. Checked once the preset is expanded.
 void check_header_endings(const SiteConfig& site, const std::string& where) {
     for (const HeaderRule& r : site.response_headers.rules)
         for (const std::string& e : r.endings) {
@@ -2169,12 +2180,11 @@ void check_header_endings(const SiteConfig& site, const std::string& where) {
                     fail(where + ": the response_headers rule for " + r.path + " names the ending " + e + ", but agensio never serves ." + e +
                          " files on this site: " + (l.kind == HandlerKind::fastcgi ? "PHP runs them" : "a handler runs them") +
                          "; a rule for those answers has no endings");
-                if (!l.suffix && !l.exact && l.path == "/")
-                    for (const std::string& d : l.deny_suffixes)
-                        if (Headers::iequals(d, dot))
-                            fail(where + ": the response_headers rule for " + r.path + " names the ending " + e + ", which this site answers 404 for (." + e +
-                                 " files are refused, never served)");
             }
+            for (const RefusePattern& p : site.refuse.patterns)
+                if (p.ending && refuse::segment_matches(p.tail.front(), dot))
+                    fail(where + ": the response_headers rule for " + r.path + " names the ending " + e + ", which this site answers 404 for (." + e +
+                         " files are refused, never served: " + (p.preset ? "the " + site.app + " preset's " : "") + "refuse '" + p.text + "')");
         }
 }
 
@@ -2609,12 +2619,10 @@ void check_redirects(SiteConfig& site, const std::string& where) {
             fail(where + ": two [[site.redirect]] rules have " + described(r) + "; the most specific rule decides, so one of them would never apply");
     }
     std::string scratch;
-    if (!site.refuse.empty())
-        for (const auto& r : rules) {
-            const bool own = refuse::decide(site.refuse, r.from, scratch) != nullptr;
-            const bool below = r.exact || refuse::decide(site.refuse, r.from.back() == '/' ? r.from + "x" : r.from + "/x", scratch) != nullptr;
-            if (own && below) fail(where + ": the [[site.redirect]] rule " + described(r) + " can never apply: refuse answers 404 there first (a refused path is never redirected)");
-        }
+    for (const auto& r : rules)
+        if (const RefusePattern* p = refused_whole(site, r.from, !r.exact, scratch))
+            fail(where + ": the [[site.redirect]] rule " + described(r) + " can never apply: " + (p->preset ? "the " + site.app + " preset's " : "") + "refuse '" + p->text +
+                 "' answers 404 there first (a refused path is never redirected)");
     // An absolute target names this site only on a port it listens on for that scheme (http://b.test
     // sent to https://b.test:8443 is another listener, not a loop); behind a proxy that holds the
     // certificate (no tls, http = "redirect") https on 443 is the site too.
@@ -2851,12 +2859,9 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
         if (r.match == Match::regex) continue;
         const bool exact = r.match == Match::exact;
         // refuse covers the rule's whole from: a refused path is refused where it is asked for.
-        if (!site.refuse.empty()) {
-            const bool own = refuse::decide(site.refuse, r.from, scratch) != nullptr;
-            const bool below = exact || refuse::decide(site.refuse, r.from.back() == '/' ? r.from + "x" : r.from + "/x", scratch) != nullptr;
-            if (own && below)
-                fail(at(r) + ": the rule " + described(r) + " can never apply: refuse answers 404 for the paths it names, before any rule is asked");
-        }
+        if (const RefusePattern* p = refused_whole(site, r.from, !exact, scratch))
+            fail(at(r) + ": the rule " + described(r) + " can never apply: " + (p->preset ? "the " + site.app + " preset's " : "") + "refuse '" + p->text +
+                 "' answers 404 for the paths it names, before any rule is asked");
         redirected(r, [&](const RedirectRule& rr) { return rr.exact ? exact && rr.from == r.from : redirect::covers(rr, r.from); });
     }
     const std::bitset<256>& path_bytes = rewrite::path_bytes();
@@ -2949,17 +2954,20 @@ void check_rewrites(SiteConfig& site, const Config& cfg, const std::string& wher
             note("rewrite_no_lookup", "the site's when = \"no_file\" rules are never asked: no location of it looks for a file or a script (each proxies, "
                                       "or answers 404 whatever exists), and only a location's own lookup asks them; when = \"always\" is asked for every request");
     }
-    // A rule whose whole result is fixed, and which the site's own rules answer 404.
+    // A rule whose result is one path whatever it matched (a group in its query leaves it so), and which the
+    // site's own rules answer 404.
     for (const rewrite::Rule& r : set.rules) {
-        if (r.unchanged || r.spans != 0 || (r.match == Match::prefix && r.keep_remainder)) continue;
+        if (r.unchanged || (r.match == Match::prefix && r.keep_remainder) ||
+            std::any_of(r.path.begin(), r.path.end(), [](const rewrite::Piece& p) { return p.group != 0; }))
+            continue;
         std::string result;
         for (const rewrite::Piece& piece : r.path)
             for (const char c : std::string_view(r.path_text).substr(piece.begin, piece.size))
                 if (!(c == '/' && !result.empty() && result.back() == '/')) result.push_back(c);
         if (result.empty()) continue;
         std::string why;
-        if (const RefusePattern* rp = site.refuse.empty() ? nullptr : refuse::decide(site.refuse, result, scratch)) {
-            why = "the refuse pattern '" + rp->text + "' answers 404 there";
+        if (const RefusePattern* rp = refuse::decide(site, result, scratch)) {
+            why = (rp->preset ? "the " + site.app + " preset's refuse '" : "the refuse pattern '") + rp->text + "' answers 404 there";
         } else {
             const LocationConfig& loc = Router::location(site, result);
             if (loc.kind == HandlerKind::static_ && loc.handler == "deny") why = "the location " + loc.path + " answers 404 whatever exists (handler = \"deny\")";
@@ -3636,12 +3644,13 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         }
     try {
         apply_preset(site, where);
+        finalize_site(site);
+        check_covered_locations(site, where);
     } catch (const LocationError& e) {  // a location of a root additions file: that file is root's to correct
         if (root_adds)
             for (RootAdditions& a : *root_adds) a.failed = a.failed || e.origin == "root:" + a.label;
         throw;
     }
-    finalize_site(site);
     if (const std::string why = check_log_exclusions(site); !why.empty()) fail(where + ".access_log_exclude_paths: " + why);
     // response_compression: the codings this site offers in its order (the chooser takes the first of
     // equals), built once here so routing pays one call and no lookup, and the copies of its cached
@@ -4125,10 +4134,21 @@ void explain_config(const Config& cfg, std::ostream& out) {
                 << (c.own ? "this site's: " + compression_own(c) + "; the rest from [response_compression]" : std::string("from [response_compression]"))
                 << "\n";
         if (!site.refuse.empty()) {
-            std::vector<std::string> texts;
-            for (const auto& p : site.refuse.patterns) texts.push_back(p.text);
             out << "# refused with 404 whichever location would serve them (docs/configuration.md 6b)\n";
-            print_list(out, "refuse", texts);
+            std::vector<std::string> own;
+            for (const auto& p : site.refuse.patterns)
+                if (!p.preset) own.push_back(p.text);
+            if (own.size() == site.refuse.patterns.size()) {
+                print_list(out, "refuse", own);
+            } else {  // one list, whose is what in its comments: a copy of the site without app keeps both
+                out << "refuse = [\n";
+                for (const bool preset : {false, true}) {
+                    if (preset || !own.empty()) out << "    # " << (preset ? "preset:" + site.app : std::string("the site's")) << "\n";
+                    for (const auto& p : site.refuse.patterns)
+                        if (p.preset == preset) out << "    " << toml_text(p.text) << ",\n";
+                }
+                out << "]\n";
+            }
         }
         if (site.encoded_slashes_allow) out << "encoded_slashes = \"allow\"\n";
         for (const auto& r : site.redirects.rules) {  // docs/configuration.md 14b
@@ -4276,7 +4296,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
                 if (!loc.proxy.hide.empty()) print_list(out, "proxy.hide", loc.proxy.hide);
             }
             if (loc.priority) out << "priority = true\n";
-            out << "methods = \"" << loc.allow << "\"\n";
+            out << "methods = [\"";  // the Allow value's names as the list the key takes
+            for (const char c : loc.allow) out << (c == ',' ? std::string("\"") + c : c == ' ' ? std::string(" \"") : std::string(1, c));
+            out << "\"]\n";
             out << "hidden_files = " << (loc.hidden_files ? "true" : "false") << "\nsymlinks = \""
                 << (loc.symlinks_deny ? "deny" : "allow") << "\"\n";
         }
@@ -4389,9 +4411,10 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
         for (const auto& p : site.public_archives)
             if (const RefusePattern* r = refuse::match(site.refuse, p.back() == '/' ? p + "x" : p))
                 out.push_back({"public_archive_refused", "warning", name,
-                               name + " lists " + p + " in public_archives, and its refuse pattern '" + r->text +
-                                   "' answers 404 for it: it is not public; take it out of one of the two (refuse to keep it from everyone, "
-                                   "public_archives to publish it)"});
+                               name + " lists " + p + " in public_archives, and " + (r->preset ? "the " + site.app + " preset's refuse '" : "its refuse pattern '") + r->text +
+                                   "' answers 404 for it: it is not public; " +
+                                   (r->preset ? "take it out of public_archives, or give the file a name the preset does not refuse"
+                                              : "take it out of one of the two (refuse to keep it from everyone, public_archives to publish it)")});
         bool v6_listener = false;
         for (const auto& l : site_addresses(site)) v6_listener = v6_listener || std::count(l.begin(), l.end(), ':') > 1;  // stored unbracketed: "::1:443"
         for (const auto& r : site.access) {
@@ -6228,6 +6251,11 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
 
 json::Value preset_catalog() {
     json::Value list = json::Value::array();
+    const auto refused = [](const std::string& app) {  // what the preset refuses on every site that has it, as `refuse` patterns
+        json::Value patterns = json::Value::array();
+        for (const std::string& text : preset_patterns(app)) patterns.push(text);
+        return patterns;
+    };
     list.push(json::Value::object().set("app", "static").set("summary", "Static files only: the root's files with the site's index, try_files and caching; no PHP.")
                   .set("root", "the document root").set("php", "none"));
     for (const auto& p : kPhpPresets) {
@@ -6253,15 +6281,10 @@ json::Value preset_catalog() {
                          "(a .php suffix location per directory with scripts_only_directly_in, which any site can write)");
         }
         v.set("front_controller", p.front_controller);
-        json::Value refused = json::Value::array();
-        for (const auto& s : p.refuse) refused.push(s);
-        v.set("refused_suffixes", std::move(refused));
-        json::Value shields = json::Value::array(), regenerated = json::Value::array();
-        for (const auto& sh : p.shields) {
-            shields.push(sh.path);
+        v.set("refuse", refused(p.name));
+        json::Value regenerated = json::Value::array();
+        for (const auto& sh : p.shields)
             if (sh.fallback) regenerated.push(sh.path);
-        }
-        v.set("no_php_under", std::move(shields));
         // Shields that serve certain endings alone (Grav's user/accounts, user/data).
         json::Value only = json::Value::object();
         for (const auto& sh : p.shields) {
@@ -6272,12 +6295,6 @@ json::Value preset_catalog() {
         }
         v.set("serves_only", std::move(only));
         v.set("missing_reaches_front_controller", std::move(regenerated));
-        json::Value never = json::Value::array();
-        for (const char* n : p.never) never.push(n);
-        v.set("never_served", std::move(never));
-        json::Value dirs = json::Value::array();
-        for (const char* d : p.never_dirs) dirs.push(d);
-        v.set("never_served_directories", std::move(dirs));
         json::Value secrets = json::Value::array();
         for (const char* n : p.secrets) secrets.push(n);
         v.set("secrets", std::move(secrets));
@@ -6297,42 +6314,35 @@ json::Value preset_catalog() {
     list.push(json::Value::object().set("app", "proxy").set("summary", "Reverse proxy: every request goes to the site's upstream (Node, Rails, Go, Java, WebSockets); no root needed.")
                   .set("root", "none").set("php", "none"));
     {
-        json::Value names = json::Value::array(), secrets = json::Value::array(), never = json::Value::array();
+        json::Value names = json::Value::array(), secrets = json::Value::array();
         for (const auto& n : tasks::names("rails")) names.push(n);
         for (const auto& s : preset_secrets("rails")) secrets.push(s);
-        for (const char* p : kRailsRefused) never.push(p);
-        for (const auto& e : kRailsRefusedEndings) never.push("*" + e);
         list.push(json::Value::object().set("app", "rails")
                       .set("summary", "Ruby on Rails: every request goes to the application server (Puma) on the site's upstream; root is the project "
                                       "directory, where site_task runs the preset's named commands as the site's account (gem_install_rails, rails_new, "
                                       "bundle_install, db_prepare, db_migrate, assets_precompile; site_tasks_list shows them).")
                       .set("root", "the project directory (nothing is served from it directly: every request goes to the upstream)")
                       .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets))
-                      .set("never_served", std::move(never)));
+                      .set("refuse", refused("rails")));
     }
     {
-        json::Value names = json::Value::array(), secrets = json::Value::array(), never = json::Value::array();
+        json::Value names = json::Value::array(), secrets = json::Value::array();
         for (const auto& n : tasks::names("redmine")) names.push(n);
         for (const auto& s : preset_secrets("redmine")) secrets.push(s);
-        for (const char* p : kRailsRefused) never.push(p);
-        for (const auto& e : kRailsRefusedEndings) never.push("*" + e);
         list.push(json::Value::object().set("app", "redmine")
                       .set("summary", "Redmine, the Rails project tracker, installed from its release archive: the rails preset's routing, refusals "
                                       "and tasks for an existing application (bundle_install, database_config, db_migrate, assets_precompile), plus "
                                       "Redmine's own: gemfile_local (Puma, which Redmine keeps in its test group), load_default_data, plugins_migrate.")
                       .set("root", "the project directory, where Redmine's archive is unpacked (nothing is served from it directly)")
-                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never))
+                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("refuse", refused("redmine"))
                       .set("source", "https://www.redmine.org/releases/redmine-{version}.tar.gz (site_install with version, e.g. 7.0.1; pass the "
                                      "sha256 redmine.org publishes)"));
     }
     for (const char* app : {"django", "wagtail"}) {
         const bool wagtail = std::string_view(app) == "wagtail";
-        json::Value names = json::Value::array(), secrets = json::Value::array(), never = json::Value::array();
+        json::Value names = json::Value::array(), secrets = json::Value::array();
         for (const auto& n : tasks::names(app)) names.push(n);
         for (const auto& s : preset_secrets(app)) secrets.push(s);
-        for (const char* p : kDjangoRefused) never.push(p);
-        if (wagtail) never.push("/media/documents/");
-        for (const auto& e : kDjangoRefusedEndings) never.push("*" + e);
         list.push(json::Value::object().set("app", app)
                       .set("summary", wagtail
                           ? "Wagtail, the Django CMS: the django preset's routing and tasks, with startproject running wagtail start (venv_create, "
@@ -6347,13 +6357,11 @@ json::Value preset_catalog() {
                       .set("root", "the project directory (manage.py); only /static/ and /media/ below it are served")
                       .set("project", "required: the Python package of the project (NAME/settings, NAME/wsgi.py)")
                       .set("served_from_disk", json::Value::array().push("/static/").push("/media/"))
-                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
+                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("refuse", refused(app)));
     }
     {
-        json::Value names = json::Value::array(), never = json::Value::array();
+        json::Value names = json::Value::array();
         for (const auto& n : tasks::names("node")) names.push(n);
-        for (const char* p : kNodeRefused) never.push(p);
-        for (const auto& e : kNodeRefusedEndings) never.push("*" + e);
         list.push(json::Value::object().set("app", "node")
                       .set("summary", "Node.js: every request goes to the application on the site's upstream (it serves its own files, WebSockets "
                                       "included); root is the project directory (package.json), where site_task runs npm as the site's account "
@@ -6361,15 +6369,13 @@ json::Value preset_catalog() {
                                       "unit starts with root's node, bound to the upstream's loopback address (HOST and PORT).")
                       .set("root", "the project directory (package.json; nothing is served from it directly: every request goes to the upstream)")
                       .set("entry", "the file node runs, relative to root (server/server.js); site_install's facts guess it from package.json")
-                      .set("php", "none").set("tasks", std::move(names)).set("never_served", std::move(never)));
+                      .set("php", "none").set("tasks", std::move(names)).set("refuse", refused("node")));
     }
     for (const char* app : {"laravel-rust", "laravel-go"}) {
         const bool rust = std::string_view(app) == "laravel-rust";
-        json::Value names = json::Value::array(), secrets = json::Value::array(), never = json::Value::array();
+        json::Value names = json::Value::array(), secrets = json::Value::array();
         for (const auto& n : tasks::names(app)) names.push(n);
         for (const auto& x : preset_secrets(app)) secrets.push(x);
-        for (const char* p : kBinaryRefused) never.push(p);
-        for (const auto& e : kNodeRefusedEndings) never.push("*" + e);
         list.push(json::Value::object().set("app", app)
                       .set("summary", std::string(rust ? "Laravel Rust" : "Laravel Go") +
                                           ": an application compiled to one binary that serves plain HTTP on the site's upstream (127.0.0.1:PORT, its "
@@ -6384,10 +6390,10 @@ json::Value preset_catalog() {
                       .set("entry", std::string("the binary, relative to root (") + (rust ? "target/release/NAME, or where the archive put it" : "app") +
                                         "); site_install's facts find it")
                       .set("served_from_disk", json::Value::array().push("/build/"))
-                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("never_served", std::move(never)));
+                      .set("php", "none").set("tasks", std::move(names)).set("secrets", std::move(secrets)).set("refuse", refused(app)));
     }
     return json::Value::object().set("presets", std::move(list))
-        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields). A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. A prefix location below a no_php_under directory keeps that shield's refusals and its serves_only endings and is final, so no .php runs below it, whoever wrote it; one below a never_served_directories entry is refused at load; both only while the preset's own location stands at that directory: one written at the directory's path replaces it and its refusals below it (a deeper no_php_under directory left in place keeps its own); an exact location naming one file is the site's own decision. Each never_served name is an exact location answering 404, the file's own path and no other: a [[site.location]] with that path and match = \"exact\" (a [[location]] of the root additions file on a managed site) replaces it, so a site can publish WordPress's readme.html. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are names of the list; a copy that ends in one of refused_suffixes (.bak, .orig, .save, .swp, ~) or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
+        .set("note", "agensio never reads .htaccess; a preset provides the refusals an application's .htaccess would, as refuse patterns (refuse above): 404 for the path a pattern names and everything below it, in any case of its letters, whichever location would have answered. Nothing a site adds lifts one: a location, a redirect or a rewrite rule that such a pattern covers whole is refused when the site loads. The site's own refuse adds to them; site_show lists the two apart (refuse, refuse_preset) and path_check names the pattern and whose it is. An ending (*.sql) names files, so it is not asked of what follows a script that runs: /index.php/x.sql is the script's to answer. serves_only: below these directories a file with any other ending is 404. missing_reaches_front_controller: below these a missing file goes to the application, which makes it. A hand-written [[site.location]] with the path of a preset's location replaces it, and the preset's response_headers rules for that directory go with it (response_headers_preset in site_show: a lifetime, Django's media fields); what the preset refuses there stays. A [[site.response_headers]] rule the site writes at such a directory decides the fields it names there, the preset's deciding the rest. To publish a file the preset refuses (WordPress's readme.html), the site is written without app, from the lines agensio -t --explain prints, less that pattern. The credential files' common copies (wp-config.txt, wp-config.old, wp-config.php.txt, wp-config.php.old) are in the list, and a copy that ends in .bak, .orig, .save, .swp or ~ or begins with a dot is refused as any such file is. A copy of another name is served if it is there (wp-config.php.2024): refuse = [\"/wp-config.*\"] on the site takes every ending, and refuse is also where a site on app = php names its own application's files (/config.php).");
 }
 
 std::vector<std::string> preset_secrets(const std::string& app) {

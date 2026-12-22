@@ -216,7 +216,8 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   script's path-info form, `LocationConfig::script_exact`, alpha.109; `try_files` fallbacks
   re-enter it, at most 8 hops; a suffix takes its ending in any case and with trailing dots, the
   spelling as written searched inline and the others in `router_spellings.cpp`, linked after the
-  request path's code because inline it moved the HTTP/3 rows' layout, alpha.164).
+  request path's code because inline it moved the HTTP/3 rows' layout, alpha.164; `refuse.cpp`,
+  which only a site with patterns asks, beside it for the same reason).
 - `http1/`: `parser` (request head into `Request`), `connection.hpp` (`Http1Connection`,
   the I/O loop: reads, parses, drives one `Stream`, keep-alive/pipelining/timer),
   `writer.hpp` (`Http1Writer`: `Response` to bytes, owns the writev/TLS-coalescing/
@@ -601,17 +602,21 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   location key `scripts_only_directly_in` since 2026-12-19, `docs/design-preset-keys.md` 4),
   front controller for the rest, Drupal's `.htaccess` refusals built in;
   the PHP presets are rows of `kPhpPresets` in `config.cpp` (served subdirectory, index,
-  front controller, any `.php` or only one, refused suffixes, shielded directories,
-  files answered 404 (`never`), each an exact location a site's own at its path replaces, the
+  front controller, any `.php` or only one, refused suffixes, shielded directories, directories
+  (`never_dirs`: Grav's `logs/`, `backup/`, `user/config/`) and files (`never`) never answered, the
   credential files' common copies among them (`wp-config.txt`, `.old`, `.php.txt`, `.php.old`; the
   hidden rule that refused every spelling of a name, `backup_of_protected`, is gone since 2026-12-20:
   `refuse` is the key for a site's own files, `docs/design-preset-keys.md` 6)) expanded
   by one shared routine, so a new application is a row, a fixture and a docs section;
-  every PHP preset's root and shields refuse the PHP spellings, `.inc`, editor backups,
-  `.log` and `.sql` (`kSourceBackups`); a preset row can also name directories refused
-  whole (`never_dirs`: Grav's `logs/`, `backup/`, `user/config/`), extra endings per
-  shield (Grav's `system/`, `user/`) and endings a shield serves alone (`allow_suffixes`,
-  the inverse of `deny_suffixes`: Grav's `user/accounts/` avatars and `user/data/` media,
+  what a preset refuses, any preset, is a list of `refuse` patterns (alpha.165, `preset_patterns`,
+  `docs/design-refusals.md` 8: the PHP spellings but `.php`, `.inc`, editor backups, `.log` and `.sql`
+  (`kSourceBackups`) as `*.EXT`, a shield's own endings as `/dir/**/*.EXT`, a directory or a file as its
+  path), appended to the site's own in `apply_preset`, so no location of the site lifts one (before,
+  they lay on the preset's locations and `/docs/dump.sql` below a location the site wrote was served);
+  a location, redirect or rewrite rule one covers whole is refused at load (`check_covered_locations`);
+  the `.php` itself is the suffix locations': it runs, or a denying one answers 404 (`php_decided`);
+  a shield keeps a location for where a missing file goes and for the endings it serves alone
+  (`allow_suffixes`: Grav's `user/accounts/` avatars and `user/data/` media,
   its user-folder-exposure guidance of 2026-09-25); `health` reports a site whose files are another application's
   (`preset_mismatch`, from `detect_app`) and archives or dumps under a served tree
   (`archives_in_root`; both read the account's files through `read_regular_file`, hardening item 8)
@@ -621,15 +626,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   preset; `/build/` gets an immutable Cache-Control by a rule of the preset's (`SiteConfig::preset_headers`,
   `docs/headers.md` 4.3; a location's `add_headers` until alpha.161, refused since with the rule to write);
   WordPress: any
-  `.php` runs, `wp-content/uploads` and `wp-includes` are `final` prefix locations, nginx
-  `^~`, with `deny_suffixes` so PHP there is 404 and never executed); hand-written
-  locations win over the preset's, its rules for that directory going with it (one below
-  a shielded directory keeps the shield's refusals and serves-only endings and is `final`, whoever wrote it,
-  and one below a directory the preset never answers is refused at load, `check_rules` first for
-  a cache rule: alpha.120, the alpha.119 report's cache on Grav's `user/themes/`; both only while
-  the preset's own location stands at that path, `preset_at` in `apply_preset`: a site that wrote
-  its own there took the subtree, a deeper shield it left in place still applying, 2026-12-19,
-  `docs/design-preset-keys.md` 3); a
+  `.php` runs, but `/wp-content/uploads/**/*.php` and `/wp-includes/**/*.php` are refused); hand-written
+  locations win over the preset's at their path, never over what it refuses; a static one below a
+  shield that serves some endings alone keeps those when it names none; a
   directory's index is a file the site would answer by name (`refused_request` in
   `handlers/static.hpp`, shared with `path_check`): another location's index is routed there, a
   refused one is passed over as if missing so `try_files` goes on to the front controller
@@ -1179,7 +1178,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   rule marked `# rules: cached` (`cache_header_rules`, alpha.161; a Cache-Control rule of the site's at
   the same directory refused), its location only where the preset serves it not itself (no shield at
   or above it, `PresetRefusals::shield`), `final` with what the preset
-  refuses there written out, `preset_refusals_at`: the PHP endings, the preset's own list and
+  refuses there written out (the preset's patterns refuse it too since alpha.165; both keys go with
+  step 4 of `docs/design-refusals.md`), `preset_refusals_at`: the PHP endings, the preset's own list and
   at or below a shield the shield's endings and serves-only list, 2026-12-19, before which a
   cached Drupal `/themes/` served `.theme` and `.yml` files; `"~"` and a name in any directory,
   `"/composer.json"`, accepted in `deny_suffixes`), so a rule only ever
@@ -1237,7 +1237,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   patterns (`/vendor/`, `*.yaml`, `/ext/*/Resources/Private/`, `/a/**/*.ts`) answered 404 with no
   order and no exception, checked in `Dispatcher::route` before the access rules, on every hop
   (`serve_static`) and on a directory's index (`index_lookup`); case and trailing dots ignored,
-  the other readings of `access::other_readings` judged; `*` and one `**` only, 64 patterns;
+  the other readings of `access::other_readings` judged; `*` and one `**` only, 128 patterns of the
+  site's own and with its preset's 255 in all (`kMaxPatterns`, `kMaxInAll`, alpha.165; 64 before);
+  whose a pattern is stays with it (`RefusePattern::preset`: `--explain`'s comments, `site_show`'s
+  `refuse_preset`, `path_check`'s `refused_from`); an ending (`*.sql`, `*~`) names files, so it is not
+  asked of what follows a script that runs (`past_script` in `core/refuse.cpp` over
+  `access::script_run`: `/pluginfile.php/5/dump.sql` reaches the script, RFC
+  3875 4.1.5), every other pattern is;
   `check_refuse_conflicts` refuses a pattern that would refuse the site's index, a `try_files`
   target or an exact location that runs something. Name patterns are bucketed by their last
   byte, anchored ones grouped by their first segment (`RefuseSet`): TYPO3's 48 cost 2 to 92 ns.

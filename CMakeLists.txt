@@ -239,6 +239,7 @@ set(AGENSIO_CORE_SOURCES
   src/upstream/cgi_client.cpp
   src/server.cpp
   src/core/router_spellings.cpp  # after the request path's code, which it would move (its header says why)
+  src/core/refuse.cpp            # the same: only a site with patterns comes here
   $<$<BOOL:${AGENSIO_HAS_TLS}>:src/core/openssl_compat.cpp>)
 add_library(agensio_core STATIC ${AGENSIO_CORE_SOURCES})
 # lib/linre: the engine behind [[site.rewrite]]'s patterns (core/rewrite.*), compiled into the core
@@ -366,6 +367,8 @@ if(AGENSIO_FUZZ)
       target_link_libraries(fuzz_${t} PRIVATE ZLIB::ZLIB)
     endif()
   endforeach()
+  # A site's own decision asks which script a path runs: the router and the file test behind it.
+  target_sources(fuzz_refuse PRIVATE src/core/refuse.cpp src/core/router.cpp src/core/router_spellings.cpp src/file.cpp)
   # The rewrite rules ([[site.rewrite]], core/rewrite.*) with the engine their patterns compile to:
   # the rule compiler, the index and the writer, without the rest of the core.
   add_executable(fuzz_rewrite tests/fuzz/fuzz_rewrite.cpp src/core/rewrite.cpp src/path.cpp lib/linre/linre.cpp)

@@ -3117,6 +3117,18 @@ static std::string answer_field(const SiteConfig& site, std::string_view path, s
     return "";
 }
 
+// The refuse pattern that answers 404 for `path` on the site, a preset's marked; "" when none does.
+static std::string refused_at(const SiteConfig& site, std::string_view path) {
+    std::string scratch;
+    const RefusePattern* p = refuse::decide(site, path, scratch);
+    return p ? p->text + (p->preset ? " (preset)" : "") : "";
+}
+
+// Whether `path` is 404 whatever the disk holds: a pattern, or the location that takes it, refuses it.
+static bool never_answers(const SiteConfig& site, std::string_view path) {
+    return !refused_at(site, path).empty() || refused_request(site, Router::location(site, path), path);
+}
+
 static void test_presets() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-preset-" + std::to_string(::getpid()));
@@ -3136,12 +3148,11 @@ static void test_presets() {
     const LocationConfig& fc = Router::location(s, "/index.php");
     CHECK(fc.exact && fc.kind == HandlerKind::fastcgi && fc.origin == "preset:laravel" && fc.try_files.size() == 3);
     // Only the front controller runs; any other .php answers 404, neither executed nor served as source
-    // (2026-09-19): the location that ends the preset's .php routing (2026-12-22, below). The root still
-    // refuses the other spellings.
+    // (2026-09-19): the location that ends the preset's .php routing (2026-12-22, below). The other
+    // spellings are the preset's refuse patterns.
     const LocationConfig& other = Router::location(s, "/other.php");
     CHECK(other.suffix && other.handler == "deny" && other.origin == "preset:laravel");
-    const LocationConfig& otherp = Router::location(s, "/other.phtml");
-    CHECK(otherp.path == "/" && std::find(otherp.deny_suffixes.begin(), otherp.deny_suffixes.end(), ".phtml") != otherp.deny_suffixes.end());
+    CHECK_EQ(refused_at(s, "/other.phtml"), std::string("*.phtml (preset)"));
     // The preset's year for /build/ is a rule of its own (alpha.161, docs/headers.md 4.3), ranked as a
     // written one; the site's rule at /build/ naming Cache-Control decides it there and leaves the
     // preset's location as it is.
@@ -3155,7 +3166,7 @@ static void test_presets() {
     CHECK(text.find("# app = \"laravel\"") != std::string::npos);
     CHECK(text.find("# from preset:laravel") != std::string::npos);
     CHECK(text.find("try_files = [\"$uri\", \"$uri/\", \"/index.php\"]") != std::string::npos);
-    CHECK(text.find("set = { \"Cache-Control\" = \"no-store\" }") != std::string::npos && text.find("# preset:laravel") == std::string::npos);
+    CHECK(text.find("set = { \"Cache-Control\" = \"no-store\" }") != std::string::npos && text.find("[[site.response_headers]]   # preset:laravel") == std::string::npos);
     {
         // Without it the preset's own: a default on successful answers, printed as a rule by --explain;
         // a rule of the site's at / does not reach it (the longer path decides).
@@ -3224,9 +3235,8 @@ static void test_presets() {
                 for (const char* e : {".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
                                       ".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal", ".SQLITE-WAL"}) {
                     const std::string path = std::string(base) + e;
-                    const LocationConfig& l = Router::location(sc.sites[0], path);
-                    if (!refused_suffix(path, l.deny_suffixes)) std::printf("  %s serves %s (location %s)\n", app, path.c_str(), l.path.c_str());
-                    CHECK(l.kind == HandlerKind::static_ && refused_suffix(path, l.deny_suffixes));
+                    if (refused_at(sc.sites[0], path).empty()) std::printf("  %s serves %s\n", app, path.c_str());
+                    CHECK(!refused_at(sc.sites[0], path).empty());
                 }
         }
     }
@@ -3241,23 +3251,21 @@ static void test_presets() {
     const SiteConfig& d = dcfg.sites[0];
     CHECK(d.root == fs::canonical(dir / "drupal" / "web").string() && d.try_files.size() == 3 && d.try_files[2].target == "/index.php");
     CHECK(Router::location(d, "/core/install.php").kind == HandlerKind::fastcgi);
-    CHECK(Router::location(d, "/core/lib/Drupal.php").kind == HandlerKind::static_ && Router::location(d, "/core/lib/Drupal.php").final);
-    CHECK(Router::location(d, "/sites/default/settings.php").exact && Router::location(d, "/sites/default/settings.php").try_files[0].status == 404);
+    CHECK(Router::location(d, "/core/lib/Drupal.php").handler == "deny");  // not directly in / or /core/
+    CHECK_EQ(refused_at(d, "/sites/default/settings.php"), std::string("/sites/default/settings.php (preset)"));
     {
         // files/: a miss goes to the front controller (image styles, aggregates); core/lib does not.
         const LocationConfig& files = Router::location(d, "/sites/default/files/styles/thumb/x.jpg");
         const LocationConfig& lib = Router::location(d, "/core/lib/x.txt");
         CHECK(files.path == "/sites/default/files/" && files.try_files.size() == 2 && files.try_files[1].kind == TryStep::Kind::fallback && files.try_files[1].target == "/index.php");
         CHECK(lib.path == "/core/lib/" && lib.try_files.size() == 2 && lib.try_files[1].status == 404);
-        CHECK(std::find(files.deny_suffixes.begin(), files.deny_suffixes.end(), ".php") != files.deny_suffixes.end());
+        CHECK(Router::location(d, "/sites/default/files/x.php").handler == "deny");
     }
-    CHECK(Router::location(d, "/sites/default/settings.php").handler == "deny" && Router::location(d, "/core/lib/x.inc").handler == "static");
+    CHECK_EQ(refused_at(d, "/core/lib/x.inc"), std::string("*.inc (preset)"));
     // vendor/ is never answered (2026-12-22): Drupal's vendor/.htaccess denies it whole, and as a shield it
     // served composer/installed.json, every package with its version. A location below it is refused.
-    for (const char* p : {"/vendor/composer/installed.json", "/vendor/x/y.css", "/vendor/", "/vendor"}) {
-        const LocationConfig& l = Router::location(d, p);
-        CHECK(l.handler == "deny" && l.origin == "preset:drupal" && (l.path == "/vendor/" || (l.exact && l.path == "/vendor")));
-    }
+    for (const char* p : {"/vendor/composer/installed.json", "/vendor/x/y.css", "/vendor/", "/vendor", "/Vendor/x"})
+        CHECK_EQ(refused_at(d, p), std::string("/vendor/ (preset)"));
     {
         write("drvendor.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"drupal\"\napp = \"drupal\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
                                "[[site.location]]\npath = \"/vendor/assets/\"\ntry_files = [\"$uri\", \"=404\"]\n");
@@ -3267,11 +3275,10 @@ static void test_presets() {
         } catch (const std::exception& e) {
             why = e.what();
         }
-        CHECK(why.find("the location /vendor/assets/ lies below /vendor/, which the drupal preset never answers") != std::string::npos);
+        CHECK(why.find("the location /vendor/assets/ can never answer: the drupal preset's refuse '/vendor/' refuses every path it takes") != std::string::npos);
     }
-    const LocationConfig& droot = Router::location(d, "/dump.sqlite");
-    CHECK(droot.path == "/" && std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".sqlite") != droot.deny_suffixes.end() &&
-          std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".inc") != droot.deny_suffixes.end());
+    CHECK(refused_at(d, "/dump.sqlite") == "*.sqlite (preset)" && refused_at(d, "/modules/x/x.module") == "*.module (preset)" &&
+          refused_at(d, "/themes/x/package.json") == "package.json (preset)" && refused_at(d, "/x/mypackage.json").empty());
     // scripts_only_directly_in (docs/design-preset-keys.md 4, 2026-12-19): Drupal's rule as a key of a suffix
     // location. A site on app = "php" with the two locations routes as the Drupal preset does, the preset's
     // --explain prints the key, and two suffix locations of one ending differ by it.
@@ -3297,9 +3304,8 @@ static void test_presets() {
             for (const char* p : {"/index.php", "/index.php/node/1", "/update.php", "/core/install.php", "/core/rebuild.php"})
                 CHECK(Router::location(s, p).kind == HandlerKind::fastcgi && Router::location(d, p).kind == HandlerKind::fastcgi);
             for (const char* p : {"/core/modules/x/y.php", "/modules/custom/x/evil.php", "/x/index.php"}) {
-                const LocationConfig& l = Router::location(s, p);
-                CHECK(l.kind == HandlerKind::static_ && refused_suffix(p, l.deny_suffixes));
-                CHECK(Router::location(d, p).kind == HandlerKind::static_);
+                CHECK(Router::location(d, p).handler == "deny");
+                CHECK(Router::location(s, p).handler == "deny" && Router::location(s, p).origin == "preset:php");  // never sent as its source
             }
             // path_check names the directory, in the location and in the step.
             std::string err;
@@ -3331,10 +3337,9 @@ static void test_presets() {
     fs::create_directories(dir / "wp2");
     write("wp2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"wp2\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n");
     Config wcfg2 = load_config(dir / "wp2.toml");
-    CHECK(Router::location(wcfg2.sites[0], "/wp-config.php").try_files[0].status == 404 && Router::location(wcfg2.sites[0], "/wp-login.php").kind == HandlerKind::fastcgi);
-    CHECK(Router::location(wcfg2.sites[0], "/readme.html").try_files[0].status == 404 && Router::location(wcfg2.sites[0], "/license.txt").try_files[0].status == 404);
-    for (const char* dropin : {"/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php"})
-        CHECK(Router::location(wcfg2.sites[0], dropin).try_files[0].status == 404);
+    CHECK(Router::location(wcfg2.sites[0], "/wp-login.php").kind == HandlerKind::fastcgi && refused_at(wcfg2.sites[0], "/wp-login.php").empty());
+    for (const char* file : {"/wp-config.php", "/readme.html", "/license.txt", "/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php"})
+        CHECK_EQ(refused_at(wcfg2.sites[0], file), file + std::string(" (preset)"));
     // An exact .php location decides its script's path-info form too (2026-10-22): FastCGI cuts
     // "/x.php/rest" at the first ".php/" (core/script_split.hpp), so the location that decides
     // "/x.php" decides "/x.php/rest". Before, an exact deny was only its literal path, and the
@@ -3365,20 +3370,18 @@ static void test_presets() {
         // The presets' own: WordPress's credentials and drop-ins stay refused with path info, and
         // Laravel's front controller takes its path-info form itself.
         const SiteConfig& wp = wcfg2.sites[0];
-        CHECK(Router::location(wp, "/wp-config.php/x").handler == "deny" && Router::location(wp, "/wp-content/db.php/x").handler == "deny");
+        CHECK(!refused_at(wp, "/wp-config.php/x").empty() && !refused_at(wp, "/wp-content/db.php/x").empty());
         CHECK(Router::location(s, "/index.php/extra").exact && Router::location(s, "/index.php/extra").kind == HandlerKind::fastcgi);
     }
-    // Every PHP preset either runs .php through FastCGI or refuses it on every static
-    // location: a preset that lets a .php reach the static handler cannot ship.
+    // Every PHP preset either runs a .php through FastCGI or answers 404 for it, wherever it lies: a
+    // preset that lets one reach the static handler, which would send its source, cannot ship.
     for (const Config* c : {&cfg, &pcfg, &dcfg, &wcfg2}) {
         const SiteConfig& site = c->sites[0];
-        const bool runs_php = Router::location(site, "/x/y.php").kind == HandlerKind::fastcgi;
-        bool refused_everywhere = true;
-        for (const auto& l : site.locations)  // the preset's locations; a deny one refuses everything
-            if (l.kind == HandlerKind::static_ && !l.exact && l.handler != "deny" && l.origin.starts_with("preset:") &&
-                std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") == l.deny_suffixes.end())
-                refused_everywhere = false;
-        CHECK(runs_php || refused_everywhere);
+        std::vector<std::string> dirs = {"/", "/x/", "/core/"};
+        for (const auto& l : site.locations)
+            if (!l.exact && !l.suffix) dirs.push_back(l.path);
+        for (const std::string& dir : dirs)
+            CHECK(Router::location(site, dir + "y.php").kind == HandlerKind::fastcgi || never_answers(site, dir + "y.php"));
     }
     // Where only some .php run (Laravel's and Grav's front controller, Drupal's scripts in two directories),
     // the preset's .php routing ends with a suffix location that answers 404, the shape a managed site's
@@ -3436,48 +3439,40 @@ static void test_presets() {
     CHECK(w.index.size() == 1 && w.index[0] == "index.php" && w.try_files.size() == 3);
     CHECK(Router::location(w, "/wp-login.php").kind == HandlerKind::fastcgi);
     CHECK(Router::location(w, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);
-    const LocationConfig& up = Router::location(w, "/wp-content/uploads/2026/shell.php");
-    CHECK(up.path == "/wp-content/uploads/" && up.final && up.kind == HandlerKind::static_);
-    CHECK(up.deny_suffixes.size() == 34 && up.origin == "preset:wordpress");  // 13 PHP spellings, 21 of kSourceBackups
+    CHECK_EQ(refused_at(w, "/wp-content/uploads/2026/shell.php"), std::string("/wp-content/uploads/**/*.php (preset)"));
+    CHECK_EQ(refused_at(w, "/wp-content/uploads/shell.PHP./x"), std::string("/wp-content/uploads/**/*.php (preset)"));
+    CHECK(Router::location(w, "/wp-content/uploads/2026/a.jpg").path == "/wp-content/uploads/" &&
+          Router::location(w, "/wp-content/uploads/2026/a.jpg").try_files.back().status == 404);  // a missing upload is a 404 here, not the application's page
     CHECK_EQ(answer_field(w, "/wp-content/uploads/2026/a.jpg", "Cache-Control"), std::string("default:public, max-age=604800 (preset)"));
     CHECK_EQ(answer_field(w, "/wp-includes/js/a.js", "Cache-Control"), std::string("default:public, max-age=2592000 (preset)"));
     CHECK_EQ(answer_field(w, "/wp-content/themes/a.css", "Cache-Control"), std::string());
-    CHECK(Router::location(w, "/wp-includes/js/x.js").final);
     CHECK(Router::location(w, "/wp-admin/").path == "/");
-    // A network made before WordPress 3.5 (docs/examples/php.md): an exact location naming
-    // wp-includes/ms-files.php runs that one script; every other script below the shield stays refused.
-    write("wpms.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
-                       "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                       "[[site.location]]\npath = \"/wp-includes/ms-files.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n");
-    Config mscfg = load_config(dir / "wpms.toml");
-    const LocationConfig& ms = Router::location(mscfg.sites[0], "/wp-includes/ms-files.php");
-    CHECK(ms.exact && ms.kind == HandlerKind::fastcgi);
-    const LocationConfig& inc = Router::location(mscfg.sites[0], "/wp-includes/other.php");
-    CHECK(inc.path == "/wp-includes/" && inc.final && inc.kind == HandlerKind::static_ &&
-          std::find(inc.deny_suffixes.begin(), inc.deny_suffixes.end(), ".php") != inc.deny_suffixes.end());
-    // A location the site writes below a shield is final, as the shield is (2026-12-21, the alpha.160
-    // report's F2): it kept the shield's refusals, .php among them, but not final, so the .php suffix
-    // location took /wp-content/uploads/pub/evil.php first and ran it. Written with try_files, with
-    // its path alone, below wp-includes/ too; the location at the shield's own path stays the way to
-    // take the subtree (it replaces the shield), and an exact one naming a script runs it.
+    // What a preset refuses holds wherever the site's own locations lie (2026-12-22, docs/design-refusals.md
+    // 8, step 3): the refusals were the preset's locations', so a location the site wrote elsewhere had none
+    // of them and /custom/dump.sql was sent; below a shield it took them over with `final`.
     write("wpsub.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
                         "[[site.location]]\npath = \"/wp-content/uploads/pub/\"\ntry_files = [\"$uri\", \"=404\"]\n"
-                        "[[site.location]]\npath = \"/wp-includes/pub/\"\n");
+                        "[[site.location]]\npath = \"/wp-includes/pub/\"\n"
+                        "[[site.location]]\npath = \"/custom/\"\ntry_files = [\"$uri\", \"=404\"]\n"
+                        "[[site.location]]\npath = \"/api/\"\nupstream = \"http://127.0.0.1:19000\"\n");
     const Config subcfg = load_config(dir / "wpsub.toml");
     const SiteConfig& wsub = subcfg.sites[0];
-    for (const char* script : {"/wp-content/uploads/pub/evil.php", "/wp-content/uploads/pub/a/evil.php", "/wp-includes/pub/evil.php"}) {
-        const LocationConfig& l = Router::location(wsub, script);
-        CHECK(l.origin.empty() && l.final && l.kind == HandlerKind::static_ &&
-              std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") != l.deny_suffixes.end());
-    }
+    for (const char* script : {"/wp-content/uploads/pub/evil.php", "/wp-content/uploads/pub/a/evil.php", "/wp-includes/pub/evil.php"})
+        CHECK(!refused_at(wsub, script).empty());
+    CHECK_EQ(refused_at(wsub, "/custom/dump.sql"), std::string("*.sql (preset)"));
+    CHECK_EQ(refused_at(wsub, "/custom/a.Bak."), std::string("*.bak (preset)"));
+    CHECK_EQ(refused_at(wsub, "/api/report.log"), std::string("*.log (preset)"));
+    CHECK(refused_at(wsub, "/custom/a.pdf").empty() && Router::location(wsub, "/custom/a.pdf").path == "/custom/" &&
+          Router::location(wsub, "/custom/x.php").kind == HandlerKind::fastcgi);
     CHECK(Router::location(wsub, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);  // outside the shields, as before
     // A prefix or suffix location with nothing but its path where the preset has a location of its own is
     // refused (2026-12-21, the alpha.162 report's F1): its one effect was the preset's location gone, with
     // what it refuses there, so .php ran below wp-content/uploads/ and .sql was served. The same at the
     // .php suffix (its source would be sent); a location that writes what it does there still replaces
-    // the preset's, and one with only its path anywhere else loads. An exact one is a site's way to serve
-    // the one file the preset answers 404 (readme.html, below), so it loads.
+    // the preset's, and one with only its path anywhere else loads. Whatever that location says, what
+    // the preset refuses below it stays refused (the alpha.163 report's F1: with priority = 1, or
+    // final = true, .php ran below wp-content/uploads/ or was sent as its source, and .sql was served).
     auto bare_refused = [&](const std::string& locations, const char* want) {
         write("wpbare.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
                              "php = { socket = \"unix:/run/php/fpm.sock\" }\n" + locations);
@@ -3497,19 +3492,29 @@ static void test_presets() {
     write("wpbare.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
                          "[[site.location]]\npath = \"/wp-content/uploads/\"\ntry_files = [\"$uri\", \"=404\"]\n[[site.location]]\npath = \"/own/\"\n");
     const Config barecfg = load_config(dir / "wpbare.toml");
-    CHECK(Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").origin.empty() &&
-          Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").deny_suffixes.empty() && Router::location(barecfg.sites[0], "/own/x").path == "/own/");
-    // final = false on a location below a shield is refused (2026-12-21, the alpha.162 report's F9): such a
-    // location is final, as the shield is, and it was made so without a word. final = true there loads; at
-    // the shield's own path the location takes the directory as written, final = false with it.
-    CHECK(bare_refused("[[site.location]]\npath = \"/wp-content/uploads/pub/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = false\n",
-                       "the location /wp-content/uploads/pub/ says final = false, and it lies below /wp-content/uploads/, which the wordpress "
-                       "preset shields"));
-    write("wpfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                          "[[site.location]]\npath = \"/wp-content/uploads/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = false\n"
-                          "[[site.location]]\npath = \"/wp-includes/pub/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = true\n");
-    const Config finalcfg = load_config(dir / "wpfinal.toml");
-    CHECK(!Router::location(finalcfg.sites[0], "/wp-content/uploads/x.jpg").final && Router::location(finalcfg.sites[0], "/wp-includes/pub/x.jpg").final);
+    CHECK(Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").origin.empty() && Router::location(barecfg.sites[0], "/own/x").path == "/own/");
+    for (const char* one_key : {"try_files = [\"$uri\", \"=404\"]", "priority = 1", "final = true"}) {
+        write("wpbare.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                                         "[[site.location]]\npath = \"/wp-content/uploads/\"\n") + one_key + "\n");
+        const Config c = load_config(dir / "wpbare.toml");
+        CHECK(Router::location(c.sites[0], "/wp-content/uploads/x.jpg").origin.empty());
+        CHECK(!refused_at(c.sites[0], "/wp-content/uploads/x.php").empty() && !refused_at(c.sites[0], "/wp-content/uploads/x.sql").empty());
+    }
+    // A location the preset's patterns cover whole can never answer, and is refused with the pattern and
+    // whose it is (docs/design-refusals.md 9, the owner's decision 2: a preset's refusals stay): an exact
+    // one naming a refused file (until alpha.164 it published readme.html, and ran the pre-3.5 network's
+    // ms-files.php), a proxied one, a directory below a refused one, a suffix one for a refused ending.
+    CHECK(bare_refused("[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\n",
+                       "the location /readme.html (exact) can never answer: the wordpress preset's refuse '/readme.html' refuses every path it takes; what "
+                       "the wordpress preset refuses stays refused whatever the site adds; to answer there, write the site without app"));
+    CHECK(bare_refused("[[site.location]]\npath = \"/wp-includes/ms-files.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n",
+                       "the wordpress preset's refuse '/wp-includes/**/*.php' refuses every path it takes"));
+    CHECK(bare_refused("[[site.location]]\npath = \"/wp-config.php\"\nmatch = \"exact\"\n",  // sent as its source, DB_PASSWORD with it (the alpha.163 report's F2)
+                       "the location /wp-config.php (exact) can never answer: the wordpress preset's refuse '/wp-config.php'"));
+    CHECK(bare_refused("[[site.location]]\npath = \"/api/report.log\"\nmatch = \"exact\"\nupstream = \"http://127.0.0.1:19000\"\n", "refuse '*.log'"));
+    CHECK(bare_refused("[[site.location]]\npath = \"/wp-admin/includes/x/\"\n", "the location /wp-admin/includes/x/ can never answer"));
+    CHECK(bare_refused("[[site.location]]\npath = \".phtml\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n",
+                       "the location .phtml (suffix) can never answer: the wordpress preset's refuse '*.phtml'"));
     // handler = "deny" on a prefix answers 404 for every path below it (docs/configuration.md 6), a
     // script too: it is final (2026-12-21; the alpha.160 report, found while reproducing F2). Before,
     // /private/a.txt was 404 and the .php location ran /private/evil.php. An exact or suffix deny is
@@ -3529,8 +3534,7 @@ static void test_presets() {
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
                         "[[site.location]]\npath = \"/wp-content/uploads/den/\"\nhandler = \"deny\"\n");
     const Config wdcfg = load_config(dir / "wpden.toml");
-    CHECK(Router::location(wdcfg.sites[0], "/wp-content/uploads/den/evil.php").path == "/wp-content/uploads/den/" &&
-          Router::location(wdcfg.sites[0], "/wp-content/uploads/den/evil.php").handler == "deny");
+    CHECK(never_answers(wdcfg.sites[0], "/wp-content/uploads/den/evil.php") && never_answers(wdcfg.sites[0], "/wp-content/uploads/den/a.jpg"));
     CHECK(rejects("badfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
                                    "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nfinal = true\n"));
     CHECK(rejects("baddeny.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n"
@@ -3571,140 +3575,91 @@ static void test_presets() {
                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n");
     Config gcfg = load_config(dir / "grav.toml");
     const SiteConfig& g = gcfg.sites[0];
-    auto refuses = [](const LocationConfig& l, const char* s) { return std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), s) != l.deny_suffixes.end(); };
     CHECK(g.app == "grav" && g.root == fs::canonical(dir / "grav").string() && g.try_files.size() == 3 && g.try_files[2].target == "/index.php");
     CHECK(Router::location(g, "/index.php").kind == HandlerKind::fastcgi && Router::location(g, "/index.php").exact);
     CHECK(Router::location(g, "/other.php").suffix && Router::location(g, "/other.php").handler == "deny");
-    const LocationConfig& gother = Router::location(g, "/other.log");
-    CHECK(gother.path == "/" && gother.kind == HandlerKind::static_ && refuses(gother, ".php") && refuses(gother, ".log") && refuses(gother, ".sql"));
-    const LocationConfig& glogs = Router::location(g, "/logs/grav.log");
-    CHECK(glogs.path == "/logs/" && glogs.final && glogs.handler == "deny" && glogs.origin == "preset:grav" && glogs.try_files.size() == 1);
-    CHECK(Router::location(g, "/logs").exact && Router::location(g, "/logs").handler == "deny" && Router::location(g, "/logstash.js").path == "/");
-    CHECK(Router::location(g, "/backup/site.zip").handler == "deny" && Router::location(g, "/backup/pic.jpg").path == "/backup/" &&
-          Router::location(g, "/cache/x").handler == "deny" && Router::location(g, "/bin/grav").handler == "deny" &&
-          Router::location(g, "/tests/x").handler == "deny" && Router::location(g, "/tmp/x").handler == "deny");
-    const LocationConfig& guser = Router::location(g, "/user/themes/quark/blueprints.yaml");  // user/config/ is refused whole now
-    CHECK(guser.path == "/user/" && guser.final && guser.handler == "static" && refuses(guser, ".yaml") && refuses(guser, ".md") &&
-          refuses(guser, ".twig") && refuses(guser, ".php") && refuses(guser, ".bak") && !refuses(guser, ".xml") && !refuses(guser, ".jpg"));
-    const LocationConfig& gsys = Router::location(g, "/system/config/system.yaml");
-    CHECK(gsys.path == "/system/" && gsys.final && refuses(gsys, ".xml") && refuses(gsys, ".html") && refuses(gsys, ".yaml") && refuses(gsys, ".php"));
-    CHECK(Router::location(g, "/vendor/autoload.php").path == "/vendor/" && refuses(Router::location(g, "/vendor/x"), ".md"));
-    CHECK(Router::location(g, "/user/config/security.yaml").exact && Router::location(g, "/user/config/security.yaml").handler == "deny");
-    CHECK(Router::location(g, "/LICENSE.txt").exact && Router::location(g, "/composer.json").exact && Router::location(g, "/README.md").exact);
-    CHECK(Router::location(g, "/user/pages/x.jpg").allow_suffixes.empty());
-    // The user-folder-exposure guidance: avatars alone under user/accounts, public media alone
-    // under user/data (json, yaml and the rest 404 whatever exists), user/config and user/env
-    // whole, webserver-configs whole, the public caches without scripts, the root's markdown.
+    CHECK(Router::location(g, "/user/x.php").handler == "deny" && Router::location(g, "/vendor/autoload.php").handler == "deny");
+    // What each path gets: the pattern that refuses it, or "" where the site may answer.
+    auto expect = [](const SiteConfig& site, std::initializer_list<std::pair<const char*, const char*>> rows) {
+        for (const auto& [path, pattern] : rows) {
+            const std::string want = *pattern ? std::string(pattern) + " (preset)" : "", got = refused_at(site, path);
+            if (got != want) std::printf("  %s: %s, not %s\n", path, got.c_str(), want.c_str());
+            CHECK(got == want);
+        }
+    };
+    expect(g, {{"/other.log", "*.log"}, {"/other.sql", "*.sql"}, {"/other.php2", "*.php2"}, {"/logs/grav.log", "*.log"}, {"/logs/x", "/logs/"}, {"/logs", "/logs/"},
+               {"/logstash.js", ""}, {"/backup/site.zip", "/backup/"}, {"/backup/pic.jpg", "/backup/"}, {"/cache/x", "/cache/"}, {"/bin/grav", "/bin/"},
+               {"/tests/x", "/tests/"}, {"/tmp/x", "/tmp/"}, {"/user/themes/quark/blueprints.yaml", "/user/**/*.yaml"}, {"/user/pages/01.home/default.md", "/user/**/*.md"},
+               {"/user/themes/t/x.twig", "/user/**/*.twig"}, {"/user/x.bak", "*.bak"}, {"/user/x.xml", ""}, {"/user/pages/x.jpg", ""}, {"/user/x.json", "/user/**/*.json"},
+               {"/system/config/system.yaml", "/system/**/*.yaml"}, {"/system/x.xml", "/system/**/*.xml"}, {"/system/x.html", "/system/**/*.html"},
+               {"/system/x.json", "/system/**/*.json"}, {"/system/x.htm", "/system/**/*.htm"}, {"/vendor/x/README.MD", "/vendor/**/*.md"}, {"/system/x.css", ""},
+               {"/user/config/security.yaml", "/user/**/*.yaml"}, {"/LICENSE.txt", "/LICENSE.txt"}, {"/composer.json", "/composer.json"}, {"/README.md", "/README.md"},
+               {"/user/config/site.css", "/user/config/"}, {"/user/env", "/user/env/"}, {"/webserver-configs/nginx.conf", "/webserver-configs/"},
+               {"/SECURITY.md", "/SECURITY.md"}, {"/images/x.sh", "/images/**/*.sh"}, {"/images/x.py", "/images/**/*.py"}, {"/images/x.jpg", ""},
+               {"/assets/x.py", "/assets/**/*.py"}});
+    // The user-folder-exposure guidance: avatars alone under user/accounts, public media alone under
+    // user/data (json, yaml and the rest 404 whatever exists), by the locations' allow_suffixes.
     auto allows = [](const LocationConfig& l, const char* s) { return std::find(l.allow_suffixes.begin(), l.allow_suffixes.end(), s) != l.allow_suffixes.end(); };
     const LocationConfig& gacc = Router::location(g, "/user/accounts/avatars/admin.png");
-    CHECK(gacc.path == "/user/accounts/" && gacc.final && gacc.handler == "static" && allows(gacc, ".png") && !allows(gacc, ".svg") &&
-          !allows(gacc, ".yaml") && refuses(gacc, ".php") && gacc.try_files.size() == 2);
+    CHECK(gacc.path == "/user/accounts/" && gacc.handler == "static" && allows(gacc, ".png") && !allows(gacc, ".svg") && !allows(gacc, ".yaml") && gacc.try_files.size() == 2);
     const LocationConfig& gdata = Router::location(g, "/user/data/flex/objects/x.json");
     CHECK(gdata.path == "/user/data/" && allows(gdata, ".pdf") && allows(gdata, ".woff2") && allows(gdata, ".css") && !allows(gdata, ".json") &&
           !allows(gdata, ".svg") && gdata.allow_suffixes.size() == 25);
-    CHECK(Router::location(g, "/user/config/site.css").handler == "deny" && Router::location(g, "/user/config/site.css").path == "/user/config/" &&
-          Router::location(g, "/user/env").exact && Router::location(g, "/user/env").handler == "deny" &&
-          Router::location(g, "/webserver-configs/nginx.conf").handler == "deny" && Router::location(g, "/SECURITY.md").handler == "deny");
-    const LocationConfig& gimg = Router::location(g, "/images/x.sh");
-    CHECK(gimg.path == "/images/" && gimg.final && refuses(gimg, ".sh") && refuses(gimg, ".py") && refuses(gimg, ".php") && !refuses(gimg, ".jpg") &&
-          gimg.try_files.size() == 2 && gimg.try_files[1].target == "/index.php" && Router::location(g, "/assets/x.py").path == "/assets/");
-    CHECK(refuses(gsys, ".json") && refuses(gsys, ".htm") && refuses(guser, ".json") && refuses(gother, ".php2"));
-    // A location the site wrote below a shield (2026-11-02, the alpha.119 report: a managed site's cache
-    // rule on user/themes/, rendered final with the PHP endings and the backups, won as the longest
-    // prefix and served the themes' blueprints.yaml, README.md and twig templates with a week's public
-    // lifetime) keeps the shield's refusals: the shield's endings join its own, the endings a shield
-    // serves alone become its own when it names none; the site's try_files stay. A
-    // location at the shield's own path replaces it (documented); an exact one naming a file is the
-    // site's decision; one below a directory the preset never answers is refused.
+    CHECK(Router::location(g, "/user/pages/x.jpg").allow_suffixes.empty());
+    const LocationConfig& gimg = Router::location(g, "/images/x.jpg");
+    CHECK(gimg.path == "/images/" && gimg.try_files.size() == 2 && gimg.try_files[1].target == "/index.php" && Router::location(g, "/assets/x.js").path == "/assets/");
+    // A location the site writes keeps every refusal of the preset's, wherever it lies (2026-11-02, the
+    // alpha.119 report: a cache rule on user/themes/ won as the longest prefix and served the themes'
+    // blueprints.yaml, README.md and twig templates with a week's public lifetime), one at a shield's own
+    // path included; the endings a directory serves alone become its own when it names none.
     write("grav2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/user/themes/\"\nfinal = true\ndeny_suffixes = [\".php\", \".bak\"]\n"
-                        "[[site.location]]\npath = \"/user/accounts/avatars/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n"
-                        "[[site.location]]\npath = \"/user/data/media/\"\nfinal = true\nallow_suffixes = [\".pdf\"]\n"
-                        "[[site.location]]\npath = \"/logs/keep.txt\"\nmatch = \"exact\"\n");
+                        "[[site.location]]\npath = \"/user/themes/\"\nfinal = true\ndeny_suffixes = [\".xml\"]\n"
+                        "[[site.location]]\npath = \"/user/accounts/avatars/\"\n"
+                        "[[site.location]]\npath = \"/user/data/media/\"\nallow_suffixes = [\".pdf\"]\n"
+                        "[[site.location]]\npath = \"/system/\"\nfinal = true\n");
     const Config g2cfg = load_config(dir / "grav2.toml");
     const SiteConfig& g2 = g2cfg.sites[0];
-    const LocationConfig& g2themes = Router::location(g2, "/user/themes/quark/blueprints.yaml");
-    CHECK(g2themes.path == "/user/themes/" && g2themes.origin.empty() && g2themes.final && refuses(g2themes, ".yaml") && refuses(g2themes, ".yml") &&
-          refuses(g2themes, ".md") && refuses(g2themes, ".twig") && refuses(g2themes, ".json") && refuses(g2themes, ".sh") && refuses(g2themes, ".py") &&
-          refuses(g2themes, ".php") && refuses(g2themes, ".phtml") && refuses(g2themes, ".bak") && refuses(g2themes, ".inc") && refuses(g2themes, ".log") &&
-          !refuses(g2themes, ".css") && !refuses(g2themes, ".jpg") && g2themes.allow_suffixes.empty() &&
-          g2themes.try_files.empty());  // as parsed: none written, the site's decided later
-    CHECK(Router::location(g2, "/user/themes/quark/css/theme.css").path == "/user/themes/" && !refuses(Router::location(g2, "/user/themes/x.css"), ".css"));
-    const LocationConfig& g2av = Router::location(g2, "/user/accounts/avatars/admin.png");
-    CHECK(g2av.path == "/user/accounts/avatars/" && allows(g2av, ".png") && !allows(g2av, ".yaml") && g2av.allow_suffixes == gacc.allow_suffixes &&
-          refuses(g2av, ".yaml") && refuses(g2av, ".php"));
-    const LocationConfig& g2media = Router::location(g2, "/user/data/media/x.pdf");
-    CHECK(g2media.allow_suffixes.size() == 1 && allows(g2media, ".pdf") && refuses(g2media, ".json") && refuses(g2media, ".php"));  // its own serves-only list kept
-    CHECK(Router::location(g2, "/logs/keep.txt").exact && Router::location(g2, "/logs/keep.txt").handler != "deny" && Router::location(g2, "/logs/x.log").handler == "deny");
-    CHECK(Router::location(g2, "/user/pages/01.home/default.md").path == "/user/" && refuses(Router::location(g2, "/user/pages/x"), ".md"));
-    write("grav3.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
-                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n[[site.location]]\npath = \"/logs/archive/\"\n");
-    std::string refused_why;
-    try {
-        load_config(dir / "grav3.toml");
-    } catch (const std::exception& e) {
-        refused_why = e.what();
-    }
-    CHECK(refused_why.find("/logs/archive/") != std::string::npos && refused_why.find("never answers") != std::string::npos);
-    // The location in force decides (docs/design-preset-keys.md 3, 2026-12-19): the nearest shield above
-    // a location gives it its refusals only while the location at the shield's path is the preset's. A
-    // site that wrote its own location there took that subtree, as documented ("replaces it entirely"):
-    // a location below it is taken as written, unless a deeper shield the site left in place lies
-    // between (user/accounts/ below user/). The same for a directory the preset never answers: a
-    // location below it loads once the site wrote its own there, and is refused while the preset's
-    // stands (user/config/ below the site's own user/). Before, the preset's table decided, so the
-    // site's user/ still imposed the preset's refusals on user/pages/ below it.
-    auto load_or_why = [&](const char* name, std::string& why) -> std::optional<Config> {
-        try {
-            return load_config(dir / name);
-        } catch (const std::exception& e) {
-            why = e.what();
-            return std::nullopt;
-        }
-    };
+    expect(g2, {{"/user/themes/quark/blueprints.yaml", "/user/**/*.yaml"}, {"/user/themes/x.json", "/user/**/*.json"}, {"/user/themes/x.php", "/user/**/*.php"},
+                {"/user/themes/x.phtml", "*.phtml"}, {"/user/themes/x.log", "*.log"}, {"/user/themes/quark/css/theme.css", ""}, {"/user/themes/x.jpg", ""},
+                {"/user/accounts/avatars/admin.yaml", "/user/**/*.yaml"}, {"/user/data/media/x.json", "/user/**/*.json"}, {"/system/x.yaml", "/system/**/*.yaml"},
+                {"/system/x.php", "/system/**/*.php"}});
+    CHECK(Router::location(g2, "/user/themes/x.css").path == "/user/themes/" && Router::location(g2, "/user/themes/x.css").origin.empty() && never_answers(g2, "/user/themes/x.xml"));
+    CHECK(Router::location(g2, "/user/accounts/avatars/admin.png").allow_suffixes == gacc.allow_suffixes);
+    CHECK(Router::location(g2, "/user/data/media/x.pdf").allow_suffixes == std::vector<std::string>{".pdf"});  // its own serves-only list kept
+    CHECK(refused_at(g2, "/logs/x.log") == "*.log (preset)" && Router::location(g2, "/system/x.css").origin.empty());
+    // The directory's own location the site's: what is below it serves what it says (docs/design-preset-keys.md 3).
     write("grav4.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
                         "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/user/\"\nfinal = true\ndeny_suffixes = [\".php\", \".yaml\"]\n"
-                        "[[site.location]]\npath = \"/user/pages/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n"
-                        "[[site.location]]\npath = \"/user/accounts/avatars/\"\nfinal = true\ndeny_suffixes = [\".php\"]\n");
-    std::string why4;
-    const std::optional<Config> g4cfg = load_or_why("grav4.toml", why4);
-    CHECK(g4cfg && why4.empty());
-    if (g4cfg) {
-        const SiteConfig& g4 = g4cfg->sites[0];
-        const LocationConfig& g4pages = Router::location(g4, "/user/pages/01.home/default.md");
-        CHECK(g4pages.path == "/user/pages/" && !refuses(g4pages, ".md") && !refuses(g4pages, ".yaml") && !refuses(g4pages, ".twig") &&
-              refuses(g4pages, ".php") && g4pages.allow_suffixes.empty());
-        const LocationConfig& g4user = Router::location(g4, "/user/themes/t/README.md");
-        CHECK(g4user.path == "/user/" && g4user.origin.empty() && !refuses(g4user, ".md") && refuses(g4user, ".yaml"));  // as written, as before
-        const LocationConfig& g4av = Router::location(g4, "/user/accounts/avatars/admin.png");  // user/accounts/ is still the preset's
-        CHECK(g4av.path == "/user/accounts/avatars/" && g4av.allow_suffixes == gacc.allow_suffixes && refuses(g4av, ".yaml") && refuses(g4av, ".md"));
-        CHECK(Router::location(g4, "/user/accounts/admin.yaml").path == "/user/accounts/" && Router::location(g4, "/user/config/system.yaml").handler == "deny");
+                        "[[site.location]]\npath = \"/user/accounts/\"\ntry_files = [\"$uri\", \"=404\"]\n"
+                        "[[site.location]]\npath = \"/user/accounts/avatars/\"\n");
+    const Config g4cfg = load_config(dir / "grav4.toml");
+    CHECK(Router::location(g4cfg.sites[0], "/user/accounts/avatars/a.svg").allow_suffixes.empty() &&
+          refused_at(g4cfg.sites[0], "/user/accounts/admin.yaml") == "/user/**/*.yaml (preset)");
+    // A location at or below a directory the preset never answers can never answer itself, nor one naming a
+    // file of it, whatever the site wrote above it.
+    for (const auto& [locations, want] :
+         {std::pair{"[[site.location]]\npath = \"/logs/archive/\"\n", "the location /logs/archive/ can never answer: the grav preset's refuse '/logs/'"},
+          std::pair{"[[site.location]]\npath = \"/logs/\"\ntry_files = [\"$uri\", \"=404\"]\n", "the location /logs/ can never answer"},
+          std::pair{"[[site.location]]\npath = \"/logs/keep.txt\"\nmatch = \"exact\"\n", "the location /logs/keep.txt (exact) can never answer"},
+          std::pair{"[[site.location]]\npath = \"/user/\"\nfinal = true\n[[site.location]]\npath = \"/user/config/themes/\"\n",
+                    "the location /user/config/themes/ can never answer: the grav preset's refuse '/user/config/'"}}) {
+        write("grav3.toml", std::string("[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n") + locations);
+        std::string why;
+        try {
+            (void)load_config(dir / "grav3.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        if (why.find(want) == std::string::npos) std::printf("  grav, wanted \"%s\": %s\n", want, why.empty() ? "loaded" : why.c_str());
+        CHECK(why.find(want) != std::string::npos);
     }
-    write("grav5.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
-                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/logs/\"\nfinal = true\ndeny_suffixes = [\".log\"]\n"
-                        "[[site.location]]\npath = \"/logs/public/\"\nfinal = true\n");
-    std::string why5;
-    const std::optional<Config> g5cfg = load_or_why("grav5.toml", why5);
-    CHECK(g5cfg && why5.empty());
-    if (g5cfg) {
-        const LocationConfig& g5pub = Router::location(g5cfg->sites[0], "/logs/public/status.html");
-        CHECK(g5pub.path == "/logs/public/" && g5pub.handler == "static" && Router::location(g5cfg->sites[0], "/backup/x.zip").handler == "deny");
-    }
-    write("grav6.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\n"
-                        "php = { socket = \"unix:/run/php/fpm.sock\" }\n"
-                        "[[site.location]]\npath = \"/user/\"\nfinal = true\n"
-                        "[[site.location]]\npath = \"/user/config/themes/\"\n");
-    std::string why6;
-    CHECK(!load_or_why("grav6.toml", why6) && why6.find("/user/config/themes/") != std::string::npos && why6.find("never answers") != std::string::npos);
     // The drupal preset on the same files, the report's shape: the .zip is served, the .log is not.
     write("gravmis.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"drupal\"\n"
                           "php = { socket = \"unix:/run/php/fpm.sock\" }\n");
     const Config mcfg = load_config(dir / "gravmis.toml");
     CHECK(mcfg.sites[0].root == g.root && Router::location(mcfg.sites[0], "/backup/site.zip").handler == "static" &&
-          refuses(Router::location(mcfg.sites[0], "/logs/grav.log"), ".log"));
+          refused_at(mcfg.sites[0], "/backup/site.zip").empty() && refused_at(mcfg.sites[0], "/logs/grav.log") == "*.log (preset)");
 
     fs::remove_all(dir);
 }
@@ -5732,37 +5687,32 @@ static void test_tasks() {
     CHECK(rs.app == "rails" && !rs.pool.generated && proxy_app("rails") && proxy_app("proxy") && !proxy_app("laravel") && php_app("laravel") && !php_app("rails"));
     const auto rl = std::find_if(rs.locations.begin(), rs.locations.end(), [](const LocationConfig& l) { return l.path == "/"; });
     CHECK(rl != rs.locations.end() && rl->kind == HandlerKind::proxy && rl->origin == "preset:rails");
-    // The paths scanners probe are answered 404 at the edge, never proxied to Puma.
-    auto refused_at = [&](const char* path, bool exact) {
-        const auto it = std::find_if(rs.locations.begin(), rs.locations.end(), [&](const LocationConfig& l) { return l.path == path && l.exact == exact; });
-        return it != rs.locations.end() && it->handler == "deny" && it->kind == HandlerKind::static_ && it->origin == "preset:rails";
+    // The paths scanners probe are answered 404 at the edge, never proxied to Puma: patterns of the site's `refuse`
+    // (docs/design-refusals.md step 3; exact and prefix locations, and endings of the proxy location, before).
+    auto expect = [](const SiteConfig& site, std::initializer_list<std::pair<const char*, const char*>> rows) {
+        for (const auto& [path, pattern] : rows) {
+            const std::string want = *pattern ? std::string(pattern) + " (preset)" : "", got = refused_at(site, path);
+            if (got != want) std::printf("  %s, %s: \"%s\", not \"%s\"\n", site.app.c_str(), path, got.c_str(), want.c_str());
+            CHECK(got == want);
+        }
     };
-    CHECK(refused_at("/config/master.key", true) && refused_at("/.env", false) && refused_at("/Gemfile.lock", true) && refused_at("/config/credentials/", false) &&
-          refused_at("/.kamal/", false) && refused_at("/config/secrets.yml", true));
+    CHECK(rs.locations.size() == 1);
+    expect(rs, {{"/config/master.key", "*.key"}, {"/Gemfile.lock", "/Gemfile.lock"}, {"/config/secrets.yml", "/config/secrets.yml"}, {"/.kamal/x", "/.kamal/"},
+                {"/config/credentials/production.yml.enc", "/config/credentials/"}, {"/config", ""}, {"/config/database.yml", "/config/database.yml"},
+                {"/storage/db/production.sqlite3", "*.sqlite3"}, {"/storage/files/ab/cd/abcdef", "/storage/"}, {"/STORAGE/x", "/storage/"},
+                {"/storages", ""}, {"/log/development.log", "*.log"}, {"/db/x.SQLITE3-WAL", "*.sqlite3-wal"}, {"/backup.sql", "*.sql"}, {"/backup.sql.", "*.sql"},
+                {"/books/1-logs", ""}, {"/rails/active_storage/disk/x/cover.png", ""}});
     // Every name that begins with /.env, on each preset that forwards to an application run from its project directory
     // (0.1.0-alpha.157, the alpha.156 trial's F1: a Node site forwarded /.env.local, Rails and Django sites the same):
     // dotenv, dotenv-rails, python-dotenv and Next.js keep .env.local and .env.production there, as the compiled presets
-    // refuse them since alpha.156. /.well-known/ stays the application's.
-    auto env_refused = [](const SiteConfig& site, const std::string& origin) {
-        bool ok = Router::location(site, "/.well-known/security.txt").kind == HandlerKind::proxy;
-        for (const char* p : {"/.env", "/.env.local", "/.env.production", "/.env.development.local", "/.env.backup", "/.envrc", "/.env/x"}) {
-            const LocationConfig& l = Router::location(site, p);
-            if (l.handler == "deny" && l.origin == origin) continue;
-            std::printf("  %s forwards %s\n", site.app.c_str(), p);
-            ok = false;
-        }
-        return ok;
+    // refuse them since alpha.156. In any case since the patterns (/.ENV was forwarded). /.well-known/ stays the application's.
+    auto env_refused = [&](const SiteConfig& site) {
+        const char* bare = site.app == "rails" ? "/.env*" : "*.env";  // the others name *.env in any directory, before it
+        expect(site, {{"/.env", bare}, {"/.env.local", "/.env*"}, {"/.env.production", "/.env*"}, {"/.env.development.local", "/.env*"},
+                      {"/.env.backup", "/.env*"}, {"/.envrc", "/.env*"}, {"/.env/x", bare}, {"/.ENV", bare}, {"/.well-known/security.txt", ""}});
+        CHECK(Router::location(site, "/.well-known/security.txt").kind == HandlerKind::proxy);
     };
-    CHECK(env_refused(rs, "preset:rails"));
-    CHECK(Router::location(rs, "/config/master.key").handler == "deny" && Router::location(rs, "/config/credentials/production.key").handler == "deny" &&
-          Router::location(rs, "/config").kind == HandlerKind::proxy && Router::location(rs, "/storage/db/production.sqlite3").handler == "deny" &&
-          Router::location(rs, "/storage/files/ab/cd/abcdef").handler == "deny");
-    // Databases, logs and keys by their ending wherever an application keeps them: the proxy
-    // location carries the endings and the dispatcher answers 404 (2026-09-27 report).
-    const LocationConfig& up = Router::location(rs, "/db/production.sqlite3");
-    CHECK(up.kind == HandlerKind::proxy && refused_suffix("/db/production.sqlite3", up.deny_suffixes) && refused_suffix("/log/development.log", up.deny_suffixes) &&
-          refused_suffix("/db/x.SQLITE3-WAL", up.deny_suffixes) && refused_suffix("/config/credentials/production.key", up.deny_suffixes) &&
-          refused_suffix("/backup.sql", up.deny_suffixes) && !refused_suffix("/books/1-logs", up.deny_suffixes) && !refused_suffix("/rails/active_storage/disk/x/cover.png", up.deny_suffixes));
+    env_refused(rs);
     // A refused body names the site, the sizes and the fix in the error log.
     CHECK(body_refused_text(&rs, "192.0.2.7", 2883584, 1048576) ==
           "site r.test: a request body of 2.8 MB from 192.0.2.7 refused with 413: its max_body_size is 1 MB (the server's default); site_update with settings {max_body_size} raises it, up to [control] site_limits");
@@ -5902,13 +5852,11 @@ static void test_tasks() {
         CHECK(me.kind == HandlerKind::static_ && me.symlinks_deny && answer_field(ws, "/media/a.html", "X-Content-Type-Options") == "default:nosniff (preset)" &&
               answer_field(ws, "/media/a.html", "Content-Security-Policy").find("script-src 'none'") != npos &&
               answer_field(ws, "/media/a.html", "Content-Security-Policy").find("sandbox") == npos);
-        CHECK(Router::location(ws, "/media/documents/report.pdf").handler == "deny" && Router::location(ws, "/manage.py").handler == "deny" &&
-              Router::location(ws, "/agensio_settings.py").handler == "deny" && Router::location(ws, "/admin/login/").kind == HandlerKind::proxy &&
-              Router::location(ws, "/documents/1/report.pdf").kind == HandlerKind::proxy);
-        CHECK(env_refused(ws, "preset:wagtail"));
-        CHECK(refused_suffix("/media/x.py", me.deny_suffixes) && refused_suffix("/static/db.sqlite3", st.deny_suffixes) &&
-              refused_suffix("/whatever/settings.py", Router::location(ws, "/whatever/settings.py").deny_suffixes) &&
-              !refused_suffix("/media/images/x.png", me.deny_suffixes));
+        env_refused(ws);
+        expect(ws, {{"/media/documents/report.pdf", "/media/documents/"}, {"/manage.py", "*.py"}, {"/agensio_settings.py", "*.py"}, {"/admin/login/", ""},
+                    {"/documents/1/report.pdf", ""}, {"/media/x.py", "*.py"}, {"/static/db.sqlite3", "*.sqlite3"}, {"/whatever/settings.py", "*.py"},
+                    {"/media/images/x.png", ""}, {"/requirements.txt", "/requirements.txt"}});
+        CHECK(Router::location(ws, "/admin/login/").kind == HandlerKind::proxy && Router::location(ws, "/documents/1/report.pdf").kind == HandlerKind::proxy);
         const AppContext ac = app_context(wc, ws);
         CHECK(ac.hosts == "w.test,.w.test" && ac.origins == "http://w.test,http://*.w.test" && ac.base_url == "http://w.test");
         const json::Value u = control::service_unit(ws, wc);
@@ -5938,9 +5886,9 @@ static void test_tasks() {
                         "upstream = \"http://127.0.0.1:3009\"\n" + hsts_loc);
         const Config hc = load_config(dir / "h.toml");
         const LocationConfig& hr = Router::location(hc.sites[0], "/blog/settings.py");
-        CHECK(hr.kind == HandlerKind::proxy && hr.origin == "preset:django" && refused_suffix("/blog/settings.py", hr.deny_suffixes) &&
+        CHECK(hr.kind == HandlerKind::proxy && hr.origin == "preset:django" && refused_at(hc.sites[0], "/blog/settings.py") == "*.py (preset)" &&
               answer_field(hc.sites[0], "/blog/settings.py", "X-Robots-Tag") == "set:noindex");
-        CHECK(env_refused(hc.sites[0], "preset:django"));
+        env_refused(hc.sites[0]);
         CHECK(!app_context(hc, hc.sites[0]).hsts && !app_context(hc, hc.sites[0]).https_redirect);
         write("hh.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\napp = \"django\"\nproject = \"blog\"\n"
                          "upstream = \"http://127.0.0.1:3009\"\nhsts = \"1y\"\nhttp = \"redirect\"\n");  // behind a proxy that holds the certificate
@@ -5991,17 +5939,15 @@ static void test_tasks() {
         const Config nc = load_config(dir / "n.toml");
         const SiteConfig& ns = nc.sites[0];
         CHECK(proxy_app("node") && service_app("node") && node_app("node") && !node_app("proxy") && ns.entry.empty());
-        CHECK(Router::location(ns, "/api/status").kind == HandlerKind::proxy && Router::location(ns, "/socket.io/").kind == HandlerKind::proxy &&
-              Router::location(ns, "/node_modules/x/package.json").handler == "deny" && Router::location(ns, "/package-lock.json").handler == "deny" &&
-              Router::location(ns, "/.npmrc").handler == "deny" &&
-              refused_suffix("/data/kuma.db", Router::location(ns, "/data/kuma.db").deny_suffixes) &&
-              !refused_suffix("/assets/index.js", Router::location(ns, "/assets/index.js").deny_suffixes));
-        CHECK(env_refused(ns, "preset:node"));
+        CHECK(Router::location(ns, "/api/status").kind == HandlerKind::proxy && Router::location(ns, "/socket.io/").kind == HandlerKind::proxy);
+        env_refused(ns);
         // Every database ending with its journals: a .sqlite file's -wal holds the rows not yet checkpointed (the
         // alpha.154 trial: .db and .sqlite3 had theirs, .sqlite had none).
-        for (const char* p : {"/data/kuma.db-wal", "/data/kuma.db-shm", "/data/kuma.db-journal", "/db.sqlite", "/db.sqlite-wal", "/db.sqlite-shm",
-                              "/db.sqlite-journal", "/db.sqlite3", "/db.sqlite3-wal", "/db.sqlite3-shm", "/db.sqlite3-journal"})
-            CHECK(refused_suffix(p, Router::location(ns, p).deny_suffixes));
+        expect(ns, {{"/node_modules/x/package.json", "/node_modules/"}, {"/package-lock.json", "/package-lock.json"}, {"/.npmrc", "/.npmrc"},
+                    {"/data/kuma.db", "*.db"}, {"/data/kuma.db-wal", "*.db-wal"}, {"/data/kuma.db-shm", "*.db-shm"}, {"/data/kuma.db-journal", "*.db-journal"},
+                    {"/db.sqlite", "*.sqlite"}, {"/db.sqlite-wal", "*.sqlite-wal"}, {"/db.sqlite-shm", "*.sqlite-shm"}, {"/db.sqlite-journal", "*.sqlite-journal"},
+                    {"/db.sqlite3", "*.sqlite3"}, {"/db.sqlite3-wal", "*.sqlite3-wal"}, {"/db.sqlite3-shm", "*.sqlite3-shm"},
+                    {"/db.sqlite3-journal", "*.sqlite3-journal"}, {"/assets/index.js", ""}});
         CHECK(control::service_unit(ns, nc).get("error").find("names no entry") != npos);
         write("n2.toml", "[control]\nruntimes = { node = \"/opt/node/bin\" }\n" + nd + "entry = \"server/server.js\"\n");
         const Config nc2 = load_config(dir / "n2.toml");
@@ -6041,22 +5987,15 @@ static void test_tasks() {
             CHECK(build.kind == HandlerKind::static_ && build.root == ls.root + "/public" && build.symlinks_deny && build.origin == "preset:" + std::string(app));
             CHECK_EQ(answer_field(ls, "/build/assets/app-BxZ0Ws1p.js", "Cache-Control"), std::string("default:public, max-age=31536000, immutable (preset)"));
             CHECK(Router::location(ls, "/").kind == HandlerKind::proxy && Router::location(ls, "/storage/avatars/1.png").kind == HandlerKind::proxy &&
-                  Router::location(ls, "/favicon.ico").kind == HandlerKind::proxy && Router::location(ls, "/.env").handler == "deny" &&
-                  Router::location(ls, "/.git/config").handler == "deny" && refused_suffix("/storage/app/database.sqlite", Router::location(ls, "/x").deny_suffixes));
+                  Router::location(ls, "/favicon.ico").kind == HandlerKind::proxy);
             // The SQLite journals with their databases, as docs/configuration.md 4g says (the alpha.154 trial forwarded
-            // /db.sqlite-journal, -wal and -shm while .db's and .sqlite3's were refused).
-            for (const char* p : {"/db.sqlite-wal", "/db.sqlite-shm", "/db.sqlite-journal", "/database/database.sqlite-journal",
-                                  "/database/database.sqlite-wal", "/x.db-wal", "/x.sqlite3-shm"})
-                CHECK(refused_suffix(p, Router::location(ls, p).deny_suffixes));
-            // Every name that begins with /.env, as the Laravel PHP preset refuses them as dotfiles (the alpha.154 trial
-            // forwarded /.env.backup and /.env.production to the application); a dot file of another name is the
-            // application's to answer, and /.well-known/ stays its.
-            for (const char* p : {"/.env.backup", "/.env.production", "/.env.local", "/.env.example", "/.envrc", "/.env/x"}) {
-                if (Router::location(ls, p).handler != "deny") std::printf("  %s forwards %s\n", app, p);
-                CHECK(Router::location(ls, p).handler == "deny" && Router::location(ls, p).origin == "preset:" + std::string(app));
-            }
-            CHECK(Router::location(ls, "/.well-known/security.txt").kind == HandlerKind::proxy && Router::location(ls, "/.environ").handler == "deny" &&
-                  refused_suffix("/api/.env", Router::location(ls, "/api/.env").deny_suffixes));
+            // /db.sqlite-journal, -wal and -shm while .db's and .sqlite3's were refused). Every name that begins with
+            // /.env, as the Laravel PHP preset refuses them as dotfiles (the alpha.154 trial forwarded /.env.backup and
+            // /.env.production to the application); a dot file of another name is the application's to answer.
+            env_refused(ls);
+            expect(ls, {{"/.git/config", "/.git/"}, {"/storage/app/database.sqlite", "*.sqlite"}, {"/db.sqlite-wal", "*.sqlite-wal"}, {"/db.sqlite-shm", "*.sqlite-shm"},
+                        {"/database/database.sqlite-journal", "*.sqlite-journal"}, {"/x.db-wal", "*.db-wal"}, {"/x.sqlite3-shm", "*.sqlite3-shm"},
+                        {"/.env.example", "/.env*"}, {"/.environ", "/.env*"}, {"/api/.env", "*.env"}, {"/.hidden", ""}});
             CHECK(ls.max_body_size == 16u * 1024 * 1024 && !Router::location(ls, "/").proxy.options.buffering);
             // The site's own values win over the preset's.
             write("lg2.toml", lg + "max_body_size = \"64MB\"\nproxy = { buffering = true }\n");
@@ -6697,9 +6636,10 @@ static void test_hosting_rules() {
         const json::Value catalog = preset_catalog();
         for (const auto& pr : catalog["presets"].items()) {
             if (proxy_app(pr.get("app"))) continue;  // serves nothing from its directory: every request goes to the upstream
-            const auto& never = pr["never_served"].items();
-            for (const auto& sec : pr["secrets"].items())
-                CHECK(std::find_if(never.begin(), never.end(), [&](const json::Value& n) { return n.str() == sec.str(); }) != never.end());
+            RefuseSet refused;
+            for (const auto& text : pr["refuse"].items()) CHECK(refuse::compile(std::string(text.str()), refused.patterns.emplace_back()).empty());
+            refuse::index(refused);
+            for (const auto& sec : pr["secrets"].items()) CHECK(refuse::match(refused, std::string(sec.str())));
             CHECK(preset_secrets(std::string(pr.get("app"))).size() == pr["secrets"].items().size());
         }
         CHECK(preset_secrets("wordpress") == std::vector<std::string>{"/wp-config.php"} && preset_secrets("drupal").size() == 3 && preset_secrets("static").empty());
@@ -8747,23 +8687,23 @@ static void test_control_sites() {
         CHECK(json::parse(R"({"entry":"../evil.js"})", b, e) && (apply_request(b, cfg, bad, e), e.find("relative") != npos));
         std::filesystem::remove_all(nroot);
     }
-    CHECK(catalog["presets"].items()[5]["never_served_directories"].items().size() == 9 && catalog["presets"].items()[5]["never_served_directories"].items()[0].str() == "/logs/" &&
-          catalog["presets"].items()[3]["never_served_directories"].items().size() == 1 &&
-          catalog["presets"].items()[3]["never_served_directories"].items()[0].str() == "/vendor/" &&
+    auto catalog_refuses = [&](std::size_t row) {
+        std::string all = " ";
+        for (const auto& r : catalog["presets"].items()[row]["refuse"].items()) all += std::string(r.str()) + " ";
+        return all;
+    };
+    CHECK(catalog_refuses(5).find(" /logs/ ") != std::string::npos && catalog_refuses(5).find(" /user/**/*.yaml ") != std::string::npos && catalog_refuses(3).find(" /vendor/ ") != std::string::npos &&
           catalog["presets"].items()[5].get("source").starts_with("https://getgrav.org/"));
     const json::Value& laravel_row = catalog["presets"].items()[2];
     CHECK(laravel_row.get("app") == "laravel" && !laravel_row.get("summary").empty() && laravel_row.get("php").starts_with("only /index.php"));
     // The php preset refuses SQLite files and web.config (2026-10-01, the Kanboard proposal: data/db.sqlite was downloadable).
     {
         const json::Value& php_row = catalog["presets"].items()[1];
-        std::string refused, never;
-        for (const auto& r : php_row["refused_suffixes"].items()) refused += std::string(r.str()) + " ";
-        for (const auto& r : php_row["never_served"].items()) never += std::string(r.str()) + " ";
-        CHECK(php_row.get("app") == "php" && refused.find(".sqlite ") != std::string::npos && refused.find(".sqlite3 ") != std::string::npos &&
-              refused.find(".db ") != std::string::npos && refused.find(".sqlite-wal ") != std::string::npos &&
-              refused.find(".db-journal ") != std::string::npos && never == "/web.config ");
+        const std::string refused = catalog_refuses(1);
+        for (const char* text : {" *.sqlite ", " *.sqlite3 ", " *.db ", " *.sqlite-wal ", " *.db-journal ", " /web.config "}) CHECK(refused.find(text) != std::string::npos);
+        CHECK(php_row.get("app") == "php");
     }
-    CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 25 && catalog["presets"].items()[3]["no_php_under"].items().size() == 4);
+    CHECK(catalog_refuses(4).find(" /wp-content/uploads/**/*.php ") != std::string::npos && catalog["presets"].items()[3].dump().find("\"never_served\"") == std::string::npos);
     err.clear();
     CHECK(json::parse(R"({"aliases":["bad host"]})", body, err) && (apply_request(body, cfg, spec, err), err.find("alias") != std::string::npos));
     err.clear();
@@ -9677,8 +9617,8 @@ static void test_control_sites() {
                     std::ofstream(f) << render_site(cs, "x") << extra;
                     return load_config(f);
                 };
-                // Answered 404 by name where the router sends the path: the static handler's own test.
-                auto refused = [](const SiteConfig& s, const char* path) { return refused_by_name(Router::location(s, path), path); };
+                // Answered 404 whatever the disk holds: a pattern of the preset's, or the location that takes the path.
+                auto refused = [](const SiteConfig& s, const char* path) { return never_answers(s, path); };
                 const Config dc = cached("drupal", "dr", R"({"rules":{"cache":[{"path":"/themes/","max_age":604800}]}})");
                 const SiteConfig& ds = dc.sites[0];
                 CHECK(Router::location(ds, "/themes/custom/x/x.theme").path == "/themes/" && refused(ds, "/themes/custom/x/x.theme") &&
@@ -9787,8 +9727,9 @@ static void test_control_sites() {
                 const SiteConfig& rs = rc.sites[1];
                 CHECK(rs.server_names.front() == "shop.test" && rs.root_additions.size() == 1 && rs.root_additions[0] == frag.string() && rc.orphan_additions.empty());
                 const LocationConfig& up = Router::location(rs, "/wp-content/uploads/x.jpg");  // untouched: the preset's shield
-                CHECK(up.origin == "preset:wordpress" && !up.deny_suffixes.empty());
-                const LocationConfig& inc = Router::location(rs, "/wp-includes/js/x.js");  // replaces the preset's, and its rules for there
+                CHECK(up.origin == "preset:wordpress" && refused_at(rs, "/wp-content/uploads/x.php") == "/wp-content/uploads/**/*.php (preset)");
+                const LocationConfig& inc = Router::location(rs, "/wp-includes/js/x.js");  // replaces the preset's; the preset's patterns stay
+                CHECK(refused_at(rs, "/wp-includes/x.php") == "/wp-includes/**/*.php (preset)");
                 CHECK(inc.origin == "root:shop.test.root.toml" && inc.deny_suffixes.empty() && inc.final &&
                       answer_field(rs, "/wp-includes/js/x.js", "Cache-Control").empty() &&
                       answer_field(rs, "/wp-content/uploads/x.jpg", "Cache-Control") == "default:public, max-age=604800 (preset)");
@@ -9824,7 +9765,7 @@ static void test_control_sites() {
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\n");
                 CHECK(held_for_additions("the location /wp-content/uploads/ in shop.test.root.toml holds nothing but its path"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-admin/includes/x/\"\ntry_files = [\"$uri\", \"=404\"]\n");
-                CHECK(held_for_additions("lies below /wp-admin/includes/"));
+                CHECK(held_for_additions("the location /wp-admin/includes/x/ in shop.test.root.toml can never answer: the wordpress preset's refuse '/wp-admin/includes/'"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 CHECK(Router::location(rs, "/extra/f").origin == "root:shop.test.root.toml" && Router::location(rs, "/extra/f").alias.find("www") != npos &&
@@ -15130,7 +15071,7 @@ static void test_rewrite_config() {
     CHECK(has(load("", rw("/a", "unchanged", "query = \"drop\"\n")), "unchanged"));
 
     // --- against the site's other rules: refused
-    CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b")), "can never apply: refuse answers 404"));
+    CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b")), "can never apply: refuse '/vendor/' answers 404"));
     CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor/x", "/b", "match = \"exact\"\n")), "can never apply"));
     CHECK_EQ(load("refuse = [\"/vendor/x/\"]\n", rw("/vendor", "/b")), std::string("ok:"));  // part of what it names only
     const std::string redirect_old = "[[site.redirect]]\nfrom = \"/old\"\nto = \"/new\"\nstatus = 301\n";
@@ -15142,7 +15083,7 @@ static void test_rewrite_config() {
              std::string("ok:"));  // only with that parameter
     // A no_file rule is refused where refuse covers it, as an always rule is; one a redirect covers is
     // noted: it is reached through an always rule's result, which the redirect table is not asked about.
-    CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b", "when = \"no_file\"\n")), "can never apply: refuse answers 404"));
+    CHECK(has(load("refuse = [\"/vendor/\"]\n", rw("/vendor", "/b", "when = \"no_file\"\n")), "can never apply: refuse '/vendor/' answers 404"));
     CHECK_EQ(load("", redirect_old + rw("/old/x", "/b", "when = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
     CHECK_EQ(load("", redirect_old + rw("/old", "/b", "match = \"exact\"\nwhen = \"no_file\"\n")), std::string("ok:rewrite_behind_redirect;"));
     // A pattern every path of which a redirect rule takes, proved on its match table, the same way
@@ -15174,6 +15115,9 @@ static void test_rewrite_config() {
     CHECK_EQ(load("", rw("/api", "/v1", "match = \"exact\"\n") + re("^/api/(.*)$", "/index.php?r=$1")), std::string("ok:"));  // an exact rule holds against a pattern
     CHECK_EQ(load("refuse = [\"/vendor/\"]\n", rw("/a", "/vendor/tool.php", "match = \"exact\"\n")), std::string("ok:rewrite_result_refused;"));
     CHECK_EQ(load("", rw("/a", "/.env", "match = \"exact\"\n")), std::string("ok:rewrite_result_refused;"));  // a hidden file: the location's own refusal
+    // One path whatever the pattern matched, its group in the query alone (WordPress's rule of before 3.5 for
+    // ms-files.php, a script the preset refuses).
+    CHECK_EQ(load("refuse = [\"/vendor/\"]\n", re("^/files/(.+)$", "/vendor/tool.php?file=$1")), std::string("ok:rewrite_result_refused;"));
     CHECK_EQ(load("[[site.location]]\npath = \"/private/\"\nhandler = \"deny\"\n", rw("/a", "/private/x", "remainder = \"drop\"\n")),
              std::string("ok:rewrite_result_refused;"));
     CHECK_EQ(load("refuse = [\"/vendor/\"]\n", rw("/a", "/vendor")), std::string("ok:"));  // the remainder kept: no fixed result to judge
@@ -17499,6 +17443,22 @@ static void test_refuse_patterns() {
     CHECK_EQ(by(names, "/b.yaml.jpg"), std::string("-"));
     CHECK_EQ(by(names, "/x.yaml/y.png"), std::string("*.yaml"));  // a directory so named: everything below it
     CHECK_EQ(by(names, "/fileadmin/_recycler_/old.jpg"), std::string("_recycler_/"));
+    // A name below a directory ("/user/**/*.yaml") is found by the name's last byte as "*.yaml" is, the
+    // directory's own segments compared then: at any depth below it, never the directory itself.
+    {
+        const std::string deep = "/a/b" + std::string(20, 'c') + "/1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/x.sql";
+        const RefuseSet below = set_of({"/user/**/*.yaml", "/User/accounts/**/*.md", "/a/*c/**/*.sql", "/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/**/*.x"});
+        CHECK_EQ(by(below, "/user/a.yaml"), std::string("/user/**/*.yaml"));
+        CHECK_EQ(by(below, "/USER/themes/q/a.YAML."), std::string("/user/**/*.yaml"));
+        CHECK_EQ(by(below, "/user/a.yaml/b.png"), std::string("/user/**/*.yaml"));
+        CHECK_EQ(by(below, "/user/accounts/x/y.md"), std::string("/User/accounts/**/*.md"));
+        CHECK_EQ(by(below, "/user/y.md"), std::string("-"));
+        CHECK_EQ(by(below, "/accounts/user/y.yaml"), std::string("-"));
+        CHECK_EQ(by(below, "/user.yaml"), std::string("-"));
+        CHECK_EQ(by(below, deep), std::string("/a/*c/**/*.sql"));  // more segments than match() keeps
+        CHECK_EQ(by(below, "/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/y/a.x"), std::string("/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/**/*.x"));
+        CHECK_EQ(by(below, "/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/1/2/y/a.x"), std::string("-"));
+    }
     CHECK_EQ(by(names, "/fileadmin/_recycler_"), std::string("_recycler_/"));
     CHECK_EQ(by(names, "/fileadmin/_recycler_x/a"), std::string("-"));
     CHECK_EQ(by(names, "/ext/n/Configuration/FlexForms/flexform_list.xml"), std::string("flexform*.xml"));
@@ -17612,13 +17572,14 @@ static void test_refuse_config() {
     CHECK(error_of(head + "refuse = [\"/\"]\n").find("whole site") != std::string::npos);
     CHECK(error_of(head + "refuse = \"/vendor/\"\n").find("list") != std::string::npos);
     std::string many = head + "refuse = [";
-    for (int i = 0; i < 65; ++i) many += "\"/d" + std::to_string(i) + "/\",";
-    CHECK(error_of(many + "]\n").find("at most 64") != std::string::npos);
+    for (int i = 0; i < 128; ++i) many += "\"/d" + std::to_string(i) + "/\",";
+    CHECK(error_of(many + "]\n").empty());
+    CHECK(error_of(many + "\"/one-more/\"]\n").find("at most 128") != std::string::npos);
     // What the site runs cannot be refused: its index, a try_files fallback, an exact entry point.
     CHECK(error_of(head + "refuse = [\"*.html\"]\n").find("'*.html' refuses /index.html") != std::string::npos);
     CHECK(error_of(head + "try_files = [\"$uri\", \"/app/shell.html\"]\nrefuse = [\"/app/\"]\n").find("refuses /app/shell.html") != std::string::npos);
     CHECK(error_of(head + "refuse = [\"*.php\"]\n[[site.location]]\npath = \"/run.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n"
-                          "fastcgi = { socket = \"unix:/tmp/agensio-no.sock\" }\n").find("refuses /run.php") != std::string::npos);
+                          "fastcgi = { socket = \"unix:/tmp/agensio-no.sock\" }\n").find("the location /run.php (exact) can never answer: refuse '*.php'") != std::string::npos);
     fs::remove_all(dir);
 }
 
@@ -18860,8 +18821,9 @@ static void test_access_rules() {
         r = access::rule_for(w.sites[0], "/wp-admin/options.php");
         CHECK(r && !r->any && r->path == "/wp-admin");
         // WordPress's hardening guide: wp-admin/includes/ and wp-includes/theme-compat/ refused whole.
-        CHECK(Router::location(w.sites[0], "/wp-admin/includes/file.php").handler == "deny");
-        CHECK(Router::location(w.sites[0], "/wp-includes/theme-compat/header.php").handler == "deny");
+        CHECK(refused_at(w.sites[0], "/wp-admin/includes/file.php") == "/wp-admin/includes/ (preset)");
+        CHECK(refused_at(w.sites[0], "/wp-includes/theme-compat/readme.txt") == "/wp-includes/theme-compat/ (preset)");
+        CHECK(refused_at(w.sites[0], "/wp-includes/theme-compat/header.php") == "/wp-includes/**/*.php (preset)");  // both refuse it; one is named
         Config whole = wp("[[site.access]]\npath = \"/\"\nallow = [\"10.0.0.0/8\"]\n[[site.access]]\npath = \"/wp-admin\"\nallow = [\"10.0.0.0/8\"]\n");
         r = access::rule_for(whole.sites[0], "/wp-admin/admin-ajax.php");
         CHECK(r && !r->any && r->path == "/wp-admin");
@@ -19510,9 +19472,7 @@ static void test_drupal_php_rule() {
     CHECK(kind("/core/modules/statistics/statistics.php") == "fastcgi");
     // The preset's .php location after the ones that run (2026-12-22; the root's refused endings before).
     CHECK(kind("/modules/custom/x/evil.php") == "deny" && kind("/themes/t/x.php") == "deny" && kind("/core/modules/node/x.php") == "deny");
-    CHECK(kind("/autoload.php") == "deny" && kind("/package.json") == "deny" && kind("/package-lock.json") == "deny" && kind("/yarn.lock") == "deny");
-    const LocationConfig& root = Router::location(s, "/deploy.sh");
-    CHECK(std::find(root.deny_suffixes.begin(), root.deny_suffixes.end(), ".sh") != root.deny_suffixes.end());
+    for (const char* p : {"/autoload.php", "/package.json", "/package-lock.json", "/yarn.lock", "/deploy.sh"}) CHECK(refused_at(s, p).ends_with(" (preset)"));
 }
 
 // A prefix location that runs something (proxy, FastCGI, CGI) takes its whole subtree, a .php path
@@ -21045,9 +21005,167 @@ static void test_refused_suffix() {
     CHECK(!refused_suffix("/files/x.php", {}));
 }
 
-// The files a preset never serves are exact locations answering 404, each in view of -t --explain and
-// each replaced by a location the site writes at its path; nothing else of their names is refused
-// (docs/design-preset-keys.md 6). What decides is asked of path_check, the request path's own order.
+// What a preset refuses is `refuse` patterns of the site, its own beside the site's (docs/design-refusals.md
+// step 3, 2026-12-22): asked before any location, so no location of the site's reaches past them, and
+// printed by -t --explain as lines that load. Decisions are path_check's, the request path's own order.
+static void test_preset_refusals() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-presetrefuse-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* d : {"w/custom", "w/user/pages", "w/user/accounts", "w/wp-content/uploads/a", "w/themes/x", "w/core", "w/public", "w/x.php", "w/cgi", "w/system"})
+        fs::create_directories(dir / d);
+    for (const char* f : {"index.php", "pluginfile.php", "custom/x.theme", "custom/x.sql", "custom/x.css", "custom/x.php", "wp-content/uploads/a/x.php", "wp-content/uploads/a/x.cgi",
+                          "wp-content/uploads/a/x.jpg", "x.php/dump.sql", "x.php/a.css", "user/pages/a.md", "user/pages/a.jpg", "user/accounts/a.yaml", "user/accounts/a.png",
+                          "themes/x/x.theme", "themes/x/x.css", "core/x.php", "public/index.php", "cgi/run.cgi", "system/x.css"})
+        std::ofstream(dir / "w" / f) << "x";
+    auto text_of = [](const std::string& app, const std::string& more) {
+        return "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\n" + (app.empty() ? "" : "app = \"" + app + "\"\n") +
+               (proxy_app(app) ? "upstream = \"http://127.0.0.1:3000\"\n" : "php = { socket = \"unix:/run/php/fpm.sock\" }\n") + (python_app(app) ? "project = \"blog\"\n" : "") + more;
+    };
+    std::string why;
+    auto load = [&](const std::string& text) -> std::optional<Config> {
+        std::ofstream(dir / "a.toml") << text;
+        why.clear();
+        try {
+            return load_config(dir / "a.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+            return std::nullopt;
+        }
+    };
+    auto loads = [&](const std::string& text) {
+        std::optional<Config> c = load(text);
+        if (!c) std::printf("  preset refusals: %s\n", why.c_str());
+        CHECK(c.has_value());
+        return c ? std::move(*c) : load_config(dir / "ok.toml");
+    };
+    std::ofstream(dir / "ok.toml") << text_of("", "");
+    auto ask = [](const Config& c, const char* path) {
+        std::string err;
+        return control::path_check(c, c.sites[0], path, err);
+    };
+    // decision, with the pattern and whose it is where one decided
+    auto got = [&](const Config& c, const char* path) {
+        const json::Value v = ask(c, path);
+        std::string out(v.get("decision"));
+        if (!v["refused_by"].is_null()) out += " " + std::string(v.get("refused_by")) + " " + std::string(v.get("refused_from"));
+        return out;
+    };
+    auto expect = [&](const char* what, const Config& c, std::initializer_list<std::pair<const char*, const char*>> rows) {
+        for (const auto& [path, want] : rows) {
+            const std::string g = got(c, path);
+            if (g != want) std::printf("  preset refusals, %s: %s is \"%s\", not \"%s\"\n", what, path, g.c_str(), want);
+            CHECK(g == want);
+        }
+    };
+    const char* const kPresets[] = {"php", "wordpress", "laravel", "drupal", "grav", "rails", "redmine", "django", "wagtail", "node", "laravel-rust", "laravel-go"};
+
+    // Every preset's patterns leave a site its own 128 within the 255 a set holds.
+    for (const char* app : kPresets) {
+        const Config c = loads(text_of(app, ""));
+        const std::size_t n = c.sites[0].refuse.patterns.size();
+        if (n == 0 || n > refuse::kMaxInAll - refuse::kMaxPatterns) std::printf("  preset refusals: %s has %zu patterns\n", app, n);
+        CHECK(n > 0 && n <= refuse::kMaxInAll - refuse::kMaxPatterns);
+        CHECK(std::all_of(c.sites[0].refuse.patterns.begin(), c.sites[0].refuse.patterns.end(), [](const RefusePattern& p) { return p.preset; }));
+        // Nothing the preset adds as a location says a refusal but the .php location's 404.
+        for (const LocationConfig& l : c.sites[0].locations) CHECK(l.deny_suffixes.empty() && !l.final && (l.handler != "deny" || (l.suffix && l.path == ".php")));
+    }
+    for (const char* app : {"static", "proxy"}) CHECK(loads(text_of(app, "")).sites[0].refuse.empty());
+    // Past them the load says what to do: 128 of the site's own, Grav's, and one for each ending the site
+    // runs below each directory where Grav runs nothing.
+    {
+        std::string own = "refuse = [";
+        for (int i = 0; i < 128; ++i) own += "\"/d" + std::to_string(i) + "/\",";
+        own += "]\n";
+        CHECK(loads(text_of("grav", own)).sites[0].refuse.patterns.size() > 200);
+        std::string runs;
+        for (const char* e : {".aa", ".bb", ".cc", ".dd"}) runs += "[[site.location]]\npath = \"" + std::string(e) + "\"\nmatch = \"suffix\"\nhandler = \"cgi\"\n";
+        CHECK(!load(text_of("grav", own + runs)) && why.find("are more than 255: give the site fewer patterns") != std::string::npos);
+    }
+
+    // A location the site writes takes nothing out of them (before, the preset's endings were its own
+    // locations' alone, so /custom/ served .sql, .theme and a .php as source).
+    const std::string custom = "[[site.location]]\npath = \"/custom/\"\n";
+    expect("a static location", loads(text_of("drupal", custom)), {{"/custom/x.theme", "refused *.theme preset:drupal"}, {"/custom/x.sql", "refused *.sql preset:drupal"},
+                                                                  {"/custom/x.css", "static"}, {"/custom/x.php", "not_found"}, {"/themes/x/x.theme", "refused *.theme preset:drupal"}});
+    expect("a static location", loads(text_of("laravel", custom)), {{"/custom/x.php", "not_found"}});
+    expect("a static location", loads(text_of("wordpress", custom)), {{"/custom/x.php", "runs"}, {"/custom/x.sql", "refused *.sql preset:wordpress"}});
+    // Endings of the site's own beside them: whose line decided is said, and the site's come first.
+    expect("both", loads(text_of("wordpress", "refuse = [\"*.css\", \"*.sql\"]\n")), {{"/custom/x.css", "refused *.css site"}, {"/custom/x.sql", "refused *.sql site"},
+                                                                                   {"/x.bak", "refused *.bak preset:wordpress"}});
+
+    // Scripts never run below a shielded directory, a site's own suffix location included.
+    const std::string cgi = "[[site.location]]\npath = \".cgi\"\nmatch = \"suffix\"\nhandler = \"cgi\"\n";
+    expect("shields", loads(text_of("wordpress", cgi)), {{"/wp-content/uploads/a/x.php", "refused /wp-content/uploads/**/*.php preset:wordpress"},
+                                                        {"/wp-content/uploads/a/x.cgi", "refused /wp-content/uploads/**/*.cgi preset:wordpress"},
+                                                        {"/WP-Content/Uploads/a/x.PHP", "refused /wp-content/uploads/**/*.php preset:wordpress"},
+                                                        {"/wp-content/uploads/a/x.jpg", "static"}, {"/cgi/run.cgi", "runs"}});
+    const std::string php = "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n";
+    expect("shields", loads(text_of("grav", php)), {{"/custom/x.php", "runs"}, {"/user/pages/x.php", "refused /user/**/*.php preset:grav"}});
+
+    // An ending names files: what follows a script that runs is the script's own (RFC 3875 4.1.5), a user's
+    // file in Moodle's /pluginfile.php/5/dump.sql. Every other pattern judges that part too.
+    const Config ph = loads(text_of("php", "refuse = [\"*.yaml\", \"/admin/\"]\n"));
+    expect("path info", ph, {{"/pluginfile.php/5/dump.sql", "runs"}, {"/index.php/x.yaml", "runs"}, {"/dump.sql", "refused *.sql preset:php"}, {"/x.yaml", "refused *.yaml site"},
+                             {"/index.php/admin/x", "refused /admin/ site"}, {"/index.php/5/a.sql/b", "runs"}, {"/custom/a.sql/b", "refused *.sql preset:php"},
+                             {"/index.php.bak/x.sql", "refused *.bak preset:php"}, {"/index.php/a.sql;x", "runs"}});
+    // A script runs there or not by the site's locations: a directory named x.php served as files, and a
+    // path an application behind a proxy gets, keep the ending.
+    expect("path info", loads(text_of("static", "refuse = [\"*.sql\"]\n")), {{"/x.php/dump.sql", "refused *.sql site"}, {"/x.php/a.css", "static"}});
+    expect("path info", loads(text_of("node", "")), {{"/index.php/x.sql", "refused *.sql preset:node"}});
+    expect("path info", loads(text_of("php", "refuse = [\"*.txt\"]\n" + cgi)), {{"/cgi/run.cgi/a.txt", "runs"}, {"/cgi/a.txt", "refused *.txt site"}});
+    expect("path info", loads(text_of("laravel", "")), {{"/index.php/x.sql", "runs"}, {"/other.php/x.sql", "refused *.sql preset:laravel"}});
+
+    // The printed form of a PHP preset is a site file: loaded without app it answers every path the same.
+    for (const char* app : {"php", "wordpress", "laravel", "drupal", "grav"}) {
+        const Config one = loads(text_of(app, ""));
+        std::ostringstream printed;
+        explain_config(one, printed);
+        CHECK(printed.str().find("    # preset:" + std::string(app) + "\n") != std::string::npos);
+        const Config two = loads(printed.str());
+        CHECK(two.sites[0].app.empty() && two.sites[0].refuse.patterns.size() == one.sites[0].refuse.patterns.size());
+        for (const char* p : {"/", "/index.php", "/index.php/a.sql", "/custom/x.theme", "/custom/x.sql", "/custom/x.css", "/custom/x.php", "/wp-content/uploads/a/x.php", "/readme.html",
+                              "/wp-content/uploads/a/x.jpg", "/user/pages/a.md", "/user/pages/a.jpg", "/user/accounts/a.yaml", "/user/accounts/a.png", "/user/accounts/a.svg", "/logs/x",
+                              "/themes/x/x.theme", "/core/x.php", "/core/lib/x.php", "/autoload.php", "/wp-config.php", "/wp-config.txt", "/.env", "/missing", "/sites/default/files/none.jpg",
+                              "/system/x.css", "/vendor/x", "/x.PHP", "/build/x.js", "/assets/none.css", "/wp-includes/none.js", "/wp-admin/includes/x"}) {
+            const json::Value a = ask(one, p), b = ask(two, p);
+            if (a.get("decision") != b.get("decision") || a.get("refused_by") != b.get("refused_by") || a.get("file") != b.get("file"))
+                std::printf("  preset refusals: %s printed and loaded: %s is %s, %s with the preset\n", app, p, std::string(b.get("summary")).c_str(), std::string(a.get("summary")).c_str());
+            CHECK(a.get("decision") == b.get("decision") && a.get("refused_by") == b.get("refused_by") && a.get("file") == b.get("file"));
+        }
+    }
+    // site_show tells the site's own from the preset's.
+    {
+        const Config c = loads(text_of("wordpress", "refuse = [\"/private/\"]\n"));
+        const json::Value v = control::site(c, c.sites[0], 0);
+        CHECK(v["refuse"].items().size() == 1 && v["refuse"].items()[0].str() == "/private/" && v["refuse_preset"].items().size() == c.sites[0].refuse.patterns.size() - 1);
+        const json::Value none = control::site(ph, ph.sites[0], 0);
+        CHECK(none["refuse"].items().size() == 2);
+    }
+
+    // What the site writes that a preset's refusal covers whole is refused at load, with whose it is.
+    auto refused = [&](const std::string& text, std::string_view needle) {
+        const bool loaded = load(text).has_value();
+        if (loaded || why.find(needle) == std::string::npos) std::printf("  preset refusals, wanted \"%s\": %s\n", std::string(needle).c_str(), loaded ? "loaded" : why.c_str());
+        CHECK(!loaded && why.find(needle) != std::string::npos);
+    };
+    refused(text_of("wordpress", "[[site.redirect]]\nfrom = \"/readme.html\"\nto = \"/\"\nstatus = 301\n"), "can never apply: the wordpress preset's refuse '/readme.html'");
+    refused(text_of("wordpress", "[[site.rewrite]]\nfrom = \"/readme.html\"\nto = \"/about\"\nmatch = \"exact\"\n"), "can never apply: the wordpress preset's refuse '/readme.html'");
+    refused(text_of("wordpress", "[[site.location]]\npath = \".sql\"\nmatch = \"suffix\"\n"), "the location .sql (suffix) can never answer: the wordpress preset's refuse '*.sql'");
+    refused(text_of("rails", "[[site.location]]\npath = \"/storage/public/\"\n"), "on app = \"proxy\" with the refuse lines");
+    refused(text_of("wordpress", "[[site.response_headers]]\npath = \"/\"\nendings = [\"sql\"]\nset = { \"X-A\" = \"1\" }\n"),
+            "names the ending sql, which this site answers 404 for (.sql files are refused, never served: the wordpress preset's refuse '*.sql')");
+    refused(text_of("", "refuse = [\"*.md\"]\n[[site.response_headers]]\npath = \"/\"\nendings = [\"md\"]\nset = { \"X-A\" = \"1\" }\n"), "never served: refuse '*.md')");
+    // An ending refused below one directory only is no ending the site never serves.
+    CHECK(load(text_of("grav", "[[site.response_headers]]\npath = \"/\"\nendings = [\"json\"]\nset = { \"X-A\" = \"1\" }\n")).has_value());
+    // A location that agrees, a deny, is no contradiction.
+    CHECK(load(text_of("wordpress", "[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\nhandler = \"deny\"\n")).has_value());
+    fs::remove_all(dir);
+}
+
+// The files a preset never serves are patterns of the site's `refuse`, each in view of -t --explain with
+// the preset named (docs/design-refusals.md step 3; exact locations before); nothing else of their names
+// is refused (docs/design-preset-keys.md 6). What decides is asked of path_check, the request path's own order.
 static void test_never_served() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "agensio-never-served";
@@ -21071,22 +21189,26 @@ static void test_never_served() {
     const Config wp = load("app = \"wordpress\"\n");
     for (const char* p : {"/wp-config.php", "/wp-config-sample.php", "/readme.html", "/license.txt", "/wp-content/db.php",
                           "/wp-config.txt", "/wp-config.old", "/wp-config.php.txt", "/wp-config.php.old"}) {  // the password file's common copies
-        const LocationConfig& l = Router::location(wp.sites[0], p);
-        CHECK(l.exact && l.path == p && l.handler == "deny" && l.origin == "preset:wordpress");
-        CHECK_EQ(asked(wp, p), std::string("not_found"));
+        CHECK_EQ(refused_at(wp.sites[0], p), std::string(p) + " (preset)");
+        CHECK_EQ(asked(wp, p), std::string("refused"));
     }
-    // The copies that end in a refused ending are the "/" location's deny_suffixes, as every file's are.
+    // The copies that end in a refused ending are that ending's pattern, as every file's are.
     for (const char* p : {"/wp-config.php.bak", "/wp-config.php~", "/readme.html.bak", "/.wp-config.php.swp"}) CHECK_EQ(asked(wp, p), std::string("refused"));
     // Nothing is refused that no line of --explain says: a file that only shares a name's stem is served.
     for (const char* p : {"/readme.txt", "/wp-config.js"}) CHECK_EQ(asked(wp, p), std::string("static"));
     std::ostringstream ex;
     explain_config(wp, ex);
     const std::string explained = ex.str();
-    CHECK(explained.find("path = \"/wp-config.php.old\"") != std::string::npos && explained.find("spelling") == std::string::npos);
-    // A location the site writes at a name replaces the preset's, as at any other path of it.
-    const Config published = load("app = \"wordpress\"\n[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\n");
-    CHECK_EQ(asked(published, "/readme.html"), std::string("static"));
-    CHECK_EQ(asked(published, "/license.txt"), std::string("not_found"));
+    CHECK(explained.find("  \"/wp-config.php.old\",") != std::string::npos && explained.find("# preset:wordpress") != std::string::npos && explained.find("spelling") == std::string::npos);
+    // A location the site writes at such a name could never answer: refused at load, with the way out named (a
+    // location there replaced the preset's before 2026-12-22, one key's line undoing another's).
+    std::string why;
+    try {
+        (void)load("app = \"wordpress\"\n[[site.location]]\npath = \"/readme.html\"\nmatch = \"exact\"\n");
+    } catch (const std::runtime_error& e) {
+        why = e.what();
+    }
+    CHECK(why.find("the location /readme.html (exact) can never answer: the wordpress preset's refuse '/readme.html'") != std::string::npos);
     // `refuse` is the key for a site's own files: one, or every ending of a name.
     const Config one = load("app = \"php\"\nrefuse = [\"/config.php\"]\n");
     CHECK_EQ(asked(one, "/config.php"), std::string("refused"));
@@ -21096,23 +21218,21 @@ static void test_never_served() {
     const Config dr = load("app = \"drupal\"\n");
     for (const char* p : {"/sites/default/settings.php", "/sites/default/settings.txt", "/sites/default/settings.old", "/sites/default/settings.php.txt",
                           "/sites/default/settings.php.old", "/sites/default/settings.local.txt", "/sites/default/services.yml.old"})
-        CHECK_EQ(asked(dr, p), std::string("not_found"));
+        CHECK_EQ(asked(dr, p), std::string("refused"));
     // Every PHP preset lists the four common copies of each credential file it names, unless the file
     // lies in a directory it never answers (Grav's user/config/).
     const json::Value catalog = preset_catalog();
     std::size_t secrets = 0;
     for (const auto& pr : catalog["presets"].items()) {
         if (proxy_app(pr.get("app"))) continue;
-        auto listed = [&](const char* key, auto&& takes) {
-            const auto& items = pr[key].items();
-            return std::any_of(items.begin(), items.end(), [&](const json::Value& n) { return takes(std::string(n.str())); });
-        };
+        RefuseSet refused;
+        for (const auto& text : pr["refuse"].items()) CHECK(refuse::compile(std::string(text.str()), refused.patterns.emplace_back()).empty());
+        refuse::index(refused);
         for (const auto& sec : pr["secrets"].items()) {
             const std::string name(sec.str());
-            if (listed("never_served_directories", [&](const std::string& d) { return name.starts_with(d); })) continue;
+            if (name.starts_with("/user/config/")) continue;
             const std::string stem = name.substr(0, name.rfind('.'));
-            for (const std::string& copy : {stem + ".txt", stem + ".old", name + ".txt", name + ".old"})
-                CHECK(listed("never_served", [&](const std::string& n) { return n == copy; }));
+            for (const std::string& copy : {stem + ".txt", stem + ".old", name + ".txt", name + ".old"}) CHECK(refuse::match(refused, copy));
             ++secrets;
         }
     }
@@ -21127,8 +21247,10 @@ static void test_never_served() {
     Config pcfg = load_config(dir / "p.toml");
     for (const SiteConfig* sc : std::initializer_list<const SiteConfig*>{&site, &dcfg.sites[0], &pcfg.sites[0]}) {
         const LocationConfig& r = Router::location(*sc, "/x.txt");
-        CHECK(r.path == "/" && r.origin == "preset:" + sc->app && refused_suffix("/x.PHP", r.deny_suffixes) && refused_suffix("/x.phtml", r.deny_suffixes) &&
-              refused_suffix("/x.php.bak", r.deny_suffixes) && refused_suffix("/x.inc", r.deny_suffixes) && refused_suffix("/x.php~", r.deny_suffixes) && !refused_suffix("/x.txt", r.deny_suffixes));
+        CHECK(r.path == "/" && r.origin == "preset:" + sc->app && refused_at(*sc, "/x.txt").empty());
+        for (const char* p : {"/x.phtml", "/x.php.bak", "/x.inc", "/x.php~"}) CHECK(refused_at(*sc, p).ends_with(" (preset)"));
+        // x.PHP is the .php location's (any case since alpha.164), which answers 404 for the spelling: never source.
+        CHECK(Router::location(*sc, "/x.PHP").path == ".php");
         CHECK(Router::location(*sc, "/x.php").kind == HandlerKind::fastcgi);  // the exact spelling still runs
     }
     fs::remove_all(dir);
@@ -22679,6 +22801,7 @@ int main() {
     test_strict_hosts();
     test_parser_prefixes();
     test_refused_suffix();
+    test_preset_refusals();
     test_never_served();
     test_h2_frame_and_settings();
     test_hpack();

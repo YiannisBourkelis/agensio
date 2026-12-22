@@ -102,12 +102,11 @@ void other_readings(std::string_view path, std::string& scratch, F&& each) {
 // index; a CGI location at the longest leading part that names a file, a directory with its
 // index. Nothing for a static, proxied or other location: agensio runs no script there, and an
 // application behind a proxy decides what its paths mean (an exact rule there covers its path
-// alone; config.cpp access_notices says so for a .php one). Only on a site with an exact rule
-// and only for a path that could run one: other requests pay a flag test. `out` is a buffer
-// the caller keeps (a worker's, never one per request); a CGI location stats its candidates
-// with the handler's own test (stat_path).
-inline bool script_of(const SiteConfig& site, std::string_view path, std::string& out) {
-    if (!site.exact_rules || path.empty()) return false;
+// alone; config.cpp access_notices says so for a .php one). `out` is a buffer the caller keeps (a
+// worker's, never one per request); a CGI location stats its candidates with the handler's own
+// test (stat_path).
+inline bool script_run(const SiteConfig& site, std::string_view path, std::string& out) {
+    if (path.empty()) return false;
     const std::size_t php = script_split::php_end(path);
     const bool dir = path.back() == '/';
     if (php == std::string_view::npos && !dir && !site.cgi_locations) return false;
@@ -134,6 +133,12 @@ inline bool script_of(const SiteConfig& site, std::string_view path, std::string
         return out != path;
     }
     return false;
+}
+
+// The same for the rules: only on a site with an exact rule, the one kind that needs it, so any
+// other request pays a flag test.
+inline bool script_of(const SiteConfig& site, std::string_view path, std::string& out) {
+    return site.exact_rules && script_run(site, path, out);
 }
 
 struct Decision {

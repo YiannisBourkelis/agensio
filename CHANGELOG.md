@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.1.0-alpha.165
+
+- **What a preset refuses is a list of `refuse` patterns, and no location of the site lifts it.** A
+  preset kept its refusals in its own locations: the endings on `/`, a location for each directory
+  where nothing runs, an exact location for each single file. A location the site wrote was another
+  location, so they did not hold below it: with `[[site.location]] path = "/docs/"` on a WordPress,
+  Drupal, Laravel or Grav site, `/docs/dump.sql`, `debug.log`, `x.inc`, `x.php.bak` and `x.phtml`
+  were served with their contents. They are patterns now, decided before any location is looked at,
+  and answer 404 wherever the site's locations lie. So a location at
+  `/wp-content/uploads/` with one key, `priority = 1`, no longer has an uploaded `.php` run (the test
+  VPS's report on alpha.163, F1), and an exact one at `/wp-config.php`, which sent the file's source
+  with the database password in it, is refused at load (its F2). The other presets' refusals too, in
+  every capitalisation: `/.ENV` on `rails`, `/.Env.local` on `django` and `/PACKAGE.JSON` on `node`
+  went to the application. `agensio -t --explain` prints one `refuse` list with the site's patterns
+  and the preset's each under its own comment, `site_show` has `refuse` and `refuse_preset`,
+  `path_check` says whose pattern refused a path (`refused_from`), and `presets_list` gives each
+  preset's list. Step 3 of `docs/design-refusals.md`; `docs/configuration.md` 6b.
+
+  A cached file on a WordPress site costs 2.68 us where it cost 2.64, a refused `.sql` 2.59 for 2.63,
+  a site without a preset the same (`bench/results/ab-20261222-080537.md`); 2,000 WordPress sites hold
+  254 MB where they held 395, Grav's 307 of 546 (`preset-refuse-20261222.md`).
+
+  What answers otherwise than before:
+  - **A preset's refusal is not lifted by a location of the site** at the same path (WordPress's
+    `/readme.html`, Grav's `/logs/`). Such a location is refused at load, with the pattern that
+    covers it named; so is a `[[site.redirect]]` or `[[site.rewrite]]` rule from such a path. A
+    site that must answer one is written without `app`, from what `-t --explain` prints
+    (`docs/examples/php.md`, "Publish a file a preset keeps back").
+  - **A directory's pattern covers its bare name and everything below** (`/storage` on Rails and
+    `/node_modules` on Node went to the application), and an ending counts in any segment of the path:
+    `/blog/file.sql/comments` went to the application and is 404.
+  - **A proxied prefix on a PHP preset** answers 404 for the preset's endings too
+    (`/api/report.log`), as a proxied site's own `refuse` always did.
+  - **A site that runs one of the refused PHP spellings** (a `.phtml` suffix location with `app`) is
+    refused at load; it needs a site without `app`.
+  - **A location of the site's no longer inherits a shield**, since there is nothing to inherit: a
+    suffix location of the site's own applies below WordPress's `wp-includes/` as anywhere else.
+- **An ending in `refuse` (`*.sql`, `*~`) is not asked of what follows a script that runs.**
+  `/pluginfile.php/5/course/dump.sql` runs `/pluginfile.php`, and the rest is that script's to read
+  (`PATH_INFO`, RFC 3875 4.1.5), not a file agensio could serve. The presets' endings never refused
+  it; as patterns they would have, so an ending is asked of the script alone there. This holds for a
+  site's own endings too: `*.yaml` refused `/index.php/x.yaml` and the script answers it now. Every
+  other pattern judges the whole path as before (`/admin/` refuses `/index.php/admin`).
+- **A site may write 128 `refuse` patterns** (64 before), so that any preset's list can be written
+  out by hand; the preset's own are counted apart.
+- **`agensio -t --explain` prints `methods` as the list the key takes**, so a PHP preset's printed
+  form loads as a site file.
+- **The `rewrite_result_refused` note is given for a rule whose path is fixed and whose query holds a
+  group** (`^/files/(.+)$` to `/vendor/tool.php?file=$1` with `/vendor/` refused). It was given only
+  where the result held no group at all.
+
 ## 0.1.0-alpha.164 (2026-12-22)
 
 - **A suffix location takes its ending in any case and with trailing dots, and one that runs scripts

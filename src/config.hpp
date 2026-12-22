@@ -95,7 +95,6 @@ struct LocationConfig {
     bool suffix = false;
     bool final = false;  // prefix only (nginx ^~): when it is the longest prefix match, suffix locations are skipped
     bool path_only = false;  // nothing but its path (and match) written: refused where it would replace a preset's prefix or suffix (apply_preset)
-    bool final_off = false;  // final = false written: refused below a preset's shield, which makes such a location final (apply_preset)
     // Suffix only, the key scripts_only_directly_in: the script (the path up to the ending) must sit
     // directly in this directory, "/" for the root, "/core/" for Drupal's core entry points; "" =
     // anywhere. The Drupal preset writes two, after Drupal's own .htaccess, which refuses PHP below
@@ -188,7 +187,8 @@ struct AuthRule {
 };
 
 // A path pattern the site refuses with 404 (`refuse`, 2026-10-08, core/refuse.hpp): gitignore-
-// style, compiled once at load. One segment of it, lower case: the literals around its '*'s.
+// style, compiled once at load; a preset's refusals are patterns too. One segment of it, lower
+// case: the literals around its '*'s.
 struct RefuseSegment {
     std::string first;             // before the first '*' (the whole segment when it has none)
     std::string last;              // after the last '*'
@@ -198,15 +198,18 @@ struct RefuseSegment {
 
 struct RefusePattern {
     std::string text;                 // as written: --explain, site_show, path_check
+    bool preset = false;              // the preset's own (apply_preset, docs/design-refusals.md 8), not the site's
+    bool ending = false;              // one '*' and an ending ("*.sql", "*~"): it names files, so not asked of what follows a script that runs (refuse::past_script)
     std::vector<RefuseSegment> head;  // matched from the site's root; empty for a name in any directory
     bool deep = false;                // a "**" (or a name without '/'): any number of directories, then `tail`
     std::vector<RefuseSegment> tail;
 };
 
 // A site's patterns, and what refuse::index builds over them so a path is compared with a few
-// patterns only: a name pattern is found by the last byte its segment must end with (256: it
-// ends with '*'), an anchored one by its first segment when that is a literal (`groups`, one
-// per distinct name), else it is in `anchored_any`; "**/a/b" in `anywhere`.
+// patterns only: one that ends in a name at any depth ("*.sql", "/user/**/*.yaml") is found by the
+// last byte that name must end with (256: it ends with '*'), another anchored one by its first
+// segment when that is a literal (`groups`, one per distinct name), else it is in `anchored_any`;
+// "**/a/b" in `anywhere`.
 struct RefuseSet {
     struct Group {
         std::string first;                  // the literal first segment, lower case

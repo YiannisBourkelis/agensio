@@ -1156,10 +1156,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         }
     };
     for (int hop = 0; hop <= StaticHandler::kMaxInternalRedirects; ++hop) {
-        if (const RefusePattern* p = refuse::decide(site.refuse, path, scratch)) {
-            v.set("refused_by", p->text);
+        if (const RefusePattern* p = refuse::decide(site, path, scratch)) {
+            v.set("refused_by", p->text).set("refused_from", p->preset ? "preset:" + site.app : std::string("site"));
             const bool other = refuse::match(site.refuse, path) == nullptr;
-            return finish("refused", 404, "404: " + path + " is refused by the site's refuse pattern '" + p->text + "'" +
+            return finish("refused", 404, "404: " + path + " is refused by the " + (p->preset ? site.app + " preset's" : std::string("site's")) + " refuse pattern '" + p->text + "'" +
                                               (other ? ", for the way an application may read it (a ;parameter, a second decoding or the path after a script)" : ""));
         }
         if (!site.refuse.empty()) steps.push(path + ": no refuse pattern matches");
@@ -1564,11 +1564,13 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         for (const auto& r : s.auth) list.push(auth_rule_json(r, auth_rule_from(r, is_managed ? &managed : nullptr), now));
         v.set("auth", std::move(list));
     }
-    // `refuse`: the patterns in force, as written (a managed site's come from rules.refuse).
-    if (!s.refuse.empty()) {
+    // The refused paths in force: `refuse`, the site's own as written (a managed site's come from
+    // rules.refuse), and `refuse_preset`, what its preset refuses besides, which no line of the site lifts.
+    for (const bool preset : {false, true}) {
         json::Value list = json::Value::array();
-        for (const auto& p : s.refuse.patterns) list.push(p.text);
-        v.set("refuse", std::move(list));
+        for (const auto& p : s.refuse.patterns)
+            if (p.preset == preset) list.push(p.text);
+        if (!list.items().empty()) v.set(preset ? "refuse_preset" : "refuse", std::move(list));
     }
     // Path redirects (docs/redirects.md 5): the rules in force, and what the load noted about them.
     if (!s.redirects.empty()) {
@@ -1869,8 +1871,8 @@ ArchivesInRoot archives_in_root(const SiteConfig& site, std::size_t budget) {
     }
     std::error_code ec;
     if (!fs::is_directory(site.root, ec)) return r;
-    // Directories the preset never answers (Grav's backup/, logs/) are not one path away
-    // from public; they are not searched.
+    // Directories never answered, by a refuse pattern (Grav's preset refuses backup/ and logs/) or a deny
+    // location, are not one path away from public; they are not searched.
     std::vector<std::string> skip;
     for (const auto& loc : site.locations)
         if (loc.handler == "deny" && !loc.exact && loc.path.size() > 1 && loc.path.back() == '/') skip.push_back(site.root + loc.path.substr(0, loc.path.size() - 1));
@@ -1878,7 +1880,9 @@ ArchivesInRoot archives_in_root(const SiteConfig& site, std::size_t budget) {
         if (ec) break;
         const std::string name = it->path().filename().string();
         if (it->is_directory(ec)) {
-            if ((!name.empty() && name[0] == '.') || it.depth() >= 8 || std::find(skip.begin(), skip.end(), it->path().string()) != skip.end())
+            const std::string dir = it->path().string();
+            if ((!name.empty() && name[0] == '.') || it.depth() >= 8 || std::find(skip.begin(), skip.end(), dir) != skip.end() ||
+                (dir.size() > root.size() && refuse::match(site.refuse, std::string_view(dir).substr(root.size()))))
                 it.disable_recursion_pending();
             continue;
         }
@@ -1966,7 +1970,7 @@ ArchiveExposure archive_exposure(const Config& cfg, const SiteConfig& site, cons
     std::string error;
     const json::Value pc = path_check(cfg, site, served, error);
     if (!error.empty() || !pc.is_object()) return ArchiveExposure::served;  // cannot tell: the safe side
-    if (!pc["refused_by"].is_null()) return ArchiveExposure::owner;          // the site's own refuse pattern
+    if (!pc["refused_by"].is_null()) return pc.get("refused_from") == "site" ? ArchiveExposure::owner : ArchiveExposure::preset;
     if (pc.get("decision") == "static") {                                     // the file itself, 200
         const AccessRule* ar = access::rule_for(site, served);
         const AuthRule* pr = access::auth_rule_for(site, served);
@@ -2650,7 +2654,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
     }
     // Backup archives and database dumps inside a served tree, each judged by what a request for it gets
     // today (2026-10-17, the alpha.97 discussion): served to anyone, a warning; kept by the preset's
-    // defaults alone or served only to some, information (a preset or location change would serve it);
+    // defaults alone or served only to some, information (a change of the preset or of the rule would serve it);
     // refused by the owner's own rule, nothing to say. A static site and one without app for their
     // dumps alone (the alpha.96 report: a dump was downloadable there and health said nothing). What the
     // owner publishes on purpose is listed in public_archives, what stays in the tree goes in refuse.
@@ -2682,7 +2686,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         if (!kept.empty())
             message += (open_n ? "; " + std::to_string(kept.size()) + " more not served today" : std::to_string(kept.size()) + " " + kind +
                                                                                                   " under the document root not served today") +
-                       " (refused by the preset's defaults, or kept to the addresses or the password of a rule, which a change of preset or location would undo)" +
+                       " (refused by the preset's defaults, or kept to the addresses or the password of a rule, which a change of the preset or of the rule would undo)" +
                        example(*kept.front());
         if (a.listed_public) message += ", " + std::to_string(a.listed_public) + " more public on purpose (public_archives)";
         if (a.seen >= 2000) message += ", the first 2000 files looked at";
@@ -2707,7 +2711,8 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         for (std::size_t i = 0; i < c.secrets.size(); ++i) files += (i ? (i + 1 == c.secrets.size() ? " and " : ", ") : "") + c.secrets[i];
         // The site's own patterns first: --refuse replaces the list, and the line must keep them.
         std::vector<std::string> patterns;
-        for (const RefusePattern& p : s.refuse.patterns) patterns.push_back(p.text);
+        for (const RefusePattern& p : s.refuse.patterns)
+            if (!p.preset) patterns.push_back(p.text);
         patterns.insert(patterns.end(), c.patterns.begin(), c.patterns.end());
         for (const std::string& p : patterns) {
             list += (list.empty() ? "" : ", ") + json::Value(p).dump();

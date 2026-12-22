@@ -69,6 +69,12 @@
 #             rules alone, a cached file and a script that is there; a base gets the site without
 #             rules). The PHP rows through a php-fpm pool of the script's own, skipped without
 #             php-fpm; a base without the kind gets Magento's always rule alone.
+#             "wp-file:/sub/index.html:64" and "wp-404:/sub/dump.sql:64" (127.0.0.1:8076, a site with
+#             app = "wordpress": a cached file and a refused ending), "grav-file:/user/themes/q/a.css:64"
+#             and "grav-404:/user/themes/q/a.yaml:64" (127.0.0.1:8077, app = "grav", the longest preset
+#             list, a file four levels down below one of its directories): what a preset's refusals cost
+#             a request, on its locations before 0.1.0-alpha.165 and `refuse` patterns since
+#             (docs/design-refusals.md 11). No PHP runs, so no php-fpm is needed.
 #             With -P also "proxy-hdr:/json:64" (127.0.0.1:8091, the benchmark
 #             upstream behind a site with set, default and remove rules: the upstream loop's half)
 #             and "proxy-cache:/json:64" (127.0.0.1:8089, the same site with a success-only
@@ -318,6 +324,18 @@ RW_RULES
   { nf_site 8081 "$magento_always"; nf_site 8082 ""; nf_site 8083 ""; } > "$BENCH/tmp/ab-nf-base.toml"
   SPECS+=("nf-found:/static/version1702/a.css:64" "nf-alone:/sub/index.html:64" "nf-none:/missing.html:64" "rw-404:/missing.html:64")
   [ -n "$NF_PHP" ] && SPECS+=("nf-made:/static/version1702/b.css:64" "nf-wp:/wp-admin/index.php:64" "nf-none-php:/index.php:64")
+  # Presets (docs/design-refusals.md 11): a cached file and a refused path on the two longest lists of
+  # each kind, any .php and one front controller; the same lines on both sides.
+  PSW="$BENCH/tmp/ab-preset-www"
+  mkdir -p "$PSW/sub" "$PSW/user/themes/q"
+  cp -p "$BENCH/www/sub/index.html" "$PSW/sub/index.html"; cp -p "$BENCH/www/index.html" "$PSW/user/themes/q/a.css"
+  printf '<?php echo "index\\n";\n' > "$PSW/index.php"
+  for f in ab-agensio.toml ab-agensio-h3.toml; do
+    for p in wordpress:8076 grav:8077; do
+      printf '\n[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%s"]\nroot = "%s"\napp = "%s"\nphp = { socket = "unix:%s/tmp/ab-php/none.sock" }\n' "${p#*:}" "$PSW" "${p%%:*}" "$BENCH" >> "$BENCH/tmp/$f"
+    done
+  done
+  SPECS+=("wp-file:/sub/index.html:64" "wp-404:/sub/dump.sql:64" "grav-file:/user/themes/q/a.css:64" "grav-404:/user/themes/q/a.yaml:64")
   # A TLS site on 8449 that sends HSTS on the 1 KB answer: the site's hsts key (0.1.0-alpha.75 on),
   # or for a base before it the / location's add_headers, the same field on that answer; each
   # side gets the form its binary loads (start below).
@@ -468,7 +486,7 @@ fi
 
 PID=""; SIDE_PROXY=0; SIDE_H2=0; SIDE_H3=0; SIDE_NF=0
 start() {  # binary
-  for port in 8080 8443 8081 8082 8083 8085 8086 8087 8486 8088 8091 8092 8093 8094 8095 8449 8098 8099; do
+  for port in 8076 8077 8080 8443 8081 8082 8083 8085 8086 8087 8486 8088 8091 8092 8093 8094 8095 8449 8098 8099; do
     nc -z 127.0.0.1 "$port" 2>/dev/null && { echo "port $port is busy; stop the running server first"; exit 1; }
   done
   local cfg="$BENCH/tmp/ab-agensio.toml"
@@ -579,6 +597,8 @@ measure() {  # side round -> appends "side round spec cpu_us rps" lines to $RAW/
       rw-miss) url="http://127.0.0.1:8086$path" ;;
       rw-hit) if [ $SIDE_RW = 1 ]; then url="http://127.0.0.1:8086$path"; else url="http://127.0.0.1:8086/img/p/2/2-small_default.jpg"; fi ;;
       rw-404) url="http://127.0.0.1:8086$path" ;;
+      wp-file|wp-404) url="http://127.0.0.1:8076$path" ;;
+      grav-file|grav-404) url="http://127.0.0.1:8077$path" ;;
       nf-found) [ $SIDE_NF -gt 0 ] || continue; url="http://127.0.0.1:8081$path" ;;
       nf-made) [ $SIDE_NF -gt 0 ] || continue; if [ $SIDE_NF = 2 ]; then url="http://127.0.0.1:8081$path"; else url="http://127.0.0.1:8081/static.php?resource=b.css"; fi ;;
       nf-none|nf-none-php) [ $SIDE_NF -gt 0 ] || continue; url="http://127.0.0.1:8082$path" ;;

@@ -497,7 +497,7 @@ A location there at a path the preset already has (`/`, say) replaces the preset
 since no tool writes it, then checks with `path_check`.
 
 **Reference:** [Reverse proxy](../configuration.md#12-reverse-proxy) (target),
-[Locations](../configuration.md#6-locations-the-reference) (`final`),
+[Locations](../configuration.md#6-locations-the-reference),
 [root additions](../configuration.md#15-control-socket).
 
 ## Two application servers with passive health
@@ -542,9 +542,8 @@ agensio ctl logs --level warn --since 1h | grep -E 'marked down|is back'
 **On a managed site.** `site-create --upstream` takes one address. A group is a `/` location
 with the `upstream` list in the site's root additions file (see
 [one path of a PHP site](#one-path-of-a-php-site-sent-to-another-service)), which replaces the
-preset's `/`. On a rails, redmine, node, django or wagtail site that drops the preset's
-refused endings with it, so add them as `deny_suffixes` there (`agensio -t --explain` lists
-them), and `site-unit` renders a unit for the first member only.
+preset's `/`. What a rails, redmine, node, django or wagtail preset refuses holds all the same
+(`refuse_preset` in `agensio ctl site`), and `site-unit` renders a unit for the first member only.
 
 **MCP:** `site_show` lists the upstreams in force.
 

@@ -417,6 +417,10 @@ root = "/var/www/app/public"
 index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]
 php = { socket = "unix:/run/php/php8.4-fpm.sock" }
+refuse = [               # 404 whichever location would answer: the one list of section 4c
+  "*.phtml", "*.phar", "*.pht", "*.phtm", "*.php2", "*.php3", "*.php4", "*.php5", "*.php6", "*.php7", "*.php8", "*.phps",
+  "*.inc", "*.bak", "*.orig", "*.save", "*.swp", "*.swo", "*~", "*.log", "*.sql",
+  "*.db", "*.sqlite", "*.sqlite3"]   # and each of these three with -wal, -shm and -journal
 
 [[site.location]]        # the front controller is the only script that ever runs (also
 path = "/index.php"      # /index.php/extra, with PATH_INFO /extra: section 6)
@@ -428,15 +432,12 @@ path = ".php"            # 404, never executed, never served as source (since 0.
 match = "suffix"
 handler = "deny"
 
-[[site.location]]        # everything else: static files, or the front controller; PHP in
-path = "/"               # any spelling is refused (404), never executed, never served as source,
-deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
-                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # and the one list below
+[[site.location]]        # everything else: static files, or the front controller
+path = "/"
 
-[[site.location]]        # Vite output
+[[site.location]]        # Vite output: a missing file is 404
 path = "/build/"
 try_files = ["$uri", "=404"]
-deny_suffixes = [...the same list...]
 
 [[site.response_headers]]   # preset:laravel: content-hashed, cached for a year
 path = "/build/"
@@ -553,21 +554,26 @@ root = "/var/www/blog"
 index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # pretty permalinks
 php = { socket = "unix:/run/php/php8.4-fpm.sock" }
+refuse = [               # 404 whichever location would answer
+  "*.phtml", "*.phar", ..., "*.inc", "*.bak", "*~", "*.log", "*.sql", "*.db", ...,   # the one list of section 4c
+  "/wp-admin/includes/", "/wp-includes/theme-compat/",       # WordPress's hardening guide: never reached from the web
+  "/wp-config.php", "/wp-config-sample.php", "/readme.html", "/license.txt",
+  "/wp-content/db.php", "/wp-content/advanced-cache.php", "/wp-content/object-cache.php",
+  "/wp-config.txt", "/wp-config.old", "/wp-config.php.txt", "/wp-config.php.old",
+  "/wp-content/uploads/**/*.php",                            # nothing under uploads is ever executed
+  "/wp-includes/**/*.php",                                   # nor in the core's assets and the admin's
+  "/wp-admin/css/**/*.php", "/wp-admin/js/**/*.php", "/wp-admin/images/**/*.php"]
 
 [[site.location]]        # wp-login.php, wp-admin/*.php, wp-cron.php, plugin endpoints
 path = ".php"
 match = "suffix"
 handler = "fastcgi"
 
-[[site.location]]        # everything else: static files or the front controller; PHP's other
-path = "/"               # endings (x.phtml, x.phar), .inc and editor backups
-deny_suffixes = [".php", ".phtml", ".phar", ".pht", ".phtm", ".php2", ".php3", ".php4", ".php5", ".php6", ".php7", ".php8", ".phps",
-                 ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]   # the one list below
+[[site.location]]        # everything else: static files or the front controller
+path = "/"
 
-[[site.location]]        # nothing under uploads is ever executed
+[[site.location]]        # uploads: a file, or 404 without asking WordPress
 path = "/wp-content/uploads/"
-final = true             # nginx ^~: the .php suffix location is not consulted here
-deny_suffixes = [...the same list...]
 try_files = ["$uri", "=404"]
 
 [[site.response_headers]]   # preset:wordpress: its files cacheable for a week
@@ -575,36 +581,29 @@ path = "/wp-content/uploads/"
 when = "success"
 default = { "Cache-Control" = "public, max-age=604800" }
 
-[[site.location]]        # core assets: the same shield
-path = "/wp-includes/"
-final = true
-deny_suffixes = [...the same list...]
+[[site.location]]        # core assets, the same; likewise /wp-admin/css/, /wp-admin/js/ and
+path = "/wp-includes/"   # /wp-admin/images/, which get no Cache-Control
 try_files = ["$uri", "=404"]
 
 [[site.response_headers]]   # preset:wordpress: a longer lifetime
 path = "/wp-includes/"
 when = "success"
 default = { "Cache-Control" = "public, max-age=2592000" }
-
-[[site.location]]        # WordPress's hardening guide: never reached from the web
-path = "/wp-admin/includes/"
-final = true
-handler = "deny"         # 404 whatever exists; likewise /wp-includes/theme-compat/
-
-[[site.location]]        # the admin's static files: served, nothing runs (no Cache-Control added);
-path = "/wp-admin/css/"  # likewise /wp-admin/js/ and /wp-admin/images/
-final = true
-deny_suffixes = [...the same list...]
-try_files = ["$uri", "=404"]
 ```
+
+Since 0.1.0-alpha.165 every refusal of the preset is a pattern of the site's `refuse` list
+(section 6b), beside the site's own: the locations only say who answers, so a location the site
+writes (`/docs/`, a proxied `/api/`) refuses the same files, where before it served a dump, a log
+or an editor's backup below it. No line of the site lifts one; section 5 says what to do for a
+site that must answer one of them.
 
 `wp-admin/includes/` and `wp-includes/theme-compat/` answer 404 and never run (since
 alpha.53), the two directories WordPress's "Hardening WordPress" guide blocks besides
 `wp-includes/` itself: their scripts are libraries loaded by WordPress, and run directly
-they print errors that name paths. `wp-content/plugins` is deliberately not shielded: some
+they print errors that name paths. `wp-content/plugins` runs its scripts on purpose: some
 plugins expose PHP endpoints there. `wp-config.php`, `wp-config-sample.php`, `readme.html`, `license.txt` and the
 `wp-content` drop-ins `db.php`, `advanced-cache.php` and `object-cache.php` are answered
-404 by exact locations the preset adds (`try_files = ["=404"]`): the credentials file is
+404: the credentials file is
 never executed nor shown, whereas nginx recipes usually execute it (it prints nothing);
 the readme and the licence name the installed WordPress version, the first thing a
 vulnerability scanner reads, and cost nothing to withhold; the drop-ins run only inside
@@ -613,17 +612,16 @@ and the SQLite plugin's `wp-content/database/.ht.sqlite` are dotfiles and hidden
 never reads `.htaccess`; see section 4c.
 
 **Copies of the password file.** The list also names the copies people make of `wp-config.php`:
-`/wp-config.txt`, `/wp-config.old`, `/wp-config.php.txt` and `/wp-config.php.old`, each an exact
-404 like the rest (2026-09-20: a live host served `wp-config.php~`, `.bak`, `.save`, `.orig` and
+`/wp-config.txt`, `/wp-config.old`, `/wp-config.php.txt` and `/wp-config.php.old` (2026-09-20: a
+live host served `wp-config.php~`, `.bak`, `.save`, `.orig` and
 `.txt` with the database password and the salts in them). A copy of any file that ends in `.bak`,
 `.orig`, `.save`, `.swp` or `~` is refused by the endings every PHP preset refuses (the shared list
 in section 4c), and one that begins with a dot (vim's `.wp-config.php.swp`) is a hidden file.
-`agensio -t --explain` prints every one of these locations and endings, and nothing else is
+`agensio -t --explain` prints every pattern, and nothing else is
 refused: a copy under another name, `wp-config.php.2024`, is served if somebody leaves one there,
 and health names it (`secret_copies_served`, a warning, since 0.1.0-alpha.161: each name beside the
 file that begins with `wp-config.` and a request gets as it stands, with the pattern below).
-`refuse = ["/wp-config.*"]` (section 6b) takes every ending of the name. To publish a file of the
-list, WordPress's `readme.html` say, write its location (section 5). Before 0.1.0-alpha.160 a rule
+`refuse = ["/wp-config.*"]` (section 6b) takes every ending of the name. Before 0.1.0-alpha.160 a rule
 of the server's own refused every copy of a listed name in any spelling, and no key showed it or
 turned it off.
 
@@ -643,6 +641,16 @@ expands to:
 root = "/var/www/drupal/web"
 index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # pretty paths reach the front controller
+refuse = [               # what Drupal's .htaccess protects, 404 whichever location would answer
+  "*.phtml", "*.phar", ..., "*.inc", "*.bak", "*~", "*.log", "*.sql", "*.db", ...,   # the one list below
+  "*.install", "*.module", "*.theme", "*.engine", "*.profile", "*.make", "*.po", "*.twig", "*.yml", "*.yaml",
+  "*.tpl", "*.xtmpl", "*.sh",
+  "composer.json", "composer.lock", "package.json", "package-lock.json", "yarn.lock", "web.config",   # in any directory
+  "/vendor/",                                                # the directory whole
+  "/sites/default/settings.php", "/sites/default/settings.local.php", "/sites/default/default.settings.php",
+  "/autoload.php",                                           # a script directly in /, which .htaccess names
+  "/sites/default/settings.txt", "/sites/default/settings.old",   # the common copies of settings.php,
+  "/sites/default/settings.php.txt", "/sites/default/settings.php.old", ...]   # settings.local.php and services.yml
 
 [[site.location]]        # Drupal's own rule: a script directly in / runs (index.php, update.php)
 path = ".php"
@@ -666,37 +674,23 @@ path = ".php"            # never executed, never served as source (since 0.1.0-a
 match = "suffix"         # location of one ending is asked in the order written, so it comes after
 handler = "deny"         # the two that run)
 
-[[site.location]]        # what Drupal's .htaccess protects, refused natively (404): PHP source in its
-path = "/"               # other spellings, templates, translations, dumps, editor backups
-deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql",   # the shared list (below),
-                 ".db", ".sqlite", ".sqlite3", each with "-wal", "-shm" and "-journal",     # SQLite files too
-                 ".install", ".module", ".theme", ".engine", ".profile", ".make", ".po", ".twig", ".yml", ".yaml",
-                 ".tpl", ".xtmpl", ".sh",                                                    # Drupal's own
-                 "/composer.json", "/composer.lock", "/package.json", "/package-lock.json",  # these names in any
-                 "/yarn.lock", "/web.config"]                                                # directory
+[[site.location]]        # everything else: static files, or the front controller
+path = "/"
 
-# final prefixes (nginx ^~): nothing PHP-like under library and upload directories
-[[site.location]]  path = "/core/lib/"             final = true  try_files = ["$uri", "=404"]  deny_suffixes = [...php and the list above...]
-[[site.location]]  path = "/core/includes/"        final = true  (same)
-[[site.location]]  path = "/node_modules/"         final = true  (same)
-[[site.location]]  path = "/sites/default/files/"  final = true  (same)
+[[site.location]]        # libraries: a file, or 404 without asking Drupal
+path = "/core/lib/"      # likewise /core/includes/ and /node_modules/
+try_files = ["$uri", "=404"]
 
-# never answered, whatever it holds: the tarball's vendor/, which Drupal denies whole (its
-# vendor/.htaccess, written by drupal/core-vendor-hardening; since 0.1.0-alpha.163, a final
-# prefix before, which served composer/installed.json with every package's version). In the
-# composer layout, whose vendor/ lies beside web/, /vendor and below are 404 as well, where
-# they reached the front controller before
-[[site.location]]  path = "/vendor/"  final = true  try_files = ["=404"]     # handler = "deny"
-[[site.location]]  path = "/vendor"   match = "exact"  try_files = ["=404"]  # the bare name: no redirect confirms the directory
-
-# never answered, whatever is on disk (404, existence not disclosed)
-[[site.location]]  path = "/sites/default/settings.php"  match = "exact"  try_files = ["=404"]
-# likewise settings.local.php, default.settings.php, services.yml, default.services.yml,
-# composer.json, composer.lock, package.json, package-lock.json, yarn.lock, web.config,
-# and autoload.php (Drupal's .htaccess refuses it by name: it is a script directly in /), and the
-# common copies of settings.php, settings.local.php and services.yml: for settings.php,
-# settings.txt, settings.old, settings.php.txt and settings.php.old
+[[site.location]]        # public files: a missing one is made by Drupal (below)
+path = "/sites/default/files/"
+try_files = ["$uri", "/index.php?$query_string"]
 ```
+
+The tarball's `vendor/` is refused whole because Drupal denies it whole (its `vendor/.htaccess`,
+written by `drupal/core-vendor-hardening`; since 0.1.0-alpha.163, before which
+`composer/installed.json` was served with every package's version). In the composer layout, whose
+`vendor/` lies beside `web/`, `/vendor` and below are 404 as well, where they reached the front
+controller before.
 
 **Which PHP runs is Drupal's own rule** (since alpha.53, from the `.htaccess` that Drupal 10
 and 11 ship): a script directly in the web root (`index.php`, `update.php`), a script
@@ -740,28 +734,29 @@ PHP, whether the file exists or not; the refusal ignores case and trailing dots
 `.php3` to `.php8`, `.phps`, Drupal's source spellings and editor backups (`~`, `.bak`,
 `.orig`, `.save`, `.swp`), and a `.php.jpg` is a jpg (2026-09-20: upper-case and
 trailing-dot spellings were served as source). (2026-09-20: a deleted derivative was answered 404
-by the server for ever; the other shields, `core/lib/`, `vendor/`, keep answering 404
+by the server for ever; the other directories of libraries keep answering 404
 for a miss.)
 
-**One list for every PHP preset.** Besides the PHP spellings, every preset's root and
-every shield refuse `.inc` (the include suffix PHP code ships as; a bare Apache serves it
+**One list for every PHP preset.** Besides PHP's other spellings, every preset
+refuses `.inc` (the include suffix PHP code ships as; a bare Apache serves it
 as text), editor or copy backups of anything: `.bak`, `.orig`, `.save`, `.swp`,
 `.swo`, `~`, and since alpha.20 logs and database dumps, `.log` and `.sql` (2026-09-23:
 a Grav site's `logs/grav.log` named the backup archive next to it; WordPress's
 `wp-content/debug.log` is the classic), and SQLite files, `.db`, `.sqlite` and `.sqlite3`
 (2026-10-01, Kanboard's `data/db.sqlite` under `app = "php"`), each with its journals `-wal`,
 `-shm` and `-journal` since 0.1.0-alpha.156 (`-wal` holds the rows not yet written back to the
-database; before, `data/db.sqlite-wal` was served while `data/db.sqlite` was refused). A hand-written location still serves any of them
-where a site means to. Drupal's list is that plus its own spellings. The root refuses the PHP
-spellings too, on every preset: the `.php` suffix location takes `.php` in any case and with
+database; before, `data/db.sqlite-wal` was served while `data/db.sqlite` was refused). They are patterns of the
+site's `refuse` list since 0.1.0-alpha.165, so they hold below every location, the site's own
+too; before, a location the site wrote served them. Drupal's list is that plus its own spellings.
+`.php` itself is not in the list, since scripts run by it: the `.php` suffix location takes `.php` in any case and with
 trailing dots and answers 404 to any spelling but its own (section 6; before 0.1.0-alpha.164 it
-took the exact spelling only and `x.PHP` reached the root), so what reaches the root is `x.phtml`
-or `x.phar`, which nothing runs and which would otherwise be served as source. The integration suite plants one
-table of spellings under every preset's shields and roots and asserts each is refused
+took the exact spelling only and `x.PHP` reached the root), and `x.phtml` and `x.phar`, which nothing
+runs and which would otherwise be served as source, are in the list. The integration suite plants one
+table of spellings under every preset's directories and asserts each is refused
 (2026-09-20: testing each preset against its own list had let WordPress fall behind
 Drupal, and `x.inc`, `x.php~` under `wp-content/uploads` were served as source). The common
-copies of `settings.php`, `settings.local.php` and `services.yml` that end otherwise are exact
-404 locations of the preset, as WordPress's are (section 4): `refuse = ["/sites/default/settings.*"]`
+copies of `settings.php`, `settings.local.php` and `services.yml` that end otherwise are patterns
+of the preset, as WordPress's are (section 4): `refuse = ["/sites/default/settings.*"]`
 takes every ending of the name, and health names such a copy that is served
 (`secret_copies_served`).
 
@@ -820,6 +815,29 @@ than endings wherever a directory is private:
 ```toml
 index = ["index.php"]
 try_files = ["$uri", "$uri/", "/index.php?$query_string"]   # every page route reaches the front controller
+refuse = [               # 404 whichever location would answer
+  "*.phtml", "*.phar", ..., "*.inc", "*.bak", "*~", "*.log", "*.sql", "*.db", ...,   # the one list of section 4c
+
+  # Grav's recipe denies these directories whole, and a backup archive under backup/ is the site
+  # (accounts, salt, configuration, pages); user/config/ and user/env/ hold the configuration and
+  # the signing salt, webserver-configs/ the recipes
+  "/logs/", "/backup/", "/cache/", "/bin/", "/tests/", "/tmp/", "/webserver-configs/", "/user/config/", "/user/env/",
+
+  # assets only below system/ and vendor/ (css, js, images, fonts): no source, templates,
+  # configuration, documentation or json; one pattern per ending, and the same below /vendor/
+  "/system/**/*.txt", "/system/**/*.xml", "/system/**/*.md", "/system/**/*.html", "/system/**/*.json",
+  "/system/**/*.yaml", "/system/**/*.yml", "/system/**/*.twig", "/system/**/*.sh", ...,
+
+  # user/: images, css, js, fonts and uploads are served; pages (.md), accounts and
+  # configuration (.yaml, .json), templates (.twig) and scripts are not
+  "/user/**/*.txt", "/user/**/*.md", "/user/**/*.json", "/user/**/*.yaml", "/user/**/*.yml", "/user/**/*.twig", ...,
+
+  # the public caches images/ and assets/: no scripts (.pl, .py, .cgi, .sh, .bat)
+  "/images/**/*.pl", "/assets/**/*.pl", ...,
+
+  # the version fingerprints, composer files and the markdown files the release ships at the root
+  "/LICENSE.txt", "/composer.json", "/composer.lock", "/nginx.conf", "/web.config", "/htaccess.txt", "/CHANGELOG.md",
+  "/README.md", "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/SECURITY.md"]
 
 [[site.location]]        # only index.php runs
 path = "/index.php"
@@ -831,51 +849,31 @@ path = ".php"            # 404, never executed, never served as source (since 0.
 match = "suffix"
 handler = "deny"
 
-[[site.location]]        # the root: PHP spellings, .inc, editor backups, .log, .sql and SQLite files refused
+[[site.location]]        # everything else: static files, or the front controller
 path = "/"
-deny_suffixes = [".php", ".phtml", ..., ".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", ".sql", ".db", ...]
 
-# never answered, whatever they hold: Grav's recipe denies these directories whole, and a
-# backup archive under backup/ is the site (accounts, salt, configuration, pages); user/config/
-# and user/env/ hold the configuration and the signing salt, webserver-configs/ the recipes
-[[site.location]]  path = "/logs/"    final = true  try_files = ["=404"]     # handler = "deny"
-[[site.location]]  path = "/logs"     match = "exact"  try_files = ["=404"]  # the bare name: no redirect confirms the directory
-# likewise /backup/, /cache/, /bin/, /tests/, /tmp/, /webserver-configs/, /user/config/, /user/env/
-
-# assets only below system/ and vendor/ (css, js, images, fonts): no source, templates,
-# configuration, documentation or json
-[[site.location]]  path = "/system/"  final = true  try_files = ["$uri", "=404"]
-                   deny_suffixes = [...the root's list..., ".txt", ".xml", ".md", ".html", ".htm", ".shtml", ".shtm", ".json",
-                                    ".yaml", ".yml", ".pl", ".py", ".cgi", ".twig", ".sh", ".bat"]
-[[site.location]]  path = "/vendor/"  (same)
-
-# user/: images, css, js, fonts and uploads are served; pages (.md), accounts and
-# configuration (.yaml, .json), templates (.twig) and scripts are not
-[[site.location]]  path = "/user/"    final = true  try_files = ["$uri", "=404"]
-                   deny_suffixes = [...the root's list..., ".txt", ".md", ".json", ".yaml", ".yml", ".pl", ".py", ".cgi", ".twig", ".sh", ".bat"]
+[[site.location]]        # a file, or 404 without asking Grav; likewise /vendor/ and /user/
+path = "/system/"
+try_files = ["$uri", "=404"]
 
 # user/accounts/ answers avatar images and nothing else (the account files sit beside them;
 # svg stays out on purpose, a stored-XSS vector); user/data/ answers public media, documents,
 # fonts, css and js and nothing else (Flex objects keep their data there). A directory or a
 # bare name below either is 404 too.
-[[site.location]]  path = "/user/accounts/"  final = true  try_files = ["$uri", "=404"]
-                   allow_suffixes = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico"]
-[[site.location]]  path = "/user/data/"      final = true  try_files = ["$uri", "=404"]
-                   allow_suffixes = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico", ".mp4", ".webm", ".ogg", ".ogv",
-                                     ".mov", ".mp3", ".wav", ".m4a", ".flac", ".pdf", ".woff2", ".woff", ".ttf", ".otf", ".eot", ".css", ".js"]
+[[site.location]]
+path = "/user/accounts/"
+try_files = ["$uri", "=404"]
+allow_suffixes = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico"]
 
-# the public caches images/ (derivatives) and assets/ (pipelined css and js): scripts are
-# never run or served there, and a missing file reaches the front controller, which makes it
-[[site.location]]  path = "/images/"  final = true  try_files = ["$uri", "/index.php?$query_string"]
-                   deny_suffixes = [...the root's list..., ".pl", ".py", ".cgi", ".sh", ".bat"]
-[[site.location]]  path = "/assets/"  (same)
+[[site.location]]
+path = "/user/data/"
+try_files = ["$uri", "=404"]
+allow_suffixes = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico", ".mp4", ".webm", ".ogg", ".ogv",
+                  ".mov", ".mp3", ".wav", ".m4a", ".flac", ".pdf", ".woff2", ".woff", ".ttf", ".otf", ".eot", ".css", ".js"]
 
-# never answered although present (404): the version fingerprints, composer files and the
-# markdown files the release ships at the root
-[[site.location]]  path = "/LICENSE.txt"  match = "exact"  try_files = ["=404"]
-# likewise composer.json, composer.lock, nginx.conf, web.config, htaccess.txt, CHANGELOG.md,
-# README.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, user/config/security.yaml (the
-# signing salt; the preset's `secret`)
+[[site.location]]        # the public caches images/ (derivatives) and assets/ (pipelined css and js):
+path = "/images/"        # a missing file reaches the front controller, which makes it; likewise /assets/
+try_files = ["$uri", "/index.php?$query_string"]
 ```
 
 Two things Grav's recipe leaves to the operator stay so here. Media under `user/pages/` is
@@ -946,12 +944,13 @@ with it (`/.env.local`, `/.env.production`: since 0.1.0-alpha.157, before which 
 names were refused), `/.kamal/`, `/.git/`, `/Gemfile`, `/Gemfile.lock`, `/log/production.log` and everything
 below `/storage/` (Rails keeps its
 databases and Active Storage's disk files there and routes none of it; Active Storage
-answers under `/rails/active_storage/`), and any path ending in `.sqlite3`,
-`.sqlite3-wal`, `.sqlite3-shm`, `.sqlite3-journal`, `.log`, `.key` or `.sql`, the ending in
-any case, wherever the application keeps its files (the `/storage/` prefix is matched as
-written, as every path is; `/Storage/db/production.sqlite3` is refused by its ending) (Writebook's database is
-`storage/db/production.sqlite3`). `presets` lists them under `never_served`; a hand-written
-location of the same path wins, and a hand-written `/` location replaces the endings too. Every task prints
+answers under `/rails/active_storage/`), and any name ending in `.sqlite3`,
+`.sqlite3-wal`, `.sqlite3-shm`, `.sqlite3-journal`, `.log`, `.key` or `.sql`, wherever the
+application keeps its files (Writebook's database is
+`storage/db/production.sqlite3`). They are patterns of the site's `refuse` list (section 6b;
+`presets` prints them under `refuse`), so the case of a letter does not matter, no location of the
+site's lifts one, and an ending is refused in a directory's name as in a file's:
+`/reports/2026.log/lines` is 404 too. Every task prints
 "Using vips to process variants requires the libvips library" until `libvips42` is
 installed; only Active Storage's image variants need it.
 
@@ -1408,41 +1407,36 @@ since an error's page then shows its cause to every visitor.
 
 ## 5. Customising a preset
 
-A preset never overrides what the site writes itself:
+A preset decides two things: who answers a path, which the site can write differently, and what is
+refused, which the site can only add to.
 
 - `index`, `try_files`, `hidden_files`, `symlinks`, `access_log`: site keys apply, and the
   locations the preset generates inherit them.
 - `php = { ... }`: every option in it reaches the preset's FastCGI location(s).
 - A `[[site.location]]` with the same `path` and `match` as a preset location replaces it
-  entirely. That holds for the files a preset never serves (`never_served` in `presets`), each an
-  exact location answering 404: a WordPress site that publishes its `readme.html` writes
-  `path = "/readme.html"` with `match = "exact"` and nothing else (before 0.1.0-alpha.160 it
-  answered 404 all the same). Such a location serves the file as it is, so never write one for
-  `wp-config.php` or another file that holds a password. A prefix or suffix location with nothing
-  but its `path` (and `match`) at a preset location's path is refused at load (since
-  0.1.0-alpha.163): its one effect would be the preset's location gone, with what it refuses below
-  it or runs (`/wp-content/uploads/` written that way ran an uploaded `.php` and served `.sql`
-  files), so the site writes what its own location does there, or no location. Other locations
-  coexist under the normal precedence, with one rule since 0.1.0-alpha.120: a prefix location
-  below a directory the preset shields (`no_php_under` in `presets`: `wp-content/uploads/`, Grav's
-  `user/`), whoever wrote it (the file, a root addition,
-  a managed site's `rules`), keeps the shield's refusals, its endings added to the location's own
-  `deny_suffixes` and its `serves_only` endings taken as `allow_suffixes` when the location names
-  none, and is `final` as the shield is, so the `.php` location never reaches below it (since
-  0.1.0-alpha.161: before, a location written there without `final` refused `.php` by its endings
-  while the `.php` location ran the script first; `final = false` written on it is refused at
-  load since 0.1.0-alpha.163, where it was made final without a word); and one below a directory
-  the preset never answers (`never_served_directories`: Grav's
-  `logs/`, `cache/`) is refused at load. Before, the longest prefix won with only what it wrote: a
-  managed site's cache rule on Grav's `user/themes/` served the themes' `blueprints.yaml`,
-  `README.md` and twig templates with a week's public lifetime (the alpha.119 report). An exact
-  location naming one file stays the site's own decision. Both rules hold only while the preset's
-  own location stands at the shield's or the directory's path: a site that wrote its own location
-  there (the first rule of this list) took that subtree, so a location below it is taken as
-  written, unless a deeper shield the site left in place lies between (Grav's `user/accounts/`
-  below `user/`), and a location below a never-answered directory loads once the site wrote its own
-  location at that directory. Before 2026-12-19 the preset's table decided, so the preset's
-  refusals still reached below a location the site had written to replace them.
+  entirely, and any other coexists with the preset's under the normal precedence. A prefix or
+  suffix location with nothing but its `path` (and `match`) at a preset location's path is refused
+  at load (since 0.1.0-alpha.163): its one effect would be the preset's location gone, with what it
+  does there. `scripts_only_directly_in` and `allow_suffixes` stay with the location they are
+  written on, except that a static location below a directory whose location lists `allow_suffixes`
+  (Grav's `user/accounts/`, `user/data/`) and naming none keeps those endings.
+- **What a preset refuses, no line of the site lifts** (since 0.1.0-alpha.165). It is a list of
+  patterns beside the site's own `refuse` (section 6b), asked before any location is chosen:
+  `-t --explain` prints both lists apart, `site_show` answers them as `refuse` and
+  `refuse_preset`, `presets` lists each preset's, and `path_check` names the pattern that decided
+  and whose it is (`refused_from`). So a location the site writes, in the file, in root additions or
+  through a managed site's `rules`, refuses what the rest of the site refuses: a static `/docs/`
+  on WordPress sends no `dump.sql`, `debug.log` or `x.php.bak` that lies in it, and a proxied
+  `/api/` forwards no request for one. A location, a `[[site.redirect]]` or a rewrite rule that such a
+  pattern covers whole could never act and is refused at load with the pattern named
+  (`/readme.html` on WordPress, anything below Grav's `/logs/`).
+- **A site that must answer a path its preset refuses** is written without `app`, from the lines
+  `agensio -t --explain` prints for it, less that pattern: the recipe
+  [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back). What it
+  refuses is then the file's own, and a later agensio's additions to the preset do not reach it.
+  Before 0.1.0-alpha.165 each refusal belonged to a location, and one the site wrote took the
+  refusals away with the preset's location: `/readme.html` written to publish it, but also `/docs/`
+  written for its files alone.
 - A preset's response fields are `[[site.response_headers]]` rules of its own (0.1.0-alpha.161;
   `add_headers` on its locations before, which `--explain` printed nowhere a rule is): the
   lifetimes of Laravel's `/build/`, WordPress's `wp-content/uploads/` and `wp-includes/`, Django's
@@ -1453,7 +1447,7 @@ A preset never overrides what the site writes itself:
   `endings`) decides each field it names there, the preset's deciding the others; otherwise they
   rank as every rule does (section 14c): the longer path wins, so a site's own rule at `/` does not
   reach `/build/` for a field the preset decides there. A location the site writes at the preset's
-  path replaces the preset's, and the preset's rules for that directory go with it.
+  path replaces the preset's, and the preset's response header rules for that directory go with it.
 
 Example, Laravel with streaming responses (server-sent events) and a shorter asset cache:
 
@@ -1530,8 +1524,8 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `final` | prefix only: nginx `^~` |
-| `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other goes to the prefix locations, where a PHP preset's root refuses it (404) and a site without a preset must refuse `.php` on its `/` itself (`deny_suffixes`), or the file is sent as source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
-| `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below, as Drupal's preset refuses its manifests |
+| `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other is 404 on a PHP preset, and a site without one writes a `.php` suffix location with `handler = "deny"` after these, or a static location sends the file as its source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
+| `deny_suffixes` | endings answered with 404 (like hidden files: a refusal never confirms a file exists), e.g. `[".php"]` under an uploads directory; `"~"` (an editor's `name~` backup) is the one entry without a dot, and `"/composer.json"` (a `/`, then a name without `/` or `*`) refuses a file of that name in any directory below. A preset refuses nothing by it since 0.1.0-alpha.165: its endings are patterns of `refuse` (section 6b), which hold whichever location answers, and so should a site's |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data) |
 | `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load as any unknown key: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
@@ -1579,9 +1573,23 @@ The rules, all of them on purpose:
 - **Case and trailing dots are ignored** (`/VENDOR/`, `x.yaml.`), as for every refusal by
   name; the other ways an application may read a path (a `;parameter` in a segment, a second
   decoding, the path after a script) are judged too, as for the access rules (section 19).
+- **An ending names files.** `*.yaml` is asked of a file's name and not of what follows a script
+  that runs: `/index.php/x.yaml` runs `/index.php`, and `/x.yaml` is its `PATH_INFO`, a text the
+  script reads as it likes (RFC 3875 4.1.5). A page of an application may well be named so
+  (`/index.php/wiki/dump.sql`). A pattern that names a place or a whole name (`/vendor/`,
+  `composer.json`, `/a/**/*.ts`) is still asked of the path as a whole, since the script may read
+  what follows it as a path. Where nothing runs, `/x.php/y.yaml` is judged whole. Since
+  0.1.0-alpha.165; before, the site's own `*.yaml` refused it.
+- **A preset's own patterns stand beside the site's.** On `app = "wordpress"`, `drupal`, `rails` and
+  the rest, what the preset refuses is a list of the same patterns (sections 3 to 4g), which the
+  site adds to and never removes from (section 5). `-t --explain` prints them in one list under
+  `# the site's` and `# preset:<app>`.
+- **Nothing a pattern covers whole may be written.** A location, a `[[site.redirect]]` or a rewrite
+  rule whose every request a pattern answers first is refused at load, naming the pattern and whose
+  it is; so is a `[[site.response_headers]]` rule for an ending the site refuses.
 - **Wildcards are `*` and `**` only.** No `?`, brackets or braces (write one pattern per
-  alternative), no percent escapes (paths are matched decoded), at most one `**`, at most 64
-  patterns of 200 characters; matching is linear and allocates nothing. A pattern of
+  alternative), no percent escapes (paths are matched decoded), at most one `**`, at most 128
+  patterns of 200 characters (64 before 0.1.0-alpha.165), and 255 with the preset's; matching is linear and allocates nothing. A pattern of
   wildcards alone (`/*`, `**/*`) or `/` is refused: disable the site or restrict it by
   address instead.
 - **A pattern may not refuse what the site serves on purpose**: the index of its root, a
@@ -3997,7 +4005,7 @@ max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
 naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. A
-directory the preset serves from disk itself (a shield, `no_php_under` in `presets`, or below one:
+directory the preset serves from disk itself (one of its own prefix locations, or below one:
 WordPress's `wp-content/uploads/`, Drupal's `sites/default/files/`, Grav's `assets/`) gets the rule
 alone, the preset's location keeping its fallback and its refusals (before 0.1.0-alpha.161 the
 rendered location replaced it, and Drupal's image styles and Grav's generated assets were 404).

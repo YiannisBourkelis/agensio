@@ -1,0 +1,12 @@
+*.sql
+*~
+/admin/
+/vendor/
+*.yaml
+
+/a.php/b/x.sql
+/x.sql
+/a.php/admin/x.sql
+/x.sql/a.php/b.sql
+/admin/a.php/x.yaml
+/a.php/b~/;x.sql

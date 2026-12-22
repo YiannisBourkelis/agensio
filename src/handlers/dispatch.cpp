@@ -497,7 +497,7 @@ bool cors_preflight(const Request& req) noexcept {
 // refused path is never redirected; the route checks it itself before the rules' own step).
 const RedirectRule* Dispatcher::path_rule(const SiteConfig& site, Stream& s, WorkerState& ws, bool check_refuse) {
     if (site.redirects.empty()) return nullptr;
-    if (check_refuse && !site.refuse.empty() && refuse::decide(site.refuse, ws.path, ws.access_scratch)) return nullptr;
+    if (check_refuse && !site.refuse.empty() && refuse::decide(site, ws.path, ws.access_scratch)) return nullptr;
     return redirect::match(site.redirects, ws.path, redirect::query_of(s.request.target), ws.encoded_separator);
 }
 
@@ -696,7 +696,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     // `refuse` and [[site.access]] before any location is chosen: whichever would serve the
     // path (a .php suffix, a proxy) cannot step around them, nginx's regex-location trap. A
     // refused path is 404 for everyone, so it goes first: a restricted client learns nothing.
-    if (!site->refuse.empty() && refuse::decide(site->refuse, ws.path, ws.access_scratch)) {
+    if (!site->refuse.empty() && refuse::decide(*site, ws.path, ws.access_scratch)) {
         static_.error(s, 404, req.keep_alive);
         return nullptr;
     }
@@ -821,7 +821,7 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
 // itself is not asked for a password, as in route(); a fallback never carries one here (a static
 // location's OPTIONS is answered before any lookup).
 Dispatcher::AuthOutcome Dispatcher::judge(Stream& s, const SiteConfig& site, WorkerState& ws, bool preflight) {
-    if (!site.refuse.empty() && refuse::decide(site.refuse, ws.path, ws.access_scratch)) {
+    if (!site.refuse.empty() && refuse::decide(site, ws.path, ws.access_scratch)) {
         static_.error(s, 404, s.request.keep_alive);
         return AuthOutcome::answered;
     }

@@ -1319,7 +1319,7 @@ exception (no `!`), checked before routing, on every internal redirect and on a 
 index file (the lesson of the alpha.53 report's first finding), case-insensitively, with
 trailing dots ignored and on the other readings of a path the access rules judge. Only `*`
 and `**`, at most one `**`, no `?`, brackets, braces or percent escapes, 64 patterns of 200
-characters: matching is linear and allocates nothing. A pattern with a `/` inside must start
+characters (128 since 0.1.0-alpha.165, `docs/design-refusals.md` 8.2): matching is linear and allocates nothing. A pattern with a `/` inside must start
 with `/` or `**/`, so the anchoring is never guessed. A pattern that would refuse what the
 site serves on purpose (its index, a `try_files` target, an exact location that runs
 something) is a configuration error naming both, a check no other server makes.

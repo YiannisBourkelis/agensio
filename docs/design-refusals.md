@@ -4,7 +4,8 @@ Status: proposed 2026-12-22, after the alpha.162 report's question about `final 
 location (2026-12-21), a second opinion from another agent, and a check of the model against
 fourteen frameworks' own server rules. The owner's decisions are in section 5. Four bugs found on
 the way were fixed first, each its own commit, and are in alpha.163 (section 6). Steps 1 and 2 of
-section 12 are built for alpha.164; the rest of sections 7 to 13 is not.
+section 12 are built for alpha.164 and step 3 for alpha.165 (section 8.3 says where it differs from
+what was proposed); the rest of sections 7 to 13 is not.
 
 ## 1. The problem
 
@@ -267,31 +268,71 @@ was (c263); no special message.
 
 ### 8.1 The presets after
 
+As built in step 3 (the counts are what `presets_list` gives):
+
 - **php:** the `.php` suffix location runs any script; `refuse` holds the other PHP spellings,
   `kSourceBackups` (with the SQLite files) and `/web.config`: 34 patterns.
 - **wordpress:** the `.php` suffix location; the other PHP spellings and `kSourceBackups` (33), the
   five shields' `.php` as `/dir/**/*.php`, the two never-answered directories and the eleven single
-  files: 51 patterns. No shield location is left; the two cache lifetimes are the preset's header
-  rules already.
+  files: 51 patterns. The two cache lifetimes are the preset's header rules already.
 - **laravel:** the exact `/index.php` and the `.php` suffix deny (c272); the other PHP spellings and
   `kSourceBackups`: 33 patterns. `/build/`'s lifetime is a header rule already.
 - **drupal:** its two `scripts_only_directly_in` suffix locations, the statistics exact location
-  and the `.php` suffix deny (c272), `/sites/default/files/` (its fallback to the front controller
-  stays, a location for that alone); the other PHP spellings, `kDrupalSource`, `/vendor/` and the
-  twenty-five single files: about 80 patterns. `/core/lib/`, `/core/includes/` and `/node_modules/` need nothing: a script
-  there is not directly in `/` or `/core/` and meets the deny.
-- **grav:** the exact `/index.php` and the `.php` suffix deny; `/user/accounts/` and `/user/data/`
-  stay as locations for their `allow_suffixes`, `/images/` and `/assets/` for their fallback; the
-  never-answered directories, the single files and the shields' endings as patterns
-  (`/system/**/*.yaml`, `/user/**/*.md`) beside the shared 33: about 110 patterns.
-- **rails, django, wagtail, node, laravel-rust, laravel-go:** their lists as patterns; nothing else
-  changes.
+  and the `.php` suffix deny (c272); the other PHP spellings, `kDrupalSource`, `/vendor/` and the
+  single files: 69 patterns, the files an ending or a name in the list refuses already left out.
+  `/core/lib/`, `/core/includes/` and `/node_modules/` need no pattern: a script there is not
+  directly in `/` or `/core/` and meets the deny.
+- **grav:** the exact `/index.php` and the `.php` suffix deny; the never-answered directories, the
+  single files and the shields' endings as patterns (`/system/**/*.yaml`, `/user/**/*.md`) beside
+  the shared 33: 106 patterns. `/user/accounts/` and `/user/data/` keep their `allow_suffixes`.
+- **rails 18, django 16, wagtail 17, node 25, laravel-rust and laravel-go 18:** their lists as
+  patterns; nothing else changes.
+
+The shields' locations stay, without `final` and `deny_suffixes`: each says where a missing file
+goes (a 404 below WordPress's `wp-content/uploads/`, the front controller below Drupal's
+`sites/default/files/`), which is a location's to say.
 
 ### 8.2 The cap
 
-`refuse` takes 64 patterns today (`refuse::kMaxPatterns`), and `RefuseSet` indexes them with 8 bits.
-The site's own stay capped at 64; the preset's are counted apart and held by a unit test under the
-191 that keep the set within 255. Grav's 110 and 64 of the site's make 174.
+`RefuseSet` indexes its patterns with 8 bits, so a site holds 255 in all. The preset's are counted
+apart from the site's own, which may be 128 (64 before step 3; this section first kept 64). The
+reason is the copy: a preset written out in a site file is that site's own list, Grav's is 106, and
+with 64 neither the printed form of `--explain` nor step 5's `from_preset` would load. Grav's 106 and
+128 of the site's make 234.
+
+### 8.3 Found while building step 3
+
+1. **An ending is not asked of what follows a script that runs.** The presets' endings lay on a
+   location, so they were asked only of a path that location took: `/pluginfile.php/5/dump.sql` ran
+   the script. As patterns they would have refused it. RFC 3875 4.1.5 makes that part of the path the
+   script's own (`PATH_INFO`, 4.1.13 the script's name), and no file is looked up there, so
+   `refuse::past_script` asks an ending (`*.sql`, `*~`: one `*` and what the name ends with) of the
+   script alone. Every other pattern still judges the whole path: `/admin/` and `composer.json` name
+   something of the site's, and a front controller reads `/index.php/admin` as `/admin`. It holds
+   for a site's own endings too, so one rule reads the same whoever wrote the pattern. Asked only of
+   a path an ending matched (`past_script` in `core/refuse.cpp`).
+2. **Whose pattern it is** is kept with it (`RefusePattern::preset`) and shown where a refusal is
+   shown: `--explain`'s comments, `site_show`'s `refuse_preset`, `path_check`'s `refused_from`, the
+   load refusals. A path more than one pattern refuses names one of them, whichever the index
+   meets first.
+3. **A preset with no `.php` location left to refuse scripts gets the suffix deny.** Laravel, Grav
+   and Drupal end in one (c272); a site whose own `.php` locations all have
+   `scripts_only_directly_in` had replaced it, and a script elsewhere would have been sent as
+   source once the shields' `.php` endings were gone.
+4. **`allow_suffixes` is still inherited** by a static location the site writes below Grav's
+   `/user/accounts/` or `/user/data/` and gives none: that key serves, it does not refuse, so no
+   pattern says it.
+5. **A pattern that ends in one name is found by that name's last byte, wherever it is anchored.** Only
+   `*.yaml` was; `/user/**/*.yaml` lay in the group of its first segment and split the path again,
+   so Grav's eleven below `/user/` cost a file there 7,300 user instructions, 0.3 us. Both kinds are
+   in one index now and the directories before the name are compared only when the name fits.
+6. **`core/refuse.hpp` was a header compiled into the router and the static handler**, so what only a
+   site with patterns runs lay among the code every request runs. The matcher is a file of its own
+   now (`core/refuse.cpp`). Counted pinned over eleven fresh copies of each binary, the HTTP/3 rows take
+   0.961 and 0.966 of the cycles before the step and the h2c row at ten streams 1.062, 72 cycles a
+   request, all with the same instructions: where the code lies, not what it does
+   (`bench/results/layout-20261222-080029.md`). In the A/B, unpinned, those rows read 0.996, 1.009 and
+   1.015 (`ab-20261222-080537.md`).
 
 ## 9. Load-time checks
 
@@ -340,16 +381,20 @@ site's; removing a pattern widens the site and waits for approval, as today.
 ## 11. Cost and measurement
 
 - **Requests.** `refuse` already runs on every request of a site that has patterns; every preset site
-  will have 33 to 110. The set is bucketed (a name pattern by its last byte, an anchored one by its
-  first segment), so a request reads one bucket and one group: TYPO3's 48 patterns cost 2 to 92 ns
-  (2026-10-08). Against that the router loses the presets' exact deny locations (eleven on
+  will have 16 to 106. The set is bucketed (a pattern that ends in one name by that name's last byte,
+  another anchored one by its first segment), so a request reads one bucket a segment and one group:
+  TYPO3's 48 patterns cost 2 to 92 ns (2026-10-08). Against that the router loses the presets' exact deny locations (eleven on
   WordPress, twenty-five on Drupal) and the static handler its endings check. Step 1 compares endings
   without regard to case, a few bytes per suffix location.
 - **Gate.** `bench/ab.sh <base> -A -2 -r 3` for every step that touches the request path, with
   `bench/rewrite/instructions.sh` where a row moves by a few percent. Step 3 adds `-A` rows that no
   gate run has today: a cached 1 KB file on an `app = "wordpress"` site, the same on `app = "grav"`
-  below `/user/themes/` (the largest set and a group of eleven) and a refused path on each (a 404).
+  below `/user/themes/` (the largest set) and a refused path on each (a 404).
   The new rows are run on the commit before the step as well, which has both presets.
+- **Step 3, measured** (`ab-20261222-080537.md`, `preset-refuse-20261222.md`): every row of the A/B
+  between 0.968 and 1.018. WordPress's cached file 2.64 to 2.68 us (280 instructions more), its
+  refused `.sql` 2.63 to 2.59 (705 fewer), Grav's file 2.71 to 2.75 (170 fewer), its refused `.yaml`
+  2.68 both (300 more). 2,000 WordPress sites hold 254 MB where they held 395, Grav's 307 of 546.
 
 ## 12. Steps
 
@@ -368,7 +413,8 @@ reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
    a 404 since c272. `Router::location` returns such a prefix as it returns a `final` one. Gate: A/B.
 3. **The presets' refusals become `refuse` patterns** (sections 8 and 8.1), with the cap of 8.2, the
    origins in `--explain`, `site_show` and `path_check`, and `presets_list` listing the patterns in
-   place of `no_php_under`, `never_served_directories` and `never_served`. Behaviour: a location a
+   place of `no_php_under`, `never_served_directories` and `never_served` (built for alpha.165;
+   section 8.3). Behaviour: a location a
    site writes keeps every refusal (`/custom/dump.sql` is 404 on WordPress); every spelling of a
    refused path is refused (`/.ENV` on Rails); a site's own location at a refused single file is
    refused at load (`/readme.html`, decision 2). Gate: A/B with the new rows.
@@ -396,6 +442,9 @@ can be converted on the running version, where `refuse` already exists and is th
    The site is down between 2 and 3: list them before the upgrade, so it is a matter of minutes.
 
 ## 14. Questions for the owner
+
+Answered 2026-12-22: yes to 1 and 2 as recommended (both built with step 4, whose keys they concern),
+and to one tag for steps 3 to 5, the one after alpha.164.
 
 1. **`allow_suffixes` and scripts.** On a site where every `.php` runs (php, wordpress, drupal), a
    static location with `allow_suffixes` lets its `.php` go to the script location (7.2 step 3 before

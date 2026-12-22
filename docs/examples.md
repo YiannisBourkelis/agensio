@@ -97,8 +97,8 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [PHP in one directory of a static site](examples/php.md#php-in-one-directory-of-a-static-site): a final `/` and a `.php` suffix location, so scripts run under `/forms/` only.
 - [Run only the scripts directly in some directories](examples/php.md#run-only-the-scripts-directly-in-some-directories): a `.php` suffix location per directory with `scripts_only_directly_in`, Drupal's rule on `app = "php"`; a script below them is 404. Root additions on a managed site.
 - [Add response fields to a preset's directory](examples/php.md#add-response-fields-to-a-presets-directory): a `[[site.response_headers]]` rule at its path; the preset's location and its own rules stay. On a managed site, the `response_headers` field.
-- [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): the site's own exact location in place of the preset's 404, WordPress's `readme.html`. Root additions on a managed site.
-- [Take over a directory a preset shields](examples/php.md#take-over-a-directory-a-preset-shields): the site's own location at the shield's path, so one below it serves what the shield refused (Grav's `user/`, a theme's `.json`).
+- [Publish a file a preset keeps back](examples/php.md#publish-a-file-a-preset-keeps-back): WordPress's `readme.html` under another name with `site-copy`, or the site written without `app` from what `--explain` prints.
+- [Serve files a preset keeps back at an address of their own](examples/php.md#serve-files-a-preset-keeps-back-at-an-address-of-their-own): an `alias` location with `allow_suffixes` (a Grav theme's `.json`), the preset kept. Root additions on a managed site.
 
 ## Applications behind the proxy
 
@@ -110,7 +110,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Django or Wagtail behind Gunicorn](examples/proxy.md#django-or-wagtail-behind-gunicorn): `app = "wagtail"`, `/static/` and `/media/` from disk, the upload limit.
 - [A chat server with WebSockets (Rocket.Chat)](examples/proxy.md#a-chat-server-with-websockets-rocketchat): what needs nothing, `tunnel_timeout` when wanted, large uploads.
 - [An IoT platform with device telemetry (ThingsBoard)](examples/proxy.md#an-iot-platform-with-device-telemetry-thingsboard): many small device posts, the per-worker pool and queue.
-- [One path of a PHP site sent to another service](examples/proxy.md#one-path-of-a-php-site-sent-to-another-service): an `/api/` location with the prefix replaced, `final`, the root additions file.
+- [One path of a PHP site sent to another service](examples/proxy.md#one-path-of-a-php-site-sent-to-another-service): an `/api/` location with the prefix replaced, the root additions file.
 - [Two application servers with passive health](examples/proxy.md#two-application-servers-with-passive-health): an upstream list, `max_fails`, restarts one at a time.
 - [Fewer connections to the application: a pool shared by the workers](examples/proxy.md#fewer-connections-to-the-application-a-pool-shared-by-the-workers): `proxy.pool = "shared"`, when it helps and what it does not change.
 - [An origin over HTTPS](examples/proxy.md#an-origin-over-https): `proxy.tls` with `ca` and `server_name`, and why the name matters.
