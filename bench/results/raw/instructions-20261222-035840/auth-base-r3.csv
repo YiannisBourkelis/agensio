@@ -1,0 +1,5 @@
+# started on Tue Dec 22 03:59:15 2026
+
+5114650416,,instructions:u,2100272250,100.00,2.34,insn per cycle
+2187478523,,cycles:u,2100272250,100.00,,
+70601660,,L1-icache-load-misses,2100272250,100.00,,

@@ -3951,7 +3951,15 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   sleep 1.5; : > bench/www/h3-shrink.bin
   wait $SHRINK_PID; SHRINK_RC=$?
   check "$p a file emptied while it is sent: the stream reset (curl 18, reset by server) and the error log names the request, the byte and the cause at warn" "18 yes yes" \
-    "$SHRINK_RC $(grep -q 'reset by server' bench/tmp/h3-shrink.err && echo yes) $(grep -q '\[warn\] http3 .*GET /h3-shrink.bin): the answer was cut at byte [0-9]* of 10485760: the file ended there (it shrank on disk); the stream was reset (H3_INTERNAL_ERROR)' bench/tmp/error.log && echo yes)"
+    "$SHRINK_RC $(grep -q 'reset by server' bench/tmp/h3-shrink.err && echo yes) $(grep -q '\[warn\] http3 .*GET /h3-shrink.bin): the answer was cut at byte [0-9]* of 10485760: the file ended \(there\|at byte [0-9]*\) (it shrank on disk); the stream was reset (H3_INTERNAL_ERROR)' bench/tmp/error.log && echo yes)"
+  # The byte the line names is the access log's count, what went into packets, as over HTTP/1 and HTTP/2; a
+  # packet's bytes are read whole before it goes, so the read that found the file's end may lie further on,
+  # and the line names that byte apart (the alpha.163 report's F10: "cut at byte 6866083", 6865980 logged).
+  sleep 1.2
+  SHRINK_CUT=$(sed -n 's/.*GET \/h3-shrink.bin): the answer was cut at byte \([0-9]*\) of .*/\1/p' bench/tmp/error.log | tail -1)
+  SHRINK_LOGGED=$(sed -n 's/.*"GET \/h3-shrink.bin HTTP\/3.0" [0-9]* \([0-9]*\) .*/\1/p' bench/tmp/access.log | tail -1)
+  check "$p a file emptied while it is sent: the error line's byte is the access log's" "yes" \
+    "$([ -n "$SHRINK_CUT" ] && [ "$SHRINK_CUT" = "$SHRINK_LOGGED" ] && echo yes || echo "no: the line says $SHRINK_CUT, the access log $SHRINK_LOGGED")"
   rm -f bench/www/h3-shrink.bin
   # The attack suite (docs/design-http3.md 9.1) where aioquic is installed (the devbox image).
   if python3 -c 'import aioquic' 2>/dev/null; then

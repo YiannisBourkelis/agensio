@@ -51,6 +51,12 @@
   rule for 2xx and 304 only, which no flag makes: the flags' rules hold for every answer, so
   `site-update` and `path-check` were refused with a request the command could not meet (the test
   VPS's report on alpha.163, F8). The help says so too.
+- **An HTTP/3 answer cut at a file's read names the byte the access log counts.** Its error line named
+  the byte the failing read asked for, which lies within a packet that never went (a packet's bytes
+  are read whole first), so it said "cut at byte 6866083" where the access log had 6865980 (the test
+  VPS's report on alpha.163, F10); HTTP/1 and HTTP/2 named the same byte as their access lines. The
+  line names the bytes sent and, where it differs, the read's own: "the answer was cut at byte
+  6865980 of 10485760: the file ended at byte 6866083 (it shrank on disk)".
 
 ## 0.1.0-alpha.163 (2026-12-22)
 

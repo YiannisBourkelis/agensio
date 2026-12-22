@@ -10119,6 +10119,22 @@ static std::chrono::milliseconds beside_fifo(const std::string& fifo, F&& f) {
     return took;
 }
 
+// The error-log text of an answer cut at a file's read (the test VPS's report on alpha.163, F10): the byte is
+// the access log's count, and the read's own is named only where it is another one.
+static void test_file_cut_text() {
+    CHECK_EQ(file_cut_text(6865980, 10485760, 6866083, 0),
+             "the answer was cut at byte 6865980 of 10485760: the file ended at byte 6866083 (it shrank on disk)");
+    CHECK_EQ(file_cut_text(4096, 10485760, 4096, 0),
+             "the answer was cut at byte 4096 of 10485760: the file ended there (it shrank on disk)");
+    CHECK_EQ(file_cut_text(4096, 10485760, 1200, EIO),  // a lost packet's bytes, read again behind what was sent
+             std::string("the answer was cut at byte 4096 of 10485760: reading the file at byte 1200 failed: ") +
+                 std::strerror(EIO));
+    CHECK_EQ(file_cut_text(4096, 10485760, 4096, EIO),
+             std::string("the answer was cut at byte 4096 of 10485760: reading the file failed: ") + std::strerror(EIO));
+    CHECK_EQ(file_cut_text(4096, 10485760, 1200, -1),
+             "the answer was cut at byte 4096 of 10485760: the stream no longer held those bytes");
+}
+
 static void test_files_never_wait() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-nowait-" + std::to_string(::getpid()));
@@ -22747,6 +22763,7 @@ int main() {
     test_access_log_privacy();
     test_log_placement();
     test_files_never_wait();
+    test_file_cut_text();
     test_odd_input_never_throws();
     test_accounts();
     test_tree_remove();

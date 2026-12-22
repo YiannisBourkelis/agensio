@@ -1,0 +1,5 @@
+# started on Tue Dec 22 03:58:55 2026
+
+3747521718,,instructions:u,2100199563,100.00,2.03,insn per cycle
+1844924193,,cycles:u,2100199563,100.00,,
+53854869,,L1-icache-load-misses,2100199563,100.00,,

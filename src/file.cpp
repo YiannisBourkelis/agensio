@@ -325,6 +325,14 @@ std::string file_cut_cause(int error) {
     return error > 0 ? std::string("reading the file failed: ") + std::strerror(error) : std::string("the file ended there (it shrank on disk)");
 }
 
+std::string file_cut_text(std::uint64_t sent, std::uint64_t size, std::uint64_t read_at, int error) {
+    std::string t = "the answer was cut at byte " + std::to_string(sent) + " of " + std::to_string(size) + ": ";
+    if (error < 0) return t + "the stream no longer held those bytes";
+    if (read_at == sent) return t + file_cut_cause(error);
+    const std::string at = std::to_string(read_at);
+    return t + (error > 0 ? "reading the file at byte " + at + " failed: " + std::strerror(error) : "the file ended at byte " + at + " (it shrank on disk)");
+}
+
 bool File::read_all(void* buf, std::size_t len) const noexcept {
     std::size_t done = 0;
     char* p = static_cast<char*>(buf);

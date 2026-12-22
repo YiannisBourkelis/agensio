@@ -85,6 +85,13 @@ private:
 // file that ended before its length (it shrank on disk). Cold; out of the protocols' files.
 std::string file_cut_cause(int error);
 
+// The error-log text of an answer cut at body byte `sent` of `size` (what the access log counts):
+// `error` as above, or -1 for bytes an HTTP/3 stream no longer held. `read_at`, the body byte the
+// read that failed asked for, is named where it is not `sent`: HTTP/3 reads a packet's bytes whole
+// before the packet goes, so its read fails past what was sent, or behind it for a lost packet's
+// bytes read again (the test VPS's report on alpha.163, F10: "cut at byte 6866083", 6865980 logged).
+std::string file_cut_text(std::uint64_t sent, std::uint64_t size, std::uint64_t read_at, int error);
+
 struct IoSlice {
     const void* data;
     std::size_t len;

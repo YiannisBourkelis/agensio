@@ -1,0 +1,5 @@
+# started on Tue Dec 22 03:59:05 2026
+
+4990131319,,instructions:u,2100137172,100.00,2.22,insn per cycle
+2250260301,,cycles:u,2100137172,100.00,,
+76178248,,L1-icache-load-misses,2100137172,100.00,,

@@ -239,16 +239,14 @@ public:
     // The transport could not have the answer's bytes at stream offset `at` and resets the stream
     // with H3_INTERNAL_ERROR: `error` is the file read's errno, 0 for a file that ended before its
     // length (it shrank on disk), -1 for bytes the stream no longer held. At warn: the cause is on
-    // the server's side, and the client sees no more than "reset by server".
+    // the server's side, and the client sees no more than "reset by server". The byte named is the
+    // access log's count; the read's own where it differs (file_cut_text).
     void on_stream_source_failed(quic::QuicStream& q, std::uint64_t at, int error) {
         ErrorLog* log = dispatcher_.error_log();
         if (!log || !log->enabled(LogLevel::warn)) return;
-        const std::uint64_t body_at = at > q.head_end() ? at - q.head_end() : 0;
-        const std::string why = error > 0    ? std::string("reading the file failed: ") + std::strerror(error)
-                                : error == 0 ? std::string("the file ended there (it shrank on disk)")
-                                             : std::string("the stream no longer held those bytes");
-        log->warn(request_text(of(q)) + ": the answer was cut at byte " + std::to_string(body_at) + " of " +
-                  std::to_string(q.body_len()) + ": " + why + "; the stream was reset (H3_INTERNAL_ERROR)");
+        const H3Stream& s = of(q);
+        log->warn(request_text(s) + ": " + file_cut_text(body_sent(s), q.body_len(), at > q.head_end() ? at - q.head_end() : 0, error) +
+                  "; the stream was reset (H3_INTERNAL_ERROR)");
     }
 
     void on_handshake_done() {
@@ -1046,6 +1044,13 @@ private:
         return sent > frames ? sent - frames : 0;
     }
 
+    // The body bytes put into packets (past the HEADERS frame and the DATA frame's header), as HTTP/1
+    // and HTTP/2 count what the socket took: the access log's bytes, and a cut answer's error line.
+    static std::uint64_t body_sent(const H3Stream& s) noexcept {
+        const quic::QuicStream& q = s.q;
+        return s.pieces ? streamed_bytes(s) : q.next > q.head_end() ? std::min(q.next - q.head_end(), q.body_len()) : 0;
+    }
+
     // ---- the request body (BodyOwner) ----
 
     void read_body(H3Stream& s, char* buf, std::size_t len, StreamBody::ReadHandler handler) override {
@@ -1414,7 +1419,7 @@ private:
         // (the test VPS's report: a download cut after 209 KB logged as 20,000,000).
         const quic::QuicStream& q = s.q;
         rec.status = q.next > 0 ? s.stream.response.status : s.unsent_status;
-        rec.bytes = s.pieces ? streamed_bytes(s) : q.next > q.head_end() ? std::min(q.next - q.head_end(), q.body_len()) : 0;
+        rec.bytes = body_sent(s);
         rec.referer = req.headers.get("referer");
         rec.user_agent = req.headers.get("user-agent");
         rec.user = s.stream.auth.user;  // verified by [[site.auth]], never the name a refused request claimed
