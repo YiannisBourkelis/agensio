@@ -6020,9 +6020,13 @@ static void test_tasks() {
               check_entry("../x.js").find("relative to the project directory") != std::string::npos &&
               check_entry("a/../b.js").find("no segment '.' or '..'") != std::string::npos && !check_entry("a/./b.js").empty() &&
               !check_entry("a/..").empty() && !check_entry(".next//server.js").empty());
-        // A binary's entry lies in no such directory: node_modules/.bin holds ELF programs that are no site's binary.
-        CHECK(check_entry(".bin/app", "laravel-go").find("relative to the project directory") != std::string::npos &&
-              check_entry("node_modules/.bin/esbuild", "laravel-rust").find("no segment starting with '.'") != std::string::npos);
+        // A binary's entry lies in no such directory: node_modules/.bin holds ELF programs that are no site's binary. The
+        // reason is that, wherever the segment lies (the alpha.163 report's F7: ".bin/app" was "not relative"); "./app" and
+        // "../app" are what is not relative.
+        CHECK(check_entry(".bin/app", "laravel-go").find("no segment starting with '.'") != std::string::npos &&
+              check_entry("node_modules/.bin/esbuild", "laravel-rust").find("no segment starting with '.'") != std::string::npos &&
+              check_entry("./app", "laravel-go").find("relative to the project directory") != std::string::npos &&
+              check_entry("../app", "laravel-rust").find("relative to the project directory") != std::string::npos);
         // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.2): everything to the upstream but /build/ from
         // public/build/ for a year, /.env and /.git/ refused at the edge, answers streamed and 16 MB bodies unless the
         // site says otherwise, entry the binary under any name of a plain path.

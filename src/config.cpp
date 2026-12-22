@@ -3749,13 +3749,16 @@ std::string check_entry(std::string_view e, std::string_view app) {
     // No segment . or ..: the path stays in the project. A Node entry may lie in a directory whose name
     // begins with a dot (Next.js builds .next/standalone/server.js; refused until 0.1.0-alpha.163); a
     // binary's never does, so an ELF file in one (node_modules/.bin's) is never a site's binary.
+    // A first segment . or .. is a path that is not relative to the project; a binary's first segment
+    // beginning with a dot is the dot rule's, as further on (the alpha.163 report's F7: ".bin/app").
     auto bad_segment = [&](std::string_view seg) { return seg == "." || seg == ".." || (binary && seg.starts_with('.')); };
     if (e.empty() || e.size() > 255) return "entry is 1 to 255 characters";
-    if (e.front() == '/' || e.front() == '-' || bad_segment(e.substr(0, e.find('/'))))
+    const std::string_view first = e.substr(0, e.find('/'));
+    if (e.front() == '/' || e.front() == '-' || first == "." || first == "..")
         return "entry '" + std::string(e) + "' must be a path relative to the project directory (" + (binary ? "app" : "server/server.js") + ")";
     if (e.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/") != std::string_view::npos)
         return "entry '" + std::string(e) + "' holds a character that is not a letter, digit, '.', '_', '-' or '/'";
-    bool plain = e.find("//") == std::string_view::npos && e.back() != '/';
+    bool plain = e.find("//") == std::string_view::npos && e.back() != '/' && !bad_segment(first);
     for (std::size_t p = e.find('/'); plain && p != std::string_view::npos; p = e.find('/', p + 1))
         plain = !bad_segment(e.substr(p + 1, e.find('/', p + 1) - p - 1));
     if (!plain)

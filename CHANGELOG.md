@@ -33,6 +33,10 @@
   environment refuses it as it refuses `HOST` and `PORT`. A site whose environment holds it keeps
   it (the file overrides the unit's line, `site_env_set` with `unset` removes it); an installed unit
   gets the line at its next `site_service install`.
+- **A Laravel Rust or Laravel Go `entry` in a directory whose name begins with a dot is refused for
+  that reason** (`.bin/app`: "no segment starting with '.'"). It was told that the path must be
+  relative to the project directory, which it is (the test VPS's report on alpha.163, F7); `./app`
+  and `../app` still are.
 
 ## 0.1.0-alpha.163 (2026-12-22)
 
