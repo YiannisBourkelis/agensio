@@ -2261,6 +2261,14 @@ print(d.get("redirect_location"), d.get("preview"), len(s.get("redirects", [])))
 p.stdin.close(); p.wait()
 PYT
 )"
+# Proposed response header rules through ctl, as the MCP tool takes them (the alpha.162 report's F5: the
+# flags were read and dropped, the answer no preview and an invalid pattern not refused).
+printf '[{"path":"^/x/[0-9]+$","match":"regex","set":{"X-Preview":"2"}}]\n' > bench/tmp/rh-preview.json
+printf '[{"path":"/x/(","match":"regex","set":{"X-Preview":"2"}}]\n' > bench/tmp/rh-bad.json
+rhp() { python3 -c 'import json,sys; t=sys.stdin.read(); d=json.loads(t[t.index("{"):]) if "{" in t else {}; print(d.get("preview"), " ".join(sorted(f["field"] + "=" + f["value"] for f in d.get("response_headers") or [] if f.get("field", "").startswith("X-Preview"))) or "none")'; }
+check "a preview of proposed response header rules through ctl: path-check answers as if they applied, a pattern that does not compile is refused" \
+  "True X-Preview=1 ; True X-Preview=2 ; refused" \
+  "$(ctl path-check rm.wild.test / --response-header '/ set X-Preview=1' --socket $CS 2>/dev/null | rhp) ; $(ctl path-check rm.wild.test /x/12 --response-headers-file bench/tmp/rh-preview.json --socket $CS 2>/dev/null | rhp) ; $(ctl path-check rm.wild.test /x/12 --response-headers-file bench/tmp/rh-bad.json --socket $CS > /dev/null 2>&1 && echo previewed || echo refused)"
 # The load's notes in the change's own answer (the alpha.83 report: ok and warnings [] for a chain that
 # -t, health and site_show then noted), as path_check's preview gives them.
 notes() { python3 -c 'import json; d=json.load(open("bench/tmp/ctl-reply.json")); print(" ".join(sorted({n["code"] for n in d.get("redirect_notes", [])})) or "none")'; }

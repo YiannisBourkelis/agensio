@@ -729,7 +729,7 @@ int main(int argc, char** argv) {
                              "                    clears them. A change waits for a person's approval. With path-check they are a\n"
                              "                    preview: nothing changes\n"
                              "        --response-header \"PATH set|default NAME=VALUE\", --response-header-remove \"PATH NAME\"\n"
-                             "                    (site-create and site-update, repeatable): the site's response header rules on every\n"
+                             "                    (site-create, site-update and path-check, repeatable): the site's response header rules on every\n"
                              "                    answer of PATH and below it; the most specific rule naming a field decides; set replaces\n"
                              "                    the application's copy, default only fills a gap, remove deletes; the flags of one path\n"
                              "                    make one rule. --response-headers-file F adds a JSON list ([{\"path\", \"set\", \"default\",\n"
@@ -737,7 +737,8 @@ int main(int argc, char** argv) {
                              "                    path, for a build's hashed names). Given together they replace the site's list;\n"
                              "                    --no-response-headers clears it. --no-response-headers-baseline turns the preset's own\n"
                              "                    fields off (Referrer-Policy, nosniff on its files, no X-Powered-By), --response-headers-baseline\n"
-                             "                    back on. Check with path-check NAME PATH (response_headers, response_headers_offer)\n"
+                             "                    back on. Check with path-check NAME PATH (response_headers, response_headers_offer);\n"
+                             "                    with path-check the rules given are a preview: nothing changes\n"
                              "        --decline-response-header NAME (site-create and site-update, repeatable): an offered field the\n"
                              "                    site must not send (X-Frame-Options when other sites embed its pages, Content-Security-Policy,\n"
                              "                    Permissions-Policy, X-Content-Type-Options): health's response_headers_suggested and\n"
@@ -1367,21 +1368,21 @@ int main(int argc, char** argv) {
                     else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); q += h; }
                 }
                 path = "/v1/sites/" + site_name + "/path?path=" + q;
-                if (body["redirects"].is_array()) {  // proposed rules: a preview, nothing changes
-                    std::string r;
-                    for (const char c : body["redirects"].dump()) {
-                        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == ':') r.push_back(c);
-                        else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); r += h; }
+                // Proposed rules, as the MCP tool takes them: a preview, nothing changes.
+                auto propose = [&](const char* name, const agensio::json::Value& rules) {
+                    path += std::string("&") + name + "=";
+                    for (const char c : rules.dump()) {
+                        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == ':') path.push_back(c);
+                        else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); path += h; }
                     }
-                    path += "&redirects=" + r;
-                }
-                if (body["rewrites"].is_array()) {  // proposed rewrite rules: a preview, nothing changes
-                    std::string r;
-                    for (const char c : body["rewrites"].dump()) {
-                        if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == ':') r.push_back(c);
-                        else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", static_cast<unsigned char>(c)); r += h; }
-                    }
-                    path += "&rewrites=" + r;
+                };
+                if (body["redirects"].is_array()) propose("redirects", body["redirects"]);
+                if (body["rewrites"].is_array()) propose("rewrites", body["rewrites"]);
+                if (headers_given) {  // the flags' rules, then the file's (before alpha.163 read and dropped here)
+                    agensio::json::Value list = agensio::json::Value::array();
+                    for (const auto& r : header_rules) list.push(r.second);
+                    for (const auto& r : header_file_rules.items()) list.push(r);
+                    propose("response_headers", list);
                 }
             }
             else if (command == "validate") path = "/v1/config/validate";

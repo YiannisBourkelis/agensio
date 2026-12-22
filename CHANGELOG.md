@@ -29,6 +29,12 @@
   `header_pattern_plain_name` in `path_check`'s preview and in the change's answer, and empty
   `warnings` in the dry run the user confirms by (the alpha.162 test host's F4). It now carries
   `response_header_notes`, `redirect_notes` and `rewrite_notes` as the change's answer does.
+- **`agensio ctl path-check` previews proposed response header rules.** `--response-header`,
+  `--response-header-remove` and `--response-headers-file` were read on `path-check` and dropped:
+  the answer had no `preview`, the proposed fields were absent, and a pattern that does not compile
+  was not refused, while MCP `path_check` with `response_headers` previewed them (the alpha.162 test
+  host's F5). They are now sent as the tool sends them, as `--redirect` and `--rewrite` already
+  were.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.
