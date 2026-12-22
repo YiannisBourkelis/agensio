@@ -1393,10 +1393,14 @@ A preset never overrides what the site writes itself:
   exact location answering 404: a WordPress site that publishes its `readme.html` writes
   `path = "/readme.html"` with `match = "exact"` and nothing else (before 0.1.0-alpha.160 it
   answered 404 all the same). Such a location serves the file as it is, so never write one for
-  `wp-config.php` or another file that holds a password. Other locations coexist under the normal
-  precedence, with one rule since
-  0.1.0-alpha.120: a prefix location below a directory the preset shields (`no_php_under` in
-  `presets`: `wp-content/uploads/`, Grav's `user/`), whoever wrote it (the file, a root addition,
+  `wp-config.php` or another file that holds a password. A prefix or suffix location with nothing
+  but its `path` (and `match`) at a preset location's path is refused at load (since
+  0.1.0-alpha.163): its one effect would be the preset's location gone, with what it refuses below
+  it or runs (`/wp-content/uploads/` written that way ran an uploaded `.php` and served `.sql`
+  files), so the site writes what its own location does there, or no location. Other locations
+  coexist under the normal precedence, with one rule since 0.1.0-alpha.120: a prefix location
+  below a directory the preset shields (`no_php_under` in `presets`: `wp-content/uploads/`, Grav's
+  `user/`), whoever wrote it (the file, a root addition,
   a managed site's `rules`), keeps the shield's refusals, its endings added to the location's own
   `deny_suffixes` and its `serves_only` endings taken as `allow_suffixes` when the location names
   none, and is `final` as the shield is, so the `.php` location never reaches below it (since

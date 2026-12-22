@@ -3419,6 +3419,33 @@ static void test_presets() {
               std::find(l.deny_suffixes.begin(), l.deny_suffixes.end(), ".php") != l.deny_suffixes.end());
     }
     CHECK(Router::location(wsub, "/wp-content/plugins/x/ajax.php").kind == HandlerKind::fastcgi);  // outside the shields, as before
+    // A prefix or suffix location with nothing but its path where the preset has a location of its own is
+    // refused (2026-12-21, the alpha.162 report's F1): its one effect was the preset's location gone, with
+    // what it refuses there, so .php ran below wp-content/uploads/ and .sql was served. The same at the
+    // .php suffix (its source would be sent); a location that writes what it does there still replaces
+    // the preset's, and one with only its path anywhere else loads. An exact one is a site's way to serve
+    // the one file the preset answers 404 (readme.html, below), so it loads.
+    auto bare_refused = [&](const std::string& locations, const char* want) {
+        write("wpbare.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\n"
+                             "php = { socket = \"unix:/run/php/fpm.sock\" }\n" + locations);
+        try {
+            (void)load_config(dir / "wpbare.toml");
+        } catch (const std::exception& e) {
+            if (std::string(e.what()).find(want) != std::string::npos) return true;
+            std::printf("  bare: %s\n", e.what());
+            return false;
+        }
+        std::printf("  bare: loaded\n");
+        return false;
+    };
+    CHECK(bare_refused("[[site.location]]\npath = \"/wp-content/uploads/\"\n",
+                       "the location /wp-content/uploads/ holds nothing but its path, and the wordpress preset has a location of its own there"));
+    CHECK(bare_refused("[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\n", "the location .php (suffix) holds nothing but its path"));
+    write("wpbare.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                         "[[site.location]]\npath = \"/wp-content/uploads/\"\ntry_files = [\"$uri\", \"=404\"]\n[[site.location]]\npath = \"/own/\"\n");
+    const Config barecfg = load_config(dir / "wpbare.toml");
+    CHECK(Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").origin.empty() &&
+          Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").deny_suffixes.empty() && Router::location(barecfg.sites[0], "/own/x").path == "/own/");
     // handler = "deny" on a prefix answers 404 for every path below it (docs/configuration.md 6), a
     // script too: it is final (2026-12-21; the alpha.160 report, found while reproducing F2). Before,
     // /private/a.txt was 404 and the .php location ran /private/evil.php. An exact or suffix deny is
@@ -9682,6 +9709,20 @@ static void test_control_sites() {
                 // add_headers in an additions file is refused as in a site file, as any unknown key.
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\nadd_headers = { \"X-Up\" = \"1\" }\n");
                 CHECK(set_aside("shop.test.toml", "unknown key 'add_headers'"));
+                // A location of the additions file that the preset's checks refuse (one with nothing but its path
+                // where the preset has a location of its own, the alpha.162 report's F1; one below a directory
+                // the preset never answers) is that file's to correct: health names it (Config::HeldBack::additions).
+                auto held_for_additions = [&](const char* needle) {
+                    const Config c = load_config(ra / "agensio.toml");
+                    const Config::HeldBack* h = c.held((ra / "sites.d" / "shop.test.toml").string());
+                    if (h && h->error.find(needle) != npos && fs::path(h->additions).filename() == "shop.test.root.toml") return true;
+                    std::printf("root additions: %s (additions: %s)\n", h ? h->error.c_str() : "nothing set aside", h ? h->additions.c_str() : "");
+                    return false;
+                };
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\n");
+                CHECK(held_for_additions("the location /wp-content/uploads/ in shop.test.root.toml holds nothing but its path"));
+                put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-admin/includes/x/\"\ntry_files = [\"$uri\", \"=404\"]\n");
+                CHECK(held_for_additions("lies below /wp-admin/includes/"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 CHECK(Router::location(rs, "/extra/f").origin == "root:shop.test.root.toml" && Router::location(rs, "/extra/f").alias.find("www") != npos &&

@@ -121,6 +121,13 @@ std::string to_lower(std::string s) {
     throw std::runtime_error(msg);
 }
 
+// A load error about one location, with where the location came from ("root:<file>" for a root additions
+// file's), so the loader can name that file as the one to correct (Config::HeldBack::additions).
+struct LocationError : std::runtime_error {
+    std::string origin;
+    LocationError(std::string from, const std::string& what) : std::runtime_error(what), origin(std::move(from)) {}
+};
+
 // Edits between two short words (Levenshtein), for "did you mean".
 std::size_t edit_distance(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
@@ -685,6 +692,7 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     if (!path || path->empty() || ((*path)[0] != '/' && (*path)[0] != '.'))
         fail(where + ": 'path' is required and must start with '/' (or '.' for a suffix location)");
     loc.path = *path;
+    loc.path_only = std::all_of(t.begin(), t.end(), [](const auto& kv) { return kv.first.str() == "path" || kv.first.str() == "match"; });
     if (loc.path[0] == '.') loc.path.insert(0, "/");  // ".php" and "/.php" both mean the suffix ".php"
     std::string match = to_lower(t["match"].value_or(std::string("prefix")));
     if (match != "prefix" && match != "exact" && match != "suffix")
@@ -1191,9 +1199,25 @@ HeaderRule preset_rule(std::string_view dir, std::vector<std::pair<std::string, 
 void apply_preset(SiteConfig& site, const std::string& where) {
     site.preset_headers.clear();
     if (site.app.empty() || site.app == "static") return;
+    // A location the site wrote, its path, kind and file ("/x/ (exact) in <file>.root.toml"), for a load error.
+    auto named = [](const LocationConfig& l) {
+        return l.path + (l.exact ? " (exact)" : l.suffix ? " (suffix)" : "") + (l.origin.starts_with("root:") ? " in " + l.origin.substr(5) : "");
+    };
+    // Whether the site wrote a location where the preset has one: the site's replaces the preset's. A
+    // prefix or suffix one with nothing but its path is refused: its one effect would be the preset's
+    // location gone, with what that refuses below it or runs (the alpha.162 report's F1: left in a root
+    // additions file at wp-content/uploads/, .php ran below it and .sql was served). An exact one with
+    // its path alone is how a site serves the one file the preset answers 404 (readme.html, section 6).
     auto has = [&](const std::string& path, bool exact, bool suffix) {
         for (const auto& l : site.locations)
-            if (l.path == path && l.exact == exact && l.suffix == suffix) return true;
+            if (l.path == path && l.exact == exact && l.suffix == suffix) {
+                if (l.path_only && !l.exact)
+                    throw LocationError(l.origin, where + ": the location " + named(l) + " holds nothing but its path, and the " + site.app +
+                                                      " preset has a location of its own there, which it would replace, the preset's refusals "
+                                                      "there with it (agensio -t --explain without it prints them): remove it, or write what the "
+                                                      "location does there (docs/configuration.md 6)");
+                return true;
+            }
         return false;
     };
     auto fcgi_location = [&](std::string path, bool exact, bool suffix) {
@@ -1454,9 +1478,9 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         if (loc.exact || loc.suffix || loc.kind != HandlerKind::static_ || loc.handler == "deny" || loc.origin.starts_with("preset:")) continue;
         for (const char* dir : preset.never_dirs)
             if (loc.path.size() > std::strlen(dir) && loc.path.starts_with(dir) && preset_at(dir))
-                fail(where + ": the location " + loc.path + " lies below " + dir + ", which the " + site.app +
-                     " preset never answers (logs, caches, backups): nothing there is served; remove the location, write your own at " +
-                     dir + ", or remove the preset");
+                throw LocationError(loc.origin, where + ": the location " + named(loc) + " lies below " + dir + ", which the " + site.app +
+                                                    " preset never answers (logs, caches, backups): nothing there is served; remove the location, "
+                                                    "write your own at " + dir + ", or remove the preset");
         const Shield* owner = nearest_shield(preset, loc.path, false);
         if (!owner || !preset_at(owner->path)) continue;
         PresetRefusals r = refusals_of(preset, owner);
@@ -3563,7 +3587,13 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
             }
             site.root_additions.push_back(a.file.string());
         }
-    apply_preset(site, where);
+    try {
+        apply_preset(site, where);
+    } catch (const LocationError& e) {  // a location of a root additions file: that file is root's to correct
+        if (root_adds)
+            for (RootAdditions& a : *root_adds) a.failed = a.failed || e.origin == "root:" + a.label;
+        throw;
+    }
     finalize_site(site);
     if (const std::string why = check_log_exclusions(site); !why.empty()) fail(where + ".access_log_exclude_paths: " + why);
     // response_compression: the codings this site offers in its order (the chooser takes the first of

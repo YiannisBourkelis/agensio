@@ -12,6 +12,17 @@
   and served Grav's page markdown below `user/` (the alpha.162 test host's F1, F2 and F10). No
   installation holds the keys any more; `agensio keys` still names them gone, and
   `docs/configuration.md` 6 and `docs/headers.md` 8 say what replaces them.
+- **A prefix or suffix location with nothing but its path is refused where the preset has a location
+  of its own.** Its one effect was the preset's location gone, with what that refuses below it or
+  runs: on the alpha.162 test host `[[location]] path = "/wp-content/uploads/"` alone in a root
+  additions file ran an uploaded `.php` and served `.sql` files, the same at Grav's `/user/` sent
+  its pages' markdown and its PHP as source, and neither `-t`, `path_check` nor health said why (the
+  report's F1). The load now refuses it, naming the location and its file: the site writes what its
+  own location does there (the cookbook's "Take over a directory a preset shields"), or no location.
+  An exact location with its path alone loads as before: it is how a site publishes the one file the
+  preset answers 404 (WordPress's `readme.html`, `docs/configuration.md` 5). And a location of a
+  root additions file that a preset's check refuses, this one or one below a directory the preset
+  never answers, is that file's to correct in health's fix; the second said `site-update` until now.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.
