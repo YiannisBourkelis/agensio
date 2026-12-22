@@ -103,6 +103,15 @@
   (`alias_script_location`, info). On a site with a `.php` location, `/downloads/x.php` below
   `alias = "/var/downloads/"` goes to that location, which looks for it under the site's root, as in
   nginx without `^~`. The note names the pattern to write if no script is meant to run there.
+- **`-t`, the error log and health name a suffix location that a proxied `/` leaves without paths**
+  (`suffix_location_not_asked`; the test VPS's report on alpha.164, F1). Since alpha.164 a prefix that
+  runs something takes its whole subtree, so on a site whose `/` is proxied `path = ".sql"` with
+  `handler = "deny"` no longer answers 404: `/dump.sql` goes to the application, and nothing said so.
+  A deny is a warning, with the line that refuses the path wherever it is, `refuse = ["*.sql"]`, or,
+  where the site runs a script of that ending by name, the form for a directory; it names the
+  directories of files where the deny still answers. A location that serves or runs something is
+  named, as information, when no path is left to it. `path-check` says it for the path asked. Which
+  location answers is unchanged.
 - **A path taken out of a managed site's `rules.refuse` waits for a person's approval.** Adding a
   pattern only makes the site answer less, and is made at once as before; taking `/data/` or
   `/config.php` out has the site answer what it refused, and one call of an agent did it. The change

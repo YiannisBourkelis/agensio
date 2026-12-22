@@ -4377,6 +4377,45 @@ static bool kernel_routes_families(const Config& cfg) {
 #endif
 }
 
+// A suffix location that is asked for nothing outside a directory of files, because "/" (or the directory
+// its scripts are in) runs something and takes its whole subtree (Router::location; the alpha.164 report,
+// F1). A deny is the one that matters: its line says 404 and the application answers. The others are told
+// only when no path is left to them: beside a directory of files they are how such a site is written.
+static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
+    std::string scratch;
+    for (const LocationConfig& s : site.locations) {
+        if (!s.suffix) continue;
+        const std::string path = (s.script_dir.empty() ? "/" : s.script_dir) + "x" + s.path;
+        const LocationConfig& taker = Router::location(site, path);
+        if (taker.exact || taker.suffix || taker.kind == HandlerKind::static_ || refuse::decide(site, path, scratch)) continue;
+        std::string below;  // the directories of files, where it is asked
+        for (const LocationConfig& p : site.locations)
+            if (s.script_dir.empty() && !p.exact && !p.suffix && &Router::location(site, p.path + "x" + s.path) == &s && !refuse::decide(site, p.path + "x" + s.path, scratch))
+                below += (below.empty() ? "" : ", ") + p.path;
+        const bool deny = s.handler == "deny";
+        if (!deny && !below.empty()) continue;
+        const std::string preset = s.origin.starts_with("preset:") ? "the " + site.app + " preset's " : "the ";
+        const std::string takes = "the location " + location_name(taker) + " runs something (handler = \"" + taker.handler + "\") and takes every path below it";
+        AccessNotice n{"suffix_location_not_asked", deny ? "warning" : "info", site.server_names.front(), {}, {}};
+        if (deny) {
+            RefusePattern p;
+            const LocationConfig* runs = nullptr;  // an entry point the pattern would refuse with the rest
+            if (refuse::compile("*" + s.path, p).empty())
+                for (const LocationConfig& e : site.locations)
+                    if (!runs && e.exact && e.kind != HandlerKind::static_ && refuse::segment_matches(p.tail.front(), std::string_view(e.path).substr(e.path.rfind('/') + 1))) runs = &e;
+            n.text = n.site + ": " + preset + "location " + s.path + " (handler = \"deny\") answers 404 " + (below.empty() ? "for no path" : "below " + below + " alone") + ": " + takes +
+                     ", so " + (below.empty() ? "a " : "any other ") + s.path + " path is answered there";
+            n.fix = runs ? "refuse = [\"*" + s.path + "\"] would refuse " + runs->path + ", which the site runs: name the directories, refuse = [\"/DIR/**/*" + s.path +
+                               "\"] (managed: rules.refuse), or leave those paths to what answers them now"
+                         : "refuse = [\"*" + s.path + "\"] (managed: rules.refuse) answers 404 for them wherever they are, and the location can go";
+        } else {
+            n.text = n.site + ": no path reaches " + preset + "location " + s.path + " (handler = \"" + s.handler + "\"): " + takes;
+            n.fix = "for it to answer in a directory, write that directory as a location of files (path = \"/assets/\"); otherwise remove it";
+        }
+        out.push_back(std::move(n));
+    }
+}
+
 std::vector<AccessNotice> access_notices(const Config& cfg) {
     std::vector<AccessNotice> out;
     Cidr loop4, loop6;
@@ -4410,6 +4449,7 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
                                    "' answers 404 for it: it is not public; " +
                                    (r->preset ? "take it out of public_archives, or give the file a name the preset does not refuse"
                                               : "take it out of one of the two (refuse to keep it from everyone, public_archives to publish it)")});
+        suffix_notices(site, out);
         // A script below an alias (docs/design-refusals.md 14.2): its location looks for it under its own
         // root, not the alias, as nginx's does without ^~. Said where one would take such a path and no
         // pattern refuses it.

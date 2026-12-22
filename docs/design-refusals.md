@@ -190,7 +190,9 @@ a `try_files` target or a script the site runs is refused at load, as today.
 
 This is today's order with two changes: `final` is gone, and a prefix that runs something wins over
 a suffix (step 2). No location refuses anything but the suffix deny of 7.3, so no location's
-refusals can be dropped by another.
+refusals can be dropped by another. A `/` that runs something takes that deny's paths too: said at
+load, in the error log and in health with the pattern to write (`suffix_location_not_asked`, the
+alpha.164 report's F1).
 
 ### 7.3 The three cases, written out
 

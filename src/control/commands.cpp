@@ -1272,6 +1272,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         }
         const LocationConfig& loc = Router::location(site, path);
         steps.push(path + ": " + describe(loc));
+        if (!loc.exact && !loc.suffix && loc.kind != HandlerKind::static_)
+            for (const LocationConfig& s : site.locations)
+                if (s.suffix && s.handler == "deny" && Router::suffix_hit(path, s.path))
+                    steps.push(path + ": the location " + s.path + " (suffix), a deny, is not asked: " + loc.path + " runs something and takes its whole subtree; a path never answered is a line of refuse");
         json::Value lj = json::Value::object().set("path", loc.path).set("match", loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix").set("handler", loc.handler);
         if (!loc.script_dir.empty()) lj.set("scripts_only_directly_in", loc.script_dir);
         if (const std::string from = from_of(loc); !from.empty()) lj.set("from", from);

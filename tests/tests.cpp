@@ -21581,6 +21581,102 @@ static void test_preset_copy() {
     fs::remove_all(dir);
 }
 
+// A suffix location under a "/" that runs something is asked for no path outside a directory of files
+// (docs/design-refusals.md 7.2: such a prefix takes its whole subtree since 0.1.0-alpha.164). A deny there
+// answered 404 before and its paths are the application's now, which nothing said (the alpha.164 report, F1).
+static void test_suffix_never_asked() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-unasked-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    for (const char* d : {"w/public", "w/core", "sites.d"}) fs::create_directories(dir / d);
+    std::ofstream(dir / "w" / "index.php") << "x";
+    const std::string head = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\n";
+    const std::string php = "php = { socket = \"unix:/run/php/fpm.sock\" }\n";
+    auto location = [](const char* path, const char* more) { return std::string("[[site.location]]\npath = \"") + path + "\"\n" + more; };
+    const std::string proxied = location("/", "upstream = \"http://127.0.0.1:18529\"\n");
+    const std::string deny_sql = location(".sql", "match = \"suffix\"\nhandler = \"deny\"\n"), deny_php = location(".php", "match = \"suffix\"\nhandler = \"deny\"\n");
+    auto notes = [&](const std::string& text, std::string* fix = nullptr) {
+        std::ofstream(dir / "a.toml") << text;
+        std::string out;
+        try {
+            const Config c = load_config(dir / "a.toml");
+            for (const AccessNotice& n : access_notices(c))
+                if (n.code == "suffix_location_not_asked") {
+                    out += (out.empty() ? "" : "\n") + n.severity + ": " + n.text;
+                    if (fix) *fix = n.fix;
+                }
+        } catch (const std::exception& e) {
+            return std::string("load: ") + e.what();
+        }
+        return out;
+    };
+    auto says = [&](const std::string& text, std::initializer_list<std::string_view> needles) {
+        std::string fix;
+        const std::string note = notes(text, &fix);
+        bool ok = !fix.empty();
+        for (const std::string_view n : needles) ok = ok && (note + "\n" + fix).find(n) != std::string::npos;
+        if (!ok) std::printf("  suffix never asked, wanted \"%s\": %s\n    fix: %s\n", std::string(*needles.begin()).c_str(), note.c_str(), fix.c_str());
+        CHECK(ok);
+    };
+    // The report's site, and the pattern that does what the deny did.
+    says(head + deny_sql + proxied, {"warning: a.test: ", ".sql", "location /", "\"proxy\"", "refuse = [\"*.sql\"]"});
+    CHECK_EQ(notes(head + "refuse = [\"*.sql\"]\n" + deny_sql + proxied), std::string());
+    // Asked as before where "/" is files, and where a longer prefix alone runs something.
+    CHECK_EQ(notes(head + deny_sql), std::string());
+    CHECK_EQ(notes(head + deny_sql + location("/api/", "upstream = \"http://127.0.0.1:18529\"\n")), std::string());
+    // One directory of files left: the deny answers there and nowhere else, which its line does not say.
+    says(head + deny_sql + location("/assets/", "root = \"w\"\n") + proxied, {"warning: ", "below /assets/ alone", "refuse = [\"*.sql\"]"});
+    // app = "node" proxies "/": what its preset refuses stays refused, the site's own .php deny is not asked.
+    const std::string node = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\napp = \"node\"\nupstream = \"http://127.0.0.1:18529\"\n";
+    says(node + deny_php, {"warning: ", ".php", "refuse = [\"*.php\"]"});
+    CHECK_EQ(notes(node), std::string());
+    CHECK_EQ(notes(node + deny_sql), std::string());
+    // One that answers with files or runs scripts is told as information, and only when no path is left to it:
+    // a directory of files beside the application is how such a site is written.
+    const std::string css_files = location(".css", "match = \"suffix\"\nroot = \"w\"\n");
+    says(node + css_files, {"info: ", "no path reaches", ".css", "location /", "path = \"/assets/\""});
+    CHECK_EQ(notes(node + css_files + location("/assets/", "root = \"w\"\n")), std::string());
+    // An entry point beside it: "*.php" would refuse the script the site runs, so another line is offered.
+    const std::string entry = location("/index.php", "match = \"exact\"\nhandler = \"fastcgi\"\n");
+    says(head + php + entry + deny_php + proxied, {"warning: ", "*.php", "/index.php", "/**/*.php"});
+    CHECK(notes(head + php + entry + deny_php + proxied).find("refuse = [\"*.php\"]") == std::string::npos);
+    // A preset's own, named as the preset's: WordPress behind a "/" of the site's that is proxied runs no script but there.
+    says(head + "app = \"wordpress\"\n" + php + proxied, {"info: ", "the wordpress preset's location .php"});
+    for (const char* app : {"wordpress", "laravel", "drupal", "grav", "php"}) CHECK_EQ(notes(head + "app = \"" + app + "\"\n" + php), std::string());
+    // Scripts of one directory: the prefix that takes that directory is the one named.
+    says(head + "app = \"drupal\"\n" + php + location("/core/", "upstream = \"http://127.0.0.1:18529\"\n"), {"info: ", "location /core/"});
+    // The managed site of the report: every .php but the entry point refused by rules, "/" proxied by root.
+    {
+        std::ofstream(dir / "m.toml") << "include = [\"sites.d/*.toml\"]\n";
+        control::SiteSpec spec;
+        spec.domain = "m.test";
+        spec.app = "php";
+        spec.https = "none";
+        spec.root = (dir / "w").string();
+        spec.php_socket = "unix:/run/php/fpm.sock";
+        spec.listen_plain = "127.0.0.1:18080";
+        json::Value given, normalised;
+        std::string err;
+        CHECK(json::parse(R"({"entry_points":["/index.php"]})", given, err));
+        CHECK_EQ(control::check_rules(given, spec, normalised), std::string());
+        spec.rules = normalised;
+        std::ofstream(dir / "sites.d" / "m.test.toml") << control::render_site(spec, "2026-12-22");
+        std::ofstream(dir / "sites.d" / "m.test.root.toml") << "site = \"m.test\"\n[[location]]\npath = \"/\"\nupstream = \"http://127.0.0.1:18529\"\n";
+        const Config c = load_config(dir / "m.toml");
+        CHECK(c.held_back.empty());
+        bool said = false;
+        for (const AccessNotice& n : access_notices(c)) said = said || (n.code == "suffix_location_not_asked" && n.severity == "warning" && n.site == "m.test" && n.text.find("m.test.root.toml") != std::string::npos);
+        CHECK(said);
+        // Health says it with the same words and its own fix; path_check names the location that was not asked.
+        std::string perr;
+        const json::Value v = control::path_check(c, c.sites[0], "/x.php", perr);
+        CHECK_EQ(std::string(v.get("decision")), std::string("proxied"));
+        CHECK(v["steps"].dump().find("the location .php (suffix), a deny, is not asked") != std::string::npos);
+        CHECK(control::path_check(c, c.sites[0], "/x.txt", perr)["steps"].dump().find("is not asked") == std::string::npos);
+    }
+    fs::remove_all(dir);
+}
+
 // A refusal is a line of `refuse` and nothing else (docs/design-refusals.md step 4, 2026-12-22): `final`,
 // `deny_suffixes`, a deny on an exact or prefix location and a managed site's rules.private are gone, each
 // refused at load with the line that says it now where the administrator would look for it.
@@ -23349,6 +23445,7 @@ int main() {
     test_parser_prefixes();
     test_has_ending();
     test_preset_refusals();
+    test_suffix_never_asked();
     test_refusals_are_refuse();
     test_preset_copy();
     test_never_served();

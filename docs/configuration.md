@@ -1553,7 +1553,20 @@ and so did agensio before 0.1.0-alpha.164: such a path went to the site's `.php`
 it from the site's root, or on `app = "laravel"`, `"grav"` and `"drupal"` answered 404 (since
 alpha.163, as it does for any script but theirs). A `/` that runs something takes every path no
 exact location or longer prefix takes, so its suffix locations are asked only below a longer static
-prefix.
+prefix. `-t`, the error log and health say so for each (`suffix_location_not_asked`,
+0.1.0-alpha.165): a warning for a deny, whose paths the application then answers, with the pattern
+that refuses them everywhere, and a line of information for any other that no path reaches:
+
+```toml
+[[site.location]]
+path = "/"
+upstream = "http://127.0.0.1:3000"
+
+[[site.location]]            # warned: /dump.sql goes to the application; refuse = ["*.sql"] answers 404
+path = ".sql"
+match = "suffix"
+handler = "deny"
+```
 
 A suffix location takes its ending in any case and with trailing dots, as `refuse` compares: `/x.PHP`, `/x.Php/extra` and `/x.php.` are `.php` paths. One that runs
 scripts (`fastcgi`, `cgi`) runs only a script whose name ends with its ending as written, and
