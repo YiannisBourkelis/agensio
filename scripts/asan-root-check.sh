@@ -31,7 +31,7 @@
 # Output in bench/tmp/asan-root-check/: build.log, <suite>.log, reports/<suite>.<pid>, summary.txt.
 #
 # usage: scripts/asan-root-check.sh [-j JOBS] [-i IMAGE] [-k] [suite ...]
-#   -j  build jobs (default: the cores, or the free memory in GB when that is less)
+#   -j  build jobs (default: scripts/build-jobs.sh's, the cores or the free memory in GB when that is less)
 #   -i  the image (default agensio-devbox:latest; protection runs in agensio-devbox:host)
 #   -k  keep the copies of the tree (bench/tmp/asan-root-check/tree-<suite>/); removed otherwise
 #   suites: pools provision tasks control install trash files site-user protection (default: all;
@@ -57,12 +57,7 @@ docker image inspect "$IMAGE" > /dev/null 2>&1 || {
   echo "  docker build -t agensio-devbox --build-arg UID=$(id -u) --build-arg GID=$(id -g) -f bench/docker/Dockerfile.devbox bench/docker"
   exit 2
 }
-if [ -z "$JOBS" ]; then
-  JOBS=$(nproc)
-  avail_gb=$(awk '/^MemAvailable:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null)
-  [ -n "$avail_gb" ] && [ "$avail_gb" -lt "$JOBS" ] && JOBS=$avail_gb
-  [ "$JOBS" -ge 1 ] || JOBS=1
-fi
+[ -n "$JOBS" ] || JOBS=$(scripts/build-jobs.sh)
 
 OUT=$ROOT/bench/tmp/asan-root-check
 OWNER=$(id -u):$(id -g)

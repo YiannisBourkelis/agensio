@@ -16,7 +16,9 @@
 #   fedora    the packages row's .rpm installed on the day's Fedora and checked, as the job does
 #   arch      scripts/arch-check.sh (its logs in bench/tmp/arch-check/)
 # The rows build at once: one build waits on a few large files at its end, so two take 84 s where
-# one takes 66 (2026-11-18, 24 threads); the whole check takes about as long as its arch row.
+# one takes 66 (2026-11-18, 24 threads); the whole check takes about as long as its arch row, four
+# minutes. They share the jobs scripts/build-jobs.sh gives (2026-12-22), so the three together hold
+# no more memory than one build on every core.
 #
 # The working tree is packed as it is (tracked files and new ones git does not ignore, so a change
 # not committed yet is checked, as release.sh's version bump is) and never mounted. Logs in
@@ -25,7 +27,8 @@
 # usage: scripts/release-check.sh [--version V] [-j JOBS]
 #   --version  the version every build must report (release.sh passes the one it tags); by default
 #              AGENSIO_VERSION_STRING in CMakeLists.txt
-#   -j         build jobs in each row (default ninja's own)
+#   -j         build jobs in each row (default $CMAKE_BUILD_PARALLEL_LEVEL, else a third of what scripts/build-jobs.sh
+#              gives one build, since three run at once)
 # Exit 0 when every row passed. Needs docker and the network (images, asio, the packages' dependencies).
 set -uo pipefail
 
@@ -134,6 +137,7 @@ while [ $# -gt 0 ]; do
     *) echo "usage: scripts/release-check.sh [--version V] [-j JOBS]"; exit 2 ;;
   esac
 done
+[ -n "$JOBS" ] || JOBS=$(scripts/build-jobs.sh 3)
 [ -n "$version" ] || version=$(sed -n 's/^set(AGENSIO_VERSION_STRING "\([^"]*\)").*/\1/p' CMakeLists.txt)
 command -v docker > /dev/null || { echo "release-check: needs docker"; exit 2; }
 

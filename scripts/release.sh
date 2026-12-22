@@ -17,7 +17,7 @@
 #   --no-push commit and tag, do not push
 #   --no-check tag without scripts/release-check.sh: the workflow's jobs (Ubuntu 22.04 with
 #             GCC 12, Debian 13, Fedora, Arch) are then first met on GitHub, after the tag.
-#             The check takes about three minutes and needs docker and the network; it
+#             The check takes about four minutes and needs docker and the network; it
 #             stops the run before the commit when a job would fail (0.1.0-alpha.147's
 #             packages job did, on GCC 12, and that release had no Debian 12, Ubuntu or
 #             Fedora package and no APT update).
@@ -126,7 +126,7 @@ if [ -n "$pre" ]; then rpm_release="0.1.$pre"; else rpm_release="1"; fi
 say "  packaging/rpm/agensio.spec  upstream_version -> $version, Version -> $base, Release -> $rpm_release, changelog entry"
 say "  CHANGELOG.md             date of the $version section -> $today"
 if [ $check = 1 ]; then
-    say "  check: build and unit tests here, then scripts/release-check.sh (the workflow's jobs in containers, about 3 min)"
+    say "  check: build and unit tests here, then scripts/release-check.sh (the workflow's jobs in containers, about 4 min)"
 else
     say "  check: build and unit tests here only (--no-check: the workflow's jobs are first met on GitHub)"
 fi
@@ -158,7 +158,7 @@ sed -i -E "s/^## $version( \(.*\))?\s*$/## $version ($today)/" CHANGELOG.md
 
 # 5. Build and test with the new version string.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
-cmake --build build > /dev/null
+cmake --build build -j "${CMAKE_BUILD_PARALLEL_LEVEL:-$(scripts/build-jobs.sh)}" > /dev/null
 built=$(build/agensio -v | awk '{print $2}')
 [ "$built" = "$version" ] || fail "binary says $built after the bump"
 build/agensio_tests | tail -1

@@ -18,7 +18,9 @@ proposal. Before every tag: the suites (unit, integration, reload, pools, contro
 builds without OpenSSL and without libxcrypt (link and unit tests; see "Build and run"), the
 release workflow's build jobs (`scripts/release-check.sh`, which `scripts/release.sh` runs itself
 unless given `--no-check`: on the working tree, each job in its own image and all at once, about
-three minutes, nothing on GitHub; `packages` on Ubuntu 22.04 with GCC 12 and OpenSSL 3.0, the
+four minutes, nothing on GitHub, the three builds sharing the jobs `scripts/build-jobs.sh` gives, one a core
+or one a free gigabyte: with every core each they ran 72 compilers and the kernel ended the owner's editor
+halfway through alpha.164's release; `packages` on Ubuntu 22.04 with GCC 12 and OpenSSL 3.0, the
 oldest a release meets: alpha.147's did not build there, a library member assumed from GCC 12 that
 only GCC 14 has, and its APT repository was not updated; `debian13`; `fedora` installing the `.rpm`;
 and `arch`, `scripts/arch-check.sh`, the newest: the tag of alpha.144 met OpenSSL 4.1 there), and
@@ -180,7 +182,8 @@ cmake -S . -B build-notls -G Ninja -DCMAKE_BUILD_TYPE=Release -DAGENSIO_TLS=OFF 
 cmake -S . -B build-nobr -G Ninja -DCMAKE_BUILD_TYPE=Release -DAGENSIO_BROTLI=OFF  # without libbrotli (or -DAGENSIO_ZSTD=OFF): that coding not offered, a configuration naming it refused
 cmake -S . -B build-noauth -G Ninja -DCMAKE_BUILD_TYPE=Release -DXCRYPT_LIBRARY=/nonexistent  # as without libxcrypt: no passwords
 (cd build && cpack -G DEB)                 # the .deb (packaging/, tests/package.sh runs it in the root devbox)
-scripts/release-check.sh                   # the release workflow's build jobs on the working tree, each in its image (docker, ~3 min)
+scripts/release-check.sh                   # the release workflow's build jobs on the working tree, each in its image (docker, ~4 min)
+scripts/build-jobs.sh [BUILDS]             # the build jobs the scripts above and below start: a core each, or a free gigabyte each when that is less
 scripts/arch-check.sh                      # its arch row alone: the package from the working tree as the release job builds it
 scripts/tsan-check.sh                      # by hand, not part of the release check: unit, integration and reload under ThreadSanitizer (docker, ~10 min)
 scripts/asan-root-check.sh                 # by hand, not part of the release check: the nine root suites against the sanitizer build, reports in files (docker, ~1 min once built)

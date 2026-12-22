@@ -11,7 +11,7 @@
 # inside the container, and the logs come back to bench/tmp/arch-check/.
 #
 # usage: scripts/arch-check.sh [-j JOBS]
-#   -j  build jobs (default $CMAKE_BUILD_PARALLEL_LEVEL, else ninja's own)
+#   -j  build jobs (default $CMAKE_BUILD_PARALLEL_LEVEL, else scripts/build-jobs.sh's)
 # Exit 0 when every check passed. Needs docker and the network (the image's packages).
 set -uo pipefail
 
@@ -97,6 +97,7 @@ JOBS=${CMAKE_BUILD_PARALLEL_LEVEL:-}
 while getopts "j:" opt; do
   case $opt in j) JOBS=$OPTARG ;; *) exit 2 ;; esac
 done
+[ -n "$JOBS" ] || JOBS=$(scripts/build-jobs.sh)
 command -v docker > /dev/null || { echo "arch-check: needs docker"; exit 2; }
 tag=$(sed -n 's/^_tag=//p' packaging/arch/PKGBUILD)
 [ -n "$tag" ] || { echo "arch-check: no _tag in packaging/arch/PKGBUILD"; exit 2; }
