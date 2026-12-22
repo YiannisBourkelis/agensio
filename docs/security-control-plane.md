@@ -222,6 +222,65 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-22, the release check of 0.1.0-alpha.164, before the tag, on 42addda2 and the bench scripts' commit
+after it (the series since alpha.163, from the test VPS's report on it and the first two steps of
+`docs/design-refusals.md`: a suffix location takes its ending in any case and with trailing dots; a prefix
+location that runs something takes its whole subtree; the Node unit's `HOSTNAME`; texts of the control plane;
+an HTTP/3 answer cut short named by the byte the access log counts). No finding. The release build: unit,
+integration (936 checks, the cookbook, the rewrite suite, isolation, `shared-pool.sh`, `proxy-streaming.sh`,
+`h3-attacks.py` and the rest inside it), reload (33), pools (29), provision (69), tasks (155), control (33),
+install (31), trash (27), files (30), site-user (30), protection (33), auth (59, in `agensio-devbox:php`),
+isolation (53) and Pebble (21) pass; the builds without OpenSSL, without libxcrypt, without libbrotli and
+without libzstd link and pass their unit tests. The sanitizer build (`build-asan`, GCC 14): unit, integration,
+reload (33) and Pebble (21) clean, with `log_path` set and no report written; `scripts/asan-root-check.sh`, the
+nine root suites (pools 29, provision 69, tasks 155, control 33, install 31, trash 28, files 30, site-user 30,
+protection 33), clean. `scripts/tsan-check.sh` was not run: nothing in the series touches what two threads
+share. The release workflow's jobs (`scripts/release-check.sh -j 8`): packages (Ubuntu 22.04, GCC 12, OpenSSL
+3.0.2) 8, Debian 13 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 98 compiler warnings on
+Arch; 972 s, eleven minutes of them the day's packages for the Arch image. `scripts/fuzz-all.sh -t 300`, every
+target (twenty-eight, twenty-four at once, one process each): 0.63 G runs, no finding. The A/B against
+alpha.163 in the devbox: `bench/ab.sh v0.1.0-alpha.163 -2 -P -A -C -r 3` (`ab-20261222-110653.md`) 0.955 to
+1.029; `-3 -r 3` (`ab-20261222-113124.md`) the HTTP/3 rows 1.006, 1.022, 1.033 and 1.013, the static rows
+0.981 to 1.007; the machine 11 % busy on average beside them, the server and its load included. The
+code-layout check (`bench/layout.sh`, eleven copies of each binary, the server pinned alone on a core):
+`layout-20261222-113650.md` reads 1.034 and 1.048 of alpha.163's cycles on the HTTP/3 rows at ten and sixty-four
+streams with the same instructions (43.7 to 52.7 and 21.4 to 31.0 instruction-cache misses), 0.986 on the h2c
+row; the same source built in another directory (`layout-20261222-114309.md`) 1.006, 1.021 and 0.981, the new
+side at the same cycles both times (2674 and 2673, 3143 and 3168) and the base's median 3 % higher, so the
+code's layout and not one build's: named to the owner, nothing done about it. The build of the step after the
+tag (`layout-20261222-114816.md`) reads 1.002 and 0.991 on the HTTP/3 rows and 1.036 on h2c.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 14.62 M | 681 | clean |
+| fuzz_auth_users | 19.28 M | 497 | clean |
+| fuzz_chunked | 83.98 M | 63 | clean |
+| fuzz_compressed_body | 0.76 M | 606 | clean |
+| fuzz_cron_lines | 9.24 M | 120 | clean |
+| fuzz_dotenv | 1.28 M | 2362 | clean |
+| fuzz_fcgi | 56.88 M | 96 | clean |
+| fuzz_fields | 4.69 M | 588 | clean |
+| fuzz_h2_bodies | 0.03 M | 9816 | clean |
+| fuzz_h2_conn | 0.68 M | 12545 | clean |
+| fuzz_hpack | 2.29 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.38 M | 466 | clean |
+| fuzz_http_head | 48.08 M | 152 | clean |
+| fuzz_json | 8.07 M | 556 | clean |
+| fuzz_linre | 0.06 M | 2608 | clean |
+| fuzz_log_line | 5.28 M | 775 | clean |
+| fuzz_parser | 43.66 M | 281 | clean |
+| fuzz_path | 9.47 M | 236 | clean |
+| fuzz_php_constraint | 14.16 M | 814 | clean |
+| fuzz_qpack | 7.49 M | 646 | clean |
+| fuzz_quic_conn | 0.41 M | 1879 | clean |
+| fuzz_quic_packet | 23.28 M | 217 | clean |
+| fuzz_redirect | 4.82 M | 1232 | clean |
+| fuzz_refuse | 3.35 M | 875 | clean |
+| fuzz_response_headers | 0.24 M | 5232 | clean |
+| fuzz_rewrite | 0.10 M | 3627 | clean |
+| fuzz_sql_scan | 6.41 M | 158 | clean |
+| fuzz_transport_params | 264.55 M | 211 | clean |
+
 2026-12-21, the release check of 0.1.0-alpha.161, before the tag, on 6d897222 with the working tree's change
 of `site_dir_create`, committed before the tag, and the fix it led to (the series since alpha.160, from the
 test VPS's reports on it: a response header rule's path as a pattern, `match = "regex"`, with the presets'

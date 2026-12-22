@@ -1,0 +1,6 @@
+# started on Tue Dec 22 11:50:26 2026
+
+21647072121,,instructions:u,1782495071,100.00,2.63,insn per cycle
+8231424679,,cycles:u,1782495071,100.00,,
+56796861,,L1-icache-load-misses,1782495071,100.00,,
+14450811708,,de_no_dispatch_per_slot.no_ops_from_frontend:u,1782495071,100.00,,
