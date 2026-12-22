@@ -4483,7 +4483,11 @@ under `tightened`; a file others could write, one with a second hard link, or an
 owner is refused with the `chown`/`chmod` line under `run_as_root`, and `health` reports
 `site_env_unsafe`, for the directory and for each site's file (the helper checks the files
 for it, read-only, since the server cannot look inside root's directory), and a deleted
-site's file as `site_env_orphan`. A file others can read counts as a warning, with the
+site's file as `site_env_orphan`. A file that already holds a name the site's unit sets (`HOSTNAME`
+on a Node site, from before 0.1.0-alpha.164 refused it, or by root's hand) is
+`site_env_overrides_unit`, a warning with the names and never a value: systemd takes the file's over
+the unit's (`systemd.exec(5)`, `EnvironmentFile=`), so the application may listen on every address;
+`site-env-set NAME --unset HOSTNAME`, then `site-service NAME install` and `restart`. A file others can read counts as a warning, with the
 advice to rotate what it holds, when its directory is open to others too, and as info when
 the directory is root's alone. Whatever closes an open directory (a task or `site_env` on
 any site) makes every file in it that others could read 0600 in the same pass and records

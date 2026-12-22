@@ -115,12 +115,15 @@ std::string generated_note(std::string_view name, bool replaced) {
     return "";
 }
 
+bool set_by_unit(std::string_view app, std::string_view n) {
+    if (app == "node") return n == "HOST" || n == "HOSTNAME" || n == "PORT" || n == "NODE_ENV";
+    return binary_app(app) && (n == "SERVER_HOST" || n == "SERVER_PORT" || n == "APP_BASE_PATH");
+}
+
 std::string check_change_for_app(std::string_view app, const Change& change) {
     const bool node = app == "node", binary = binary_app(app);
     if (!node && !binary) return "";
-    auto refused = [&](std::string_view n) {
-        return node ? n == "HOST" || n == "HOSTNAME" || n == "PORT" || n == "NODE_ENV" : n == "SERVER_HOST" || n == "SERVER_PORT" || n == "APP_BASE_PATH";
-    };
+    auto refused = [&](std::string_view n) { return set_by_unit(app, n); };
     auto why = [&](std::string_view n) {
         return std::string(n) + " is set by agensio for a " + (node ? "Node" : "Laravel Rust or Laravel Go") +
                " site (the application listens on the upstream's loopback address" + (node ? ", in production" : ", from its own directory") +
@@ -834,7 +837,7 @@ json::Value apply(const std::string& dir, std::string_view site, unsigned owner,
     return out;
 }
 
-json::Value inspect(const std::string& dir, unsigned owner, const std::vector<std::string>& sites) {
+json::Value inspect(const std::string& dir, unsigned owner, const std::vector<std::string>& sites, const std::map<std::string, std::string>& apps) {
     json::Value found = json::Value::array(), orphans = json::Value::array(), present = json::Value::array(), exposed_now = json::Value::object();
     const json::Value none = json::Value::object().set("ok", true).set("sites", json::Value::array()).set("orphans", json::Value::array())
                                  .set("present", json::Value::array()).set("exposed", json::Value::object());
@@ -895,6 +898,16 @@ json::Value inspect(const std::string& dir, unsigned owner, const std::vector<st
                 break;
             }
         if (refused) continue;
+        if (const auto app = apps.find(site); app != apps.end()) {
+            std::string names, quoted;
+            for (const auto& v : vars)
+                if (set_by_unit(app->second, v.name)) names += (names.empty() ? "" : ", ") + v.name, quoted += (quoted.empty() ? "\"" : ", \"") + v.name + "\"";
+            if (!names.empty())
+                found.push(json::Value::object().set("site", site).set("severity", "warn").set("code", "site_env_overrides_unit")
+                               .set("problem", path + " sets " + names + ", which agensio's unit for " + site + " sets: the file's value wins, so the application may listen on an "
+                                                   "address or port, or run in a mode, that is not the site's; one that listens on every address is open to the network past the server")
+                               .set("fix", "site_env_set " + site + " with unset: [" + quoted + "], then site_service " + site + " install, which writes the unit again, and restart"));
+        }
         if (dir_open && readable) {
             // Readable by others right now: recorded, so the warning outlives the directory's
             // closing (which the next task or site_env does, for any site).

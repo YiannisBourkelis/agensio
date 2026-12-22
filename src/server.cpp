@@ -1291,10 +1291,10 @@ json::Value Server::health_with(const std::vector<control::Finding>& more) {
         } else {
 #ifndef _WIN32
             std::vector<std::string> sites;
+            std::map<std::string, std::string> apps;
             for (const auto& s : cfg.sites)
-                if (proxy_app(s.app) && !s.server_names.empty() && std::find(sites.begin(), sites.end(), s.server_names.front()) == sites.end())
-                    sites.push_back(s.server_names.front());
-            extra = control::env_findings(appenv::inspect(appenv::dir_of(cfg.config_path), ::geteuid(), sites));
+                if (proxy_app(s.app) && !s.server_names.empty() && apps.emplace(s.server_names.front(), s.app).second) sites.push_back(s.server_names.front());
+            extra = control::env_findings(appenv::inspect(appenv::dir_of(cfg.config_path), ::geteuid(), sites, apps));
 #endif
         }
     }

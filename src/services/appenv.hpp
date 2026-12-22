@@ -16,6 +16,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,8 +65,10 @@ struct Change {
     std::vector<std::string> generate;  // a random secret under each name that is missing
 };
 std::string parse_change(const json::Value& body, Change& out);
+// A name agensio's unit for a site on `app` sets itself, listed below.
+bool set_by_unit(std::string_view app, std::string_view name);
 // What a preset sets in its unit and its environment file must not override (systemd lets an
-// EnvironmentFile win over Environment=): for app = "node", HOST, PORT and NODE_ENV, which bind
+// EnvironmentFile win over Environment=): for app = "node", HOST, HOSTNAME, PORT and NODE_ENV, which bind
 // the application to the upstream's loopback address; for app = "laravel-rust" and "laravel-go"
 // (docs/design-site-operations.md 28.3), SERVER_HOST and SERVER_PORT, for the same reason, and
 // APP_BASE_PATH, the unit's working directory; their SERVER_SHUTDOWN_TIMEOUT only in whole seconds
@@ -132,7 +135,10 @@ std::string fingerprint_key_of(const std::string& dir, unsigned owner);
 // problem. Ledger entries of a name with neither a site nor a file are pruned here. The
 // directory itself is health's own check; a file others can read under a directory open to
 // others is a warning (it may have leaked), under a closed one only info.
-json::Value inspect(const std::string& dir, unsigned owner, const std::vector<std::string>& sites);
+// `apps` (site: its app) adds the names a file sets that the site's unit sets too (set_by_unit): a
+// problem with "code": "site_env_overrides_unit".
+json::Value inspect(const std::string& dir, unsigned owner, const std::vector<std::string>& sites,
+                    const std::map<std::string, std::string>& apps = {});
 
 // Applies a change as the calling process, which is `owner`: the directory is created 0700
 // when missing, the file written to a temporary name, synced and renamed into place 0600,

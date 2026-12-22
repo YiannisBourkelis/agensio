@@ -3010,7 +3010,8 @@ std::vector<Finding> env_findings(const json::Value& inspected) {
         // the chown, chmod and rm lines only (2026-09-27 report: it steered an agent to hand
         // the user a terminal for a tool call).
         const std::string fix(f.get("fix"));
-        out.push_back(Finding{std::string(f.get("severity")), "site_env_unsafe", std::string(f.get("site")), std::string(f.get("problem")),
+        const std::string code = f["code"].is_string() ? std::string(f.get("code")) : "site_env_unsafe";
+        out.push_back(Finding{std::string(f.get("severity")), code, std::string(f.get("site")), std::string(f.get("problem")),
                               fix.empty() ? std::string("fix the file as root, or remove it and set the variables again with site_env_set")
                               : fix.starts_with("site_env_set") ? fix : "as root: " + fix});
     }

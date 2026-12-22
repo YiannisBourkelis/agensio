@@ -1150,8 +1150,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   at the edge (`kNodeRefused`, `kNodeRefusedEndings`); `npm_ci` and `npm_run` (a script of
   package.json by name) from `runtimes.node` with npm's cache and config in the account's
   home; the site field `entry` (`check_entry`, guessed by `install::guess_node_entry`), the
-  unit running root's node on it with `HOST`/`PORT` from the upstream, which
-  `appenv::check_change_for_app` keeps out of a Node site's environment;
+  unit running root's node on it with `HOST`/`HOSTNAME`/`PORT` from the upstream, which
+  `appenv::check_change_for_app` keeps out of a Node site's environment (`set_by_unit`; one already in
+  the file is health's `site_env_overrides_unit`, alpha.165);
   `install::node_range_matches` reads `engines.node`. Security page row 33.
   `tests/kuma-install.sh` (the `agensio-devbox:node` image, real Kuma 2.5.5).
   `app = "rails"` is the proxy preset plus its tasks and credential

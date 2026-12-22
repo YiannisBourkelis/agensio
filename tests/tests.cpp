@@ -6432,6 +6432,34 @@ static void test_appenv() {
         CHECK(!control::schedule_background_finding("lv.test", "x", "", 0, at_now - 60, at_now));
     }
     CHECK(inspect(envdir + "-none", me, {"ok.test"})["sites"].items().empty());
+    // A variable the site's unit sets, in the file from before site_env_set refused it (HOSTNAME until
+    // 0.1.0-alpha.164) or by root's hand: systemd takes the file's over the unit's, so the application may
+    // listen on every address, and nothing said so (the alpha.164 report, F4).
+    {
+        const std::string udir = envdir + "-unit";
+        fs::create_directory(udir);
+        fs::permissions(udir, fs::perms::owner_all);
+        auto put = [&](const char* site, const char* text) {
+            std::ofstream(udir + "/" + site + ".env") << text;
+            fs::permissions(udir + "/" + site + ".env", rw);
+        };
+        put("node.test", "HOSTNAME=0.0.0.0\nPORT=3000\nDATA_DIR=/srv/data\n");
+        put("go.test", "SERVER_HOST=0.0.0.0\n");
+        put("clean.test", "DATA_DIR=/srv/data\n");
+        put("rails.test", "HOSTNAME=rails.internal\n");  // its unit sets none of them
+        const auto found = control::env_findings(
+            inspect(udir, me, {"node.test", "go.test", "clean.test", "rails.test"},
+                    {{"node.test", "node"}, {"go.test", "laravel-go"}, {"clean.test", "node"}, {"rails.test", "rails"}}));
+        CHECK_EQ(found.size(), std::size_t{2});
+        if (found.size() == 2) {
+            const control::Finding& n = found[0];
+            CHECK(n.severity == "warn" && n.code == "site_env_overrides_unit" && n.site == "node.test" && n.message.find("HOSTNAME, PORT") != std::string::npos);
+            CHECK(n.message.find("0.0.0.0") == std::string::npos && n.message.find("DATA_DIR") == std::string::npos);  // no value, no other name
+            CHECK(n.fix.find("unset: [\"HOSTNAME\", \"PORT\"]") != std::string::npos && n.fix.find("site_service node.test install") != std::string::npos);
+            CHECK(found[1].code == "site_env_overrides_unit" && found[1].site == "go.test" && found[1].message.find("SERVER_HOST") != std::string::npos);
+        }
+        fs::remove_all(udir);
+    }
     // Which sites have a file (site_delete names the file only then).
     std::vector<std::string> present;
     for (const auto& p : in["present"].items()) present.emplace_back(p.str());

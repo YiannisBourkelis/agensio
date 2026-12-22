@@ -112,6 +112,13 @@
   directories of files where the deny still answers. A location that serves or runs something is
   named, as information, when no path is left to it. `path-check` says it for the path asked. Which
   location answers is unchanged.
+- **Health names a variable in a site's environment that overrides its unit**
+  (`site_env_overrides_unit`; the test VPS's report on alpha.164, F4). `site_env_set` refuses `HOST`,
+  `HOSTNAME`, `PORT` and `NODE_ENV` on a Node site, and `SERVER_HOST`, `SERVER_PORT` and
+  `APP_BASE_PATH` on a Laravel Rust or Laravel Go site, but one that was in the file before, or that
+  root wrote, stayed, and systemd takes the file's value over the unit's: an application whose
+  `HOSTNAME` had been set to every address went on listening there after the unit said loopback. The
+  warning gives the names, never a value, and the calls that settle it.
 - **A path taken out of a managed site's `rules.refuse` waits for a person's approval.** Adding a
   pattern only makes the site answer less, and is made at once as before; taking `/data/` or
   `/config.php` out has the site answer what it refused, and one call of an agent did it. The change

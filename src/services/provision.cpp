@@ -26,6 +26,7 @@
 #include <iterator>
 #include <ctime>
 #include <algorithm>
+#include <map>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -2528,11 +2529,11 @@ void close_all_but(int keep) {
                     try {
                         const Config fresh = load_config(cfg.config_path);
                         std::vector<std::string> sites;
+                        std::map<std::string, std::string> apps;
                         for (const auto& s : fresh.sites)
-                            if (proxy_app(s.app) && !s.server_names.empty() &&
-                                std::find(sites.begin(), sites.end(), s.server_names.front()) == sites.end())
+                            if (proxy_app(s.app) && !s.server_names.empty() && apps.emplace(s.server_names.front(), s.app).second)
                                 sites.push_back(s.server_names.front());
-                        reply = appenv::inspect(appenv::dir_of(cfg.config_path), 0, sites);
+                        reply = appenv::inspect(appenv::dir_of(cfg.config_path), 0, sites, apps);
                     } catch (const std::exception& e) {
                         reply.set("ok", false).set("error", e.what());
                     }
