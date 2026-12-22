@@ -2075,12 +2075,13 @@ fs::path site_file(const Config& cfg, std::string_view domain) { return sites_di
 
 // 2026-12-21, the alpha.160 report's F5: a dry run answered ok for a change the reload then refused for
 // the site's root additions file, which only the loader reads with the site.
-std::string load_refusal(const Config& running, const fs::path& file, const std::string& text) {
+std::string load_refusal(const Config& running, const fs::path& file, const std::string& text, Config* loaded) {
     const FileText replace{file, text};
     try {
-        const Config next = load_config(running.config_path, &running, false, &replace);
+        Config next = load_config(running.config_path, &running, false, &replace);
         for (const auto& h : next.held_back)
             if (fs::path(h.file).lexically_normal() == file.lexically_normal()) return h.error;
+        if (loaded) *loaded = std::move(next);
     } catch (const std::exception& e) {
         return e.what();
     }

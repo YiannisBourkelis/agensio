@@ -2103,7 +2103,8 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         // report's F5: this answered ok for a change the reload refused); a person approving a change is
         // never asked about one that fails, since the queue stores what this answers ok.
         const std::string text = control::render_site(spec, now_stamp());
-        if (const std::string why = control::load_refusal(cfg, file, text); !why.empty()) {
+        Config loaded;
+        if (const std::string why = control::load_refusal(cfg, file, text, &loaded); !why.empty()) {
             problems.push_back({"load_refused", "the reload would refuse the file this change writes, so the change would be undone: " + why, "", true, json::Value()});
             blocking = true;
         }
@@ -2111,6 +2112,10 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
                             .set("would_write", text).set("problems", problems_json(problems))
                             .set("run_as_root", commands_of(problems, false)).set("spec", spec.to_json()).set("warnings", warnings)
                             .set("hsts_note", ctx.note.empty() ? json::Value() : json::Value(ctx.note));
+        // What the load notes of the site, as the change's own answer carries it (the alpha.162 report's
+        // F4: a pattern noted header_pattern_plain_name in path_check's preview and after the change, and
+        // nothing in this answer, which the user confirms by).
+        add_redirect_notes(r, loaded, spec.domain);
         if (helper_fixes_all(problems, backend_->provision_available())) r.set("helper_fixes", true);
         reply(s, 200, r);
         return false;

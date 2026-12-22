@@ -23,6 +23,12 @@
   preset answers 404 (WordPress's `readme.html`, `docs/configuration.md` 5). And a location of a
   root additions file that a preset's check refuses, this one or one below a directory the preset
   never answers, is that file's to correct in health's fix; the second said `site-update` until now.
+- **A `site_update` dry run carries what the load notes of the site.** Since alpha.161 the dry run
+  loads the whole configuration as the reload would, and then answered nothing of what that load
+  noted: a pattern rule that keeps `immutable` on a name with no hash in it gave
+  `header_pattern_plain_name` in `path_check`'s preview and in the change's answer, and empty
+  `warnings` in the dry run the user confirms by (the alpha.162 test host's F4). It now carries
+  `response_header_notes`, `redirect_notes` and `rewrite_notes` as the change's answer does.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

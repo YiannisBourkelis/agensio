@@ -14189,6 +14189,13 @@ static void test_load_refusal() {
     // A text that does not parse, and one that loads: the file on disk read by neither.
     CHECK(control::load_refusal(cfg, file, "[[site]\n").find("p.test.toml:1") != std::string::npos);
     CHECK(control::load_refusal(cfg, file, site + "index = [\"start.html\"]\n").empty());
+    // What the load notes of the site comes with it, for the dry run's answer (the alpha.162 report's F4:
+    // response_header_notes were in path_check's preview and the change's answer, not in its dry run).
+    Config loaded;
+    CHECK(control::load_refusal(cfg, file, site + "[[site.response_headers]]\npath = \"/\"\nset = { \"X-XSS-Protection\" = \"1; mode=block\" }\n",
+                                &loaded).empty());
+    const SiteConfig* noted = control::find_site(loaded, "p.test");
+    CHECK(noted && noted->header_notes.size() == 1 && noted->header_notes[0].first == "header_xss_protection");
     std::ifstream in(file);
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == site);
     fs::remove_all(dir);
