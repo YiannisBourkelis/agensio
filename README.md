@@ -28,6 +28,8 @@ report what you find.
 
 See [CLAUDE.md](CLAUDE.md) for the design and measurements, [docs/ROADMAP.md](docs/ROADMAP.md)
 for what comes next, and [docs/legacy-analysis.md](docs/legacy-analysis.md) for its 2018 ancestor.
+These and the design notes the changelog names (`docs/design-*.md`) are in the source repository,
+not in the package, which carries the guides.
 
 ## Build
 

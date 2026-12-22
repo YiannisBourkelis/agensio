@@ -4,7 +4,8 @@ The control API, `agensio ctl` and the MCP bridge (`docs/configuration.md` secti
 `docs/mcp.md`) are the one part of agensio that changes the server. This page lists the
 threat model from the roadmap, the rule that answers each threat, where the rule lives,
 and the test that proves it. Reviewed 2026-09-19 for the pre-alpha; every later change
-under `src/control/` updates the row it touches.
+under `src/control/` updates the row it touches. The design notes it names (`docs/design-*.md`)
+and the sources are in the source repository, not in the package.
 
 ## Threat model
 

@@ -1788,7 +1788,10 @@ responses; a port published through docker-proxy is out of reach of that fix, so
 
 Failures are logged with a reason and a fix hint (socket owner/group/mode against
 agensio's uid, the script php-fpm could not open, bytes seen before a child closed) and
-appear in the JSON access log as `upstream`.
+appear in the JSON access log as `upstream`. A 404 that agensio answers for a script without asking
+php-fpm has its reason there too: `fastcgi:no_script`, no such file, or `fastcgi:other_spelling`, a
+script asked for in another spelling than the location's ending (`/x.PHP`, `/x.php.`, section 6). A
+`cgi` location says `cgi:no_script` and `cgi:other_spelling`.
 
 A script that sets its own `Content-Length` (a download script) is held to it, buffered or
 streamed, as nginx holds it (0.1.0-alpha.149): an answer shorter than the length it declares is
