@@ -1405,7 +1405,9 @@ A preset never overrides what the site writes itself:
   `deny_suffixes` and its `serves_only` endings taken as `allow_suffixes` when the location names
   none, and is `final` as the shield is, so the `.php` location never reaches below it (since
   0.1.0-alpha.161: before, a location written there without `final` refused `.php` by its endings
-  while the `.php` location ran the script first); and one below a directory the preset never answers (`never_served_directories`: Grav's
+  while the `.php` location ran the script first; `final = false` written on it is refused at
+  load since 0.1.0-alpha.163, where it was made final without a word); and one below a directory
+  the preset never answers (`never_served_directories`: Grav's
   `logs/`, `cache/`) is refused at load. Before, the longest prefix won with only what it wrote: a
   managed site's cache rule on Grav's `user/themes/` served the themes' `blueprints.yaml`,
   `README.md` and twig templates with a week's public lifetime (the alpha.119 report). An exact

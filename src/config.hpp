@@ -95,6 +95,7 @@ struct LocationConfig {
     bool suffix = false;
     bool final = false;  // prefix only (nginx ^~): when it is the longest prefix match, suffix locations are skipped
     bool path_only = false;  // nothing but its path (and match) written: refused where it would replace a preset's prefix or suffix (apply_preset)
+    bool final_off = false;  // final = false written: refused below a preset's shield, which makes such a location final (apply_preset)
     // Suffix only, the key scripts_only_directly_in: the script (the path up to the ending) must sit
     // directly in this directory, "/" for the root, "/core/" for Drupal's core entry points; "" =
     // anywhere. The Drupal preset writes two, after Drupal's own .htaccess, which refuses PHP below

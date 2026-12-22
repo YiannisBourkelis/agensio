@@ -3446,6 +3446,17 @@ static void test_presets() {
     const Config barecfg = load_config(dir / "wpbare.toml");
     CHECK(Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").origin.empty() &&
           Router::location(barecfg.sites[0], "/wp-content/uploads/x.jpg").deny_suffixes.empty() && Router::location(barecfg.sites[0], "/own/x").path == "/own/");
+    // final = false on a location below a shield is refused (2026-12-21, the alpha.162 report's F9): such a
+    // location is final, as the shield is, and it was made so without a word. final = true there loads; at
+    // the shield's own path the location takes the directory as written, final = false with it.
+    CHECK(bare_refused("[[site.location]]\npath = \"/wp-content/uploads/pub/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = false\n",
+                       "the location /wp-content/uploads/pub/ says final = false, and it lies below /wp-content/uploads/, which the wordpress "
+                       "preset shields"));
+    write("wpfinal.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                          "[[site.location]]\npath = \"/wp-content/uploads/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = false\n"
+                          "[[site.location]]\npath = \"/wp-includes/pub/\"\ntry_files = [\"$uri\", \"=404\"]\nfinal = true\n");
+    const Config finalcfg = load_config(dir / "wpfinal.toml");
+    CHECK(!Router::location(finalcfg.sites[0], "/wp-content/uploads/x.jpg").final && Router::location(finalcfg.sites[0], "/wp-includes/pub/x.jpg").final);
     // handler = "deny" on a prefix answers 404 for every path below it (docs/configuration.md 6), a
     // script too: it is final (2026-12-21; the alpha.160 report, found while reproducing F2). Before,
     // /private/a.txt was 404 and the .php location ran /private/evil.php. An exact or suffix deny is

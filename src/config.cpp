@@ -704,6 +704,7 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         loc.path.erase(0, 1);  // the leading '/' only marks it as a path; ".php" is what is matched
     }
     loc.final = t["final"].value_or(false);
+    if (const auto f = t["final"].value<bool>()) loc.final_off = !*f;
     if (loc.final && (loc.exact || loc.suffix)) fail(where + ": 'final' applies to prefix locations only");
     if (t.contains("deny_suffixes")) {
         loc.deny_suffixes = string_list(t["deny_suffixes"], (where + ".deny_suffixes").c_str());
@@ -1483,6 +1484,11 @@ void apply_preset(SiteConfig& site, const std::string& where) {
                                                     "write your own at " + dir + ", or remove the preset");
         const Shield* owner = nearest_shield(preset, loc.path, false);
         if (!owner || !preset_at(owner->path)) continue;
+        if (loc.final_off)  // the alpha.162 report's F9: it was made final all the same, without a word
+            throw LocationError(loc.origin, where + ": the location " + named(loc) + " says final = false, and it lies below " + owner->path +
+                                                ", which the " + site.app + " preset shields: a location there is final, as the shield is, so that "
+                                                "no .php location runs a script below it; remove final = false, or write your own location at " +
+                                                owner->path + ", which takes the directory as written");
         PresetRefusals r = refusals_of(preset, owner);
         for (const auto& e : r.deny)
             if (std::find(loc.deny_suffixes.begin(), loc.deny_suffixes.end(), e) == loc.deny_suffixes.end()) loc.deny_suffixes.push_back(e);

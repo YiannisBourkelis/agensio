@@ -49,6 +49,12 @@
   was cut, the cause (the read's error, or the file ending there), and that the connection was
   closed or the stream reset with INTERNAL_ERROR. A streamed answer whose source fails, an
   application's, is logged as before.
+- **`final = false` on a location below a directory a preset shields is refused.** Since alpha.161
+  such a location is final, as the shield is, so that the `.php` location never runs a script below
+  it, and a `final = false` written there was made `true` without a word (the alpha.162 test host's
+  F9). The load now refuses it and names the two ways: remove the line, or write the site's own
+  location at the shield's path, which takes the directory as written. `final = true` there, or no
+  `final`, loads as before.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.
