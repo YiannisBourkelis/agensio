@@ -1478,10 +1478,21 @@ locations below, each marked `# rules: ...`; they can only narrow what the prese
 
 ## 6. Locations, the reference
 
-Precedence: `exact` matches first, then `suffix` locations (an ending such as `.php`,
-matched at the end of the path or before a `/`), then the longest `prefix`; an implicit
-`/` prefix with the site's settings always exists. A prefix location with `final = true`
-(nginx `^~`) that is the longest prefix match shields its subtree from suffix locations.
+Precedence: `exact` matches first; then the longest `prefix`, when it runs something
+(`handler = "fastcgi"`, `"proxy"` or `"cgi"`), takes its whole subtree; then `suffix` locations (an
+ending such as `.php`, matched at the end of the path or before a `/`); then the longest `prefix`.
+An implicit `/` prefix with the site's settings always exists. A prefix location with
+`final = true` (nginx `^~`) that is the longest prefix match shields its subtree from suffix
+locations as well.
+
+So `/api/x.php` and `/api/x.php/y` below a proxied `/api/` go to the origin, as Apache's
+`ProxyPass` and Caddy's `reverse_proxy` send them, and `/cgi-bin/x.php` below a `cgi` location is
+that directory's script. nginx asks its `.php` regular expression first unless the prefix has `^~`,
+and so did agensio before 0.1.0-alpha.164: such a path went to the site's `.php` location, which ran
+it from the site's root, or on `app = "laravel"`, `"grav"` and `"drupal"` answered 404 (since
+alpha.163, as it does for any script but theirs). A `/` that runs something takes every path no
+exact location or longer prefix takes, so its suffix locations are asked only below a longer static
+prefix.
 
 A suffix location takes its ending in any case and with trailing dots, as `refuse` and
 `deny_suffixes` compare: `/x.PHP`, `/x.Php/extra` and `/x.php.` are `.php` paths. One that runs

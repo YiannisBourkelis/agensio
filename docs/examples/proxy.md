@@ -449,7 +449,6 @@ user = "shop"
 [[site.location]]
 path = "/api/"
 upstream = "http://127.0.0.1:4000/"   # the trailing / replaces the prefix: /api/rooms reaches the service as /rooms
-final = true                          # nothing PHP-like under /api/: /api/export.php goes to the service too
 ```
 
 **What it does.** A request under `/api/` goes to the service with `/api/` replaced by the
@@ -461,18 +460,18 @@ without a path on the upstream the service's redirects already carry the prefix,
 address changes (`http://127.0.0.1:4000/api/rooms/7` becomes
 `https://shop.example.com/api/rooms/7`; before 0.1.0-alpha.62 it became `/api/api/rooms/7`).
 
-Two things are easy to get wrong. A PHP site's `.php` location is checked before any prefix,
-so without `final = true` a request for `/api/export.php` runs PHP (or is a `404`) instead of
-reaching the service. And a prefix matches characters, not path segments: `/api` without the
-slash is not under `/api/` and WordPress answers it, while a location written `/api` would also
-take `/apidocs` and `/api-keys`. The site's access rules, passwords and refused paths are
+A proxied prefix takes everything below it, a `.php` path too: `/api/export.php` goes to the
+service, never to the site's PHP (before 0.1.0-alpha.164 it needed `final = true` here, or PHP ran
+it or answered 404). What is easy to get wrong: a prefix matches characters, not path segments:
+`/api` without the slash is not under `/api/` and WordPress answers it, while a location written
+`/api` would also take `/apidocs` and `/api-keys`. The site's access rules, passwords and refused paths are
 checked before any location, so they cover `/api/` too.
 
 **Check it.**
 
 ```sh
 agensio ctl path-check shop.example.com /api/rooms         # goes to the application (location /api/, proxy)
-agensio ctl path-check shop.example.com /api/export.php    # the same, because of final
+agensio ctl path-check shop.example.com /api/export.php    # the same: the proxied prefix takes its whole subtree
 agensio ctl path-check shop.example.com /api               # WordPress
 ```
 
@@ -487,7 +486,6 @@ site = "shop.example.com"
 [[location]]
 path = "/api/"
 upstream = "http://127.0.0.1:4000/"
-final = true
 EOF
 agensio reload
 agensio ctl site shop.example.com     # root_additions: the file and the location it added

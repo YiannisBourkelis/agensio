@@ -344,7 +344,7 @@ section of `docs/configuration.md` that explains the key.
 | key | type | default | meaning | applies | via | doc |
 |---|---|---|---|---|---|---|
 | `path` | string | (required) | The path this location matches. | reload | site file | 6 |
-| `match` | enum: prefix \| exact \| suffix | prefix | How path matches: a prefix (longest wins), the exact path, or an ending such as .php, taken in any case and with trailing dots; a location that runs scripts runs only a script whose name ends with its ending as written, and answers 404 to any other spelling. | reload | site file | 6 |
+| `match` | enum: prefix \| exact \| suffix | prefix | How path matches: a prefix (longest wins), the exact path, or an ending such as .php, taken in any case and with trailing dots; a location that runs scripts runs only a script whose name ends with its ending as written, and answers 404 to any other spelling. An exact location decides first; then the longest prefix, when it runs something (fastcgi, proxy, cgi), takes its whole subtree (/api/x.php below a proxied /api/ goes to the origin); then an ending; then the longest prefix. | reload | site file | 6 |
 | `root` | path | the site's root | A different document root for this location. | reload | site file | 6 |
 | `alias` | path | (none) | Serve this directory in place of the matched prefix. | reload | site file | 6 |
 | `index` | list | the site's (a CGI location: index.cgi) | Index files for this location. | reload | site file | 6 |

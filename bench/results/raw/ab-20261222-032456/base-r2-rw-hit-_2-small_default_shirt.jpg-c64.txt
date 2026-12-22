@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8086/2-small_default/shirt.jpg
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   184.64us   85.59us   5.16ms   88.71%
+    Req/Sec    87.85k     3.18k   91.98k    73.53%
+  1781739 requests in 5.10s, 2.00GB read
+Requests/sec: 349374.70
+Transfer/sec:    400.83MB

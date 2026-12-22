@@ -1564,10 +1564,10 @@ deny_suffixes = [".php", ".phtml", ".phar", ".inc"]   # the endings the suffix l
 ```
 
 **What it does.** Locations are chosen in this order: an exact match, then a suffix location,
-then the longest prefix, except that a longest prefix with `final = true` keeps the suffix
-locations out. So `/`, final, keeps every path of the site static, and `/forms/`, the longest
-prefix for everything below it and not final, lets `/forms/send.php` and `/forms/` (its
-`index.php`) run.
+then the longest prefix, except that a longest prefix with `final = true`, or one that runs
+something (a proxy, FastCGI or CGI location), keeps the suffix locations out. So `/`, final,
+keeps every path of the site static, and `/forms/`, the longest prefix for everything below it
+and not final, lets `/forms/send.php` and `/forms/` (its `index.php`) run.
 
 What is easy to get wrong: a static site sends every file it holds, a `.php` included, as a
 download with its source. The suffix location takes `.php` in any case and with trailing dots and

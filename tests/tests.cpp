@@ -19481,6 +19481,54 @@ static void test_drupal_php_rule() {
     CHECK(std::find(root.deny_suffixes.begin(), root.deny_suffixes.end(), ".sh") != root.deny_suffixes.end());
 }
 
+// A prefix location that runs something (proxy, FastCGI, CGI) takes its whole subtree, a .php path
+// too, as Apache's ProxyPass and Caddy's reverse_proxy do (docs/design-refusals.md 7.2 step 2; the test
+// VPS's report on alpha.163, F4: /api/x.php/y below a proxied /api/ was the Laravel preset's 404). A
+// static prefix still leaves a .php to the suffix locations, and a final one keeps them out.
+static void test_running_prefix_takes_subtree() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-runprefix-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "app" / "public");
+    std::ofstream(dir / "app" / "public" / "index.php") << "<?php";
+    const std::string locs =
+        "[[site.location]]\npath = \"/api/\"\nupstream = \"http://127.0.0.1:4000/\"\n"
+        "[[site.location]]\npath = \"/fc/\"\nhandler = \"fastcgi\"\n"
+        "[[site.location]]\npath = \"/cgi-bin/\"\nhandler = \"cgi\"\n"
+        "[[site.location]]\npath = \"/docs/\"\n";
+    std::ofstream(dir / "l.toml") << "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\napp = \"laravel\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + locs;
+    std::ofstream(dir / "p.toml") << "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\napp = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n" + locs;
+    const Config lc = load_config(dir / "l.toml"), pc = load_config(dir / "p.toml");
+    fs::remove_all(dir);
+    auto at = [](const SiteConfig& s, std::string_view path) {
+        const LocationConfig& l = Router::location(s, path);
+        const std::string k = l.kind == HandlerKind::proxy ? "proxy" : l.kind == HandlerKind::fastcgi ? "fastcgi" : l.kind == HandlerKind::cgi ? "cgi"
+                              : l.handler == "deny" ? "deny" : "static";
+        return k + " " + l.path;
+    };
+    for (const Config* c : {&lc, &pc}) {
+        const SiteConfig& s = c->sites[0];
+        const std::string app = s.app;
+        auto want = [&](std::string_view path, std::string_view expected) {
+            const std::string got = at(s, path);
+            if (got != expected) std::printf("  running prefix (%s): %s went to %s, not %s\n", app.c_str(), std::string(path).c_str(), got.c_str(), std::string(expected).c_str());
+            CHECK(got == expected);
+        };
+        want("/api/x.php", "proxy /api/");
+        want("/api/x.php/y", "proxy /api/");
+        want("/api/rooms", "proxy /api/");
+        want("/fc/x.php", "fastcgi /fc/");
+        want("/cgi-bin/x.php", "cgi /cgi-bin/");
+        want("/index.php", app == "laravel" ? "fastcgi /index.php" : "fastcgi .php");  // an exact location still decides first
+        // A static prefix leaves a .php to the suffix locations: Laravel's refuses it, php's runs it.
+        want("/docs/x.php", app == "laravel" ? "deny .php" : "fastcgi .php");
+        // path_check describes the same request: the proxy handler answers it.
+        std::string err;
+        const json::Value pcheck = control::path_check(*c, s, "/api/x.php/y", err);
+        if (std::string(pcheck.get("decision")) != "proxied") std::printf("  running prefix (%s): path_check: %s\n", app.c_str(), std::string(pcheck.get("summary")).c_str());
+        CHECK(std::string(pcheck.get("decision")) == "proxied" && std::string(pcheck.get("summary")).find("location /api/ (prefix, proxy)") != std::string::npos);
+    }
+}
+
 // The refused-endings rule, with the spellings a live host served as source.
 // HTTP/2 framing, settings, the shared field rules and HPACK (RFC 7541 appendix C).
 static std::string unhex(std::string_view hex) {
@@ -22674,6 +22722,7 @@ int main() {
     test_mcp_arguments();
     test_mcp_path_arguments();
     test_suffix_spellings();
+    test_running_prefix_takes_subtree();
     test_drupal_php_rule();
     test_refusal_finding();
     test_protection();

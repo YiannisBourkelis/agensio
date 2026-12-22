@@ -1,0 +1,5 @@
+# started on Tue Dec 22 03:43:22 2026
+
+9673704732,,instructions:u,2027003823,100.00,2.16,insn per cycle
+4479615918,,cycles:u,2027003823,100.00,,
+176443820,,L1-icache-load-misses,2027003823,100.00,,

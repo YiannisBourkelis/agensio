@@ -209,8 +209,10 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   `openssl_compat.hpp` (the OpenSSL calls whose spelling differs between 3.0 and 4.1, each
   behind one function held to the old call by the unit tests, and `asn1_utf8`, an ASN.1 string as
   text as OpenSSL's name checks read one; nothing of it runs per request),
-  `router.hpp/.cpp` (`Router`: site by Host, then `Router::location`: exact before
-  prefix, longest prefix first, implicit `/` last; an exact `.php` location also takes its
+  `router.hpp/.cpp` (`Router`: site by Host, then `Router::location`: exact, then the longest
+  prefix when it runs something (proxy, FastCGI, CGI: its whole subtree, alpha.164, the
+  alpha.163 report's F4), then suffix, then the longest prefix, implicit `/` last; `final` keeps
+  the suffixes out of a static prefix; an exact `.php` location also takes its
   script's path-info form, `LocationConfig::script_exact`, alpha.109; `try_files` fallbacks
   re-enter it, at most 8 hops; a suffix takes its ending in any case and with trailing dots, the
   spelling as written searched inline and the others in `router_spellings.cpp`, linked after the

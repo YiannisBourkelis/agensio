@@ -15,6 +15,16 @@
   two spellings of one ending are one location (`duplicate location`). `path_check` says so of such a
   path; the access log's `upstream` field reads `fastcgi:other_spelling` or `cgi:other_spelling`.
   Step 1 of `docs/design-refusals.md`.
+- **A prefix location that runs something takes its whole subtree.** A `.php` path below a `proxy`,
+  `fastcgi` or `cgi` prefix location went to the site's `.php` suffix location, since a suffix
+  location was asked before a prefix one: run from the site's root, or since alpha.163 a 404 on
+  `app = "laravel"`, `"grav"` and `"drupal"` (the test VPS's report on alpha.163, F4:
+  `/api/x.php/y` below a proxied `/api/`). Such a prefix, when it is the longest that matches, now
+  takes the path, as Apache's `ProxyPass` and Caddy's `reverse_proxy` do: `/api/x.php` goes to the
+  origin, `/cgi-bin/x.php` is that directory's script. This corrects alpha.163's entry, which named
+  the 404 as intended. A `/` that runs something takes every path no exact location or longer prefix
+  takes, so a site whose `/` is proxied has its suffix locations asked only below a longer static
+  prefix. Step 2 of `docs/design-refusals.md`.
 
 ## 0.1.0-alpha.163 (2026-12-22)
 

@@ -1,0 +1,5 @@
+# started on Tue Dec 22 03:43:29 2026
+
+9939727679,,instructions:u,2024542703,100.00,2.23,insn per cycle
+4453071416,,cycles:u,2024542703,100.00,,
+186112040,,L1-icache-load-misses,2024542703,100.00,,

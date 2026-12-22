@@ -3,8 +3,8 @@
 Status: proposed 2026-12-22, after the alpha.162 report's question about `final = false` on a deny
 location (2026-12-21), a second opinion from another agent, and a check of the model against
 fourteen frameworks' own server rules. The owner's decisions are in section 5. Four bugs found on
-the way were fixed first, each its own commit, and are in alpha.163 (section 6). Step 1 of section
-12 is built for alpha.164; the rest of sections 7 to 13 is not.
+the way were fixed first, each its own commit, and are in alpha.163 (section 6). Steps 1 and 2 of
+section 12 are built for alpha.164; the rest of sections 7 to 13 is not.
 
 ## 1. The problem
 
@@ -362,9 +362,10 @@ reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
    hand-written site with a `.php` FastCGI location and no refused endings, `/x.PHP` was sent as a
    file and is a 404; an ending that ends in `.` is refused at load, and two spellings of one ending
    are one location. Gate: A/B.
-2. **A prefix that runs something takes its subtree** (7.2 step 2). Behaviour: `/api/x.php` below a
-   proxied `/api/` goes to the origin, as Apache's `ProxyPass` and Caddy's `reverse_proxy` send it;
-   on Laravel, Grav and Drupal it has been a 404 since c272. Gate: A/B.
+2. **A prefix that runs something takes its subtree** (7.2 step 2; built for alpha.164, the
+   alpha.163 report's F4). Behaviour: `/api/x.php` below a proxied `/api/` goes to the origin, as
+   Apache's `ProxyPass` and Caddy's `reverse_proxy` send it; on Laravel, Grav and Drupal it has been
+   a 404 since c272. `Router::location` returns such a prefix as it returns a `final` one. Gate: A/B.
 3. **The presets' refusals become `refuse` patterns** (sections 8 and 8.1), with the cap of 8.2, the
    origins in `--explain`, `site_show` and `path_check`, and `presets_list` listing the patterns in
    place of `no_php_under`, `never_served_directories` and `never_served`. Behaviour: a location a

@@ -4156,8 +4156,9 @@ check "SIGTERM stops the server with exit 0; no sanitizer report in its stderr" 
 # One worker here: the FastCGI pool limits are per worker, so the 503 check needs both
 # requests on the same worker.
 sed 's/^workers = .*/workers = 1/; s/^default = true/default = true\nsymlinks = "deny"\nhidden_files = true/; s/^max_requests_per_connection = .*/max_requests_per_connection = 2\nbody_timeout = 1/; s/^access = \(.*\)/access = \1\nformat = "json"/' bench/tmp/agensio-test.toml > bench/tmp/agensio-test2.toml
-# A ".php" suffix location on the plain site (suffix beats prefix, like an nginx regex
-# location, so it lives in this instance where no aliased PHP prefix must win).
+# A ".php" suffix location on the plain site: it takes a .php below a static prefix (/app/x.php),
+# like an nginx regex location, and none below a FastCGI prefix (/php/), which takes its own subtree
+# (docs/design-refusals.md 7.2; before 0.1.0-alpha.164 the suffix location took /php/params.php too).
 python3 - bench/tmp/agensio-test2.toml <<'PY'
 import sys
 path = sys.argv[1]
@@ -4191,7 +4192,9 @@ if [ -n "$FPM_PID" ]; then
   check "php: suffix location under the site root" "hello GET 5" "$(curl -sS 'http://127.0.0.1:8080/hello.php?x=5')"
   check "php: the executed script never shows its source" "no-source" "$(curl -sS http://127.0.0.1:8080/hello.php | grep -q '<?php' && echo LEAK || echo no-source)"
   check "php: suffix location with PATH_INFO" "hello GET 6" "$(curl -sS 'http://127.0.0.1:8080/hello.php/more/path?x=6')"
-  check "php: suffix beats prefix (documented, like nginx regex)" "yes" "$(curl -sS 'http://127.0.0.1:8080/app/x.php' | grep -q '404 Not Found' && echo yes)"
+  check "php: suffix beats a static prefix (documented, like nginx regex)" "yes" "$(curl -sS 'http://127.0.0.1:8080/app/x.php' | grep -q '404 Not Found' && echo yes)"
+  check "php: a FastCGI prefix takes a .php below it (its alias's script), never the suffix location (the alpha.163 report's F4)" "yes" \
+    "$(curl -sS 'http://127.0.0.1:8080/php/params.php?f4=1' | grep -q '"QUERY_STRING":"f4=1"' && echo yes)"
   cp tests/php/slow.php bench/www/slow.php
   curl -sS -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8080/slow.php?s=1' > bench/tmp/q1.txt &
   QPID=$!
