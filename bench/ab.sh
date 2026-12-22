@@ -108,6 +108,8 @@
 # AB_BASE_BIN and AB_NEW_BIN (environment): two binaries to compare in place of a build of the base
 # ref and build/agensio, for two builds of one source made otherwise (a profile-guided build against
 # a plain one, 2026-12-19); nothing is built, the ref only labels the base, and the results say so.
+# Every round starts a fresh copy of each binary: byte-identical copies differ by a few percent on the
+# HTTP/2 and HTTP/3 rows, each the same from run to run (2026-12-22, bench/layout.sh's header).
 # The metric is server CPU microseconds per request (CPU time of the agensio process over
 # wrk's request count). Summary goes to bench/results/ab-<stamp>.md, raw wrk output to
 # bench/results/raw/ab-<stamp>/. Paste the summary table into the commit message.
@@ -527,7 +529,8 @@ start() {  # binary
     done
     [ $SIDE_COMP = 1 ] || echo "  (this side has no response_compression: no comp rows)"
   fi
-  (cd "$BENCH" && exec "$1" -c "$cfg") >>"$RAW/server.log" 2>&1 &
+  rm -f "$BENCH/tmp/ab-copy"; cp "$1" "$BENCH/tmp/ab-copy"
+  (cd "$BENCH" && exec "$BENCH/tmp/ab-copy" -c "$cfg") >>"$RAW/server.log" 2>&1 &
   PID=$!
   for _ in $(seq 1 50); do nc -z 127.0.0.1 8080 2>/dev/null && nc -z 127.0.0.1 8443 2>/dev/null && break; sleep 0.1; done
   nc -z 127.0.0.1 8080 2>/dev/null || { echo "server did not start: $1"; cat "$RAW/server.log"; exit 1; }
@@ -544,7 +547,7 @@ start() {  # binary
   fi
 }
 stop() { [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true; PID=""; sleep 0.3; }
-trap 'stop; [ -n "$UP_PID" ] && kill "$UP_PID" 2>/dev/null; [ -n "$FPM_PID" ] && kill "$FPM_PID" 2>/dev/null; true' EXIT
+trap 'stop; rm -f "$BENCH/tmp/ab-copy"; [ -n "$UP_PID" ] && kill "$UP_PID" 2>/dev/null; [ -n "$FPM_PID" ] && kill "$FPM_PID" 2>/dev/null; true' EXIT
 cpu_seconds() {  # user + system CPU of the server process
   if [ -d /proc ]; then
     awk -v tck="$(getconf CLK_TCK)" '{ printf "%.3f", ($14+$15)/tck }' "/proc/$PID/stat"

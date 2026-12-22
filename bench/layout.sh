@@ -5,11 +5,12 @@
 # instructions, cycles, L1 instruction-cache misses and the dispatch slots the front end left empty
 # (AMD's de_no_dispatch_per_slot.no_ops_from_frontend, where the CPU counts it), each a request.
 # The server runs alone on one core with its SMT sibling idle (the two share the instruction cache)
-# and h2load on CPUs of other cores, the binaries alternated in one session: rounds of one binary
-# agree within 4 % this way on a quiet machine, where the A/B's swing 9 %
-# (bench/results/h3-layout-20261219.md); with other work on the machine they spread as far, so the
-# ratio of the medians is read beside each round's cycles, which the table prints. More cycles with
-# the same instructions is where the code lies, not what it does.
+# and h2load on CPUs of other cores, the binaries alternated in one session. Every run starts a fresh
+# copy of its binary: byte-identical copies of one binary differ in cycles, 3 % over six of them and 9 %
+# over twenty-two, and each keeps its own figure from run to run, so one file a side measured the copy
+# as much as the code (bench/results/h2c-row-20261222-063056.md, layout-20261222-075520.md). The ratio
+# is of the medians over the copies, read beside each copy's cycles, which the table prints. More
+# cycles with the same instructions is where the code lies, not what it does.
 #
 # bench/ab.sh <base> -3 must have run first: it leaves the base's build under bench/tmp/ab/<commit>/
 # and the HTTP/3 configuration in bench/tmp/ab-agensio-h3.toml.
@@ -18,14 +19,15 @@
 # --cap-add PERFMON:
 #   bench/layout.sh BASE_BINARY [-n NEW_BINARY] [-r ROUNDS] [-d SECONDS] [-s CPU] [-l CPUS]
 #   -n  the new side (default build/agensio)
-#   -r  rounds (default 3); -d  seconds counted a run, after a second of warm-up (default 4)
+#   -r  rounds, a fresh copy of each side in every one (default 11: the medians of eleven copies agree
+#       within 2 % between two sets); -d  seconds counted a run, after a second of warm-up (default 2)
 #   -s  the server's CPU (default 2); -l  h2load's CPUs (default 3,4,5,16: other cores of the
 #       same CCD on the Ryzen 9 9900X, where CPU n and n+12 share a core); neither may be the
 #       server's sibling
 set -uo pipefail
 export LC_ALL=C
 BASE=${1:?the base binary}; shift
-ROOT=$(pwd); NEW=$ROOT/build/agensio; ROUNDS=3; SECS=4; SCPU=2; LCPUS=3,4,5,16
+ROOT=$(pwd); NEW=$ROOT/build/agensio; ROUNDS=11; SECS=2; SCPU=2; LCPUS=3,4,5,16
 while getopts "n:r:d:s:l:" o; do
   case $o in n) NEW=$OPTARG ;; r) ROUNDS=$OPTARG ;; d) SECS=$OPTARG ;; s) SCPU=$OPTARG ;; l) LCPUS=$OPTARG ;; *) exit 2 ;; esac
 done
@@ -43,10 +45,11 @@ RAW=$ROOT/bench/results/raw/layout-$STAMP; mkdir -p "$RAW"
 OUT=$ROOT/bench/results/layout-$STAMP.md
 
 PID=""
-trap '[ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null' EXIT
+trap '[ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null; rm -f "$B/layout-copy"' EXIT
 measure() {  # row side round binary url streams
   local req
-  (cd "$ROOT/bench" && exec taskset -c "$SCPU" "$4" -c "$B/ab-agensio-h3.toml") > "$RAW/$2-server.log" 2>&1 & PID=$!
+  rm -f "$B/layout-copy"; cp "$4" "$B/layout-copy"
+  (cd "$ROOT/bench" && exec taskset -c "$SCPU" "$B/layout-copy" -c "$B/ab-agensio-h3.toml") > "$RAW/$2-server.log" 2>&1 & PID=$!
   for _ in $(seq 1 100); do curl -sk -o /dev/null "$5" && break; sleep 0.05; done
   local load=(taskset -c "$LCPUS" "$H2LOAD_H3"); [ "$1" != h2c ] && load+=(--alpn-list=h3)
   "${load[@]}" -D 1 -c64 -m"$6" -t4 "$5" > /dev/null 2>&1
@@ -88,11 +91,11 @@ rel() { case $1 in "$ROOT"/*) echo "${1#"$ROOT"/}" ;; *) echo "$1" ;; esac; }
   echo
   echo "- Machine: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //'); $(. /etc/os-release && echo "$PRETTY_NAME") (container), kernel $(uname -r)"
   echo "- Base: $("$BASE" --version 2>/dev/null | head -n 1) at \`$(rel "$BASE")\`; new: $("$NEW" --version 2>/dev/null | head -n 1) at \`$(rel "$NEW")\`, commit $(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse --short HEAD 2>/dev/null)$(git -c safe.directory="$ROOT" -C "$ROOT" diff --quiet 2>/dev/null || echo ' with the working tree'"'"'s changes')"
-  echo "- Command: \`bench/layout.sh $(rel "$BASE") -n $(rel "$NEW") -r $ROUNDS -d $SECS -s $SCPU -l $LCPUS\` (as root in agensio-devbox-perf); one worker on CPU $SCPU (its sibling idle), h2load on CPUs $LCPUS with 4 threads, the cached 1 KB page, $SECS s a run after a second of warm-up, base and new alternated, the median of $ROUNDS rounds"
+  echo "- Command: \`bench/layout.sh $(rel "$BASE") -n $(rel "$NEW") -r $ROUNDS -d $SECS -s $SCPU -l $LCPUS\` (as root in agensio-devbox-perf); one worker on CPU $SCPU (its sibling idle), h2load on CPUs $LCPUS with 4 threads, the cached 1 KB page, $SECS s a run after a second of warm-up, base and new alternated, a fresh copy of the binary for every run, the median of $ROUNDS rounds"
   echo "- Counted with \`perf stat -e $EVENTS -p <server>\` around h2load, divided by h2load's requests; raw in \`bench/results/raw/layout-$STAMP/\`"
   echo "- The machine's load average (one minute) before the first row and after the last: $LOAD0 and $LOAD1, the second with the run's own server and load generator in it"
   echo
-  echo "| the row | user instructions a request, base / new | user cycles, base / new (each round) | cycles, new / base | L1 instruction-cache misses, base / new | slots the front end left empty, base / new | |"
+  echo "| the row | user instructions a request, base / new | user cycles, base / new (each copy) | cycles, new / base | L1 instruction-cache misses, base / new | slots the front end left empty, base / new | |"
   echo "|---|---|---|---|---|---|---|"
   cat "$RAW/table.md"
 } > "$OUT"

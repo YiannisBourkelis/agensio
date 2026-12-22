@@ -24,7 +24,7 @@ only GCC 14 has, and its APT repository was not updated; `debian13`; `fedora` in
 and `arch`, `scripts/arch-check.sh`, the newest: the tag of alpha.144 met OpenSSL 4.1 there), and
 `bench/ab.sh` against the previous tag, never beside the check's builds, and after its `-3` run
 `bench/layout.sh` on the same base (the code-layout check, 2026-12-19: HTTP/3 and h2c counted with the
-server pinned alone on a core; a row above 1.03 of the base's cycles with the same instructions is the
+server pinned alone on a core, a fresh copy of each binary every round; a row above 1.03 of the base's cycles with the same instructions is the
 code's layout, named in the release check for the owner, as alpha.159's 64-stream row was). Not in that list, and
 never added to `release-check.sh` or `release.sh` (the owner's decisions of 2026-12-02 and 2026-12-03: the
 alpha tags are frequent), two checks run by hand. `scripts/tsan-check.sh`: the unit tests and the
@@ -1843,6 +1843,14 @@ below 1 counted pinned. Not adopted: three compilers build the packages, a profi
 one compiler and one source, so each release job would build, train and build again, and the gate would
 have to build both sides that way to measure what ships. The owner kept plain builds (2026-12-19); what
 adopting it would take is `docs/design-pgo.md`.
+
+Byte-identical copies of one binary differ too (2026-12-22, `bench/results/h2c-row-20261222-063056.md`):
+six copies counted three times each repeated within 2 % and stood 3 % apart on the ten-stream h2c row,
+and of twenty-two the highest was 9 % above the lowest; neither iTLB misses nor L2 instruction fills,
+the cause not found. One file a side therefore measured the copy as much as the code: a 1.079 read 0.993 when counted
+again. `bench/layout.sh` starts a fresh copy for each of its eleven rounds and reads the medians over them
+(a binary against itself: 0.993, 1.003 and 0.999, `layout-20261222-075520.md`), and `bench/ab.sh` one a
+round. Before calling a few percent a cost or a gain, count the base against itself the same way.
 
 Things measured with no effect (do not retry without new evidence): cache hit-path
 refcount and `last_access` traffic (under 2 %), `SSL_MODE_RELEASE_BUFFERS` (a cost, item 3), streaming
