@@ -1079,10 +1079,9 @@ const std::vector<PhpPreset> kPhpPresets = {
      {{"/build/", "public, max-age=31536000, immutable"}}, {}, "", "", {}, "/storage", {}, {"/login", "/cp/auth/login"}},
     // Drupal: many entry points (index.php, core/install.php, update.php); what its
     // .htaccess protects is refused natively, since .htaccess is never read.
-    {"drupal", "Drupal: the project directory is given, its web/ is served when present; PHP runs where Drupal's own .htaccess lets it (a script directly in the root, autoload.php excepted, or directly in /core/, and the statistics front controller), any other .php below a directory is refused, missing paths reach index.php (also below sites/default/files, where Drupal makes image-style derivatives and aggregated css/js on first request), and what Drupal's .htaccess protects is refused natively.",
+    {"drupal", "Drupal: the project directory is given, its web/ is served when present; PHP runs where Drupal's own .htaccess lets it (a script directly in the root, autoload.php excepted, or directly in /core/, and the statistics front controller), any other .php below a directory is refused, missing paths reach index.php (also below sites/default/files, where Drupal makes image-style derivatives and aggregated css/js on first request), vendor/ is never answered, and what Drupal's .htaccess protects is refused natively.",
      "web", false, {"index.php"}, true, true, kDrupalSource,
-     {{"/core/lib/", nullptr}, {"/core/includes/", nullptr}, {"/vendor/", nullptr}, {"/node_modules/", nullptr},
-      {"/sites/default/files/", nullptr, true}},
+     {{"/core/lib/", nullptr}, {"/core/includes/", nullptr}, {"/node_modules/", nullptr}, {"/sites/default/files/", nullptr, true}},
      {"/sites/default/settings.php", "/sites/default/settings.local.php", "/sites/default/default.settings.php",
       "/sites/default/services.yml", "/sites/default/default.services.yml", "/composer.json", "/composer.lock",
       "/web.config", "/update.php.bak", "/autoload.php", "/package.json", "/package-lock.json", "/yarn.lock",
@@ -1092,7 +1091,10 @@ const std::vector<PhpPreset> kPhpPresets = {
       "/sites/default/services.yml.txt", "/sites/default/services.yml.old"},
      "https://www.drupal.org/download-latest/tar.gz", "https://ftp.drupal.org/files/projects/drupal-{version}.tar.gz",
      {"/sites/default/settings.php", "/sites/default/settings.local.php", "/sites/default/services.yml"},
-     "/sites/default/files", {}, {"/user/login"},
+     // vendor/ (the tarball's, below the served root) never answered, whatever it holds: Drupal denies it
+     // whole (drupal/core-vendor-hardening writes vendor/.htaccess, "Require all denied"); a shield until
+     // 2026-12-22, which served composer/installed.json, every package with its version.
+     "/sites/default/files", {"/vendor/"}, {"/user/login"},
      // Drupal's .htaccess: "Allow access to PHP files in /core (like authorize.php or install.php)",
      // the statistics front controller (10.5), any other PHP below a directory refused; its two
      // test front controllers stay closed here.

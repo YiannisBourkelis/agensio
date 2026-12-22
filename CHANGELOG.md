@@ -82,6 +82,15 @@
   wrote on these presets a path ending in `.php` is a 404 too: a suffix location is asked before a
   prefix one that is not `final`, as nginx asks its regular expressions. The other spellings
   (`x.PHP`, `x.phtml`) are still refused below the preset's own locations only.
+- **The Drupal preset never answers `vendor/`.** In the tarball's layout, where `vendor/` lies below
+  the served root, the preset served it as a directory of assets with PHP refused, so
+  `/vendor/composer/installed.json` gave anyone every installed package with its version, the list a
+  scanner matches against known flaws. Drupal denies the directory whole: its `vendor/.htaccess`,
+  written by `drupal/core-vendor-hardening`, which the tarball's project requires, says "Require all
+  denied". `vendor/` is now one of the directories the preset never answers, as `/logs/` is Grav's:
+  404 for every path below it and for `/vendor` itself. The composer layout keeps `vendor/` beside
+  `web/` and is not affected. A location a site wrote below `/vendor/` is now refused at load, as one
+  below Grav's `/logs/` is.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

@@ -675,12 +675,17 @@ deny_suffixes = [".inc", ".bak", ".orig", ".save", ".swp", ".swo", "~", ".log", 
                  "/composer.json", "/composer.lock", "/package.json", "/package-lock.json",  # these names in any
                  "/yarn.lock", "/web.config"]                                                # directory
 
-# final prefixes (nginx ^~): nothing PHP-like under library, vendor and upload directories
+# final prefixes (nginx ^~): nothing PHP-like under library and upload directories
 [[site.location]]  path = "/core/lib/"             final = true  try_files = ["$uri", "=404"]  deny_suffixes = [...php and the list above...]
 [[site.location]]  path = "/core/includes/"        final = true  (same)
-[[site.location]]  path = "/vendor/"               final = true  (same)
 [[site.location]]  path = "/node_modules/"         final = true  (same)
 [[site.location]]  path = "/sites/default/files/"  final = true  (same)
+
+# never answered, whatever it holds: the tarball's vendor/, which Drupal denies whole (its
+# vendor/.htaccess, written by drupal/core-vendor-hardening; since 0.1.0-alpha.163, a final
+# prefix before, which served composer/installed.json with every package's version)
+[[site.location]]  path = "/vendor/"  final = true  try_files = ["=404"]     # handler = "deny"
+[[site.location]]  path = "/vendor"   match = "exact"  try_files = ["=404"]  # the bare name: no redirect confirms the directory
 
 # never answered, whatever is on disk (404, existence not disclosed)
 [[site.location]]  path = "/sites/default/settings.php"  match = "exact"  try_files = ["=404"]

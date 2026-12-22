@@ -3344,7 +3344,7 @@ if [ -n "$FPM_PID" ]; then
   check "drupal: a .sqlite dump and composer files are refused" "404 404" "$(code $D/data.sqlite) $(code $D/composer.json)"
   check "drupal: plain static files still serve" "public readme" "$(curl -sS $D/README.txt)"
   # What site-show reports as "deny" answers 404; what it reports as "static" with no refusal serves the file.
-  check "drupal: every location reported as deny answers 404; the reported names are exact" "26 26 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
+  check "drupal: every location reported as deny answers 404; the reported names are exact" "28 28 static" "$(curl -sS --unix-socket bench/tmp/control.sock http://control/v1/sites/drupal.test | python3 -c '
 import json,sys,urllib.request
 locs=json.load(sys.stdin)["locations"]
 deny=[("/x/y" if l["match"]=="suffix" else "")+l["path"] for l in locs if l["handler"]=="deny"]
@@ -3363,6 +3363,12 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   # protects .sh, package.json, package-lock.json and yarn.lock (2026-10-07).
   check "drupal: PHP below a module directory is refused and never runs; core's own entry points and statistics.php run; PATH_INFO after a root script still runs" "404 no-source drupal rebuild entry point ok drupal statistics front controller ok drupal front /index.php/extra" "$(code $D/modules/custom/demo/evil.php) $(no_source $D/modules/custom/demo/evil.php) $(curl -sS $D/core/rebuild.php) $(curl -sS $D/core/modules/statistics/statistics.php) $(curl -sS $D/index.php/extra)"
   docs_check drupal $D tests/drupal/web
+  # vendor/ is never answered (alpha.163): Drupal's vendor/.htaccess denies it whole; it was served as a
+  # directory of assets, composer/installed.json among them.
+  mkdir -p tests/drupal/web/vendor/composer; printf '{"packages":["VENDOR-CANARY"]}' > tests/drupal/web/vendor/composer/installed.json; printf 'x' > tests/drupal/web/vendor/a.css
+  check "drupal: vendor/ below the served root is 404 whole, the directory and its bare name too; nothing of it leaked" "404 404 404 404 0" \
+    "$(code $D/vendor/composer/installed.json) $(code $D/vendor/a.css) $(code $D/vendor/) $(code $D/vendor) $(curl -sS $D/vendor/composer/installed.json | grep -c VENDOR-CANARY)"
+  rm -rf tests/drupal/web/vendor
   check "drupal: autoload.php, package.json, yarn.lock and a .sh script are 404, as Drupal's .htaccess refuses them" "404 no-source 404 404 404" "$(code $D/autoload.php) $(no_source $D/autoload.php) $(code $D/package.json) $(code $D/yarn.lock) $(code $D/deploy.sh)"
   W=http://127.0.0.1:8096
   check "wordpress: front controller and pretty permalink" "wordpress front / wordpress front /hello-world/" "$(curl -sS $W/) $(curl -sS $W/hello-world/)"

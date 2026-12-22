@@ -3252,6 +3252,23 @@ static void test_presets() {
         CHECK(std::find(files.deny_suffixes.begin(), files.deny_suffixes.end(), ".php") != files.deny_suffixes.end());
     }
     CHECK(Router::location(d, "/sites/default/settings.php").handler == "deny" && Router::location(d, "/core/lib/x.inc").handler == "static");
+    // vendor/ is never answered (2026-12-22): Drupal's vendor/.htaccess denies it whole, and as a shield it
+    // served composer/installed.json, every package with its version. A location below it is refused.
+    for (const char* p : {"/vendor/composer/installed.json", "/vendor/x/y.css", "/vendor/", "/vendor"}) {
+        const LocationConfig& l = Router::location(d, p);
+        CHECK(l.handler == "deny" && l.origin == "preset:drupal" && (l.path == "/vendor/" || (l.exact && l.path == "/vendor")));
+    }
+    {
+        write("drvendor.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"drupal\"\napp = \"drupal\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                               "[[site.location]]\npath = \"/vendor/assets/\"\ntry_files = [\"$uri\", \"=404\"]\n");
+        std::string why;
+        try {
+            (void)load_config(dir / "drvendor.toml");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        CHECK(why.find("the location /vendor/assets/ lies below /vendor/, which the drupal preset never answers") != std::string::npos);
+    }
     const LocationConfig& droot = Router::location(d, "/dump.sqlite");
     CHECK(droot.path == "/" && std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".sqlite") != droot.deny_suffixes.end() &&
           std::find(droot.deny_suffixes.begin(), droot.deny_suffixes.end(), ".inc") != droot.deny_suffixes.end());
@@ -8712,7 +8729,9 @@ static void test_control_sites() {
         std::filesystem::remove_all(nroot);
     }
     CHECK(catalog["presets"].items()[5]["never_served_directories"].items().size() == 9 && catalog["presets"].items()[5]["never_served_directories"].items()[0].str() == "/logs/" &&
-          catalog["presets"].items()[3]["never_served_directories"].items().empty() && catalog["presets"].items()[5].get("source").starts_with("https://getgrav.org/"));
+          catalog["presets"].items()[3]["never_served_directories"].items().size() == 1 &&
+          catalog["presets"].items()[3]["never_served_directories"].items()[0].str() == "/vendor/" &&
+          catalog["presets"].items()[5].get("source").starts_with("https://getgrav.org/"));
     const json::Value& laravel_row = catalog["presets"].items()[2];
     CHECK(laravel_row.get("app") == "laravel" && !laravel_row.get("summary").empty() && laravel_row.get("php").starts_with("only /index.php"));
     // The php preset refuses SQLite files and web.config (2026-10-01, the Kanboard proposal: data/db.sqlite was downloadable).
@@ -8725,7 +8744,7 @@ static void test_control_sites() {
               refused.find(".db ") != std::string::npos && refused.find(".sqlite-wal ") != std::string::npos &&
               refused.find(".db-journal ") != std::string::npos && never == "/web.config ");
     }
-    CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 25 && catalog["presets"].items()[3]["no_php_under"].items().size() == 5);
+    CHECK(catalog["presets"].items()[3]["never_served"].items().size() == 25 && catalog["presets"].items()[3]["no_php_under"].items().size() == 4);
     err.clear();
     CHECK(json::parse(R"({"aliases":["bad host"]})", body, err) && (apply_request(body, cfg, spec, err), err.find("alias") != std::string::npos));
     err.clear();
