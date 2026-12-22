@@ -2929,7 +2929,7 @@ when = "success"
 set = { "Cache-Control" = "public, max-age=300", "X-Build" = "1" }
 
 [[site.response_headers]]
-path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'
+path = '^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'
 match = "regex"
 when = "success"
 set = { "Cache-Control" = "public, max-age=31536000, immutable" }
@@ -3025,7 +3025,7 @@ HDR
     "static | referrer-policy: strict-origin-when-cross-origin (rule /) | x-content-type-options: nosniff (rule /) | x-frame-options: removed (rule /embed) | x-powered-by: removed (rule /) | cache-control: public, max-age=3600 (rule /embed, success only) ; runs x-frame-options: SAMEORIGIN unless the answer has its own (rule /) x-powered-by: removed (rule /) no-error-list ; not_found cache-control-none ; True x-new: 1 (rule /x) ; absent" \
     "$(pc /embed/w.html | python3 -c 'import json,sys; d=json.load(sys.stdin); print(" | ".join([d["decision"]] + [f["text"] for f in d["response_headers"]]))') ; $(pc /app.php | python3 -c 'import json,sys; d=json.load(sys.stdin); t=[f["text"] for f in d["response_headers"]]; print(d["decision"], " ".join(x for x in t if x.startswith(("x-powered-by", "x-frame-options"))), "no-error-list" if "response_headers_on_error" not in d else "error-list")') ; $(pc /embed/gone | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["decision"], "cache-control-none" if not [f for f in d["response_headers"] if f["field"] == "Cache-Control"] else "cache-control")') ; $(pc /x '[{"path": "/x", "set": {"X-New": "1"}}]' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("preview"), " ".join(f["text"] for f in d["response_headers"] if f["field"] == "X-New"))') ; $(pc /x | python3 -c 'import json,sys; d=json.load(sys.stdin); print("present" if [f for f in d.get("response_headers", []) if f["field"] == "X-New"] else "absent")')"
   check "path_check names a pattern rule, and a preview of one is judged as the load judges it" \
-    "cache-control: public, max-age=31536000, immutable (rule ^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+\$ regex, success only) regex ; 400 yes" \
+    "cache-control: public, max-age=31536000, immutable (rule ^/build/assets/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+\$ regex, success only) regex ; 400 yes" \
     "$(pc /build/assets/app-B-Oa6b95.css | python3 -c 'import json,sys; d=json.load(sys.stdin); print(*[f["text"] + " " + f["rule"]["match"] for f in d["response_headers"] if f["field"] == "Cache-Control"])') ; $(curl -sS -o bench/tmp/pc-reply.json -w '%{http_code}' --unix-socket $CS -G "http://control/v1/sites/h.wild.test/path" --data-urlencode "path=/" --data-urlencode 'response_headers=[{"path": "^build/.+$", "match": "regex", "set": {"X-A": "1"}}]') $(grep -q 'begin' bench/tmp/pc-reply.json && echo yes || echo no)"
   check "path_check's preview refuses proposed rules as the load does, and an MCP path_check carries response_headers" \
     "400 yes ; x-frame-options: removed (rule /embed)" \

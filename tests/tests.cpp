@@ -5804,7 +5804,7 @@ static void test_tasks() {
         {
             write("hashed.toml", "[[site]]\nserver_name = [\"h.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"app\"\n"
                                  "[[site.response_headers]]\npath = \"/build/\"\nset = { \"Cache-Control\" = \"no-cache\", \"X-Build\" = \"1\" }\n"
-                                 "[[site.response_headers]]\npath = '^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\nmatch = \"regex\"\nwhen = \"success\"\n"
+                                 "[[site.response_headers]]\npath = '^/build/assets/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$'\nmatch = \"regex\"\nwhen = \"success\"\n"
                                  "set = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n");
             const Config hc = load_config(dir / "hashed.toml");
             const SiteConfig& h = hc.sites[0];
@@ -12477,6 +12477,7 @@ static void test_response_header_patterns() {
     const std::string forever = "public, max-age=31536000, immutable";
     CHECK(noted("^/static/.+\\..+\\..+$", forever).find("/static/style.min.css") != std::string::npos);
     CHECK(noted("^/static/.+$", forever).find("/static/app.css") != std::string::npos);
+    CHECK(noted("^/build/.+\\.min\\.js$", forever).find("/build/app.min.js") != std::string::npos);  // the alpha.162 report's F6: jquery.min.js
     CHECK(noted("^/build/[a-z-]+\\.json$", forever).find("/build/manifest.json") != std::string::npos);
     CHECK(noted("^/[a-z-]{10,}\\.js$", forever).find("/service-worker.js") != std::string::npos && noted("^/[a-z]+\\.txt$", forever).find("/robots.txt") != std::string::npos);
     CHECK(noted(hashed, forever).empty() && noted("^/build/assets/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$", forever).empty());

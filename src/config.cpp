@@ -1937,7 +1937,7 @@ void note_pattern_names(SiteConfig& site) {
         if (!immutable) continue;
         std::string dir = r.pattern.lead("/", rewrite::path_bytes()).bytes;
         dir.resize(dir.rfind('/') + 1);
-        for (const char* name : {"app.css", "app.js", "style.min.css", "index.html", "logo.png", "favicon.ico", "manifest.json", "robots.txt", "service-worker.js"}) {
+        for (const char* name : {"app.css", "app.js", "style.min.css", "app.min.js", "index.html", "logo.png", "favicon.ico", "manifest.json", "robots.txt", "service-worker.js"}) {
             if (!r.pattern.test(dir + name, scratch)) continue;
             site.header_notes.emplace_back("header_pattern_plain_name", "the rule for " + r.path + " says immutable, and it takes " + dir + name +
                                                                             ", a name with no content hash in it: browsers keep such a file's old content after it "

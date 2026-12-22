@@ -55,6 +55,16 @@
   F9). The load now refuses it and names the two ways: remove the line, or write the site's own
   location at the shield's path, which takes the directory as written. `final = true` there, or no
   `final`, loads as before.
+- **The note on a pattern that says `immutable` asks `app.min.js` too, and the Vite pattern given in
+  the documents covers `/build/assets/` alone.** Such a pattern is asked about the names every site
+  has, in the directory its paths begin with (`header_pattern_plain_name`); `^/build/.+\.min\.js$`
+  takes `jquery.min.js` and was not noted, since no name asked ended in `.min.js` (the alpha.162
+  test host's F6). `app.min.js` is asked now. The Vite pattern of the cookbook, the reference and
+  the MCP texts, `^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$`, also gave a year to
+  `/build/asset-manifest.json` and `/build/logo-original.svg`, plain names whose last word after a
+  dash has eight letters, which no note can tell from a hash. It is now
+  `^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$`, the directory where Vite writes nothing but its
+  hashed names; a site that copied the old one keeps it until it is changed.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.

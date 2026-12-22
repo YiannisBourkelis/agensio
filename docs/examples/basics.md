@@ -802,7 +802,7 @@ when = "success"
 set = { "Cache-Control" = "public, max-age=300" }
 
 [[site.response_headers]]
-path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'     # Vite's name-<8 characters>.ext: a year
+path = '^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'     # Vite's name-<8 characters>.ext: a year
 match = "regex"
 when = "success"
 set = { "Cache-Control" = "public, max-age=31536000, immutable" }
@@ -818,14 +818,16 @@ writes the names; write it in single quotes, so its backslashes stay, from `^/` 
 
 | Build tool | Its names | The pattern's `path` |
 |---|---|---|
-| Vite (Laravel, Statamic, most front ends) | `app-B-Oa6b95.css` | `'^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` |
+| Vite (Laravel, Statamic, most front ends) | `app-B-Oa6b95.css` | `'^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'` |
 | Django's ManifestStaticFilesStorage (Wagtail) | `base.55e7cbb9ba48.css` | `'^/static/.+\.[0-9a-f]{12}\.[^./]+$'` |
 | webpack's `[name].[contenthash].js` | `main.4c9a1b7e2f3d5a6b8c0e.js` | `'^/assets/.+\.[0-9a-f]{20}\.[^./]+$'` |
 
 Easy to get wrong: a pattern that also takes a name without a hash (`app.css`, `index.html`), whose
 old content browsers would then keep for a year; `agensio -t`, the error log and health say so
 (`header_pattern_plain_name`). Vite's form cannot tell a hash from a word of eight letters after a
-dash (`menu-language.css`), so give such a file another name. A pattern keeps the case of its
+dash (`menu-language.css`), so give such a file another name; the pattern covers `assets/` alone,
+where Vite writes nothing but its hashed names, so plain names beside it (`/build/manifest.json`,
+`/build/logo-original.svg`) keep the directory's five minutes. A pattern keeps the case of its
 letters, where a prefix takes any. Several patterns are asked in the order they are written.
 
 **Check it.**
@@ -841,7 +843,7 @@ agensio ctl path-check example.com /build/assets/app-B-Oa6b95.css               
 ```sh
 cat > rules.json <<'EOF'
 [{"path": "/build/", "when": "success", "set": {"Cache-Control": "public, max-age=300"}},
- {"path": "^/build/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$", "match": "regex", "when": "success",
+ {"path": "^/build/assets/.+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$", "match": "regex", "when": "success",
   "set": {"Cache-Control": "public, max-age=31536000, immutable"}}]
 EOF
 agensio ctl site-update example.com --response-headers-file rules.json --yes --reason "a year for hashed names"

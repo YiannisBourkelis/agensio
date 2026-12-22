@@ -3319,7 +3319,7 @@ endings = ["svg"]                     # the SVG files agensio serves: no script 
 set = { "Content-Security-Policy" = "script-src 'none'" }
 
 [[site.response_headers]]
-path = '^/build/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'    # Vite's app-B-Oa6b95.css, not manifest.json beside it
+path = '^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'    # Vite's app-B-Oa6b95.css, not manifest.json beside it
 match = "regex"
 when = "success"
 set = { "Cache-Control" = "public, max-age=31536000, immutable" }
