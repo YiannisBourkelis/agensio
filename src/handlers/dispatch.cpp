@@ -771,6 +771,13 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
     // TRACE and CONNECT are in no set, so they are always 405.
     ws.method_allowed = (loc.methods & method_bit(req.method)) != 0;
     if (ws.method_allowed) return true;
+    // A location that answers 404 whatever exists (handler = "deny") does so whatever the method, as
+    // `refuse` does: a POST or a DELETE there was a 405 until 2026-12-22, which the scan jail does not
+    // count. RFC 9110 15.5.5: 404 for what the server will not disclose.
+    if (loc.handler == "deny") {
+        static_.error(s, 404, req.keep_alive);
+        return false;
+    }
     const bool application_method = req.method == Method::post || req.method == Method::put ||
                                     req.method == Method::del || req.method == Method::patch;
     bool has_fallback = false;

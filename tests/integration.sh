@@ -3363,6 +3363,11 @@ print(len(deny), n404, readme[0]["handler"] if readme else "-")')"
   printf '<?php echo "private script ran";' > tests/wordpress/wp-content/private/x.php; printf 'txt' > tests/wordpress/wp-content/private/a.txt
   check "wordpress: a deny location answers 404 for a script below it too, which never runs" "404 no-run 404" \
     "$(code $W/wp-content/private/x.php) $(curl -sS $W/wp-content/private/x.php | grep -q 'private script ran' && echo RAN || echo no-run) $(code $W/wp-content/private/a.txt)"
+  # Whatever the method (alpha.163): a deny location is 404 whatever exists, so a POST is a 404 as a GET
+  # is (RFC 9110 15.5.5). It was a 405, which told a scanner the path is there and which the scan jail
+  # does not count.
+  check "wordpress: a POST or a DELETE to a deny location, a prefix or an exact one, is 404 as a GET is" "404 404 404" \
+    "$(code -X POST -d x=1 $W/wp-content/private/a.txt) $(code -X POST -d x=1 $W/wp-config.php) $(code -X DELETE $W/wp-config.php)"
   rm -rf tests/wordpress/wp-content/private
   # WordPress's hardening guide (developer.wordpress.org/advanced-administration/security/hardening):
   # wp-admin/includes/ and wp-includes/theme-compat/ are refused outright (2026-10-07).

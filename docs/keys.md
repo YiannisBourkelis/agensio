@@ -351,7 +351,7 @@ section of `docs/configuration.md` that explains the key.
 | `try_files` | list | the site's | What to try for a path here. | reload | site file | 6 |
 | `hidden_files` | bool | the site's | Serve dot-files here. | reload | site file | 6 |
 | `symlinks` | enum: allow \| deny | the site's | Symlink policy here. | reload | site file | 6 |
-| `handler` | enum: static \| fastcgi \| proxy \| cgi \| deny | static (fastcgi with php, proxy with upstream) | What answers here; deny answers 404 whatever exists, a script below a prefix too (it is final). | reload | site file | 6 |
+| `handler` | enum: static \| fastcgi \| proxy \| cgi \| deny | static (fastcgi with php, proxy with upstream) | What answers here; deny answers 404 whatever exists and whatever the method, a script below a prefix too (it is final). | reload | site file | 6 |
 | `methods` | list | what the handler implements | Narrow the methods accepted (others get 405 with Allow). | reload | site file | 6 |
 | `final` | bool | false | A prefix location that wins over suffix matches below it (nginx ^~): nothing PHP-like runs under it. Below a directory a preset shields a location is final, and false there is refused. | reload | site file | 6 |
 | `scripts_only_directly_in` | string | (none: any directory) | Suffix locations only: a script the ending names is taken only when it lies directly in this directory, "/" for the root (Drupal's rule: one location for "/", one for "/core/"); the path info after it is kept. Any other goes to the prefix locations, where a PHP preset's root refuses it (404); a site without one refuses .php on its "/" itself (deny_suffixes). Two suffix locations of one ending differ by it; the first written whose directory matches takes the request. | reload | site file | 6 |

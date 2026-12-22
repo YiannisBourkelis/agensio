@@ -1,0 +1,6 @@
+# started on Mon Dec 21 23:50:04 2026
+
+8009612518,,instructions:u,4096686973,100.00,1.99,insn per cycle
+4027978570,,cycles:u,4096686973,100.00,,
+153424333,,L1-icache-load-misses,4096686973,100.00,,
+21324177627,,instructions:k,4096686973,100.00,,

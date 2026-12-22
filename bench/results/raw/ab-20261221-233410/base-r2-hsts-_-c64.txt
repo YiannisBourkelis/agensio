@@ -1,0 +1,8 @@
+Running 5s test @ https://127.0.0.1:8449/
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   237.28us  128.96us   7.00ms   90.96%
+    Req/Sec    68.55k     6.73k   81.15k    71.92%
+  1384710 requests in 5.10s, 1.63GB read
+Requests/sec: 271541.85
+Transfer/sec:    326.81MB

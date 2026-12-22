@@ -1480,7 +1480,7 @@ trap: `location = /install.php { deny all; }` beside `location ~ [^/]\.php(/|$)`
 | `root` | file = root + path (default: the site's root) |
 | `alias` | file = alias + (path minus the location prefix); prefix locations ending in `/` only |
 | `index`, `try_files`, `hidden_files`, `symlinks` | as on the site; the location's value wins |
-| `handler` | `"static"` (default), `"fastcgi"`, `"proxy"`, `"cgi"`, or `"deny"` (404 for every path here whatever exists, as hidden files are; what a managed site's `rules.private` renders; a prefix is `final`, so a script below it is a 404 too: before 0.1.0-alpha.161 the `.php` location ran it) |
+| `handler` | `"static"` (default), `"fastcgi"`, `"proxy"`, `"cgi"`, or `"deny"` (404 for every path here whatever exists and whatever the method, as hidden files are; what a managed site's `rules.private` renders; a prefix is `final`, so a script below it is a 404 too: before 0.1.0-alpha.161 the `.php` location ran it) |
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `final` | prefix only: nginx `^~` |

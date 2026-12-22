@@ -65,6 +65,13 @@
   dash has eight letters, which no note can tell from a hash. It is now
   `^/build/assets/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$`, the directory where Vite writes nothing but its
   hashed names; a site that copied the old one keeps it until it is changed.
+- **A `handler = "deny"` location answers 404 whatever the method.** It answered 404 to a GET and
+  405 with an `Allow` to a POST, a PUT, a PATCH or a DELETE, while the documents say 404 whatever
+  exists: a POST to WordPress's `/wp-config.php` or to a `rules.private` path was a 405, which the
+  `agensio-scan` jail does not count, where a path `refuse` covers was a 404. It is now a 404 for
+  every method but OPTIONS, which is answered with `Allow` as on any path served from disk
+  (RFC 9110 15.5.5: a 404 for what the server will not disclose). Found while preparing the next
+  entry.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.
