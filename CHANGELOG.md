@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.164
+## 0.1.0-alpha.164 (2026-12-22)
 
 - **A suffix location takes its ending in any case and with trailing dots, and one that runs scripts
   runs only the spelling it names.** The ending was matched as written, so on a hand-written site with
