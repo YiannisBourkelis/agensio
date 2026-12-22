@@ -21,11 +21,13 @@
 // touch() and last_activity() (the clock as of a write's completion: the streams whose
 // bytes it carried made progress then), on_stream_written(H2Stream&) when a stream's
 // END_STREAM has been handed to the kernel, on_stream_failed(H2Stream&) when a source
-// fails mid-body, and release_deferred(H2Stream&) for a stream closed while its bytes
+// fails mid-body, on_file_cut(H2Stream&, at, size, errno) when a file's read fails or finds
+// the file shorter, and release_deferred(H2Stream&) for a stream closed while its bytes
 // were in flight.
 #pragma once
 
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -451,7 +453,7 @@ private:
                     }
                     const std::int64_t got = f->file->read_at(slices, frames, f->offset + s.body_offset);
                     if (got <= 0) {  // the file shrank or failed: the client sees a truncated stream
-                        owner_.on_stream_failed(s);
+                        owner_.on_file_cut(s, s.body_offset, f->size, got < 0 ? errno : 0);
                         return Emit::finished;
                     }
                     const std::size_t total = static_cast<std::size_t>(got);

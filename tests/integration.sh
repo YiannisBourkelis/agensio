@@ -3561,6 +3561,25 @@ for base in http://127.0.0.1:8080 https://127.0.0.1:8443; do
   check "$p traversal refused"     "400" "$(command curl -sS $H -o /dev/null -w '%{http_code}' --path-as-is $base/../etc/passwd)"
 done
 check "h2: the access log names the protocol" "yes" "$(sleep 1.1; grep -q '"GET / HTTP/2.0" 200' bench/tmp/access.log && echo yes)"
+# A file emptied on disk while it is sent, as the HTTP/3 row further down: HTTP/1 over plain HTTP
+# (sendfile) and over TLS (pread) closes the connection, HTTP/2 resets the stream, and the error log
+# says so at warn, naming the request, the byte and the cause. Before 0.1.0-alpha.163 HTTP/1 wrote
+# no line and HTTP/2 an info line without the byte or the cause (the alpha.162 report's F7). 40 MB
+# of holes, so that what the sockets buffer cannot hold the whole file at the cut.
+for c in h1-plain h1-tls h2; do truncate -s 40M bench/www/cut-$c.bin; touch -d '1 minute ago' bench/www/cut-$c.bin; done
+curl -sS --limit-rate 1M -m 30 -o /dev/null http://127.0.0.1:8080/cut-h1-plain.bin 2> bench/tmp/cut-h1-plain.err & CUT1=$!
+curl -sS -k --limit-rate 1M -m 30 -o /dev/null https://127.0.0.1:8443/cut-h1-tls.bin 2> bench/tmp/cut-h1-tls.err & CUT2=$!
+command curl -sS --http2 -k --limit-rate 1M -m 30 -o /dev/null https://127.0.0.1:8443/cut-h2.bin 2> bench/tmp/cut-h2.err & CUT3=$!
+sleep 1.5; for c in h1-plain h1-tls h2; do : > bench/www/cut-$c.bin; done
+wait $CUT1; CUT1_RC=$?; wait $CUT2; CUT2_RC=$?; wait $CUT3; CUT3_RC=$?
+CUT_LINE='the answer was cut at byte [0-9]* of 41943040: the file ended there (it shrank on disk)'
+check "http1 plain (sendfile): a file emptied while it is sent closes the connection (curl 18) and the error log names the request, the byte and the cause at warn" "18 yes" \
+  "$CUT1_RC $(grep -q "\[warn\] http1 .*GET /cut-h1-plain.bin): $CUT_LINE; the connection was closed" bench/tmp/error.log && echo yes)"
+check "http1 TLS (pread): the same" "18 yes" \
+  "$CUT2_RC $(grep -q "\[warn\] http1 .*GET /cut-h1-tls.bin): $CUT_LINE; the connection was closed" bench/tmp/error.log && echo yes)"
+check "h2: a file emptied while it is sent resets the stream (curl 92, INTERNAL_ERROR) and the error log names the request, the byte and the cause at warn" "92 yes yes" \
+  "$CUT3_RC $(grep -q 'INTERNAL_ERROR' bench/tmp/cut-h2.err && echo yes) $(grep -q "\[warn\] http2 .*GET /cut-h2.bin): $CUT_LINE; the stream was reset (INTERNAL_ERROR)" bench/tmp/error.log && echo yes)"
+rm -f bench/www/cut-h1-plain.bin bench/www/cut-h1-tls.bin bench/www/cut-h2.bin
 # The dynamic-table head (design 6.2.1): on one connection the second answer's HPACK block
 # is a fraction of the first (server, date and content-type as one index byte each), the
 # fields decode the same, and nghttp2's decoder, the strictest one around, accepts it.

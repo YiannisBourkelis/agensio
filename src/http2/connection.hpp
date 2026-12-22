@@ -189,6 +189,20 @@ public:
                 log->info("http2 " + remote_for(&s) + " " + stream_text(s) + ": response body failed mid-stream" +
                           (ec ? " (" + ec.message() + ")" : std::string()));
         }
+        reset_failed(s);
+    }
+
+    // A file's answer cut at body byte `at` of `size`: the read failed (`error`, its errno) or the file
+    // ended there (0). At warn, as HTTP/3 says it: the cause is on the server's side, and the client
+    // sees no more than the reset (the alpha.162 report's F7: an info line without the byte or the cause).
+    [[gnu::cold, gnu::noinline]] void on_file_cut(H2Stream& s, std::uint64_t at, std::uint64_t size, int error) {
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
+            log->warn("http2 " + remote_for(&s) + " " + stream_text(s) + ": the answer was cut at byte " + std::to_string(at) + " of " +
+                      std::to_string(size) + ": " + file_cut_cause(error) + "; the stream was reset (INTERNAL_ERROR)");
+        reset_failed(s);
+    }
+
+    void reset_failed(H2Stream& s) {
         send_rst(s.id, ErrorCode::internal_error, "");
         log_request(s);
         close_stream(s);

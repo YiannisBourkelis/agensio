@@ -204,6 +204,16 @@ public:
         else log->error(line);
     }
 
+    // A file's answer cut at body byte `at` of `size`: the read failed (`error`, its errno) or the file
+    // ended there (0). At warn, as HTTP/2 and HTTP/3 say it: the cause is on the server's side, and the
+    // client sees no more than a closed connection (the alpha.162 report's F7: no line before).
+    [[gnu::cold, gnu::noinline]] void on_file_cut(std::uint64_t at, std::uint64_t size, int error) {
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
+            log->warn(request_text() + ": the answer was cut at byte " + std::to_string(at) + " of " + std::to_string(size) + ": " +
+                      file_cut_cause(error) + "; the connection was closed");
+        close();
+    }
+
     // "http1 CLIENT (site METHOD path)" for an error-log line about the request; the query left out,
     // the client's address too on a path the site keeps out of its logs.
     std::string request_text() {

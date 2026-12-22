@@ -18,6 +18,7 @@
 #pragma once
 
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -362,7 +363,7 @@ private:
         const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, chunk_.size()));
         const std::int64_t got = fb.file->read_at(chunk_.data(), want, fb.offset + fb.sent);
         if (got <= 0) {  // file shrank or read error: the client sees a short body
-            owner_.close();
+            owner_.on_file_cut(fb.sent, fb.size, got < 0 ? errno : 0);
             return;
         }
         fb.sent += static_cast<std::uint64_t>(got);
@@ -526,7 +527,7 @@ private:
                 return;
             }
             if (r.sent == 0) {  // file shrank underneath us
-                owner_.close();
+                owner_.on_file_cut(sf_sent_, sf_size_, 0);
                 return;
             }
         }

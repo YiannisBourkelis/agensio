@@ -81,6 +81,10 @@ private:
     int fd_ = -1;
 };
 
+// Why an answer from a file was cut at a read, for its error-log line: `error` the read's errno, 0 for a
+// file that ended before its length (it shrank on disk). Cold; out of the protocols' files.
+std::string file_cut_cause(int error);
+
 struct IoSlice {
     const void* data;
     std::size_t len;

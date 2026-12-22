@@ -321,6 +321,10 @@ bool path_within_root(const char* path, std::string_view root) noexcept {
 #endif
 }
 
+std::string file_cut_cause(int error) {
+    return error > 0 ? std::string("reading the file failed: ") + std::strerror(error) : std::string("the file ended there (it shrank on disk)");
+}
+
 bool File::read_all(void* buf, std::size_t len) const noexcept {
     std::size_t done = 0;
     char* p = static_cast<char*>(buf);

@@ -41,6 +41,14 @@
   alpha.162 test host's F3). Such an error now adds that a root additions file holds `site =
   "<domain>"` and `[[location]]` tables only, and that a table of the site goes in the site's own
   file, through `site_update` on a managed site, as the refusal of another key there already said.
+- **An HTTP/1 or HTTP/2 answer cut because its file could not be read says so at `warn`, as HTTP/3's
+  does.** When a read of the file failed, or the file shrank on disk while it was sent, HTTP/1
+  closed the connection without a line and HTTP/2 reset the stream with an `info` line, "response
+  body failed mid-stream", that named neither the byte nor the cause (the alpha.162 test host's F7).
+  Both now write the line HTTP/3 has written since alpha.161: the request, the byte where the answer
+  was cut, the cause (the read's error, or the file ending there), and that the connection was
+  closed or the stream reset with INTERNAL_ERROR. A streamed answer whose source fails, an
+  application's, is logged as before.
 - **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
   file left with only its path "can go". It must go where the preset has a location at that path,
   which it would otherwise replace, the preset's refusals with it.
