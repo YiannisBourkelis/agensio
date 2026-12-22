@@ -102,6 +102,13 @@
   (`alias_script_location`, info). On a site with a `.php` location, `/downloads/x.php` below
   `alias = "/var/downloads/"` goes to that location, which looks for it under the site's root, as in
   nginx without `^~`. The note names the pattern to write if no script is meant to run there.
+- **A path taken out of a managed site's `rules.refuse` waits for a person's approval.** Adding a
+  pattern only makes the site answer less, and is made at once as before; taking `/data/` or
+  `/config.php` out has the site answer what it refused, and one call of an agent did it. The change
+  waits now with the paths named ("answers paths the site refused until now: /data/"), as a removed
+  password or address rule does. A path that another pattern still covers, the site's own or its
+  preset's, goes at once. The same for the entry points: `rules` without them did not wait, though
+  every `.php` of an `app = "php"` site runs again after it. `docs/approvals.md`.
 
 ## 0.1.0-alpha.164 (2026-12-22)
 

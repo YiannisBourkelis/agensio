@@ -4135,7 +4135,9 @@ compiled when the change arrives, so a bad one is answered with what to write in
 inside without a leading one, a `?` or a brace, a percent escape), and one that would refuse
 the site's index, its front controller or an entry point is refused when the change is
 validated, the site keeping the rules it had. `--refuse PATTERN` (repeatable) replaces the
-list and keeps the other rules, `--no-refuse` clears it. It is where an application without a
+list and keeps the other rules, `--no-refuse` clears it. A pattern is added at once; one taken out,
+unless another of the site's or its preset's covers the same path, has the site answer what it
+refused, so it waits for a person's approval (`docs/approvals.md`). It is where an application without a
 preset gets the deny rules its official server configuration lists; `path-check SITE PATH`
 (MCP `path_check`, viewer) says what the site does with one path and which pattern, location,
 `try_files` step or index decides it, as the server would, without fetching anything:
@@ -4356,8 +4358,8 @@ move a secret or data off the host, grant access or destroy beyond undo is not m
 the commands here: `site-install`, `site-copy`, `site-env-set`, `site-env --reveal`,
 `site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` that
 changes `app`, `root`, `served_dir`, the entry points or the front controller, changes `upstream`,
-redirects to a host that is none of the site's names, or removes or widens a password or address
-rule; a `site-create` only when a static or PHP site's root is not empty, its upstream is off this
+redirects to a host that is none of the site's names, removes or widens a password or address
+rule, or takes a pattern out of `rules.refuse`; a `site-create` only when a static or PHP site's root is not empty, its upstream is off this
 host, or a redirect leaves. Typed at a terminal, such a command asks for the code at once.
 
 **The site's environment.** An application reads settings and secrets from its

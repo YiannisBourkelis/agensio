@@ -1763,7 +1763,7 @@ queued; one code approves every change waiting, so a batch costs the person one 
 | secrets leaving | `site_file_read` of a credential or database file (`secret_paths`, `.env*`, `.git/`, `*.key`, `*.pem`, `.sqlite`, `.sqlite3`, `.db`); `site_env` with `reveal` |
 | making files run | `site_update` or `site_create` setting or changing `app`, `root`, `served_dir`, `rules.entry_points`, `rules.front_controller`; a `site_create` whose root already holds a file its app would run |
 | sending visitors or data elsewhere | `upstream` changed by `site_update`, or set by `site_create` to an address off the host; a `[[site.redirect]]` rule to a host that is not one of the site's names; `site_env_set` |
-| granting access | `site_auth_user_set`; a `site_update` that removes or widens a password or address rule (a rule gone, an allow list or `skip_for` grown, `open` or `mode = "report"` added, `plain_http = "allow"`) |
+| granting access | `site_auth_user_set`; a `site_update` that removes or widens a password or address rule (a rule gone, an allow list or `skip_for` grown, `open` or `mode = "report"` added, `plain_http = "allow"`), or takes a pattern out of `rules.refuse` that nothing left covers (the owner, 2026-12-22) |
 | destroying beyond undo | `trash_delete`, `trash_expire` |
 
 Everything else keeps today's `confirm`: HSTS, response headers, compression, `canonical`,

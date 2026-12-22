@@ -13506,6 +13506,45 @@ static void test_pending_changes() {
           removed.find("removes the password on /private/") != std::string::npos);
     CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"],"open":true}]}})", ctx).find("opens /private/") != std::string::npos);
     CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ctx).find("which PHP files of the site run") != std::string::npos);
+    {
+        // A path the site refused, answered again (docs/design-refusals.md 8.4, the owner's decision of 2026-12-22):
+        // taking a pattern out of rules.refuse waits, adding one is free, and so is dropping one that a pattern
+        // the site keeps, or its preset, still covers.
+        control::SiteSpec ref = cur;
+        ref.app = "php";
+        CHECK(json::parse(R"J({"refuse": ["/vendor/", "/vendor/bin/", "*.yaml", "/readme.html", "composer.lock", "/x.sql"]})J", ref.rules, err));
+        control::ApprovalContext fctx = ctx;
+        fctx.current = &ref;
+        const auto refuse = [&](const char* list) { return reasons("/v1/sites/a.test", "", (std::string(R"({"rules":{"refuse":)") + list + "}}").c_str(), fctx); };
+        CHECK(refuse(R"(["/vendor/", "/vendor/bin/", "*.yaml", "/readme.html", "composer.lock", "/x.sql"])").empty());                 // as it is
+        CHECK(refuse(R"(["/new/", "/x.sql", "composer.lock", "/readme.html", "*.yaml", "/vendor/bin/", "/vendor/"])").empty());       // another order, one more
+        CHECK(refuse(R"(["/vendor/", "*.yaml", "/readme.html", "composer.lock"])").empty());                                          // /vendor/ covers bin/, the preset *.sql
+        CHECK(refuse(R"(["/vendor/", "/vendor/bin/", "*.yaml", "/*.html", "composer.*"])").empty());                                  // wider patterns cover both names
+        CHECK_EQ(refuse(R"(["/vendor/", "*.yaml", "composer.lock"])"), std::string("answers paths the site refused until now: /readme.html | "));
+        CHECK_EQ(refuse(R"(["/vendor/bin/", "/config/*.yaml", "/composer.lock"])"),                                                  // a narrower pattern is not the same
+                 std::string("answers paths the site refused until now: /vendor/, *.yaml, /readme.html, composer.lock | "));
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", fctx),
+                 std::string("answers paths the site refused until now: /vendor/, /vendor/bin/, *.yaml, /readme.html, composer.lock | "));
+        ref.app = "static";  // no preset pattern covers /x.sql there
+        CHECK_EQ(refuse(R"(["/vendor/", "*.yaml", "/readme.html", "composer.lock"])"), std::string("answers paths the site refused until now: /x.sql | "));
+        std::string many = "[";
+        for (int i = 0; i < 20; ++i) many += (i ? ",\"/p" : "\"/p") + std::to_string(i) + "/\"";
+        CHECK(json::parse("{\"refuse\":" + many + "]}", ref.rules, err));
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", fctx),
+                 std::string("answers paths the site refused until now: /p0/, /p1/, /p2/, /p3/, /p4/, /p5/, /p6/, /p7/ and 12 more | "));
+    }
+    {
+        // Entry points taken away altogether: every .php of the site runs again, which is a change of what runs.
+        control::SiteSpec ep = cur;
+        ep.app = "php";
+        CHECK(json::parse(R"J({"entry_points": ["/index.php"], "front_controller": "/index.php"})J", ep.rules, err));
+        control::ApprovalContext ectx = ctx;
+        ectx.current = &ep;
+        CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ectx).empty());
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, the front controller) | "));
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"]}})", ectx),
+                 std::string("changes which PHP files of the site run (entry points, the front controller) | "));
+    }
     // As the gate compares: the spec holds the rules as check_rules stored them ("/admin", no slash),
     // the body says "/admin/"; the raw body against the stored spec would read as a rule removed, the
     // body normalised the same way (ApprovalContext::rules_after) is the same list, or one address more.

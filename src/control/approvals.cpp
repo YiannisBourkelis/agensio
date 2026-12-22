@@ -7,6 +7,7 @@
 
 #include "control/commands.hpp"
 #include "core/log_exclude.hpp"
+#include "core/refuse.hpp"
 #include "services/dotenv.hpp"
 #include "services/tasks.hpp"
 
@@ -481,9 +482,34 @@ const json::Value* rule_at(const json::Value& list, std::string_view path) {
     return nullptr;
 }
 
+// The patterns `before` refused that nothing refuses any more (docs/design-refusals.md 8.4): the ones gone from the
+// list, less a plain path or name that a pattern still there, or one of `app`'s preset, covers. A pattern with a
+// wildcard is compared by its text alone, since what it covers another may cover in part.
+std::vector<std::string> refusals_removed(const json::Value& before, const json::Value& after, const std::string& app) {
+    std::vector<std::string> now = strings_of(after["refuse"]), out;
+    for (std::string& text : preset_patterns(app)) now.push_back(std::move(text));
+    const auto covers = [](const std::string& kept, const std::string& gone) {
+        const bool anchored = gone.starts_with('/');
+        if (gone.find('*') != std::string::npos || (!anchored && kept.starts_with('/'))) return false;  // a name lies in any directory
+        RefusePattern p;
+        return refuse::compile(kept, p).empty() && refuse::matches(p, anchored ? gone : "/" + gone);
+    };
+    for (const std::string& gone : strings_of(before["refuse"]))
+        if (!contains(now, gone) && std::none_of(now.begin(), now.end(), [&](const std::string& kept) { return covers(kept, gone); })) out.push_back(gone);
+    return out;
+}
+
 // A site's protections before and after a site_update's `rules`: what the change removes or widens
-// (docs/design-site-operations.md 27.2, "granting access"); adding or narrowing is free.
-void rules_widened(const json::Value& before, const json::Value& after, std::vector<std::string>& out) {
+// (docs/design-site-operations.md 27.2, "granting access"); adding or narrowing is free. `app` is the
+// site's after the change: what its preset refuses stands whatever the rules say.
+void rules_widened(const json::Value& before, const json::Value& after, const std::string& app, std::vector<std::string>& out) {
+    if (const std::vector<std::string> gone = refusals_removed(before, after, app); !gone.empty()) {
+        constexpr std::size_t kNamed = 8;  // a whole server configuration translated may be a hundred
+        std::string line = "answers paths the site refused until now: ";
+        for (std::size_t i = 0; i < std::min(gone.size(), kNamed); ++i) line += (i ? ", " : "") + gone[i];
+        if (gone.size() > kNamed) line += " and " + std::to_string(gone.size() - kNamed) + " more";
+        out.push_back(std::move(line));
+    }
     for (const auto& old : before["restricted"].items()) {
         const std::string path(old.get("path"));
         const json::Value* now = rule_at(after["restricted"], path);
@@ -647,10 +673,10 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         if (body["rules"].is_object()) {
             const json::Value& r = ctx.rules_after ? *ctx.rules_after : body["rules"];
             const json::Value& before = cur ? cur->rules : json::Value();
-            if (update && (!r["entry_points"].is_null() || !r["front_controller"].is_null()) &&
-                (r["entry_points"].dump() != before["entry_points"].dump() || r["front_controller"].dump() != before["front_controller"].dump()))
+            // Taken away altogether is a change too: without entry points every .php of an app = "php" site runs.
+            if (update && (r["entry_points"].dump() != before["entry_points"].dump() || r["front_controller"].dump() != before["front_controller"].dump()))
                 out.push_back("changes which PHP files of the site run (entry points, the front controller)");
-            if (update && cur) rules_widened(before, r, out);
+            if (update && cur) rules_widened(before, r, body["app"].is_string() ? std::string(body["app"].str()) : cur->app, out);
         }
         if (body["upstream"].is_string()) {
             const std::string up(body["upstream"].str());

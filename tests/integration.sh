@@ -1480,7 +1480,7 @@ PYT
 # the trash; what does not: hsts, a redirect to the site's own name, a new static site; a secret
 # handed out once, by id; an install the dry run refuses is never stored.
 mkdir -p bench/tmp/sites/g3.test/web bench/tmp/sites/g3php/web; echo '<?php echo 1;' > bench/tmp/sites/g3php/web/index.php
-check "approvals, step 3: what waits and what does not" "201 200 202-diff 202-redirect 200 202-widen 202-env-names 202-reveal secret-by-id-once 202-user password-by-id-once 400-no-store 202-php-root 202-trash" \
+check "approvals, step 3: what waits and what does not" "201 200 202-diff 202-redirect 200 202-widen 200 200 202-refuse 202-env-names 202-reveal secret-by-id-once 202-user password-by-id-once 400-no-store 202-php-root 202-trash" \
   "$(python3 - "$BIN" "$CS" "$ROOT" <<'PYT'
 import json, subprocess, sys
 binary, sock, root = sys.argv[1:4]
@@ -1506,6 +1506,13 @@ api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
 st, _ = api("POST", "/v1/sites/g3.test", {"redirects": [{"from": "/go", "to": "https://g3.test/there", "status": 302}], "confirm": True, "reason": "r"}); out.append(str(st))
 st, d = api("POST", "/v1/sites/g3.test", {"rules": {"restricted": [{"path": "/admin/", "allow": ["10.0.0.1", "10.0.0.2"]}]}, "confirm": True, "reason": "w"})
 out.append("202-widen" if st == 202 and "widens the address rule on /admin to 10.0.0.2" in " ".join(d.get("needs_approval", [])) else str(st) + " ".join(d.get("needs_approval", [])))
+api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
+# A refused path: added at once, dropped at once where a pattern kept covers it, answered again only with a code.
+g3 = [{"path": "/admin/", "allow": ["10.0.0.1"]}]
+st, _ = api("POST", "/v1/sites/g3.test", {"rules": {"restricted": g3, "refuse": ["/vendor/", "/vendor/bin/", "/readme.html"]}, "confirm": True, "reason": "rf"}); out.append(str(st))
+st, _ = api("POST", "/v1/sites/g3.test", {"rules": {"restricted": g3, "refuse": ["/vendor/", "/readme.html"]}, "confirm": True, "reason": "rf"}); out.append(str(st))
+st, d = api("POST", "/v1/sites/g3.test", {"rules": {"restricted": g3, "refuse": ["/vendor/"]}, "confirm": True, "reason": "rf"})
+out.append("202-refuse" if st == 202 and d.get("needs_approval") == ["answers paths the site refused until now: /readme.html"] else str(st) + str(d)[:300])
 api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
 st, d = api("POST", "/v1/sites/dj.test/env", {"set": {"DATABASE_URL": "postgres://u:hunter2@db.example/x"}, "generate": ["DJANGO_SECRET_KEY"], "confirm": True, "reason": "env"})
 out.append("202-env-names" if st == 202 and "DATABASE_URL" in d.get("preview", "") and "hunter2" not in json.dumps(d) else str(st) + str(d)[:200])

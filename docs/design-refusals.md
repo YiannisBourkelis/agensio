@@ -353,10 +353,14 @@ with 64 neither the printed form of `--explain` nor step 5's `from_preset` would
    (`source_ending`).
 5. **`rules.refuse` holds 128 patterns**, where `rules.private` held 64 beside `rules.refuse`'s: a site that
    used both to their bounds still fits.
-6. **`rules.refuse` is not yet judged for approval.** Section 10 says that removing a pattern widens the
-   site and waits for a person's approval "as today". It does not today: `rules_widened`
-   (`control/approvals.cpp`) judges the address rules, the administration paths and the passwords. An open
-   question for step 5, whose copy is what makes a preset's patterns removable.
+6. **`rules.refuse` was not judged for approval.** Section 10 says that removing a pattern widens the
+   site and waits for a person's approval "as today". It did not: `rules_widened`
+   (`control/approvals.cpp`) judged the address rules, the administration paths and the passwords. The
+   owner's decision of 2026-12-22: a pattern taken out waits, one added does not. A plain path or name
+   that a pattern still there covers, the site's own or its preset's, may go at once, since the site
+   answers nothing new; a pattern with a wildcard is compared by its text alone, because another may
+   cover it in part. Found beside it: `rules` without the entry points a site had did not wait either,
+   though every `.php` of an `app = "php"` site runs again after it. It waits now.
 
 ## 9. Load-time checks
 
