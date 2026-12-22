@@ -1236,8 +1236,8 @@ Every task runs with `NODE_ENV=production` and npm's cache and user configuratio
 account's own home (`NPM_CONFIG_CACHE=<home>/.npm`, `NPM_CONFIG_USERCONFIG=<home>/.npmrc`),
 no update notice, no funding or audit chatter; never the host's `~/.npmrc` or a global
 install. The site's environment cannot set `NPM_CONFIG_*` on any site, and on a Node site not
-`HOST`, `PORT` or `NODE_ENV` either (section 15, "The site's environment"): systemd lets an
-environment file override a unit's own lines, and those three bind the application to its
+`HOST`, `HOSTNAME`, `PORT` or `NODE_ENV` either (section 15, "The site's environment"): systemd lets
+an environment file override a unit's own lines, and those four bind the application to its
 upstream. `site-tasks` names the missing runtime with `apt-get install -y nodejs npm` for
 root. A task that fails names the cause when it is a known one: no lockfile, a lockfile out
 of step with `package.json`, a missing script, an engine the runtime's Node does not satisfy,
@@ -1245,7 +1245,8 @@ a native module that needs a compiler.
 
 **The unit.** `agensio ctl site-unit NAME` renders it: the site's account and directory,
 `NODE_ENV=production`, `HOST` and `PORT` from the upstream (what Express, Uptime Kuma and most
-servers read), the site's environment file, and `ExecStart=<runtimes.node>/node <root>/<entry>`,
+servers read) and `HOSTNAME` (what Next.js's standalone server reads in place of `HOST`), the site's
+environment file, and `ExecStart=<runtimes.node>/node <root>/<entry>`,
 with the hardening of the Rails unit. It is refused without `entry`. `site-service`,
 `site-service-logs`, `health` and the restart lines after `npm_ci` and `npm_run` work as for
 Rails and Django.
@@ -4329,7 +4330,7 @@ task or one that changes which program runs or what it loads (`PATH`, `HOME`, `T
 source's credentials such as `BUNDLE_GEMS__CONTRIBSYS__COM`, `LD_*`, `DYLD_*`, `RUBYOPT`,
 `RUBYLIB`, `NODE_OPTIONS`, `NPM_CONFIG_*`, `PYTHON*`, `PIP_*`, `VIRTUAL_ENV`, `DJANGO_SETTINGS_MODULE`,
 `AGENSIO_*`, `GIT_*`, `BASH_ENV`, the systemd socket variables; on a Node site also `HOST`,
-`PORT` and `NODE_ENV`, and on a Laravel Rust or Laravel Go site `SERVER_HOST`, `SERVER_PORT` and
+`HOSTNAME`, `PORT` and `NODE_ENV`, and on a Laravel Rust or Laravel Go site `SERVER_HOST`, `SERVER_PORT` and
 `APP_BASE_PATH`, which their units set; on the latter `SERVER_SHUTDOWN_TIMEOUT` only in whole seconds
 below 30, the unit's stop timeout);
 values are one line of UTF-8, at most 4 KB, 128 variables in all. A file root edits by hand

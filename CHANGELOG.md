@@ -25,6 +25,14 @@
   the 404 as intended. A `/` that runs something takes every path no exact location or longer prefix
   takes, so a site whose `/` is proxied has its suffix locations asked only below a longer static
   prefix. Step 2 of `docs/design-refusals.md`.
+- **A Node site's unit sets `HOSTNAME` beside `HOST` and `PORT`.** Next.js's standalone server
+  (`entry = ".next/standalone/server.js"`, taken since alpha.163) reads `HOSTNAME`, not `HOST`, and
+  without it listens on every address, reachable past the site's TLS, access rules and passwords
+  until the user set it in the site's environment, as the recipe said (the test VPS's report on
+  alpha.163, F5). The unit renders `HOSTNAME` from the upstream for every Node site, and the site's
+  environment refuses it as it refuses `HOST` and `PORT`. A site whose environment holds it keeps
+  it (the file overrides the unit's line, `site_env_set` with `unset` removes it); an installed unit
+  gets the line at its next `site_service install`.
 
 ## 0.1.0-alpha.163 (2026-12-22)
 

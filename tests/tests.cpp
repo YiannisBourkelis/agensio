@@ -6008,6 +6008,7 @@ static void test_tasks() {
         const std::string nu(control::service_unit(nc2.sites[0], nc2).get("unit"));
         CHECK(nu.find("ExecStart=/opt/node/bin/node " + nc2.sites[0].root + "/server/server.js\n") != npos &&
               nu.find("Environment=HOST=127.0.0.1 PORT=3009\n") != npos && nu.find("NODE_ENV=production") != npos &&
+              nu.find("Environment=HOSTNAME=127.0.0.1\n") != npos &&  // Next.js's standalone server (the alpha.163 report's F5)
               nu.find("Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin\n") != npos && nu.find("(node)") != npos);
         CHECK(refused(nd + "entry = \"../x.js\"\n", "must be a path relative") && refused(nd + "entry = \"server/run.sh\"\n", ".js, .mjs or .cjs") &&
               refused(nd + "entry = \"a/../x.js\"\n", "plain path") && refused(rails + "entry = \"x.js\"\n", "goes with app = \"node\""));
@@ -6238,8 +6239,11 @@ static void test_appenv() {
         ok.set.push_back({"DATA_DIR", "/var/lib/agensio/n1/data/"});
         Change gen;
         gen.generate.push_back("PORT");
+        Change hn;  // the unit sets it too, for Next.js (the alpha.163 report's F5)
+        hn.set.push_back({"HOSTNAME", "0.0.0.0"});
         CHECK(!check_change_for_app("node", nch).empty() && check_change_for_app("proxy", nch).empty() && check_change_for_app("node", ok).empty() &&
-              !check_change_for_app("node", gen).empty());
+              !check_change_for_app("node", gen).empty() && check_change_for_app("node", hn).find("HOSTNAME is set by agensio for a Node site") == 0 &&
+              check_change_for_app("proxy", hn).empty() && check_change_for_app("laravel-go", hn).empty());
     }
     // Laravel Rust and Laravel Go (docs/design-site-operations.md 28.3): what the unit sets, and a shutdown grace below its stop timeout.
     for (const char* app : {"laravel-rust", "laravel-go"}) {

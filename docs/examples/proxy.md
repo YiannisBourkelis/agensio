@@ -63,18 +63,18 @@ Express reads it into `req.ip` only with `app.set("trust proxy", "loopback")`.
 agensio -t -c /etc/agensio/agensio.toml && agensio reload    # warns until something listens on 127.0.0.1:3000
 agensio ctl path-check notes.example.com /api/notes          # goes to the application
 agensio ctl path-check notes.example.com /node_modules/      # 404 from agensio, never forwarded
-agensio ctl site-unit notes.example.com                      # the systemd unit site-service installs, HOST and PORT from upstream
+agensio ctl site-unit notes.example.com                      # the systemd unit site-service installs, HOST, HOSTNAME and PORT from upstream
 ```
 
 The rendered unit runs root's `node` (`[control] runtimes.node`) on `entry` as the site's
-account, with `HOST=127.0.0.1` and `PORT=3000` from the upstream. The application must listen
-where they say: one that binds every address is reachable without agensio, its TLS and its
-refusals.
+account, with `HOST=127.0.0.1`, `HOSTNAME=127.0.0.1` and `PORT=3000` from the upstream. The
+application must listen where they say: one that binds every address is reachable without
+agensio, its TLS and its refusals.
 
 A Next.js application built with `output: "standalone"` runs as `entry =
-".next/standalone/server.js"`. Its server reads `PORT` but `HOSTNAME`, not `HOST`, and listens
-on every address without it: put `HOSTNAME=127.0.0.1` in the site's environment
-(`agensio ctl site-env-set notes.example.com --set HOSTNAME=127.0.0.1`, MCP `site_env_set`).
+".next/standalone/server.js"`. Its server reads `PORT` and `HOSTNAME`, not `HOST`, and listens on
+every address without `HOSTNAME`, which the unit sets for that reason (before 0.1.0-alpha.164 the
+site's environment had to).
 The standalone build leaves its assets out (`.next/static/`, which Next.js expects a CDN or the
 web server to serve): they come from disk, a year in browsers, since their names hold a hash.
 Its pages stream as they render; `proxy = { buffering = false, idle_timeout = 4 }` hands them

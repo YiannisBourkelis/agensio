@@ -119,7 +119,7 @@ std::string check_change_for_app(std::string_view app, const Change& change) {
     const bool node = app == "node", binary = binary_app(app);
     if (!node && !binary) return "";
     auto refused = [&](std::string_view n) {
-        return node ? n == "HOST" || n == "PORT" || n == "NODE_ENV" : n == "SERVER_HOST" || n == "SERVER_PORT" || n == "APP_BASE_PATH";
+        return node ? n == "HOST" || n == "HOSTNAME" || n == "PORT" || n == "NODE_ENV" : n == "SERVER_HOST" || n == "SERVER_PORT" || n == "APP_BASE_PATH";
     };
     auto why = [&](std::string_view n) {
         return std::string(n) + " is set by agensio for a " + (node ? "Node" : "Laravel Rust or Laravel Go") +

@@ -2735,9 +2735,13 @@ json::Value service_unit(const SiteConfig& site, const Config& cfg) {
     u += "WorkingDirectory=" + root + "\n";
     if (node) {
         // Where it listens: the upstream's loopback address, as HOST and PORT (what Express,
-        // Uptime Kuma and most servers read); the site's environment cannot override them.
+        // Uptime Kuma and most servers read) and HOSTNAME (what Next.js's standalone server reads in
+        // place of HOST, listening on every address without it; the alpha.163 report's F5); the
+        // site's environment cannot override them.
+        const std::string host(a.host);
         u += "Environment=HOME=" + home + " TMPDIR=" + home + "/tmp LANG=C.UTF-8 NODE_ENV=production\n";
-        u += "Environment=HOST=" + std::string(a.host == "::1" ? "::1" : a.host) + " PORT=" + port + "\n";
+        u += "Environment=HOST=" + host + " PORT=" + port + "\n";
+        u += "Environment=HOSTNAME=" + host + "\n";
         u += "Environment=PATH=" + path + "\n";
         u += "EnvironmentFile=-" + env + "\n";
         u += "# Root's node ([control] runtimes) on the application's entry.\n";

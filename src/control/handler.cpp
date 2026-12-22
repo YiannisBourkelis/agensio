@@ -3410,7 +3410,7 @@ void ControlHandler::site_env_show(Stream& s, std::string_view name, std::functi
                                         : "the application reads them when its service restarts, from a unit that loads this file with EnvironmentFile=");
             else if (node)
                 hint = "no environment file yet: site_env_set creates it with what the application reads from its environment (an API key, a "
-                       "session secret with generate, Uptime Kuma's DATA_DIR); HOST, PORT and NODE_ENV are agensio's (the unit binds the application to "
+                       "session secret with generate, Uptime Kuma's DATA_DIR); HOST, HOSTNAME, PORT and NODE_ENV are agensio's (the unit binds the application to "
                        "the upstream's loopback address) and refused. The unit site_service_unit renders loads the file";
             else if (django)
                 hint = "no environment file yet: site_env_set creates it (generate: [\"DJANGO_SECRET_KEY\"] for the project's secret key, which "
