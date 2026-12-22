@@ -103,12 +103,14 @@ enabled = false          # response_compression = true / false / { ... } overrid
 #
 # Locations: [[site.location]] blocks under a site. `path` is a prefix ("/static/"), with
 # match = "exact" the whole path, or with match = "suffix" an ending such as ".php". Exact
-# matches win, then suffixes, then the longest prefix; a "/"
+# matches win, then the longest prefix if it runs something (its whole subtree), then suffixes,
+# then the longest prefix; docs/configuration.md 6 says which key does which job. A "/"
 # prefix location with the site's own settings is always present. A location may override
 # root (file = root + path) or alias (file = alias + path minus the prefix, nginx alias),
 # index, try_files, hidden_files, symlinks and methods (`methods = ["GET", "HEAD"]` narrows
 # what the handler serves; the static handler implements GET, HEAD and OPTIONS; anything
-# else is 405 with an Allow header); `handler` is "static" until phase C.
+# else is 405 with an Allow header); `handler` says who answers: "static" (files, the default),
+# "fastcgi" (PHP), "proxy" (what `upstream` means), "cgi", or "deny" on a suffix location.
 # try_files = ["$uri", "$uri/", "/index.html"]  tries the file, then the directory, then
 # routes the fallback path again; "=403" / "=404" answer directly. Without try_files the
 # rule is: file, directory index (403 without one), 301 to the slash form, 404.

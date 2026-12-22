@@ -1499,6 +1499,69 @@ keys and locations below, each marked `# rules: ...`; they can only narrow what 
 
 ## 6. Locations, the reference
 
+### Which key does which job
+
+A location says **who answers** a path: files, PHP, a script's own interpreter or an application. What is
+never answered, and what is added to or asked of every answer, are keys of the site.
+
+| to do this | write this | why this key |
+|---|---|---|
+| never answer a path, a directory or an ending | `refuse = ["/private/", "*.sql"]` on the site (section 6b) | it is asked before any location, so no location written later lifts it |
+| send the files of a directory | a location with its `path`, and `alias` or `root` when the files lie elsewhere | a location without `handler` sends files (`"static"`) |
+| have PHP run scripts | `handler = "fastcgi"` on a `.php` location: `match = "suffix"` for every script, `match = "exact"` for one, `scripts_only_directly_in` for one directory's | FastCGI is the protocol php-fpm speaks. The PHP presets write this location themselves |
+| say which php-fpm runs them, and its limits | `php = { ... }` on the site (section 7) | it holds for all PHP of the site, and with `user` agensio makes the site's own php-fpm pool from it |
+| give one script other limits | `fastcgi = { read_timeout = 300 }` in its location | the same keys as `php`, for this location alone |
+| answer 404 for the scripts no location runs | nothing | agensio adds that location to a site that runs PHP (below) |
+| keep scripts from running in a directory of uploads | `refuse = ["/uploads/**/*.php"]` | a location for the directory does not: a script runs by its ending, wherever it lies |
+| let visitors download a script's source | `handler = "static"` on that script's location, and a `Content-Disposition` response header (below) | `"static"` sends the file as it is; the header only tells the browser to save it |
+| send only some endings of a directory | `allow_suffixes = [".png", ".jpg"]` in its location | the opposite list to `refuse`: everything not in it is 404 |
+| hand paths to an application (Node, Rails, Go) | `upstream = "http://127.0.0.1:3000"` in the location (section 12) | it makes the location a proxy; `handler = "proxy"` alone uses the site's `upstream` |
+| run a Perl or shell script | `cgi = { interpreter = "/usr/bin/perl" }` in its location (section 13) | it starts one process for each request; nothing has to be running before |
+| choose what a missing file gets | `try_files` | `"/index.php"` hands it to a front controller, `"=404"` ends it |
+| accept only some methods | `methods = ["GET", "HEAD"]` in the location | the others get 405 |
+| send the visitor to another address | `[[site.redirect]]` (section 14b) | the browser's address changes |
+| answer a path as another one | `[[site.rewrite]]` (section 14d) | the browser's address stays |
+| set or remove a response header, a cache lifetime too | `[[site.response_headers]]` (section 14c) | it reaches every answer of the path, whoever wrote it |
+| let in only some addresses, or people with a password | `[[site.access]]` (section 19), `[[site.auth]]` (section 19b) | they are asked before the location, like `refuse` |
+
+Three pairs look alike and do different work:
+
+- **`php` and `fastcgi`** take the same keys in two places: `php` on the site, for all its PHP; `fastcgi` in
+  a location, for that one, over the site's. `handler = "fastcgi"` is what makes a location run PHP. The
+  table alone does not: a location with `fastcgi = { ... }` and no `handler` is refused at load.
+- **`refuse` and `handler = "deny"`** both answer 404. `refuse` is the one to write. `deny` is for one case, a
+  `.php` location that turns away every script but the ones other locations name, because
+  `refuse = ["*.php"]` would refuse those too. agensio writes it where it is missing; a site writes it itself
+  on `app = "php"` or `"wordpress"`, where the preset would run every script.
+- **`handler = "static"` on a directory and on a script.** On a directory it says where the files are, and a
+  `.php` below it still goes to the `.php` location and runs. On a `.php` location it sends the source.
+
+A directory of PHP sources to download, on a WordPress site (tried on a real php-fpm):
+
+```toml
+[[site.location]]                    # the .php files directly in this directory: sent, not run
+path = ".php"
+match = "suffix"
+handler = "static"
+scripts_only_directly_in = "/downloads/source/"
+
+[[site.location]]                    # every other .php runs, as the preset had it
+path = ".php"
+match = "suffix"
+handler = "fastcgi"
+
+[[site.response_headers]]            # and the browser saves them
+path = "/downloads/source/"
+when = "success"
+set = { "Content-Disposition" = "attachment" }
+```
+
+For one file, an exact location does it alone: `path = "/downloads/source/test1.php"`, `match = "exact"`,
+`handler = "static"`. The response header by itself does not: PHP still runs the script, and the browser
+saves what it printed.
+
+### Which location takes a request
+
 Precedence: `exact` matches first; then the longest `prefix`, when it runs something
 (`handler = "fastcgi"`, `"proxy"` or `"cgi"`), takes its whole subtree; then `suffix` locations (an
 ending such as `.php`, matched at the end of the path or before a `/`); then the longest `prefix`.
@@ -1646,6 +1709,8 @@ looks for it under its own root, not the alias, as nginx's `location ~ \.php$` d
 404, and the file in the aliased directory is never run nor sent. `-t`, the error log and health say
 so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles it,
 `refuse = ["/downloads/**/*.php"]`.
+
+### Every location key
 
 | key | meaning |
 |---|---|
@@ -1808,7 +1873,7 @@ with and which layer gave it (`content_type`, `content_encoding`, `content_type_
 ## 7. PHP and FastCGI options
 
 `php = { ... }` on the site is the default for its FastCGI locations; `fastcgi = { ... }`
-on a location overrides it. Pool bounds are per upstream socket and per worker, so every
+on a location overrides it, key by key (section 6 says which to use when). Pool bounds are per upstream socket and per worker, so every
 location on the same socket must agree on them: set them once on the site.
 
 | option | default | meaning |
