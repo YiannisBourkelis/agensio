@@ -3768,9 +3768,11 @@ static void test_config_locations() {
                                "fastcgi = { buffering = false }\n"
                                "[[site.location]]\npath = \"/b/\"\nhandler = \"fastcgi\"\n"
                                "fastcgi = { buffer_file_max = \"2MB\" }\n");
-    CHECK(load_config(dir / "pools.toml").sites[0].locations.size() == 3);
-    CHECK(load_config(dir / "pools.toml").sites[0].locations[1].fastcgi.options.buffer_file_max ==
-          2u * 1024 * 1024);
+    {
+        const Config two = load_config(dir / "pools.toml");
+        CHECK(two.sites[0].locations.size() == 4);  // the two, "/", and the 404 of a .php elsewhere
+        CHECK(Router::location(two.sites[0], "/b/x").fastcgi.options.buffer_file_max == 2u * 1024 * 1024);
+    }
     // Address grammar.
     FcgiAddress a;
     std::string err;
@@ -21162,7 +21164,7 @@ static void test_preset_refusals() {
                              {"/index.php.bak/x.sql", "refused *.bak preset:php"}, {"/index.php/a.sql;x", "runs"}});
     // A script runs there or not by the site's locations: a directory named x.php served as files, and a
     // path an application behind a proxy gets, keep the ending.
-    expect("path info", loads(text_of("static", "refuse = [\"*.sql\"]\n")), {{"/x.php/dump.sql", "refused *.sql site"}, {"/x.php/a.css", "static"}});
+    expect("path info", loads("[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"w\"\nrefuse = [\"*.sql\"]\n"), {{"/x.php/dump.sql", "refused *.sql site"}, {"/x.php/a.css", "static"}});
     expect("path info", loads(text_of("node", "")), {{"/index.php/x.sql", "refused *.sql preset:node"}});
     expect("path info", loads(text_of("php", "refuse = [\"*.txt\"]\n" + cgi)), {{"/cgi/run.cgi/a.txt", "runs"}, {"/cgi/a.txt", "refused *.txt site"}});
     expect("path info", loads(text_of("laravel", "")), {{"/index.php/x.sql", "runs"}, {"/other.php/x.sql", "refused *.sql preset:laravel"}});
@@ -21773,6 +21775,70 @@ static void test_php_source_is_never_an_accident() {
     refused(head + "app = \"wordpress\"\n" + php + location("/wp-config.php", exact), {"can never answer: the wordpress preset's refuse"});
     refused(head + "app = \"wordpress\"\n" + php + location(".php", suffix), {"holds nothing but its path"});
     refused(head + php + location(".php", suffix + "fastcgi = { buffering = false }\n"), {"add handler = \"fastcgi\""});
+
+    // Second part: a script no location runs. On a site with PHP and without `app` it was a file of "/" and sent
+    // as its source; the presets answer 404 there, and so does every site that runs PHP now.
+    const std::string fcgi = "handler = \"fastcgi\"\n", index_only = location("/index.php", exact + fcgi);
+    // Router and path_check, the request path's own order: "runs", "404", "source", "proxied".
+    auto answer = [&](const std::string& text, const char* path) -> std::string {
+        const std::optional<Config> c = load(text);
+        if (!c) return "load: " + why;
+        const LocationConfig& l = Router::location(c->sites[0], path);
+        if (l.kind == HandlerKind::proxy) return "proxied";
+        if (l.kind != HandlerKind::static_) return "runs";
+        return l.try_files.size() == 1 && l.try_files[0].kind == TryStep::Kind::status ? "404" : "source";
+    };
+    for (const char* name : {"/other.php", "/docs/x.php", "/other.PHP", "/other.php.", "/other.php/info"}) CHECK_EQ(answer(head + php + index_only, name), std::string("404"));
+    CHECK_EQ(answer(head + php + index_only, "/index.php"), std::string("runs"));
+    CHECK_EQ(answer(head + php + index_only, "/index.php/a/b"), std::string("runs"));
+    CHECK_EQ(answer(head + php + index_only, "/readme.txt"), std::string("source"));  // any other file is served
+    CHECK_EQ(answer(head + php + index_only + location("/docs/", root), "/docs/x.php"), std::string("404"));  // a directory of files too
+    const std::string forms = location(".php", suffix + fcgi + "scripts_only_directly_in = \"/forms/\"\n");
+    CHECK_EQ(answer(head + php + forms, "/forms/send.php"), std::string("runs"));
+    CHECK_EQ(answer(head + php + forms, "/index.php"), std::string("404"));
+    // What says a site runs PHP: its php table, a FastCGI location with a socket of its own, a .php run as CGI.
+    CHECK_EQ(answer(head + php, "/index.php"), std::string("404"));
+    CHECK_EQ(answer(head + location("/index.php", exact + fcgi + "fastcgi = { socket = \"unix:/run/php/fpm.sock\" }\n"), "/other.php"), std::string("404"));
+    CHECK_EQ(answer(head + location("/index.php", exact + "cgi = { interpreter = \"/bin/sh\" }\n"), "/other.php"), std::string("404"));
+    CHECK_EQ(answer(head + "app = \"static\"\n" + php, "/index.php"), std::string("404"));
+    // The source on purpose: one script, or every one no other location runs.
+    CHECK_EQ(answer(head + php + index_only + location("/show.php", exact + "handler = \"static\"\n"), "/show.php"), std::string("source"));
+    CHECK_EQ(answer(head + php + index_only + location("/show.php", exact + "handler = \"static\"\n"), "/other.php"), std::string("404"));
+    CHECK_EQ(answer(head + php + index_only + location(".php", suffix + "handler = \"static\"\n"), "/other.php"), std::string("source"));
+    // Or the ones directly in one directory, sources offered for download.
+    const std::string sources = location(".php", suffix + "handler = \"static\"\nscripts_only_directly_in = \"/docs/\"\n");
+    CHECK_EQ(answer(head + php + index_only + sources, "/docs/x.php"), std::string("source"));
+    CHECK_EQ(answer(head + php + index_only + sources, "/other.php"), std::string("404"));
+    // The site's own .php location for every directory decides, as before, and the deny it wrote is the only one.
+    CHECK_EQ(answer(head + php + location(".php", suffix + fcgi), "/docs/x.php"), std::string("runs"));
+    {
+        const std::optional<Config> c = load(head + php + index_only + location(".php", suffix + "handler = \"deny\"\n"));
+        CHECK(c && std::count_if(c->sites[0].locations.begin(), c->sites[0].locations.end(), [](const LocationConfig& l) { return l.suffix; }) == 1);
+    }
+    // A site without PHP is a site of files: a .php there is text like any other, as a mirror of sources wants.
+    CHECK_EQ(answer(head, "/x.php"), std::string("source"));
+    CHECK_EQ(answer(head + location(".pl", suffix + "cgi = { interpreter = \"/bin/sh\" }\n"), "/x.php"), std::string("source"));
+    // An application behind "/" has every path as before, and nothing is said of a line nobody wrote.
+    {
+        const std::string proxied = head + php + location("/", "upstream = \"http://127.0.0.1:18529\"\n") + location("/blog/", root);
+        CHECK_EQ(answer(proxied, "/x.php"), std::string("proxied"));
+        CHECK_EQ(answer(proxied, "/blog/x.php"), std::string("404"));
+        const std::optional<Config> c = load(proxied);
+        bool said = false;
+        if (c)
+            for (const AccessNotice& n : access_notices(*c)) said = said || n.code == "suffix_location_not_asked";
+        CHECK(c && !said);
+    }
+    // Shown as agensio's own, never as a line of the site: --explain, path_check.
+    if (const std::optional<Config> c = load(head + php + index_only)) {
+        std::ostringstream ex;
+        explain_config(*c, ex);
+        CHECK(ex.str().find("[[site.location]]  # from agensio: a .php no location runs, never sent as its source\npath = \".php\"\nmatch = \"suffix\"\n") != std::string::npos);
+        std::string err;
+        const json::Value v = control::path_check(*c, c->sites[0], "/other.php", err);
+        CHECK_EQ(std::string(v.get("decision")), std::string("not_found"));
+        CHECK(v["steps"].dump().find("location .php (suffix, deny, from agensio)") != std::string::npos);
+    } else CHECK(false);
     fs::remove_all(dir);
 }
 

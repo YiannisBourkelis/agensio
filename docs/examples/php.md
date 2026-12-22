@@ -1547,35 +1547,29 @@ match = "suffix"
 handler = "fastcgi"
 scripts_only_directly_in = "/forms/"
 
-[[site.location]]                # any other .php is 404, never run, never sent as text
-path = ".php"
-match = "suffix"
-handler = "deny"
-
 [[site.location]]                # /forms/ itself is its index.php
 path = "/forms/"
 index = ["index.php", "index.html"]
 ```
 
-**What it does.** The two `.php` locations are asked in the order written: the first takes a script
-directly in `/forms/` (`/forms/send.php`, and `/forms/`, its `index.php`), the second every other
-`.php` of the site, one in `/forms/old/` too, and answers 404. Everything that is not a `.php` is a
-file of the site's, `/forms/style.css` as well.
+**What it does.** The `.php` location runs a script directly in `/forms/` (`/forms/send.php`, and
+`/forms/`, its `index.php`). Every other `.php` of the site, one in `/forms/old/` too, is 404: since
+the site runs PHP, agensio adds the location that answers so (`--explain` shows it, marked `from
+agensio`). Everything that is not a `.php` is a file of the site's, `/forms/style.css` as well.
 
-What is easy to get wrong: a static site sends every file it holds, a `.php` included, as a
-download with its source. The suffix location takes `.php` in any case and with trailing dots and
-runs only `x.php` as written (`x.PHP` is 404), but PHP's other endings are not its: without the
+What is easy to get wrong: `.php` is covered in any case and with trailing dots, and only `x.php` as
+written runs (`x.PHP` is 404), but PHP's other endings are not: without the
 `refuse` line `x.phtml`, `x.phar` or an `.inc` would be sent as text. A `"*.php"` in that list
 is no shortcut: refused paths are judged before any location, so it would refuse the scripts in
 `/forms/` too (and next to an exact location that runs a script, `-t` refuses it outright). For a
-single script an exact location takes the place of the first (`path = "/contact.php"`,
-`match = "exact"`, `handler = "fastcgi"`), with the same second one for the rest.
+single script an exact location takes this one's place (`path = "/contact.php"`,
+`match = "exact"`, `handler = "fastcgi"`).
 
 **Check it.**
 
 ```sh
 agensio ctl path-check info.example.com /forms/send.php     # runs the script
-agensio ctl path-check info.example.com /old/test.php       # 404: the .php location that denies
+agensio ctl path-check info.example.com /old/test.php       # 404: no location runs it
 agensio ctl path-check info.example.com /forms/X.PHP        # 404
 agensio ctl path-check info.example.com /forms/style.css    # the file
 ```
@@ -1616,12 +1610,10 @@ scripts_only_directly_in = "/admin/"
 the `php` preset's `.php` location, which runs a script anywhere. Each takes a script only when
 it lies directly in its directory, the path info after it kept (`/index.php/album/3`). Any
 other `.php` (`/uploads/2026/shell.php`, `/plugins/x/y.php`, `/admin/lib/db.php`) is taken by
-neither and is 404, never run, never sent as source: the preset adds a last `.php` location with
-`handler = "deny"` for them (`--explain` shows it).
+neither and is 404, never run, never sent as source: a last `.php` location with
+`handler = "deny"` is added for them (`--explain` shows it), without `app` as well.
 
-What is easy to get wrong: without a preset (no `app`) nothing refuses the other `.php` files,
-and the site's `/` sends them as text, source included; write that last location yourself, after
-the two (`path = ".php"`, `match = "suffix"`, `handler = "deny"`). The directory
+What is easy to get wrong: the directory
 is matched as written, case included, so `/Admin/` is another one. A `.php` location that takes
 every directory, a second pool for the rest say, comes after these: the first written whose
 directory matches takes the request, and `-t` refuses one written before them, which would

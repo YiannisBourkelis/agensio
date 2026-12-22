@@ -1515,19 +1515,33 @@ refuse = ["/private/",               # a directory: 404 for everything below it,
 ```
 
 The one refusal a location still holds is a script's that is not among those that run. A pattern
-cannot say it, since `*.php` would refuse `/index.php` as well:
+cannot say it, since `*.php` would refuse `/index.php` as well. **On a site that runs PHP it needs no
+line**: a `.php` none of the site's locations runs is 404, wherever it lies, never sent as its source.
 
 ```toml
 [[site.location]]
-path = "/index.php"                  # the script that runs
+path = "/index.php"                  # the script that runs; any other .php of this site is 404
 match = "exact"
 handler = "fastcgi"
+```
 
-[[site.location]]
-path = ".php"                        # any other, wherever it lies: 404, never run, never sent as source
+agensio adds the location that says so, after the site's own, and `-t --explain` prints it:
+
+```toml
+[[site.location]]  # from agensio: a .php no location runs, never sent as its source
+path = ".php"
 match = "suffix"
 handler = "deny"
+try_files = ["=404"]
 ```
+
+A site runs PHP when it has a `php` table or a location that has a `.php` file run (`fastcgi`, or `cgi`
+on a `.php` ending). The PHP presets always had this location. On a site without `app` it is new in
+0.1.0-alpha.165: before, only the scripts named were run and every other one was sent as its source,
+unless the site wrote the location itself. What the site says about a `.php` stands: its own `.php`
+suffix location for every directory (`"fastcgi"`, `"deny"` or `"static"`) takes this one's place, an
+exact location with `handler = "static"` sends that one script's source, and a proxied prefix keeps its
+whole subtree. A site without PHP is a site of files, and a `.php` in it is one of them.
 
 **A location for `.php` files says what answers them.** An exact or suffix location for `.php` without a
 `handler` (or `upstream`, `cgi`) is refused at load, since 0.1.0-alpha.165. Before, the forgotten line
@@ -1616,7 +1630,7 @@ so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles
 | `handler` | `"static"` (default; written out on an exact or suffix location for `.php`), `"fastcgi"`, `"proxy"` (what `upstream` alone means), `"cgi"` (what `cgi` alone means), or `"deny"` on a suffix location only: 404 for every path with that ending no exact location takes, whatever exists and whatever the method (the `.php` that is not among those that run). A path or a directory never answered is a line of the site's `refuse` (section 6b), and `"deny"` on one is refused at load |
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
-| `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other is 404 on a PHP preset, and a site without one writes a `.php` suffix location with `handler = "deny"` after these, or a static location sends the file as its source. Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
+| `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other `.php` is 404, by the location agensio adds (above). Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
 | `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]` |
 | `final`, `deny_suffixes` | gone in 0.1.0-alpha.165, refused at load as any unknown key: what a site never answers is `refuse` (above, section 6b) |
 | `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load as any unknown key: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |

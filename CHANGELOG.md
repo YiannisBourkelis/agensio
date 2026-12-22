@@ -154,6 +154,13 @@
   `"fastcgi"` runs the script, `"deny"` answers 404, `"static"` sends the source on purpose. A location
   with `upstream` or `cgi`, or one that serves nothing (`try_files = ["=404"]`), needs no `handler`.
   `docs/configuration.md` 6.
+- **On a site that runs PHP, a `.php` none of its locations runs is 404, without `app` too.** A site
+  written by hand with an exact `/index.php` location, or with a `.php` location for one directory, sent
+  every other `.php` it holds as its source, unless it wrote a last `.php` location with `handler =
+  "deny"`. agensio adds that location now, as it does for the PHP presets, and `-t --explain` prints it
+  (`from agensio`). A site runs PHP when it has a `php` table or a location that runs `.php` files. What the
+  site writes for `.php` itself stands: `handler = "static"` still sends the source, for one script or for
+  all. A site without PHP is unchanged. `docs/configuration.md` 6.
 
 ## 0.1.0-alpha.164 (2026-12-22)
 

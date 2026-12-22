@@ -121,6 +121,8 @@ std::string to_lower(std::string s) {
     throw std::runtime_error(msg);
 }
 
+constexpr const char* kAgensioOrigin = "agensio";  // LocationConfig::origin of a location nobody wrote (deny_other_php)
+
 // A load error about one location, with where the location came from ("root:<file>" for a root additions
 // file's), so the loader can name that file as the one to correct (Config::HeldBack::additions).
 struct LocationError : std::runtime_error {
@@ -1196,6 +1198,40 @@ std::string location_name(const LocationConfig& l) {
     return l.path + (l.exact ? " (exact)" : l.suffix ? " (suffix)" : "") + (l.origin.starts_with("root:") ? " in " + l.origin.substr(5) : "");
 }
 
+// Whether an exact or suffix location names .php files, in any case and with trailing dots ("/x.php." is
+// x.php on the systems that drop them).
+bool names_php(const LocationConfig& l) {
+    const std::size_t end = l.path.find_last_not_of('.');
+    const std::string_view name = std::string_view(l.path).substr(0, end == std::string::npos ? 0 : end + 1);
+    return (l.exact || l.suffix) && name.size() >= 4 && Headers::iequals(name.substr(name.size() - 4), ".php");
+}
+
+// A site that runs PHP: its `php` table, or a location that has a .php run.
+bool site_runs_php(const SiteConfig& site) {
+    return site.php.configured || std::any_of(site.locations.begin(), site.locations.end(), [](const LocationConfig& l) {
+               return names_php(l) ? l.kind == HandlerKind::fastcgi || l.kind == HandlerKind::cgi : l.kind == HandlerKind::fastcgi && !l.exact && !l.suffix;
+           });
+}
+
+// The .php no location of the site runs: a suffix location that answers 404, after the ones that run, the
+// shape a managed site's entry_points render. Not where a .php location for every directory decides already.
+void deny_other_php(SiteConfig& site, const std::string& origin) {
+    if (std::any_of(site.locations.begin(), site.locations.end(),
+                    [](const LocationConfig& l) { return l.suffix && l.script_dir.empty() && Headers::iequals(l.path, ".php"); }))
+        return;
+    LocationConfig other;
+    other.path = ".php";
+    other.suffix = true;
+    other.root = site.root;
+    other.index = site.index;
+    other.hidden_files = site.hidden_files;
+    other.symlinks_deny = site.symlinks_deny;
+    other.try_files = parse_try_files({"=404"});
+    other.handler = "deny";
+    other.origin = origin;
+    site.locations.push_back(std::move(other));
+}
+
 }  // namespace
 
 
@@ -1368,19 +1404,10 @@ void apply_preset(SiteConfig& site, const std::string& where) {
         site.locations.push_back(fcgi_location("/index.php", true, false));
     }
     // Where only some .php run (the front controller alone, or the scripts directly in some directories,
-    // by the preset's locations or the site's own), any other .php answers 404 wherever it lies: a suffix
-    // location after the ones that run, the shape a managed site's entry_points render. Before 2026-12-22
-    // only the preset's own locations refused .php, so a .php below a static location the site wrote
-    // (/docs/x.php) was sent as its source.
-    const bool php_decided = std::any_of(site.locations.begin(), site.locations.end(),
-                                         [](const LocationConfig& l) { return l.suffix && l.script_dir.empty() && Headers::iequals(l.path, ".php"); });
-    if (!php_decided) {
-        LocationConfig other = static_location(".php");
-        other.suffix = true;
-        other.try_files = parse_try_files({"=404"});
-        other.handler = "deny";
-        site.locations.push_back(std::move(other));
-    }
+    // by the preset's locations or the site's own), any other .php answers 404 wherever it lies. Before
+    // 2026-12-22 only the preset's own locations refused .php, so a .php below a static location the
+    // site wrote (/docs/x.php) was sent as its source.
+    deny_other_php(site, "preset:" + site.app);
     if (!has("/", false, false)) {
         LocationConfig root = static_location("/");
         root.try_files = site.try_files;
@@ -1796,9 +1823,7 @@ void check_covered_locations(const SiteConfig& site, const std::string& where) {
 // Sending the source is still one line, handler = "static". One that serves nothing sends nothing.
 void check_php_handlers(const SiteConfig& site, const std::string& where) {
     for (const LocationConfig& l : site.locations) {
-        const std::size_t end = l.path.find_last_not_of('.');  // "/x.php." is x.php on the systems that drop the dots
-        const std::string_view name = std::string_view(l.path).substr(0, end == std::string::npos ? 0 : end + 1);
-        if (!l.no_handler || (!l.exact && !l.suffix) || name.size() < 4 || !Headers::iequals(name.substr(name.size() - 4), ".php")) continue;
+        if (!l.no_handler || !names_php(l)) continue;
         if (l.try_files.size() == 1 && l.try_files.front().kind == TryStep::Kind::status) continue;
         throw LocationError(l.origin, where + ": the location " + location_name(l) + " has no handler, and would send " +
                                           (l.exact ? "that script" : "each script it takes") + " as a file, its source: write handler = \"fastcgi\" to run " +
@@ -3604,6 +3629,9 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         }
     try {
         apply_preset(site, where);
+        // Without a PHP preset nothing refused a .php the site's locations do not run: it was a file of "/", sent
+        // as its source (the owner's decision, 2026-12-22). A site without PHP is a site of files.
+        if (!php_preset(site.app) && site_runs_php(site)) deny_other_php(site, kAgensioOrigin);
         finalize_site(site);
         check_covered_locations(site, where);
         check_php_handlers(site, where);
@@ -4266,7 +4294,8 @@ void explain_config(const Config& cfg, std::ostream& out) {
         }
         for (const auto& loc : site.locations) {
             out << "\n[[site.location]]";
-            if (!loc.origin.empty()) out << "  # from " << loc.origin;
+            if (loc.origin == kAgensioOrigin) out << "  # from agensio: a .php no location runs, never sent as its source";
+            else if (!loc.origin.empty()) out << "  # from " << loc.origin;
             else if (loc.path == "/" && !loc.exact && !loc.suffix) out << "  # implicit";
             out << "\n";
             const char* match = loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix";
@@ -4399,10 +4428,11 @@ static bool kernel_routes_families(const Config& cfg) {
 // its scripts are in) runs something and takes its whole subtree (Router::location; the alpha.164 report,
 // F1). A deny is the one that matters: its line says 404 and the application answers. The others are told
 // only when no path is left to them: beside a directory of files they are how such a site is written.
+// Nothing is said of agensio's own (deny_other_php), whose line nobody wrote.
 static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
     std::string scratch;
     for (const LocationConfig& s : site.locations) {
-        if (!s.suffix) continue;
+        if (!s.suffix || s.origin == kAgensioOrigin) continue;
         const std::string path = (s.script_dir.empty() ? "/" : s.script_dir) + "x" + s.path;
         const LocationConfig& taker = Router::location(site, path);
         if (taker.exact || taker.suffix || taker.kind == HandlerKind::static_ || refuse::decide(site, path, scratch)) continue;

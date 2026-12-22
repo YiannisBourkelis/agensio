@@ -109,7 +109,7 @@ struct LocationConfig {
     bool symlinks_deny = false;
     std::string handler = "static";  // "static" or "fastcgi" ("proxy" arrives in phase D)
     HandlerKind kind = HandlerKind::static_;
-    std::string origin;  // "" when configured by hand, else the preset that generated it (explain)
+    std::string origin;  // "" when configured by hand, else what generated it: "preset:wordpress", "root:FILE", "agensio" (explain)
     FcgiConfig fastcgi;                        // handler = "fastcgi": upstream and options
     UpstreamConfig proxy;                      // handler = "proxy": the origin (`upstream = "http://..."`) and options
     UpstreamConfig cgi;                        // handler = "cgi": a process per request (`cgi = { ... }`)
