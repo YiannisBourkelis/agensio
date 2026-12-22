@@ -3594,9 +3594,20 @@ static void test_presets() {
                {"/system/config/system.yaml", "/system/**/*.yaml"}, {"/system/x.xml", "/system/**/*.xml"}, {"/system/x.html", "/system/**/*.html"},
                {"/system/x.json", "/system/**/*.json"}, {"/system/x.htm", "/system/**/*.htm"}, {"/vendor/x/README.MD", "/vendor/**/*.md"}, {"/system/x.css", ""},
                {"/user/config/security.yaml", "/user/**/*.yaml"}, {"/LICENSE.txt", "/LICENSE.txt"}, {"/composer.json", "/composer.json"}, {"/README.md", "/README.md"},
-               {"/user/config/site.css", "/user/config/"}, {"/user/env", "/user/env/"}, {"/webserver-configs/nginx.conf", "/webserver-configs/"},
+               {"/user/config/site.css", "/user/config/"}, {"/webserver-configs/nginx.conf", "/webserver-configs/"},
                {"/SECURITY.md", "/SECURITY.md"}, {"/images/x.sh", "/images/**/*.sh"}, {"/images/x.py", "/images/**/*.py"}, {"/images/x.jpg", ""},
                {"/assets/x.py", "/assets/**/*.py"}});
+    // A site of a multisite (user/env/<host>/) serves its themes, plugins, pages and media as user/ does; its config/,
+    // accounts/ and data/ are never answered, whatever they hold. Refused whole, user/env/ broke multisites (Grav
+    // 2.2.4's own recipe did, and names these three since).
+    expect(g, {{"/user/env", ""}, {"/user/env/example.com/themes/quark/css/theme.css", ""}, {"/user/env/example.com/pages/01.home/pic.jpg", ""},
+               {"/user/env/example.com/media/logo.svg", ""}, {"/user/env/example.com/plugins/form/config/form.js", ""},
+               {"/user/env/example.com/config/site.css", "/user/env/*/config/"}, {"/user/env/example.com/config", "/user/env/*/config/"},
+               {"/user/env/example.com/accounts/admin.png", "/user/env/*/accounts/"}, {"/user/env/example.com/data/uploads/doc.pdf", "/user/env/*/data/"},
+               {"/user/env/example.com/data/token", "/user/env/*/data/"}, {"/user/env/example.com/DATA/token", "/user/env/*/data/"},
+               {"/user/env/example.com/config/system.yaml", "/user/**/*.yaml"}, {"/user/env/example.com/pages/01.home/default.md", "/user/**/*.md"},
+               {"/user/env/example.com/themes/quark/templates/x.twig", "/user/**/*.twig"}});
+    CHECK(Router::location(g, "/user/env/example.com/themes/quark/x.php").handler == "deny");
     // The user-folder-exposure guidance: avatars alone under user/accounts, public media alone under
     // user/data (json, yaml and the rest 404 whatever exists), by the locations' allow_suffixes.
     auto allows = [](const LocationConfig& l, const char* s) { return std::find(l.allow_suffixes.begin(), l.allow_suffixes.end(), s) != l.allow_suffixes.end(); };

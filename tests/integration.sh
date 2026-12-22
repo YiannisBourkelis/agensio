@@ -3458,9 +3458,16 @@ if [ -n "$FPM_PID" ]; then
   check "grav: user/ serves images, css and js; pages, accounts and configuration are 404" "200 image/jpeg 200 text/css 404 404 404 404" "$(ctype $G/user/pages/01.home/pic.jpg) $(ctype $G/user/themes/quark/css/theme.css) $(code $G/user/pages/01.home/default.md) $(code $G/user/accounts/admin.yaml) $(code $G/user/config/system.yaml) $(code $G/user/config/security.yaml)"
   check "grav: none of the private files under user/ leaked a byte" "0" "$(curl -sS $G/user/accounts/admin.yaml $G/user/config/security.yaml $G/user/config/system.yaml $G/user/pages/01.home/default.md $G/user/env/example.com/config/system.yaml $G/user/data/flex/objects/x.json $G/user/accounts/admin/user.yaml | grep -c 'CANARY\|hashed_password\|Draft\|alias')"
   # Grav's user-folder-exposure guidance (learn.getgrav.org/2/security/user-folder-exposure): avatars alone under
-  # user/accounts, public media alone under user/data, user/config and user/env whole, no scripts in the public caches.
+  # user/accounts, public media alone under user/data, user/config whole, no scripts in the public caches.
   check "grav: user/accounts/ answers avatar images and nothing else; user/data/ public media and nothing else, directories included" "200 image/png 404 404 200 application/pdf 200 image/jpeg 404 404" "$(ctype $G/user/accounts/avatars/admin.png) $(code $G/user/accounts/avatars/admin.svg) $(code $G/user/accounts/admin/user.yaml) $(ctype $G/user/data/uploads/doc.pdf) $(ctype $G/user/data/uploads/photo.jpg) $(code $G/user/data/flex/objects/x.json) $(code $G/user/data/uploads/)"
-  check "grav: user/config/, user/env/ and webserver-configs/ are never answered whatever the ending; the root's other markdown files are 404" "404 404 404 404 404 404 404" "$(code $G/user/config/site.css) $(code $G/user/env/example.com/config/system.yaml) $(code $G/user/env/x.css) $(code $G/webserver-configs/nginx.conf) $(code $G/CONTRIBUTING.md) $(code $G/CODE_OF_CONDUCT.md) $(code $G/SECURITY.md)"
+  check "grav: user/config/ and webserver-configs/ are never answered whatever the ending; the root's other markdown files are 404" "404 404 404 404 404" "$(code $G/user/config/site.css) $(code $G/webserver-configs/nginx.conf) $(code $G/CONTRIBUTING.md) $(code $G/CODE_OF_CONDUCT.md) $(code $G/SECURITY.md)"
+  # A site of a multisite (user/env/<host>/): its theme and page media are served as user/'s are; its config/, accounts/
+  # and data/ are never answered. Until alpha.165 user/env/ was refused whole and such a site had no css and no images.
+  GE=$G/user/env/example.com
+  check "grav: a multisite's site below user/env/ gets its theme's css and its pages' images, never their source" "200 text/css 200 image/jpeg 404 404 no-source" \
+    "$(ctype $GE/themes/quark/css/theme.css) $(ctype $GE/pages/01.home/pic.jpg) $(code $GE/pages/01.home/default.md) $(code $GE/themes/quark/quark.php) $(no_source $GE/themes/quark/quark.php)"
+  check "grav: config/, accounts/ and data/ of such a site are 404 whatever they hold, in any case" "404 404 404 404 404" \
+    "$(code $GE/config/system.yaml) $(code $GE/config/site.css) $(code $GE/accounts/admin.png) $(code $GE/data/uploads/doc.pdf) $(code $GE/DATA/uploads/token)"
   check "grav: images/ and assets/ serve their files, never scripts; a missing derivative reaches the front controller" "200 image/jpeg 404 200 text/css 404 grav front /images/missing.jpg" "$(ctype $G/images/pic.jpg) $(code $G/images/x.sh) $(ctype $G/assets/x.css) $(code $G/assets/x.py) $(curl -sS $G/images/missing.jpg)"
   shield_check "grav user/accounts/" $G/user/accounts/avatars tests/grav/user/accounts/avatars
   shield_check "grav user/data/" $G/user/data/uploads tests/grav/user/data/uploads

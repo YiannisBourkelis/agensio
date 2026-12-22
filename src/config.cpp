@@ -1130,8 +1130,10 @@ const std::vector<PhpPreset> kPhpPresets = {
     // the signing salt, and both were served). Only index.php runs; logs/, backup/, cache/,
     // bin/, tests/ and tmp/ are never answered, whatever they hold (Grav's own recipe denies
     // the directories, not endings); system/ and vendor/ serve assets only; user/ serves
-    // images, css, js and uploads while pages, accounts and configuration stay private.
-    {"grav", "Grav: the Grav directory is given and served; only index.php runs; logs/, backup/, cache/, bin/, tests/, tmp/, webserver-configs/, user/config/ and user/env/ are never answered; system/, vendor/ and user/ serve their assets only (no yaml, md, json, twig, php or scripts), user/accounts/ avatar images only and user/data/ public media only, and images/ and assets/ never serve scripts, so pages, accounts, configuration and data stay private (Grav's user-folder-exposure guidance).",
+    // images, css, js and uploads while pages, accounts and configuration stay private, the same
+    // for each site of a multisite below user/env/, whose own three private directories are
+    // refused whole (Grav's recipe opens avatars and public media there; a location has no wildcard).
+    {"grav", "Grav: the Grav directory is given and served; only index.php runs; logs/, backup/, cache/, bin/, tests/, tmp/, webserver-configs/, user/config/ and the config/, accounts/ and data/ of each site below user/env/ are never answered; system/, vendor/ and user/ serve their assets only (no yaml, md, json, twig, php or scripts), user/accounts/ avatar images only and user/data/ public media only, and images/ and assets/ never serve scripts, so pages, accounts, configuration and data stay private (Grav's user-folder-exposure guidance).",
      "", false, {"index.php"}, true, false, kSourceBackups,
      {{"/system/", nullptr, false, &kGravSystemDeny},
       {"/vendor/", nullptr, false, &kGravSystemDeny},
@@ -1145,7 +1147,7 @@ const std::vector<PhpPreset> kPhpPresets = {
      "https://getgrav.org/download/core/grav-admin/latest", "https://getgrav.org/download/core/grav-admin/{version}",
      {"/user/config/security.yaml"}, "/user/pages",
      {"/logs/", "/backup/", "/cache/", "/bin/", "/tests/", "/tmp/", "/webserver-configs/", "/user/config/",
-      "/user/env/"}, {"/admin"}},
+      "/user/env/*/config/", "/user/env/*/accounts/", "/user/env/*/data/"}, {"/admin"}},
 };
 
 const PhpPreset* php_preset(const std::string& app) {

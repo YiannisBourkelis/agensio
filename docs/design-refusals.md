@@ -284,7 +284,7 @@ As built in step 3 (the counts are what `presets_list` gives):
   directly in `/` or `/core/` and meets the deny.
 - **grav:** the exact `/index.php` and the `.php` suffix deny; the never-answered directories, the
   single files and the shields' endings as patterns (`/system/**/*.yaml`, `/user/**/*.md`) beside
-  the shared 33: 106 patterns. `/user/accounts/` and `/user/data/` keep their `allow_suffixes`.
+  the shared 33: 106 patterns (108 since `/user/env/` became the three private directories of each of its sites, 2026-12-22). `/user/accounts/` and `/user/data/` keep their `allow_suffixes`.
 - **rails 18, django 16, wagtail 17, node 25, laravel-rust and laravel-go 18:** their lists as
   patterns; nothing else changes.
 
@@ -296,9 +296,9 @@ goes (a 404 below WordPress's `wp-content/uploads/`, the front controller below 
 
 `RefuseSet` indexes its patterns with 8 bits, so a site holds 255 in all. The preset's are counted
 apart from the site's own, which may be 128 (64 before step 3; this section first kept 64). The
-reason is the copy: a preset written out in a site file is that site's own list, Grav's is 106, and
-with 64 neither the printed form of `--explain` nor step 5's `from_preset` would load. Grav's 106 and
-128 of the site's make 234.
+reason is the copy: a preset written out in a site file is that site's own list, Grav's is 108, and
+with 64 neither the printed form of `--explain` nor step 5's `from_preset` would load. Grav's 108 and
+128 of the site's make 236.
 
 ### 8.3 Found while building step 3
 
@@ -381,7 +381,7 @@ site's; removing a pattern widens the site and waits for approval, as today.
 ## 11. Cost and measurement
 
 - **Requests.** `refuse` already runs on every request of a site that has patterns; every preset site
-  will have 16 to 106. The set is bucketed (a pattern that ends in one name by that name's last byte,
+  will have 16 to 108. The set is bucketed (a pattern that ends in one name by that name's last byte,
   another anchored one by its first segment), so a request reads one bucket a segment and one group:
   TYPO3's 48 patterns cost 2 to 92 ns (2026-10-08). Against that the router loses the presets' exact deny locations (eleven on
   WordPress, twenty-five on Drupal) and the static handler its endings check. Step 1 compares endings

@@ -946,7 +946,8 @@ tls = "auto"
 **What it does.** Only `/index.php` runs, and every page route reaches it, `/admin` included.
 Grav's private directories answer 404 whatever they hold: `logs/`, `backup/` (a backup archive
 there is the whole site, accounts and salt included), `cache/`, `bin/`, `tests/`, `tmp/`,
-`webserver-configs/`, `user/config/` and `user/env/`. Below `system/`, `vendor/` and `user/`
+`webserver-configs/`, `user/config/`, and the `config/`, `accounts/` and `data/` of each site of a
+multisite below `user/env/`. Below `system/`, `vendor/` and `user/`
 only assets are served, never `.yaml`, `.md`, `.json`, `.twig` or scripts; `user/accounts/`
 answers avatar images and nothing else, `user/data/` public media and nothing else. `images/`
 and `assets/` never serve a script, and a file missing there reaches Grav, which makes it. The

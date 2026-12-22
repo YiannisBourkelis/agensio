@@ -51,6 +51,16 @@
   group** (`^/files/(.+)$` to `/vendor/tool.php?file=$1` with `/vendor/` refused). It was given only
   where the result held no group at all.
 
+- **A site of a Grav multisite gets its css and images.** `app = "grav"` refused the whole of
+  `user/env/`, where Grav keeps each site of a multisite (`user/env/<host>/`), so its themes, plugins
+  and page images answered 404. Grav's own server configurations did the same until 2.2.4, which found
+  that it broke multisites and has since named the three private directories of each site. The preset
+  refuses those now, whatever they hold: `/user/env/*/config/`, `/user/env/*/accounts/` and
+  `/user/env/*/data/`. The endings refused below `user/` (`.yaml`, `.md`, `.twig`, `.php` and the
+  rest) hold there as before. Stricter than Grav: avatars and media uploaded to `accounts/` and
+  `data/` of such a site stay 404. `docs/configuration.md` 4d now says which of the preset's rules
+  are Grav's and which are ours.
+
 ## 0.1.0-alpha.164 (2026-12-22)
 
 - **A suffix location takes its ending in any case and with trailing dots, and one that runs scripts

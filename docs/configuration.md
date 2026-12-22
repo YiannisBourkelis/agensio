@@ -819,9 +819,12 @@ refuse = [               # 404 whichever location would answer
   "*.phtml", "*.phar", ..., "*.inc", "*.bak", "*~", "*.log", "*.sql", "*.db", ...,   # the one list of section 4c
 
   # Grav's recipe denies these directories whole, and a backup archive under backup/ is the site
-  # (accounts, salt, configuration, pages); user/config/ and user/env/ hold the configuration and
-  # the signing salt, webserver-configs/ the recipes
-  "/logs/", "/backup/", "/cache/", "/bin/", "/tests/", "/tmp/", "/webserver-configs/", "/user/config/", "/user/env/",
+  # (accounts, salt, configuration, pages); user/config/ holds the configuration and the signing
+  # salt, webserver-configs/ the recipes
+  "/logs/", "/backup/", "/cache/", "/bin/", "/tests/", "/tmp/", "/webserver-configs/", "/user/config/",
+
+  # the same three private directories of each site of a multisite, user/env/<host>/
+  "/user/env/*/config/", "/user/env/*/accounts/", "/user/env/*/data/",
 
   # assets only below system/ and vendor/ (css, js, images, fonts): no source, templates,
   # configuration, documentation or json; one pattern per ending, and the same below /vendor/
@@ -875,6 +878,24 @@ allow_suffixes = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".i
 path = "/images/"        # a missing file reaches the front controller, which makes it; likewise /assets/
 try_files = ["$uri", "/index.php?$query_string"]
 ```
+
+Which of these rules are Grav's and which are ours, against its `webserver-configs/nginx.conf` and
+`htaccess.txt` as of 2.2.48 (read 2026-12-22):
+
+| Rule | From |
+|---|---|
+| `/logs/`, `/backup/`, `/cache/`, `/bin/`, `/tests/`, `/tmp/`, `/webserver-configs/`, `/user/config/` | Grav |
+| the endings below `/system/`, `/vendor/`, `/user/`, `/images/` and `/assets/` | Grav |
+| `/LICENSE.txt`, `/composer.json`, `/composer.lock`, `/nginx.conf`, `/web.config`, `/htaccess.txt` | Grav |
+| images alone below `user/accounts/`, public media alone below `user/data/` | Grav (fonts, css and js below `user/data/` as its `htaccess.txt` has it; its `nginx.conf` leaves them out) |
+| `config/`, `accounts/`, `data/` of `/user/env/<host>/` | Grav, but ours is stricter: Grav serves avatars and public media there, agensio answers 404 for everything |
+| `/README.md`, `/CHANGELOG.md`, `/CONTRIBUTING.md`, `/CODE_OF_CONDUCT.md`, `/SECURITY.md` | ours, and narrower: Grav refuses every `.md` file wherever it is; agensio refuses these five and every `.md` below `system/`, `vendor/` and `user/`, so a `.md` file of another name at the root is served |
+| no PHP file but `index.php`, and the other spellings of PHP (`*.phtml`, `*.phar`, ...) refused everywhere | ours: Grav refuses them below its own directories, and runs any other `.php` |
+| `*.inc`, `*.bak`, `*~`, `*.log`, `*.sql`, the SQLite endings and the rest of section 4c's list | ours, the same on every PHP preset |
+
+A multisite's sites in `user/env/<host>/` get their themes, plugins, page images and `media/` as the
+main site does. The whole of `user/env/` was refused until 0.1.0-alpha.165, as in Grav's recipe before
+2.2.4, which found that it left such sites without css and images.
 
 Two things Grav's recipe leaves to the operator stay so here. Media under `user/pages/` is
 served directly, because Grav's `pages.media_route_urls` is off by default (a hand-written

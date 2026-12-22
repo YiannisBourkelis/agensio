@@ -28,7 +28,7 @@
 
 namespace agensio::refuse {
 
-inline constexpr std::size_t kMaxPatterns = 128;  // a site's own, enough for any preset written out (Grav's are 106); its preset's are counted apart
+inline constexpr std::size_t kMaxPatterns = 128;  // a site's own, enough for any preset written out (Grav's are 108); its preset's are counted apart
 inline constexpr std::size_t kMaxInAll = 255;     // both together: what RefuseSet's 8-bit indexes hold
 inline constexpr std::size_t kMaxLength = 200;
 
