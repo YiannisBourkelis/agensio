@@ -469,7 +469,6 @@ std::string default_pools_run() {
 }
 
 std::vector<std::pair<std::string, std::string>> headers_of(const toml::table* t, const std::string& where);
-std::string toml_text(std::string_view s);
 
 // The proxy's header policy keys of a `proxy = { ... }` table (site defaults or a location).
 void parse_proxy_policy(const toml::table& t, const fs::path& base_dir, UpstreamConfig& out, const std::string& where) {
@@ -622,57 +621,6 @@ std::vector<std::pair<std::string, std::string>> headers_of(const toml::table* t
     return out;
 }
 
-// The location keys that sent response fields until alpha.161 (add_headers; hashed_names with
-// add_headers_hashed, a day old then): refused with the [[site.response_headers]] rule that says the
-// same, written from the location's own path and fields. A rule decides by the address asked for, on
-// every answer there (docs/headers.md 2); add_headers held for the answers of one location alone.
-// Read with get_as, not t["..."]: the reference test takes every t["key"] read here for a live key.
-[[noreturn]] void refuse_location_fields(const toml::table& t, const std::string& where) {
-    std::string path = t["path"].value_or(std::string("/"));
-    const std::string match = to_lower(t["match"].value_or(std::string("prefix")));
-    const bool files = !t.contains("upstream") && t["handler"].value_or(std::string("static")) == "static";
-    auto fields = [&](const char* key) {
-        std::string out;
-        if (const toml::table* ft = t.get_as<toml::table>(key))
-            for (const auto& [name, node] : *ft)
-                out += (out.empty() ? "" : ", ") + toml_text(name.str()) + " = " + toml_text(node.value_or(std::string()));
-        return "{ " + out + " }";
-    };
-    if (const toml::table* ft = t.get_as<toml::table>("add_headers"))
-        for (const auto& [name, node] : *ft)
-            if (Headers::iequals(name.str(), "Strict-Transport-Security"))
-                fail(where + ".add_headers: Strict-Transport-Security is the site's hsts key (hsts = \"1y\", or hsts = { max_age = \"2y\", subdomains = true }), "
-                     "which sends it on every HTTPS answer of the site");
-    std::string place;
-    if (match == "suffix") {  // ".css": the files of that ending, or for a handler's answers a pattern of the path
-        const std::size_t at = path.find_first_not_of("/.");
-        const std::string ending = at == std::string::npos ? std::string() : path.substr(at);
-        if (files) {
-            place = "path = \"/\", endings = [" + toml_text(ending) + "]";
-        } else {
-            std::string escaped;
-            for (const char c : ending) escaped += std::string(c == '.' ? "\\" : "") + c;
-            place = "path = " + toml_text("^/.*\\." + escaped + "$") + ", match = \"regex\"";
-        }
-    } else {
-        place = "path = " + toml_text(path) + (match == "exact" ? ", match = \"exact\"" : "");
-    }
-    const std::string remove = "; then remove the key from the location (a location left with nothing but its path can go: the preset's, or the site's root, "
-                               "serves there again)";
-    if (t.contains("add_headers"))
-        fail(where + ": add_headers is gone (alpha.161): a response field is a [[site.response_headers]] rule, decided by the address asked for on every "
-                     "answer there, an application's and the error pages' too unless the rule says when = \"success\" (docs/headers.md 2). In place of this one "
-                     "write a [[site.response_headers]] table with " + place + ", when = \"success\" and set = " + fields("add_headers") + remove);
-    const toml::value<std::string>* written = t.get_as<std::string>("hashed_names");
-    std::string name = written ? written->get() : std::string("^.+\\.[0-9a-f]{12}\\.[^.]+$");
-    if (name.starts_with('^')) name.erase(0, 1);
-    if (!path.ends_with('/')) path += '/';
-    fail(where + ": hashed_names and add_headers_hashed are gone (alpha.161): a [[site.response_headers]] rule with match = \"regex\" takes the names a "
-                 "build hashes, its path a pattern of the whole path (docs/headers.md 3.5). In place of these write one with path = " +
-         toml_text("^" + path + "(?:.+/)?" + name) + ", match = \"regex\", when = \"success\" and set = " + fields("add_headers_hashed") +
-         ", and check it with path_check" + remove);
-}
-
 // `upstream = "http://host:port"` or a list of them (a group: round-robin per worker,
 // failed members skipped, see max_fails / fail_timeout), on a location or on a site
 // (the `app = "proxy"` preset). A URI part ("http://host:port/" or ".../v1/") replaces
@@ -731,7 +679,6 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         fail(where + ": unknown key 'php': a location's FastCGI options are its fastcgi table, with handler = \"fastcgi\" (without a "
                      "socket it uses the site's PHP pool), so handler = \"fastcgi\" and fastcgi = { buffering = false } stream its answers; "
                      "php = { ... } is the site's table, for all of its PHP");
-    if (t.contains("add_headers") || t.contains("hashed_names") || t.contains("add_headers_hashed")) refuse_location_fields(t, where);
     check_keys(t, {"[[site.location]]"}, {}, where);
     LocationConfig loc;
     auto path = t["path"].value<std::string>();

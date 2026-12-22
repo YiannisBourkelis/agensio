@@ -596,9 +596,10 @@ their files). Two mechanisms for one job is what the owner asked to end (2026-12
 (2.1, `match = "regex"`) took the one thing a rule could not say, a year for hashed names
 (`hashed_names` and `add_headers_hashed`, a day old). Since alpha.161:
 
-- `add_headers`, `hashed_names` and `add_headers_hashed` are refused at load, the message naming the
-  `[[site.response_headers]]` rule to write in their place (in a site file or a root additions file;
-  `Strict-Transport-Security` sends to `hsts`). No old form is kept, as for every alpha change.
+- `add_headers`, `hashed_names` and `add_headers_hashed` are refused at load as any unknown key, in a
+  site file or a root additions file (until 0.1.0-alpha.163 with a message of their own naming the rule
+  to write, whose advice on a location left with only its path was wrong at a preset's path). No old
+  form is kept, as for every alpha change.
 - The presets' fields are their own rules (4.3).
 - A managed site's `rules.cache` renders a rule per directory (`default`, `when = "success"`, marked
   `# rules: cached`), and a location where nothing runs only where the preset does not serve the

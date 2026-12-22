@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-alpha.163 (unreleased)
+
+- **`add_headers`, `hashed_names` and `add_headers_hashed` are refused as any unknown key.** Since
+  alpha.161 a message of their own wrote the `[[site.response_headers]]` rule to use in their place
+  and said that a location left with nothing but its path "can go". It suggested `set` where an
+  application's answers are reached too, which the load then notes (`header_cache_set`), and named
+  one key at a time. And at a path where the preset has a location of its own the advice was wrong:
+  a location left there with only its path replaces the preset's, with what the preset refuses
+  there, so the key removed and the location kept ran `.php` below WordPress's `wp-content/uploads/`
+  and served Grav's page markdown below `user/` (the alpha.162 test host's F1, F2 and F10). No
+  installation holds the keys any more; `agensio keys` still names them gone, and
+  `docs/configuration.md` 6 and `docs/headers.md` 8 say what replaces them.
+- **Corrected in alpha.162's entries.** The upgrade note said a `[[location]]` of a root additions
+  file left with only its path "can go". It must go where the preset has a location at that path,
+  which it would otherwise replace, the preset's refusals with it.
+
 ## 0.1.0-alpha.162 (2026-12-21)
 
 - **Health names the root additions file when that file is what keeps a managed site down.** A

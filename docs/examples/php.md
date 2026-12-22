@@ -1687,8 +1687,8 @@ A rule of the site's naming `Cache-Control` at that path would decide it instead
 What is easy to get wrong: a `[[site.location]]` at `/wp-content/uploads/` is a location of the
 site's own and replaces the preset's, the shield and the preset's rules for there with it: the
 `.php` suffix location reaches `wp-content/uploads/` again, and an uploaded script runs. Fields
-need no location (`add_headers`, a location's key until 0.1.0-alpha.161, is refused with the rule
-to write).
+need no location (`add_headers`, a location's key until 0.1.0-alpha.161, is refused as an unknown
+key).
 
 **Check it.**
 

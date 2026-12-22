@@ -3181,7 +3181,9 @@ static void test_presets() {
         CHECK(shown["response_headers"].items().size() == 1 && shown["response_headers_preset"].items().size() == 1 &&
               shown["response_headers_preset"].items()[0].get("path") == "/build/");
     }
-    // The location keys of before alpha.161 are refused with the rule that says the same.
+    // The location keys of before alpha.161 are refused as any unknown key is (since alpha.163): their
+    // own message wrote the rule to use and said a location left with only its path could go, which at a
+    // preset's path removed the preset's location (the alpha.162 report's F1).
     {
         auto refused_with = [&](const std::string& loc, const char* want) {
             write("gone.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n" + loc);
@@ -3194,20 +3196,10 @@ static void test_presets() {
             return false;
         };
         CHECK(refused_with("[[site.location]]\npath = \"/assets/\"\nadd_headers = { \"Cache-Control\" = \"max-age=60\" }\n",
-                           "add_headers is gone (alpha.161): a response field is a [[site.response_headers]] rule"));
-        CHECK(refused_with("[[site.location]]\npath = \"/assets/\"\nadd_headers = { \"Cache-Control\" = \"max-age=60\" }\n",
-                           "with path = \"/assets/\", when = \"success\" and set = { \"Cache-Control\" = \"max-age=60\" }"));
-        CHECK(refused_with("[[site.location]]\npath = \"/a.html\"\nmatch = \"exact\"\nadd_headers = { \"X-A\" = \"1\" }\n",
-                           "path = \"/a.html\", match = \"exact\", when"));
-        CHECK(refused_with("[[site.location]]\npath = \".css\"\nmatch = \"suffix\"\nadd_headers = { \"X-A\" = \"1\" }\n",
-                           "path = \"/\", endings = [\"css\"], when"));
-        CHECK(refused_with("[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\nadd_headers = { \"X-A\" = \"1\" }\n",
-                           "path = '^/.*\\.php$', match = \"regex\", when"));
-        CHECK(refused_with("[[site.location]]\npath = \"/\"\nadd_headers = { \"Strict-Transport-Security\" = \"max-age=60\" }\n", "the site's hsts key"));
-        CHECK(refused_with("[[site.location]]\npath = \"/static/\"\nhashed_names = '^.+\\.[0-9a-f]{12}\\.[^.]+$'\n"
-                           "add_headers_hashed = { \"Cache-Control\" = \"public, max-age=31536000, immutable\" }\n",
-                           "with path = '^/static/(?:.+/)?.+\\.[0-9a-f]{12}\\.[^.]+$', match = \"regex\", when = \"success\" and set = { \"Cache-Control\" = "
-                           "\"public, max-age=31536000, immutable\" }"));
+                           "[[location]] #1: unknown key 'add_headers'"));
+        CHECK(refused_with("[[site.location]]\npath = \"/static/\"\nhashed_names = '^.+\\.[0-9a-f]{12}\\.[^.]+$'\n", "unknown key 'hashed_names'"));
+        CHECK(refused_with("[[site.location]]\npath = \"/static/\"\nadd_headers_hashed = { \"Cache-Control\" = \"public\" }\n",
+                           "unknown key 'add_headers_hashed'"));
     }
 
     write("php.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\napp = \"php\"\n"
@@ -9687,9 +9679,9 @@ static void test_control_sites() {
                 CHECK(inc.origin == "root:shop.test.root.toml" && inc.deny_suffixes.empty() && inc.final &&
                       answer_field(rs, "/wp-includes/js/x.js", "Cache-Control").empty() &&
                       answer_field(rs, "/wp-content/uploads/x.jpg", "Cache-Control") == "default:public, max-age=604800 (preset)");
-                // add_headers in an additions file is refused as in a site file, with the rule to write.
+                // add_headers in an additions file is refused as in a site file, as any unknown key.
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-content/uploads/\"\nadd_headers = { \"X-Up\" = \"1\" }\n");
-                CHECK(set_aside("shop.test.toml", "add_headers is gone (alpha.161)"));
+                CHECK(set_aside("shop.test.toml", "unknown key 'add_headers'"));
                 put(frag, "site = \"shop.test\"\n\n[[location]]\npath = \"/wp-includes/\"\nfinal = true\n"
                           "try_files = [\"$uri\", \"=404\"]\n\n[[location]]\npath = \"/extra/\"\nalias = \"../www/\"\n\n[[location]]\npath = \"/one\"\nmatch = \"exact\"\n");
                 CHECK(Router::location(rs, "/extra/f").origin == "root:shop.test.root.toml" && Router::location(rs, "/extra/f").alias.find("www") != npos &&
@@ -15520,8 +15512,6 @@ static void test_hsts_key() {
     // true named no lifetime (it meant a year): refused, naming the form (no old forms are kept).
     CHECK(refused("hsts = true\n", "hsts = true named no lifetime") && refused("hsts = true\n", "hsts = \"1y\""));
     CHECK(refused("hsts = { subdomains = true }\n", "name max_age") && refused("hsts = \"11y\"\n", "at most ten years"));
-    CHECK(refused("[[site.location]]\npath = \"/\"\nadd_headers = { \"Strict-Transport-Security\" = \"max-age=31536000\" }\n",
-                  "Strict-Transport-Security is the site's hsts key"));
     fs::remove_all(dir);
 }
 
@@ -15689,7 +15679,7 @@ static void test_unknown_keys() {
     // any unknown one, the table's keys listed; a field's message names the key written.
     CHECK(refused(site + "proxy = { headers = { \"X-A\" = \"1\" } }\n", ".proxy: unknown key 'headers'"));
     CHECK(refused(site + "proxy = { request_headers = { \"X-A\" = 1 } }\n", ".proxy.request_headers.X-A must be a string"));
-    CHECK(refused(site + "[[site.location]]\npath = \"/a/\"\nadd_headers = { \"Bad Name\" = \"v\" }\n", "add_headers is gone (alpha.161)"));
+    CHECK(refused(site + "[[site.location]]\npath = \"/a/\"\nadd_headers = { \"Bad Name\" = \"v\" }\n", "unknown key 'add_headers'"));
     // An included file holds sites only: a [server] there was ignored before.
     write("sites.d/a.toml", "[server]\nworkers = 2\n" + site);
     CHECK(refused("include = [\"sites.d/*.toml\"]\n", "a.toml: unknown key 'server'; an included file holds [[site]] tables"));
