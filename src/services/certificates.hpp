@@ -38,5 +38,8 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
 // start reads it as root (-t not root, server.user another account): the notes returned name those.
 // Throws as the start does.
 std::vector<std::string> check_certificates(Config& cfg, const Config* running = nullptr);
+// Why a pair does not load as this server's next reload would load it, "" when it does (and in a build without
+// TLS, which refuses the site itself); `fix` gets root's commands for what the server's account cannot read.
+std::string certificate_problem(const Config& cfg, const TlsConfig& t, std::string& fix);
 
 }  // namespace agensio

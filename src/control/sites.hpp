@@ -291,7 +291,7 @@ bool write_site_file(const std::filesystem::path& file, const std::string& text,
 // One thing that stands between the specification and a working site, with the command
 // that fixes it (empty for a condition nothing but a restart resolves).
 struct Problem {
-    std::string code;         // missing_account, missing_group, root_missing, root_unreadable, certificate_missing, needs_restart
+    std::string code;         // missing_account, missing_group, root_missing, root_unreadable, certificate_missing, certificate_not_loaded, listen_unbound
     std::string detail;
     std::string run_as_root;  // "" when there is no command to run
     bool blocks = true;       // false: the site can be written now and served after the restart

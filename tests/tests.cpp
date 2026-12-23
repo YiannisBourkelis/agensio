@@ -9476,6 +9476,39 @@ static void test_control_sites() {
         manual.key = "/etc/ssl/none.key";
         const auto mp = preflight(manual, loaded, true);
         CHECK(mp.size() == 2 && mp[0].code == "certificate_missing" && mp[0].fix.is_null());
+#ifdef AGENSIO_HAS_TLS
+        {
+            // The pair is loaded as the reload would load it (2026-12-23): a dry run answered ok for each of these and the
+            // change itself was undone.
+            Config made = loaded;
+            made.acme.storage = (dir / "made").string();
+            std::vector<AcmeSite> pairs;
+            for (const char* n : {"one.test", "two.test"}) pairs.push_back({{n}, dir / "made" / n, dir / "made" / n / "key.pem", dir / "made" / n / "fullchain.pem"});
+            acme::prepare_storage(made, pairs, -1, -1);
+            const auto judged = [&](const std::string& cert, const std::string& key) {
+                manual.cert = cert;
+                manual.key = key;
+                std::string out;
+                for (const auto& p : preflight(manual, loaded, true)) out += p.code + (p.blocks ? "" : "?") + ": " + p.detail + " | " + p.run_as_root + "\n";
+                return out;
+            };
+            const std::string cert = pairs[0].cert.string(), key = pairs[0].key.string(), other = pairs[1].key.string(), text = (dir / "note.pem").string();
+            std::ofstream(text) << "not a certificate\n";
+            CHECK(judged(cert, key).empty());
+            const std::string wrong_key = judged(cert, other), no_pem = judged(text, key);
+            CHECK(wrong_key.starts_with("certificate_not_loaded: the certificate could not be loaded: key " + other + ": ") &&
+                  wrong_key.ends_with("| # put a certificate chain (PEM) at " + cert + " and its own private key at " + other + "\n"));
+            CHECK(no_pem.starts_with("certificate_not_loaded: the certificate could not be loaded: certificate " + text + ": "));
+            CHECK(judged(cert, (dir / "none.key").string()).starts_with("certificate_missing: no private key at "));  // a missing file is said once
+            if (::geteuid() != 0) {  // files this account may not read are there: not "no private key", nor "no certificate chain" behind a closed directory
+                std::filesystem::permissions(other, std::filesystem::perms::none);
+                CHECK(judged(cert, other).starts_with("certificate_not_loaded: the certificate could not be loaded: key " + other + ": Permission denied"));
+                std::filesystem::permissions(pairs[1].dir, std::filesystem::perms::none);
+                CHECK(judged(pairs[1].cert.string(), other).starts_with("certificate_not_loaded: the certificate could not be loaded: certificate " + pairs[1].cert.string() + ": Permission denied"));
+                std::filesystem::permissions(pairs[1].dir, std::filesystem::perms::owner_all);
+            }
+        }
+#endif
         // The helper's own validation: the same rules, applied to what it is asked, whoever asks.
         Config hcfg = loaded;
         hcfg.control.sites_root = "/srv/sites";

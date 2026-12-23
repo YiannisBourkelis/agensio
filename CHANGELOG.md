@@ -59,6 +59,12 @@
   redirect to `shop.a.example` no longer waits, an exact redirect made one for everything below its path
   does, and an alias alone, which sends nobody anywhere, is still made at once. What a site already has
   is not asked about again.
+- **A dry run says that the server cannot load the certificate.** `site-create` and `site-update` with
+  your own certificate and `--dry-run` answered `ok` when the file was no certificate, the key another
+  certificate's, or either one a file the server's account cannot read; the change itself was then
+  refused and undone. Both load the pair first now and answer `certificate_not_loaded` with the reason,
+  and with root's lines where it is a permission. A file behind a directory the server may not enter
+  (certbot's `live/`) is no longer said to be missing.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

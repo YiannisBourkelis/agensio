@@ -125,4 +125,21 @@ std::vector<std::string> check_certificates(Config& cfg, const Config* running) 
     return notes;
 }
 
+std::string certificate_problem(const Config& cfg, const TlsConfig& t, std::string& fix) {
+    fix.clear();
+    std::string error;
+#ifdef AGENSIO_HAS_TLS
+    if (load_certificate_pair(cfg, t, error)) return "";
+    const HostFacts facts = system_facts();
+    for (const auto& file : {t.cert.string(), t.key.string()}) {
+        std::string one;
+        if (!server_read_problem(cfg, facts, file, one).empty() && !one.empty()) fix += (fix.empty() ? "" : " && ") + one;
+    }
+#else
+    (void)cfg;
+    (void)t;
+#endif
+    return error;
+}
+
 }  // namespace agensio

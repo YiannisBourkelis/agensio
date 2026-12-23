@@ -2305,6 +2305,29 @@ cpost /v1/reload '{"confirm":true,"reason":"canon"}' > /dev/null
 check "canonical on a managed site: a name that is not the site's is refused, the alias redirects to the domain" \
   "400 201 yes 308 https://cm.wild.test:8471/y max-age=86400 -" \
   "$(cpost /v1/sites "{\"domain\":\"cm.wild.test\",\"aliases\":[\"cm2.wild.test\"],\"canonical\":\"x.wild.test\",\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-wild/cert.pem\",\"key\":\"$ROOT/bench/tmp/certs-wild/key.pem\"},\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8472\",\"listen_tls\":\"127.0.0.1:8471\",\"confirm\":true,\"reason\":\"canon\"}") $(cpost /v1/sites "{\"domain\":\"cm.wild.test\",\"aliases\":[\"cm2.wild.test\"],\"canonical\":\"cm.wild.test\",\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-wild/cert.pem\",\"key\":\"$ROOT/bench/tmp/certs-wild/key.pem\"},\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8472\",\"listen_tls\":\"127.0.0.1:8471\",\"confirm\":true,\"reason\":\"canon\"}") $(grep -q '^canonical = "cm.wild.test"' bench/tmp/sites.d/cm.wild.test.toml && echo yes || echo no) $(hop https 8471 /y cm2.wild.test)"
+# A dry run loads the site's own certificate as the reload would (alpha.167): before, it answered ok for another
+# certificate's key and for a file that is none, and the change itself was undone.
+echo "not a certificate" > bench/tmp/note.pem
+check "a dry run with a certificate that does not load says so, on a create and an update, and the change writes nothing" \
+  "certificate_not_loaded:key certificate_not_loaded:certificate ok 409 certificate_not_loaded:key unchanged" \
+  "$(python3 - "$CS" "$ROOT/bench/tmp" "$ROOT/bench/www" <<'PYT'
+import json, subprocess, sys
+sock, tmp, www = sys.argv[1:4]
+def api(path, body):
+    out = subprocess.run(["curl", "-sS", "-w", "\n%{http_code}", "--unix-socket", sock, "-H", "Content-Type: application/json", "-d", json.dumps(body), "http://control" + path], capture_output=True, text=True).stdout.rsplit("\n", 1)
+    return int(out[1]), json.loads(out[0])
+def said(d):
+    return "ok" if d.get("ok") else " ".join(p["code"] + ":" + p["detail"].split("could not be loaded: ")[1].split(" ")[0] for p in d.get("problems", []))
+good, other, none = tmp + "/certs-wild/cert.pem", tmp + "/certs-b/key.pem", tmp + "/note.pem"
+new = {"domain": "cl.wild.test", "user": None, "app": "static", "root": www, "listen_plain": "127.0.0.1:8472", "listen_tls": "127.0.0.1:8473", "confirm": True, "reason": "cert"}
+out = [said(api("/v1/sites", dict(new, dry_run=True, https={"cert": c, "key": k}))[1]) for c, k in ((good, other), (none, other), (good, tmp + "/certs-wild/key.pem"))]
+before = open(tmp + "/sites.d/cm.wild.test.toml").read()
+st, _ = api("/v1/sites/cm.wild.test", {"https": {"cert": good, "key": other}, "confirm": True, "reason": "cert"}); out.append(str(st))
+out.append(said(api("/v1/sites/cm.wild.test", {"https": {"cert": good, "key": other}, "dry_run": True, "reason": "cert"})[1]))
+out.append("unchanged" if open(tmp + "/sites.d/cm.wild.test.toml").read() == before else "written")
+print(" ".join(out))
+PYT
+)"
 cpost /v1/sites/cm.wild.test/delete '{"confirm":true,"reason":"canon"}' > /dev/null
 # Path redirects on a managed site (alpha.83, docs/redirects.md 5, 8): site_create's redirects
 # rendered as the file's tables, the ctl flags replacing the list, path-check naming the rule, a

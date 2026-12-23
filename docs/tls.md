@@ -159,7 +159,10 @@ that starts the server (root, with `server.user`): run as another account, it ca
 only root reads and says it did not check it (`note: ... not checked`). `agensio ctl validate`
 (MCP `config_validate`) and health do the same for the next reload, reading the files as the
 server's account does: a file the reload would set aside for its certificate is in `held_back`
-with `certificate: true` before you reload.
+with `certificate: true` before you reload. On a managed site, `site-create` and `site-update` load
+the pair before anything is written, in a dry run too: `certificate_missing` for a file that is not
+there, `certificate_not_loaded` for one that does not load, with root's lines where the server's
+account cannot read it (3.2).
 
 ### 3.2 Who must be able to read them
 

@@ -24,6 +24,7 @@
 #include <sstream>
 
 #include "services/appenv.hpp"
+#include "services/certificates.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
 #include "services/tasks.hpp"
@@ -2359,10 +2360,19 @@ std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool pri
                            layout + "   # the server reads the site's directories through its group", true, fix});
     }
     if (spec.https == "manual") {
-        if (!fs::is_regular_file(spec.cert, ec))
+        // A file this account may not look at is not a missing one (the loader's own test of the two).
+        const auto missing = [&ec](const std::string& f) { return !fs::is_regular_file(f, ec) && ec != std::errc::permission_denied; };
+        const bool no_cert = missing(spec.cert), no_key = missing(spec.key);
+        if (no_cert)
             out.push_back({"certificate_missing", "no certificate chain at " + spec.cert, "# put the certificate chain at " + spec.cert, true, json::Value()});
-        if (!fs::is_regular_file(spec.key, ec))
+        if (no_key)
             out.push_back({"certificate_missing", "no private key at " + spec.key, "# put the private key at " + spec.key + " (mode 0600)", true, json::Value()});
+        // The pair loaded as the reload would load it: until alpha.167 a dry run answered ok for a file that is no
+        // certificate, another certificate's key or one the server may not read, and the change itself was undone.
+        if (std::string fix; !no_cert && !no_key)
+            if (const std::string why = certificate_problem(cfg, TlsConfig{spec.cert, spec.key}, fix); !why.empty())
+                out.push_back({"certificate_not_loaded", "the certificate could not be loaded: " + why,
+                               !fix.empty() ? fix : "# put a certificate chain (PEM) at " + spec.cert + " and its own private key at " + spec.key, true, json::Value()});
     }
     // The listeners (docs/configuration.md 1c). A reload binds an address the server does not hold
     // yet, unless it is below 1024 and the server has dropped root: then nothing but a restart can,
