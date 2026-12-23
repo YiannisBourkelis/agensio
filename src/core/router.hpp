@@ -2,8 +2,8 @@
 // site's locations serves a normalised path. Both lookups are read-only over structures
 // built at startup; per request they cost one hash lookup (host) and one scan over the
 // site's locations, which are sorted so that the first match is the winner: exact
-// matches, then suffixes (".php"), then prefixes, longest first within a kind, the
-// implicit "/" last.
+// matches, then suffixes (".php"), then prefixes (a folder by whole segments, `covers`), longest
+// first within a kind, the implicit "/" last.
 // Handlers are chosen per location (only "static" until phase C).
 #pragma once
 
@@ -51,12 +51,19 @@ public:
                 if (loc.script_exact && path.size() > loc.path.size() && path[loc.path.size()] == '/' && path.starts_with(loc.path)) return loc;
             } else if (loc.suffix) {
                 if (!suffix && suffix_hit(path, loc.path) && (loc.script_dir.empty() || script_in(path, loc.path, loc.script_dir))) suffix = &loc;
-            } else if (path.starts_with(loc.path)) {
+            } else if (covers(loc.path, path)) {
                 if (!suffix || loc.kind != HandlerKind::static_) return loc;
                 return *suffix;
             }
         }
         return suffix ? *suffix : site.locations.back();
+    }
+
+    // A prefix location is a folder, as every other path of the configuration is: "/svc" takes "/svc" and
+    // everything below "/svc/", never "/svcx"; "/svc/" takes only what is below it. Until 0.1.0-alpha.168
+    // the letters alone, as nginx's: "/svc" took "/svcx" and "/svc-old/" too.
+    static bool covers(std::string_view prefix, std::string_view path) noexcept {
+        return path.starts_with(prefix) && (prefix.back() == '/' || path.size() == prefix.size() || path[prefix.size()] == '/');
     }
 
     // A suffix matches a segment's name at the end of the path or before a '/' ("/index.php/extra":

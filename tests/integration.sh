@@ -390,6 +390,10 @@ path = "/stream/"
 upstream = "http://127.0.0.1:9107/"
 proxy = {{ buffering = false, request_buffering = false }}
 
+[[site.location]]                       # without the last slash: that folder, and not "/headers", which "/" below takes
+path = "/head"
+upstream = "http://127.0.0.1:9107/"
+
 [[site.location]]                       # an address rule below a location whose upstream carries a path
 path = "/guarded/"
 upstream = "http://127.0.0.1:9107/"
@@ -4397,6 +4401,11 @@ if [ -n "$UP_PID" ]; then
   check "proxy: streamed 100 KB body" "102399" "$(curl -sS $P/stream/big | wc -c | tr -d ' ')"
   check "proxy: upstream Connection: close answered, client kept" "200 1 200 0" "$(curl -sS -o /dev/null -o /dev/null -w '%{http_code} %{num_connects} ' $P/close $P/json | sed 's/ $//')"
   check "proxy: location prefix replaced by the upstream URI" "200" "$(code "$P/api/json")"
+  # Until 0.1.0-alpha.168 path = "/head" took every path beginning with those letters, and the origin was
+  # asked for "/ers" here; and below it for "//headers", the upstream's slash and the rest's.
+  check "proxy: a location's path without its last slash is that folder: not /headers beside it, and /head/headers asks the origin with one slash" \
+    "GET /headers?q=1 HTTP/1.1|GET /headers?q=2 HTTP/1.1|GET /headers?q=3 HTTP/1.1|" \
+    "$(for p in '/headers?q=1' '/head/headers?q=2' '/%68ead/headers?q=3'; do curl -sS "$P$p" | tr -d '\r' | head -1 | tr '\n' '|'; done)"
   # The same location asked with its prefix spelled another way (an escape, a dot segment): the rest
   # of the path comes from the normalised path, which is decoded, and is escaped again (RFC 3986
   # 2.2, 2.4; RFC 9112 3). Until 0.1.0-alpha.159 it went out as decoded: "%3F" became the "?" of the

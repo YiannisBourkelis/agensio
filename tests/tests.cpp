@@ -2818,6 +2818,26 @@ static void test_route_and_etag() {
     CHECK_EQ(Router::location(w, "/x.php").path, ".php");
     CHECK_EQ(Router::location(w, "/x.txt").path, "/");
 
+    // A prefix without its last slash is that folder: itself and everything below it, never a neighbour whose
+    // name begins with the same letters, as every other path of the configuration (the owner's decision of
+    // 2026-12-23; the letters alone until 0.1.0-alpha.168). With the slash, only what is below it.
+    for (const HandlerKind kind : {HandlerKind::static_, HandlerKind::proxy}) {
+        SiteConfig f;
+        f.root = "/srv";
+        LocationConfig svc = loc("/svc", false), deep = loc("/svc/v1", false), docs = loc("/docs/", false), own = loc("/both/", false), folder = loc("/both", false);
+        for (LocationConfig* l : {&svc, &deep, &docs, &own, &folder}) l->kind = kind;
+        f.locations = {php, svc, deep, docs, own, folder};
+        finalize_site(f);
+        for (const char* p : {"/svc", "/svc/", "/svc/x", "/svc/v2/x", "/svc/v10"}) CHECK_EQ(Router::location(f, p).path, "/svc");
+        for (const char* p : {"/svc/v1", "/svc/v1/", "/svc/v1/x"}) CHECK_EQ(Router::location(f, p).path, "/svc/v1");
+        for (const char* p : {"/svcx", "/svcx/y", "/svc.json", "/svc-old/", "/sv", "/SVC/x", "/docs", "/docsx"}) CHECK_EQ(Router::location(f, p).path, "/");
+        for (const char* p : {"/docs/", "/docs/x"}) CHECK_EQ(Router::location(f, p).path, "/docs/");
+        CHECK_EQ(Router::location(f, "/both").path, "/both");  // the two beside each other: the folder's own address, and what is below
+        CHECK_EQ(Router::location(f, "/both/x").path, "/both/");
+        CHECK_EQ(Router::location(f, "/svcx/a.php").path, ".php");
+        CHECK_EQ(Router::location(f, "/svc/a.php").path, kind == HandlerKind::proxy ? "/svc" : ".php");
+    }
+
     // try_files grammar.
     auto tf = parse_try_files({"$uri", "$uri/", "/index.html?$query_string"});
     CHECK_EQ(tf.size(), 3u);
@@ -3534,13 +3554,14 @@ static void test_presets() {
                                "[[site.location]]\npath = \"/data/\"\nallow_suffixes = [\".jpg\", \".pdf\"]\n");
         const Config c = load_config(dir / "wpfolder.toml");
         const std::string said = told_refused(c);
-        // Not /older/, nor /old, which takes "/older/x" too; one line for the endings one pattern takes.
-        CHECK_EQ(std::count(said.begin(), said.end(), '\n'), std::ptrdiff_t{3});
+        // Not /older/; /old is that folder alone, all of it refused; one line for the endings one pattern takes.
+        CHECK_EQ(std::count(said.begin(), said.end(), '\n'), std::ptrdiff_t{4});
+        CHECK(said.find("\nthe location /old serves nothing: refuse '/old/' answers 404 for every path it takes; fix: remove the location, or take '/old/' out of refuse\n") != std::string::npos);
         CHECK(said.starts_with("the location /wp-admin/includes/x/ serves nothing: the wordpress preset's refuse '/wp-admin/includes/' answers 404 for every path it takes; fix: remove the location; what"));
         CHECK(said.find("\nthe location /old/api/ serves nothing: refuse '/old/' answers 404 for every path it takes; fix: remove the location, or take '/old/' out of refuse\n") != std::string::npos);
-        CHECK(said.ends_with("\nthe location /data/ lists .jpg, .pdf in allow_suffixes, but refuse '/data/**/*' answers 404 for every such file, so none is served there; fix: take .jpg, .pdf "
-                             "out of allow_suffixes, or take '/data/**/*' out of refuse\n"));
-        CHECK(!refused_at(c.sites[0], "/old/api/v1").empty() && !refused_at(c.sites[0], "/wp-admin/includes/x/a.css").empty() && refused_at(c.sites[0], "/older/a").empty());
+        CHECK(said.find("\nthe location /data/ lists .jpg, .pdf in allow_suffixes, but refuse '/data/**/*' answers 404 for every such file, so none is served there; fix: take .jpg, .pdf "
+                        "out of allow_suffixes, or take '/data/**/*' out of refuse\n") != std::string::npos);
+        CHECK(!refused_at(c.sites[0], "/old").empty() && !refused_at(c.sites[0], "/old/api/v1").empty() && !refused_at(c.sites[0], "/wp-admin/includes/x/a.css").empty() && refused_at(c.sites[0], "/older/a").empty());
     }
     CHECK(bare_refused("[[site.location]]\npath = \".phtml\"\nmatch = \"suffix\"\nhandler = \"fastcgi\"\n",
                        "the location .phtml (suffix) can never answer: the wordpress preset's refuse '*.phtml'"));
@@ -3574,6 +3595,7 @@ static void test_presets() {
         CHECK(judged("refuse = [\"*.sql\"]", "/u/", "\".pdf\", \".SQL\"", "the location /u/ lists .SQL in allow_suffixes, but refuse '*.sql' answers 404 for every such file, so none is served there; fix: take .SQL out of allow_suffixes, or take '*.sql' out of refuse"));
         CHECK(judged("refuse = [\"/u/**/*.sql\"]", "/u/", "\".sql\"", "refuse '/u/**/*.sql'"));
         CHECK(judged("refuse = [\"*.gz\"]", "/u", "\".tar.gz\"", "refuse '*.gz'"));
+        CHECK(judged("refuse = [\"/u/**/*.sql\"]", "/u", "\".sql\"", "the location /u lists .sql"));  // that folder, not "/ux/a.sql" too (the alpha.167 report, F3)
         CHECK(judged("app = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }", "/dumps/", "\".pdf\", \".sql\"",
                      "the location /dumps/ lists .sql in allow_suffixes, but the php preset's refuse '*.sql' answers 404 for every such file, so none is served there; fix: take .sql out of allow_suffixes"));
         // Some of the files alone: the location serves the others.
@@ -6960,6 +6982,35 @@ static void test_proxy() {
         l.proxy.rewrite = "/base/";
         CHECK(sent("/%61pp/x%20y?q", "/app/x y") == "/base/x%20y?q");
         CHECK(sent("/app/x%20y?q", "/app/x y") == "/base/x%20y?q");
+        // A location without its last slash is that folder: its own address, its query and what lies below it, with
+        // one slash between the upstream's path (which the loader ends with one) and the rest; until 0.1.0-alpha.168
+        // the origin was asked for "/v2//x". A target that begins with the same letters and is another folder does
+        // not carry the prefix.
+        l.path = "/svc";
+        l.proxy.rewrite = "/v2/";
+        CHECK_EQ(sent("/svc", "/svc"), "/v2/");
+        CHECK_EQ(sent("/svc?a=/1", "/svc"), "/v2/?a=/1");
+        CHECK_EQ(sent("/svc/", "/svc/"), "/v2/");
+        CHECK_EQ(sent("/svc/x%20y?a=1", "/svc/x y"), "/v2/x%20y?a=1");
+        CHECK_EQ(sent("/svc//x", "/svc/x"), "/v2//x");  // the client's own spelling of the rest
+        CHECK_EQ(sent("/%73vc/y", "/svc/y"), "/v2/y");
+        CHECK_EQ(sent("/svcx/../svc/y?a=1", "/svc/y"), "/v2/y?a=1");
+        l.proxy.rewrite = "/";
+        CHECK_EQ(sent("/svc", "/svc"), "/");
+        CHECK_EQ(sent("/svc/x?a=1", "/svc/x"), "/x?a=1");
+        auto ruled = [&](std::string_view path, std::string_view query) {
+            std::string out;
+            ProxyHandler::rewritten_target(out, l, path, query);
+            return out;
+        };
+        CHECK_EQ(ruled("/svc/new/z", "a=1"), "/new/z?a=1");
+        CHECK_EQ(ruled("/svc", ""), "/");
+        l.proxy.rewrite.clear();
+        CHECK_EQ(ruled("/svc/new/z", ""), "/svc/new/z");
+        l.path = "/app/";
+        l.proxy.rewrite = "/base/";
+        CHECK_EQ(sent("/app//x", "/app/x"), "/base//x");
+        CHECK_EQ(ruled("/app/x", ""), "/base/x");
     }
     ProxyHandler::build_head(head, st, st.request.target, policy);
     CHECK(head.starts_with("POST /api/x?y=1 HTTP/1.1\r\n"));
@@ -17906,7 +17957,8 @@ static void test_path_check() {
                                      "[[site.location]]\npath = \"/app/\"\ntry_files = [\"$uri\", \"/app/shell.html\"]\n"
                                      "[[site.location]]\npath = \"/spa/\"\ntry_files = [\"$uri\", \"$uri/\", \"/spa/shell.html\"]\n"
                                      "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n"
-                                     "[[site.location]]\npath = \"/cgi-bin/\"\nhandler = \"cgi\"\n";
+                                     "[[site.location]]\npath = \"/cgi-bin/\"\nhandler = \"cgi\"\n"
+                                     "[[site.location]]\npath = \"/svc\"\nupstream = \"http://127.0.0.1:19000/v2\"\n";
     const Config cfg = load_config(dir / "p.toml");
     const SiteConfig& site = cfg.sites[0];
     auto check = [&](const char* path) {
@@ -17935,6 +17987,13 @@ static void test_path_check() {
     CHECK_EQ(check("/sub"), std::string("redirect 301"));
     CHECK_EQ(check("/sub/"), std::string("not_found 404"));
     CHECK_EQ(check("/missing"), std::string("not_found 404"));
+    // A location's path without its last slash: that folder, and not the names beginning with the same letters.
+    for (const char* p : {"/svc", "/svc/x", "/svcx", "/svc.json"}) {
+        const json::Value v = control::path_check(cfg, site, p, error);
+        const bool below = std::string_view(p) == "/svc" || std::string_view(p) == "/svc/x";
+        CHECK_EQ(std::string(v.get("decision")), std::string(below ? "proxied" : "not_found"));
+        CHECK_EQ(std::string(v["location"].get("path")), std::string(below ? "/svc" : "/"));
+    }
     CHECK_EQ(check("/app/route/1"), std::string("static 200"));  // try_files' fallback, routed again
     const json::Value fb = control::path_check(cfg, site, "/app/route/1", error);
     CHECK(std::string(fb.get("summary")).find("shell.html") != std::string::npos && fb["steps"].items().size() >= 3);
@@ -22101,6 +22160,7 @@ static void test_suffix_never_asked() {
     const std::string api = location("/api/", "upstream = \"http://127.0.0.1:18529\"\n"), live = location("/live/", "upstream = \"http://127.0.0.1:18530\"\n");
     says(head + deny_sql + api, {"info: a.test: the location .sql (handler = \"deny\") answers 404 but not below /api/: what runs there takes every path below it, a .sql path too", "refuse = [\"*.sql\"]"});
     says(head + deny_sql + api + live, {"info: ", "not below /live/, /api/: "});
+    says(head + deny_sql + location("/api", "upstream = \"http://127.0.0.1:18529\"\n"), {"info: ", "not below /api: what runs there"});  // a path without its last slash is a folder too
     says(head + php + entry + deny_php + api, {"info: ", "not below /api/", "/index.php", "/**/*.php"});  // "*.php" would refuse the script that runs
     CHECK_EQ(notes(head + "refuse = [\"*.sql\"]\n" + deny_sql + api), std::string());
     CHECK_EQ(notes(head + "refuse = [\"/api/**/*.sql\"]\n" + deny_sql + api), std::string());

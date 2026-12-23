@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "core/redirect.hpp"
+#include "core/router.hpp"
 #include "handlers/upstream_common.hpp"
 #include "upstream/http_head.hpp"
 
@@ -227,9 +228,23 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
     return upgrading;
 }
 
+namespace {
+
+// The upstream's path in place of the location's, before `rest`. The loader ends it with a '/', and below a
+// location written without its last slash the rest begins with one ("/svc/x" at "/svc"): one of the two goes
+// out. Until 0.1.0-alpha.168 both did, "/v2//x".
+std::string_view upstream_base(const LocationConfig& loc, std::string_view rest) {
+    std::string_view base = loc.proxy.rewrite;
+    if (loc.path.back() != '/' && rest.starts_with('/')) base.remove_suffix(1);
+    return base;
+}
+
+}  // namespace
+
 void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path) {
     // The location's prefix becomes the upstream's URI. A target that carries the prefix as the
-    // location writes it keeps the client's own spelling of the rest, query included. One that
+    // location writes it, as a whole folder (Router::covers: "/svcx/../svc/y" does not carry "/svc"),
+    // keeps the client's own spelling of the rest, query included. One that
     // spells the prefix another way (an escape, a dot segment, a doubled slash) has the rest taken
     // from the normalised path, which is decoded, so it is escaped again as a Location's path is
     // (pchar and '/' as they are; '?', '#', '%', a space and bytes beyond ASCII as escapes) and
@@ -239,19 +254,21 @@ void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, 
     // rest went out as it was: "/%61pp/secret%3Fx" asked the origin for "/secret?x", past an
     // address rule on "/app/secret", which judges the path "/app/secret?x".
     out.clear();
-    out.append(loc.proxy.rewrite);
-    if (target.starts_with(loc.path)) {
-        out.append(target.substr(loc.path.size()));
+    if (Router::covers(loc.path, target.substr(0, target.find('?')))) {
+        target.remove_prefix(loc.path.size());
+        out.append(upstream_base(loc, target)).append(target);
         return;
     }
-    redirect::append_path(out, path.substr(std::min(path.size(), loc.path.size())));
+    path.remove_prefix(std::min(path.size(), loc.path.size()));
+    out.append(upstream_base(loc, path));
+    redirect::append_path(out, path);
     out.append(target.substr(std::min(target.size(), target.find('?'))));
 }
 
 void ProxyHandler::rewritten_target(std::string& out, const LocationConfig& loc, std::string_view path, std::string_view query) {
     if (!loc.proxy.rewrite.empty()) {
-        out.append(loc.proxy.rewrite);
         path.remove_prefix(std::min(path.size(), loc.path.size()));
+        out.append(upstream_base(loc, path));
     }
     redirect::append_path(out, path);
     if (!query.empty()) out.append("?").append(query);

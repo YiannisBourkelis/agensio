@@ -101,8 +101,9 @@ enabled = false          # response_compression = true / false / { ... } overrid
 # chosen: refuse = ["/private/", "*.sql", "/uploads/**/*.php"] (docs/configuration.md 6b). On a
 # site that runs PHP a `.php` none of its locations runs is 404 by itself, never sent as source.
 #
-# Locations: [[site.location]] blocks under a site. `path` is a prefix ("/static/"), with
-# match = "exact" the whole path, or with match = "suffix" an ending such as ".php". Exact
+# Locations: [[site.location]] blocks under a site. `path` is a folder ("/static/": everything
+# below it; "/static": its own address too, never "/statics"), with match = "exact" one
+# address, or with match = "suffix" an ending such as ".php". Exact
 # matches win, then the longest prefix if it runs something (its whole subtree), then suffixes,
 # then the longest prefix; docs/configuration.md 6 says which key does which job. A "/"
 # prefix location with the site's own settings is always present. A location may override

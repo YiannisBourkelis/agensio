@@ -4465,9 +4465,11 @@ static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
         // The directories for which `asked` says yes, given the directory and what takes a path of this ending below it.
         auto directories = [&](auto asked) {
             std::string all;
-            for (const LocationConfig& p : site.locations)
-                if (s.script_dir.empty() && !p.exact && !p.suffix && asked(p, Router::location(site, p.path + "x" + s.path)) && !refuse::decide(site, p.path + "x" + s.path, scratch))
-                    all += (all.empty() ? "" : ", ") + p.path;
+            for (const LocationConfig& p : site.locations) {
+                if (!s.script_dir.empty() || p.exact || p.suffix) continue;
+                const std::string file = p.path + (p.path.back() == '/' ? "x" : "/x") + s.path;
+                if (asked(p, Router::location(site, file)) && !refuse::decide(site, file, scratch)) all += (all.empty() ? "" : ", ") + p.path;
+            }
             return all;
         };
         if (&taker == &s && deny && !(site.managed && s.origin.empty()) && !s.origin.starts_with("preset:")) {
@@ -4513,8 +4515,7 @@ std::vector<AccessNotice> ending_notices(const SiteConfig& site) {
     for (const LocationConfig& l : site.locations) {
         if (l.exact || l.suffix || l.origin.starts_with("preset:")) continue;
         const bool ruled = site.managed && l.origin.empty();  // what the control plane wrote the location from
-        const RefusePattern* whole = refused_whole(site, l.path, true, scratch);
-        if (whole && (l.path.back() == '/' || refuse::decide(site, l.path + "x", scratch))) {  // "/docs" takes "/docs-old/x" too, which "/docs/" does not refuse
+        if (const RefusePattern* whole = refused_whole(site, l.path, true, scratch)) {
             const char* rule = !l.allow_suffixes.empty() ? "rules.only_endings" : l.kind == HandlerKind::proxy ? "stream_paths" : "rules.cache";
             out.push_back({"location_refused", "warning", name, name + ": the location " + location_name(l) + " serves nothing: " + refused_by(*whole) + "path it takes",
                            (ruled ? "take " + l.path + " out of " + rule : std::string("remove the location")) + or_pattern(*whole)});

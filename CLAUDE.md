@@ -214,7 +214,10 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   text as OpenSSL's name checks read one; nothing of it runs per request),
   `router.hpp/.cpp` (`Router`: site by Host, then `Router::location`: exact, then the longest
   prefix when it runs something (proxy, FastCGI, CGI: its whole subtree, alpha.164, the
-  alpha.163 report's F4), then suffix, then the longest prefix, implicit `/` last; no
+  alpha.163 report's F4), then suffix, then the longest prefix, implicit `/` last; a
+  prefix is a folder by whole segments, `Router::covers`, as every other path of the configuration: `/svc` takes
+  `/svc` and what is below it, never `/svcx`, and `/svc/` only what is below it, alpha.168, the letters alone
+  before (the owner's decision of 2026-12-23: no `*`, no form of a path refused); no
   static prefix keeps a suffix out (`final` did until alpha.165 and sent the source): what is never
   answered is `refuse`; an exact `.php` location also takes its
   script's path-info form, `LocationConfig::script_exact`, alpha.109; `try_files` fallbacks

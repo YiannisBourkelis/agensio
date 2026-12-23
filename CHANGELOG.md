@@ -2,6 +2,17 @@
 
 ## 0.1.0-alpha.168 (unreleased)
 
+- **A location's `path` is a folder** (from the test VPS's report on alpha.167, F3). `path = "/svc"` took
+  every path beginning with those letters, `/svcx` and `/svc-old/` too, where every other path of the
+  configuration (`refuse`, the access rules, redirects, response headers) covers whole names. It takes
+  `/svc` and everything below it, and `/svc/` still only what is below it. **To check when you upgrade:** a
+  prefix location written without its last slash that was meant to take such neighbours needs one
+  location for each folder; one written with the slash does not change. `docs/configuration.md` 6 has the
+  table, and the key reference and the MCP texts say the same. The notes about a location that serves
+  nothing (`location_refused`, `ending_refused`) judge such a path as the folder too.
+- **One slash between an upstream's path and the rest.** With `path = "/svc"` and `upstream =
+  "http://127.0.0.1:3000/v2"` the application was asked for `/v2//x`; it is asked for `/v2/x`. A location
+  written `/svc/` was right before.
 - **A stop of the server ends a certificate order at once** (the test VPS's report on alpha.167, F1). A
   stop or restart waited for the order on its way and then placed the orders of the other sites that
   were due: with a CA that accepts connections and answers nothing half a minute a site, with one that

@@ -1569,6 +1569,32 @@ Precedence: `exact` matches first; then the longest `prefix`, when it runs somet
 ending such as `.php`, matched at the end of the path or before a `/`); then the longest `prefix`.
 An implicit `/` prefix with the site's settings always exists.
 
+**A prefix path is a folder**, by the names between the slashes, as in `refuse`, the access rules, the
+redirects and the response headers. The last slash decides about the folder's own address:
+
+| the location | takes | does not take |
+|---|---|---|
+| `path = "/svc/"` | `/svc/`, `/svc/x`, everything below | `/svc`, `/svcx` |
+| `path = "/svc"` | `/svc`, `/svc/`, `/svc/x`, everything below | `/svcx`, `/svc.json`, `/svc-old/` |
+| `path = "/svc"`, `match = "exact"` | `/svc` | everything else |
+
+- Write it without the slash for an application that answers at the bare address too, with the slash
+  where only what lies below belongs to it. In the second case `/svc` goes to the location that takes
+  it, usually `/`: a folder of that name on disk gets the 301 to `/svc/`, anything else what a missing
+  file gets there.
+- With both in one site, `/svc/` takes what is below it, as the longer path, and `/svc` its own address.
+- The path is compared as written: `/SVC/x` is another path. (`refuse`, the access rules and the
+  password rules take any capitalisation, because they protect.)
+- A location at a preset's folder replaces the preset's when its path is written the same way. Beside
+  Grav's `/user/data/`, a location `/user/data` takes only that address.
+- Coming from another server: Apache's `<Location "/svc">` works the same way. nginx's `location /svc`
+  and Caddy's `handle /svc*` compare letters and take `/svcx` as well; `location /svc/` and
+  `handle /svc/*` are `path = "/svc/"` here. No location takes "every name that begins with `/svc`": give
+  each folder its own.
+
+Until 0.1.0-alpha.168 a location compared letters too, so `path = "/svc"` took `/svcx`. A site that
+relied on that needs a location for each folder it meant.
+
 **A location chooses who answers; `refuse` says what is never answered.** What a site never serves is
 one list of patterns, judged before any location is chosen (section 6b), so no location written later
 lifts it and none has to repeat it:
@@ -1723,7 +1749,7 @@ so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles
 
 | key | meaning |
 |---|---|
-| `path`, `match` | `"prefix"` (default), `"exact"`, or `"suffix"` |
+| `path`, `match` | `"prefix"` (default): a folder, `/svc` with its own address and `/svc/` without it, never `/svcx` (above); `"exact"`: this address alone; `"suffix"`: an ending such as `.php` |
 | `root` | file = root + path (default: the site's root) |
 | `alias` | file = alias + (path minus the location prefix); prefix locations ending in `/` only |
 | `index`, `try_files`, `hidden_files`, `symlinks` | as on the site; the location's value wins |
@@ -2741,7 +2767,10 @@ origin to its own address was never rewritten, and `host = "upstream"` sent the 
 **Target.** The client's request line is forwarded as sent. With a URI part on `upstream`
 (`http://host:port/` or `.../v1/`) the location's prefix is replaced by it, the way
 nginx's `proxy_pass` with a URI works; without one the path is untouched. Exact and
-suffix locations cannot rewrite. The rest of the path goes on as the client spelled it when
+suffix locations cannot rewrite. The two paths are joined with one slash, whichever of them is
+written with it: with `path = "/svc"` or `"/svc/"` and `upstream = "http://127.0.0.1:3000/v2"`,
+`/svc/x` asks the application for `/v2/x`, and with `path = "/svc"` the bare `/svc` asks for `/v2/`
+(until 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes on as the client spelled it when
 the request carries the prefix as the location writes it. A request that spells the prefix
 another way (`/%61pi/` for `/api/`, a `./` segment, a doubled slash) has the rest taken from
 the normalised path, which is decoded, and percent-encoded again: an escaped `?`, `#`, `%`
