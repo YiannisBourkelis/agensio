@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.167 (2026-12-23)
+
+- **A deny that only the preset wrote is not told** (the test VPS's report on alpha.166, F1). `app =
+  "laravel"` or `"grav"` beside a proxied `/api/` had `-t`, the error log and health say that the
+  location `.php` (`handler = "deny"`) is not asked below `/api/`: a line the site's file does not
+  hold, and one that is right as it is. The note is for a deny the site or root's additions write. No
+  answer changes.
+
 ## 0.1.0-alpha.166 (2026-12-23)
 
 - **A file missing in a cached directory is a 404 again** (the test VPS's report on alpha.165, F2).

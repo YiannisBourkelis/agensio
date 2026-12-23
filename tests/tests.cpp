@@ -21768,7 +21768,10 @@ static void test_suffix_never_asked() {
     CHECK_EQ(notes(head + "refuse = [\"/api/**/*.sql\"]\n" + deny_sql + api), std::string());
     CHECK_EQ(notes(head + css_files + api), std::string());  // files of an ending beside an application: how such a site is written
     CHECK_EQ(notes(head + php + entry + api), std::string());  // agensio's own deny of every other .php
-    CHECK_EQ(notes(head + "app = \"wordpress\"\n" + php + api), std::string());
+    // Nor of a preset's (laravel and grav deny every .php but theirs), whose line the file does not show (the alpha.166
+    // report, F1); one the site writes itself beside the preset is told.
+    for (const char* app : {"wordpress", "laravel", "drupal", "grav", "php"}) CHECK_EQ(notes(head + "app = \"" + app + "\"\n" + php + api), std::string());
+    says(head + "app = \"laravel\"\n" + php + api + location(".map", "match = \"suffix\"\nhandler = \"deny\"\n"), {"info: a.test: the location .map (handler = \"deny\") answers 404 but not below /api/"});
     // One directory of files left: the deny answers there and nowhere else, which its line does not say.
     says(head + deny_sql + location("/assets/", "root = \"w\"\n") + proxied, {"warning: ", "below /assets/ alone", "refuse = [\"*.sql\"]"});
     // app = "node" proxies "/": what its preset refuses stays refused, the site's own .php deny is not asked.

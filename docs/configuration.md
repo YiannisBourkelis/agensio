@@ -1674,7 +1674,8 @@ prefix. `-t`, the error log and health say so for each (`suffix_location_not_ask
 that refuses them everywhere, and a line of information for any other that no path reaches. Where
 `/` is files and a longer prefix runs something, a deny is not asked below that prefix (`.sql` beside
 a proxied `/api/`: `/api/dump.sql` goes to the application), which is information since
-0.1.0-alpha.166, because leaving those paths to the application may be what is meant:
+0.1.0-alpha.166, because leaving those paths to the application may be what is meant. It is said of
+the lines you write, never of a deny a preset or agensio adds (0.1.0-alpha.167):
 
 ```toml
 [[site.location]]

@@ -4456,7 +4456,8 @@ static bool kernel_routes_families(const Config& cfg) {
 // only when no path is left to them: beside a directory of files they are how such a site is written.
 // Where "/" is files and a longer prefix runs something (a proxied /api/), a deny the site wrote is not asked
 // below it (the alpha.165 report, F4): information, since to leave those paths to the application may be meant.
-// Nothing is said of agensio's own (deny_other_php, a managed file's beside its entry points), whose line nobody wrote.
+// Nothing is said of one whose line nobody wrote: agensio's own (deny_other_php, a managed file's beside its entry
+// points) and a preset's (laravel's and grav's .php; the alpha.166 report, F1).
 static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
     std::string scratch;
     // What refuses an ending everywhere, or, where the pattern would refuse a script the site runs, in the directories meant.
@@ -4483,7 +4484,7 @@ static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
                     all += (all.empty() ? "" : ", ") + p.path;
             return all;
         };
-        if (&taker == &s && deny && !(site.managed && s.origin.empty())) {
+        if (&taker == &s && deny && !(site.managed && s.origin.empty()) && !s.origin.starts_with("preset:")) {
             const std::string apart = directories([](const LocationConfig& p, const LocationConfig& to) { return &to == &p && p.kind != HandlerKind::static_; });
             if (!apart.empty())
                 out.push_back({"suffix_location_not_asked", "info", site.server_names.front(),
