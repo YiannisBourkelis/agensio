@@ -4301,10 +4301,15 @@ it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `c
 - **The other presets have no copy**: `php` and `static` are what a site's rules stand on, and
   `rails`, `django`, `node` and the rest are more than their rules, since their tasks and their unit
   belong to `app`.
-- **Two answers differ from the preset's.** A missing file in a directory where the preset runs no
-  script and gives no lifetime (`/wp-admin/css/gone.css`) goes to the front controller, the application's
-  own 404 page, where the preset answers 404 itself; and a directory that holds an `index.html` and no
-  `index.php` is answered with it.
+- **A few answers differ from the preset's**, none of them a file or a script the preset keeps back:
+
+  | asked for | the preset | the copy |
+  |---|---|---|
+  | a missing file where the preset runs no script and gives no lifetime (`/wp-admin/css/gone.css`) | agensio's 404 | the front controller, the application's own 404 page |
+  | a directory below such a place without its slash (`/wp-includes/css`, `/wp-content/uploads/2024`) | 404 | 301 to it with the slash, then 404 |
+  | a directory that holds an `index.html` and no `index.php` | 404 | that `index.html` |
+  | `/web.config` where the preset has no rule for it (WordPress) | the file if there is one, else the application | 404: its base, `app = "php"`, refuses it |
+
 
 **Access by client address** (`rules.restricted`, 2026-10-07, section 19): on any app, a list
 of `{"path": "/wp-admin", "allow": ["203.0.113.7", "@office"]}` with optional `"match":

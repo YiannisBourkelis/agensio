@@ -44,6 +44,9 @@
   (`/user/data/drafts/`) stands beside the list as before, and so does any pattern of the site's
   beside a preset's own list (`*.pdf` on Grav). A site file with such an ending is set aside at the
   next start: `agensio -t --strict` names it.
+- **Documentation of what alpha.165 changed** (the test VPS's report, D1 and D2): the list of answers
+  that changed, below, has the rules that lost the paths a preset refuses, and `docs/configuration.md`
+  15 has every answer of a site's own copy of a preset that is not the preset's, held by a unit test.
 
 ## 0.1.0-alpha.165 (2026-12-23)
 
@@ -77,6 +80,12 @@
   - **A directory's pattern covers its bare name and everything below** (`/storage` on Rails and
     `/node_modules` on Node went to the application), and an ending counts in any segment of the path:
     `/blog/file.sql/comments` went to the application and is 404.
+  - **A redirect or rewrite rule for a whole directory, or with a pattern, no longer gets a path the
+    preset refuses.** `refuse` is asked before the rules, and the preset's refusals are part of it
+    now: with a rule from `/old/`, `/old/dump.sql` was redirected or rewritten and is 404, and a rule
+    for `^/export/(.+)\.sql$` is never asked. A site that must answer such an address is written
+    without `app`, as above. (Added to this list with 0.1.0-alpha.166: the test VPS's report on
+    alpha.165, D1.)
   - **A proxied prefix on a PHP preset** answers 404 for the preset's endings too
     (`/api/report.log`), as a proxied site's own `refuse` always did.
   - **A site that runs one of the refused PHP spellings** (a `.phtml` suffix location with `app`) is

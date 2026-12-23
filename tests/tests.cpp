@@ -21699,6 +21699,17 @@ static void test_preset_copy() {
         const Config preset = load(created("wordpress", ",\"app\":\"wordpress\"")), copy = load(created("wordpress", ",\"from_preset\":\"wordpress\""));
         CHECK(answer(preset, "/wp-admin/css/none.css").starts_with("not_found") && answer(copy, "/wp-admin/css/none.css").starts_with("runs"));
         CHECK(answer(preset, "/wp-content/uploads/none.jpg").starts_with("not_found") && answer(copy, "/wp-content/uploads/none.jpg").starts_with("not_found"));
+        // Its base is app = "php", which refuses a file WordPress's own rules do not; and a directory asked for without its
+        // slash is sent to it, where the preset's shields answer 404.
+        CHECK(!answer(preset, "/web.config").starts_with("refused") && answer(copy, "/web.config").starts_with("refused"));
+        for (const char* d : {"/wp-includes/css", "/wp-content/uploads/2024"}) {
+            fs::create_directories(dir / "wordpress" / (d + 1));
+            CHECK(answer(preset, d).starts_with("not_found") && answer(copy, d).starts_with("redirect"));
+            CHECK(answer(preset, (std::string(d) + "/").c_str()).starts_with("not_found") && answer(copy, (std::string(d) + "/").c_str()).starts_with("not_found"));
+        }
+        fs::create_directories(dir / "wordpress" / "wp-admin/js");
+        std::ofstream(dir / "wordpress" / "wp-admin/js" / "index.html") << "x";
+        CHECK(answer(preset, "/wp-admin/js/").starts_with("not_found") && answer(copy, "/wp-admin/js/").starts_with("static"));
     }
     (void)gv;
     fs::remove_all(dir);
