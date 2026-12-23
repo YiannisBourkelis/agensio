@@ -105,9 +105,19 @@ bool renewal_due(std::chrono::system_clock::time_point not_before, std::chrono::
                  std::chrono::system_clock::time_point now) noexcept;
 
 // Runs one order end to end (account, order, HTTP-01 for every name, finalize, download)
-// and writes the site's key and chain. Blocking; meant for the manager's thread.
+// and writes the site's key and chain. Blocking; meant for the manager's thread. After a failure
+// `asked` is how long the CA's last answer asked to wait (retry_after), 0 for nothing.
 bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challenges, ErrorLog& log,
-           std::string& error);
+           std::string& error, std::chrono::seconds& asked);
+
+// A Retry-After (RFC 9110 10.2.3: seconds or a date; a CA over a rate limit sends one, RFC 8555 6.6) as the
+// time from `now`: at most seven days, so a wrong one cannot end the renewals, and 0 for one that does not read.
+std::chrono::seconds retry_after(std::string_view value, std::chrono::system_clock::time_point now);
+// How long after the `failures`th failed order in a row the next one goes out: an hour, twice as long each
+// time, a day at most, or what the CA `asked` for when that is longer. Let's Encrypt's integration guide: a
+// client backs off, to once a day per certificate at most; an order an hour for ever (until alpha.167) has it
+// pause the account for a name that no longer resolves here after some fifty days (its rate limits page).
+std::chrono::seconds retry_delay(int failures, std::chrono::seconds asked) noexcept;
 
 // Pure helpers, unit tested.
 std::string base64url(std::string_view bytes);
@@ -122,8 +132,9 @@ bool jws_verify(const std::string& pem_key, std::string_view jws_json, std::stri
 }  // namespace acme
 
 // Owns the schedule: an immediate check at start, then one an hour; every check orders
-// the certificates that are due (one thread, sites one after the other), and when at
-// least one was written `on_renewed` runs on the loop that started the manager.
+// the certificates that are due and not waiting after a failure (retry_delay; one thread, sites
+// one after the other), and when at least one was written `on_renewed` runs on the loop that
+// started the manager.
 class AcmeManager {
 public:
     explicit AcmeManager(ErrorLog& log) : log_(log) {}
@@ -132,7 +143,8 @@ public:
     AcmeChallenges& challenges() noexcept { return challenges_; }
 
     // On `ctx`'s thread. `update` replaces the configuration and the sites (reload) and
-    // checks at once when no order is running.
+    // checks at once when no order is running; a site whose names changed, and every site when the
+    // CA did, waits for no earlier failure: what is ordered is another thing.
     void start(asio::io_context& ctx, const AcmeConfig& cfg, std::vector<AcmeSite> sites,
                std::function<void()> on_renewed);
     void update(const AcmeConfig& cfg, std::vector<AcmeSite> sites);
@@ -140,10 +152,13 @@ public:
     bool renew_now(const std::filesystem::path& cert);
     void stop();
     // The last failed order of each certificate (by its path) since the start, with the CA's or the
-    // network's error; a success clears it. On worker 0's loop, where health asks (step T2).
+    // network's error, and when the next may go out; a success clears it. On worker 0's loop, where
+    // health asks (step T2).
     struct Failure {
         std::chrono::system_clock::time_point at;
         std::string error;
+        std::chrono::steady_clock::time_point next;
+        int in_a_row = 0;  // counted from the last success or cert-renew
     };
     const std::map<std::string, Failure>& failures() const noexcept { return failures_; }
 
@@ -156,8 +171,7 @@ private:
     std::unique_ptr<asio::steady_timer> timer_;
     AcmeConfig cfg_;
     std::vector<AcmeSite> sites_;
-    std::map<std::string, std::chrono::steady_clock::time_point> failed_at_;  // by cert path; retried after an hour
-    std::map<std::string, Failure> failures_;                                  // by cert path, for health
+    std::map<std::string, Failure> failures_;  // by cert path
     std::vector<std::string> forced_;  // cert paths to order at the next check regardless
     std::function<void()> on_renewed_;
     AcmeChallenges challenges_;

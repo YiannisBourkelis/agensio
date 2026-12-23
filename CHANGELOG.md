@@ -77,6 +77,15 @@
   tried again once and then gave the order up for an hour. It tries five times now, one after the
   other, each time with the nonce the refusal gave (RFC 8555 6.5). That is far below what Let's Encrypt
   takes from one address, and it is no failed validation.
+- **A certificate order that keeps failing is tried less and less often.** It went out every hour for
+  ever. Let's Encrypt asks for once a day per certificate at most, and stops answering for a name after
+  about fifty days of hourly failures. The wait is now an hour after the first failure, then 2, 4, 8, 16
+  and 24 hours; a CA that names a time (`Retry-After`, over a rate limit) is not asked before it, and
+  its pace is kept while an order is processed (RFC 8555 6.6, 7.4). The error log and health say when
+  the next try is, health also for a site that has no certificate yet, with the CA's reason.
+  `cert-renew`, a restart, and a change of the site's names or of `acme.directory` order at once. Until
+  now a changed name waited out the hour as well, although the manual said it did not, and so did a
+  `cert-renew` sent while an order was running.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

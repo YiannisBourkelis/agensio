@@ -6,9 +6,10 @@ usage: acme-ca.py CERT KEY STATE_DIR   (prints the port it took)
 
 STATE_DIR/bad_nonces: how many times each request is refused with badNonce before it is taken.
 STATE_DIR/order_error: "STATUS TYPE [RETRY-AFTER]", what newOrder answers; "none" for an account that is refused.
+STATE_DIR/hold: while it exists newOrder is not answered.
 STATE_DIR/requests: a line a POST: its path, "ok", "badNonce" or "wrong-nonce" (a nonce never given, used already, or
 after a badNonce any but the one that answer carried, which RFC 8555 6.5 asks for)."""
-import base64, http.server, json, os, ssl, sys, threading
+import base64, http.server, json, os, ssl, sys, threading, time
 
 cert, key, state = sys.argv[1:4]
 lock, given, refused, count = threading.Lock(), set(), {}, [0]
@@ -73,6 +74,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/account" and error[0] != "none":
             self.answer(201, {"status": "valid"}, Location=self.base() + "/account/1")
             return
+        while self.path == "/order" and os.path.exists(os.path.join(state, "hold")):
+            time.sleep(0.02)
         status, kind = (int(error[0]), error[1]) if error[0] != "none" else (403, "unauthorized")
         fields = {"Retry_After": " ".join(error[2:])} if len(error) > 2 else {}
         self.answer(status, {"type": "urn:ietf:params:acme:error:" + kind, "detail": "refused by the test"}, **fields)

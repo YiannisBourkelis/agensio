@@ -8105,6 +8105,22 @@ static void test_acme() {
     CHECK(acme::renewal_due(t0, t0 + hours(24 * 6), t0 + hours(24 * 4) + hours(1)));
     std::string why;
     CHECK(acme::needs_renewal("/nonexistent/fullchain.pem", {"a.test"}, system_clock::now(), why) && why == "no certificate yet");
+    // Failed orders in a row: an hour, doubled each time, a day at most (Let's Encrypt's integration guide), or what
+    // the CA asked for when that is longer (RFC 8555 6.6).
+    const int hours_after[] = {1, 2, 4, 8, 16, 24, 24};
+    for (int i = 0; i < 7; ++i) CHECK_EQ(acme::retry_delay(i + 1, 0s).count(), 3600L * hours_after[i]);
+    CHECK_EQ(acme::retry_delay(1000000, 0s).count(), 86400L);
+    CHECK_EQ(acme::retry_delay(1, 5400s).count(), 5400L);
+    CHECK_EQ(acme::retry_delay(3, 5400s).count(), 4 * 3600L);
+    CHECK_EQ(acme::retry_delay(7, 200000s).count(), 200000L);
+    // Retry-After (RFC 9110 10.2.3): seconds or a date; seven days at most, and none for what does not read.
+    const auto at = system_clock::from_time_t(1893456000);  // Tue, 01 Jan 2030 00:00:00 GMT
+    CHECK_EQ(acme::retry_after("120", at).count(), 120L);
+    CHECK_EQ(acme::retry_after("Tue, 01 Jan 2030 02:00:00 GMT", at).count(), 7200L);
+    CHECK_EQ(acme::retry_after("Mon, 31 Dec 2029 23:00:00 GMT", at).count(), 0L);
+    CHECK_EQ(acme::retry_after("99999999", at).count(), 7 * 86400L);
+    CHECK_EQ(acme::retry_after("99999999999999999999999", at).count(), 7 * 86400L);
+    for (const char* bad : {"", "-5", "+5", "1.5", "12 h", "soon", "Tue, 01 Jan 2030", "Tue, 01 Jan 2030 02:00:00 GMT x"}) CHECK_EQ(acme::retry_after(bad, at).count(), 0L);
     // Configuration: tls = "auto" resolves the storage paths; the rules for it.
     const auto dir = std::filesystem::temp_directory_path() / "agensio-acme-test";
     std::filesystem::create_directories(dir);
@@ -11171,7 +11187,8 @@ static void test_network_steps_bounded() {
             AcmeChallenges challenges;
             ErrorLog log;
             std::string err;
-            return acme::issue(cfg, site, challenges, log, err) ? std::string("issued") : err;
+            std::chrono::seconds wait{};
+            return acme::issue(cfg, site, challenges, log, err, wait) ? std::string("issued") : err;
         };
     };
     const auto bounded = [](const char* what, const std::optional<std::pair<std::string, double>>& got) {
@@ -16752,12 +16769,12 @@ static void test_served_certificates() {
         CHECK(o && o->severity == "error" && o->message.find("expires in 20 days") != npos && o->message.find("no failed attempt since the start") != npos &&
               !find(f, "certificate_unreadable"));  // the file is gone; what is served is judged
     }
-    facts.acme_failures[tls.cert.string()] = {now - 3600, "urn:ietf:params:acme:error:connection: Timeout during connect (likely firewall problem)"};
+    facts.acme_failures[tls.cert.string()] = {now - 3600, "urn:ietf:params:acme:error:connection: Timeout during connect (likely firewall problem)", now + 3600};
     {
         const auto f = control::health_findings(cfg, cfg, false, now, &facts);
         const Finding* o = find(f, "acme_renewal_overdue");
         CHECK(o && o->message.find("the last attempt failed at") != npos && o->message.find("likely firewall problem") != npos &&
-              o->fix.find("cert-renew a.test") != npos);
+              o->message.find("the next is after 2") != npos && o->fix.find("cert-renew a.test") != npos);
     }
     facts.served[pair].not_before = now - 40 * day;
     facts.served[pair].not_after = now + 50 * day;  // due at 30 days left: in twenty days
@@ -16815,7 +16832,7 @@ static void test_served_certificates() {
     cfg.sites[0].http = SiteConfig::Http::serve;  // plain HTTP served on purpose
     CHECK(!find(control::health_findings(cfg, cfg, false, now, &facts), "hsts_suggested"));
     cfg.sites[0].http = SiteConfig::Http::redirect;
-    facts.acme_failures[tls.cert.string()] = {now - 3600, "timeout"};  // something open about the certificate
+    facts.acme_failures[tls.cert.string()] = {now - 3600, "timeout", now + 3600};  // something open about the certificate
     CHECK(!find(control::health_findings(cfg, cfg, false, now, &facts), "hsts_suggested"));
     // An application that sends its own HSTS (the alpha.86 report: Kanboard's ENABLE_HSTS, Rails'
     // force_ssl): said, with its value, instead of suggesting the site's over it.

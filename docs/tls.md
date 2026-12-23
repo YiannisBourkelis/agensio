@@ -74,13 +74,23 @@ tls = "auto"
    when a third of its lifetime is left: day 60 of a 90-day certificate, day 4 of a 6-day one,
    so shorter certificates need nothing changed. A name added to `server_name` orders a new
    certificate at once.
-6. **Failure.** A failed order is logged with the CA's reason (`acme: example.com: ... (retry in
-   an hour)`) and retried an hour later; the current certificate keeps serving. Health shows the
-   last failure (`acme_renewal_failed`) and, a day past the renewal point, raises it to an error
+6. **Failure.** A failed order is logged with the CA's reason (`acme: example.com: ... (next try in
+   an hour)`); the current certificate keeps serving. The next one goes out an hour later, and each
+   failure after that doubles the wait, up to a day: 1, 2, 4, 8, 16, 24 hours. A CA that says when to
+   come back (`Retry-After`, over a rate limit) is not asked before that. `cert-renew`, a change of
+   the site's names or of `acme.directory`, and a restart order at once. Until 0.1.0-alpha.167 an
+   order that could not succeed went out every hour for ever, against [Let's Encrypt's
+   advice](https://letsencrypt.org/docs/integration-guide/) of once a day at most, and its [rate
+   limits](https://letsencrypt.org/docs/rate-limits/) stop answering for a name after about fifty
+   days of that. A refused nonce (`badNonce`) is no failure: the request is sent again at once with
+   the new one, five times at most. Health shows the
+   last failure and when the next try is (`acme_renewal_failed`, or in `certificate_not_issued` for a
+   site that has none yet) and, a day past the renewal point, raises it to an error
    (`acme_renewal_overdue`) with the CA's message, weeks before the certificate expires.
 
 `agensio ctl cert-renew example.com` (MCP `cert_renew`) orders again at once, for example after
-fixing DNS.
+fixing DNS. Fix the cause first: Let's Encrypt takes five failed validations of a name an hour and
+issues five certificates for the same names a week.
 
 ### 2.3 Where the files are, and backups
 
@@ -272,7 +282,7 @@ mistaken for one in service.
 | `certificate_not_issued` | error | an automatic site still serves its placeholder | names resolving here, port 80 reachable; the acme lines of the error log |
 | `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected |
 | `certificate_watch_stalled` | warn | the hourly watch of the certificate files (3.3) has not run for two of its intervals, so a file renewed by another tool waits; for the server, not a site | `cert-renew NAME` loads a site's files now; a restart starts the watch again. A watch that stops is a bug: report it with the error log around its last run |
-| `acme_renewal_failed` | warn, error with `hsts` | the last automatic order failed, with the CA's message; retried every hour | correct what the CA says (DNS, port 80, a firewall, a CDN in front), then `cert-renew NAME` |
+| `acme_renewal_failed` | warn, error with `hsts` | the last automatic order failed, with the CA's message and when the next is tried (an hour later, then less and less often, once a day in the end) | correct what the CA says (DNS, port 80, a firewall, a CDN in front), then `cert-renew NAME` |
 | `acme_renewal_overdue` | error | a day past the renewal point (a third of the lifetime left), with the last failure | the same, now |
 | `acme_needs_port_80` | warn | `tls = "auto"` but nothing answers plain HTTP on port 80 for the names | remove `http = "off"`, or name port 80: `http = { listen = ["0.0.0.0:80"] }` (2.1) |
 | `tls_key_unreadable` | warn | the server's account cannot read a certificate or key after the start | root runs the lines given (3.2) |

@@ -9,15 +9,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <sstream>
 #include <system_error>
-#include <tuple>
 
 #include <asio/ssl.hpp>
 #include <openssl/asn1.h>
@@ -301,7 +303,7 @@ struct HttpReply {
     std::string body;
     std::string nonce;     // Replay-Nonce
     std::string location;  // Location
-    std::string retry_after;
+    std::string retry_after;  // Retry-After, as sent
 };
 
 bool split_url(const std::string& url, std::string& host, std::string& port, std::string& path) {
@@ -450,7 +452,7 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
 // The account and the signed requests of one session.
 class Session {
 public:
-    Session(const AcmeConfig& cfg, ErrorLog& log) : cfg_(cfg), log_(log) {}
+    Session(const AcmeConfig& cfg, ErrorLog& log, std::chrono::seconds& asked) : cfg_(cfg), log_(log), asked_(asked) {}
 
     bool open(const fs::path& account_key, std::string& error) {
         std::string pem;
@@ -471,7 +473,7 @@ public:
         jwk_ = jwk_json(key_.get());
         thumbprint_ = base64url(sha256(jwk_));
         HttpReply dir;
-        if (!https_request(cfg_, "GET", cfg_.directory, "", dir, error)) return false;
+        if (!request("GET", cfg_.directory, "", dir, error)) return false;
         json::Value d;
         if (dir.status != 200 || !json::parse(dir.body, d, error)) {
             error = "directory " + cfg_.directory + ": HTTP " + std::to_string(dir.status) + " " + error;
@@ -527,7 +529,7 @@ public:
             const std::string body = jws_sign(key_pem_cache(), header_text, payload, error);
             if (body.empty()) return false;
             reply = HttpReply{};
-            if (!https_request(cfg_, "POST", url, body, reply, error)) return false;
+            if (!request("POST", url, body, reply, error)) return false;
             nonce_ = reply.nonce;
             if (reply.status == 400 && reply.body.find("badNonce") != std::string::npos) continue;
             return true;
@@ -546,9 +548,16 @@ public:
     }
 
 private:
+    // The wait an error answer asks for is the order's when it is the last one.
+    bool request(const char* method, const std::string& url, const std::string& body, HttpReply& reply, std::string& error) {
+        asked_ = {};
+        if (!https_request(cfg_, method, url, body, reply, error)) return false;
+        if (reply.status >= 400) asked_ = retry_after(reply.retry_after, Clock::now());
+        return true;
+    }
     bool fetch_nonce(std::string& error) {
         HttpReply r;
-        if (!https_request(cfg_, "HEAD", new_nonce_, "", r, error)) return false;
+        if (!request("HEAD", new_nonce_, "", r, error)) return false;
         nonce_ = r.nonce;
         if (nonce_.empty()) {
             error = "newNonce gave no Replay-Nonce";
@@ -563,15 +572,18 @@ private:
 
     const AcmeConfig& cfg_;
     ErrorLog& log_;
+    std::chrono::seconds& asked_;
     Pkey key_;
     std::string pem_, jwk_, thumbprint_, kid_, nonce_;
     std::string new_nonce_, new_account_, new_order_;
 };
 
-// Polls `url` (POST-as-GET) until its "status" leaves `waiting`; at most a minute.
+// Polls `url` (POST-as-GET) until its "status" leaves `waiting`; at most a minute. Once a second, or as often as the CA
+// asks (Retry-After, RFC 8555 7.4 and 7.5.1).
 bool poll(Session& s, const std::string& url, std::string_view waiting1, std::string_view waiting2, json::Value& out,
           std::string& error) {
-    for (int i = 0; i < 60; ++i) {
+    using std::chrono::seconds;
+    for (seconds left(60);;) {
         HttpReply r;
         if (!s.post(url, "", r, error)) return false;
         if (r.status != 200) {
@@ -581,7 +593,10 @@ bool poll(Session& s, const std::string& url, std::string_view waiting1, std::st
         if (!json::parse(r.body, out, error)) return false;
         const std::string_view status = out.get("status");
         if (status != waiting1 && status != waiting2) return true;
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (left == seconds(0)) break;
+        const seconds pause = std::clamp(retry_after(r.retry_after, Clock::now()), seconds(1), left);
+        std::this_thread::sleep_for(pause);
+        left -= pause;
     }
     error = "timed out waiting for " + url;
     return false;
@@ -822,9 +837,42 @@ bool needs_renewal(const fs::path& cert_path, const std::vector<std::string>& na
     return false;
 }
 
+std::chrono::seconds retry_after(std::string_view value, Clock::time_point now) {
+    using std::chrono::seconds;
+    constexpr seconds most = std::chrono::hours(7 * 24);
+    if (value.empty()) return seconds(0);
+    if (value.find_first_not_of("0123456789") == std::string_view::npos) {
+        long long n = 0;
+        const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
+        return ec == std::errc() && n < most.count() ? seconds(n) : most;
+    }
+    std::tm tm{};
+    std::istringstream in{std::string(value)};
+    in.imbue(std::locale::classic());
+    in >> std::get_time(&tm, "%a, %d %b %Y %H:%M:%S GMT");
+    if (in.fail() || in.peek() != std::istringstream::traits_type::eof()) return seconds(0);
+    return std::clamp(std::chrono::duration_cast<seconds>(Clock::from_time_t(timegm(&tm)) - now), seconds(0), most);
+}
+
+namespace {
+// The hour of the schedule (AGENSIO_ACME_RETRY_SECONDS for the tests).
+std::chrono::seconds retry_unit() {
+    static const std::chrono::seconds unit = [] {
+        const char* s = std::getenv("AGENSIO_ACME_RETRY_SECONDS");
+        return std::chrono::seconds(s && std::atoi(s) > 0 ? std::atoi(s) : 3600);
+    }();
+    return unit;
+}
+}  // namespace
+
+std::chrono::seconds retry_delay(int failures, std::chrono::seconds asked) noexcept {
+    const int hours = failures > 5 ? 24 : 1 << std::max(failures - 1, 0);
+    return std::max(retry_unit() * hours, asked);
+}
+
 bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challenges, ErrorLog& log,
-           std::string& error) {
-    Session s(cfg, log);
+           std::string& error, std::chrono::seconds& asked) {
+    Session s(cfg, log, asked);
     if (!s.open(fs::path(cfg.storage) / "account.key", error)) return false;
 
     json::Value order = json::Value::object();
@@ -948,17 +996,24 @@ void AcmeManager::start(asio::io_context& ctx, const AcmeConfig& cfg, std::vecto
     update(cfg, std::move(sites));
 }
 
+static const AcmeSite* site_of(const std::vector<AcmeSite>& sites, const std::filesystem::path& cert) {
+    const auto it = std::find_if(sites.begin(), sites.end(), [&](const AcmeSite& s) { return s.cert == cert; });
+    return it == sites.end() ? nullptr : &*it;
+}
+
 void AcmeManager::update(const AcmeConfig& cfg, std::vector<AcmeSite> sites) {
+    if (cfg.directory != cfg_.directory) failures_.clear();
+    std::erase_if(failures_, [&](const auto& f) {
+        const AcmeSite *was = site_of(sites_, f.first), *is = site_of(sites, f.first);
+        return !was || !is || was->names != is->names;
+    });
     cfg_ = cfg;
     sites_ = std::move(sites);
     if (!sites_.empty()) check();
 }
 
 bool AcmeManager::renew_now(const std::filesystem::path& cert) {
-    bool known = false;
-    for (const auto& s : sites_) known = known || s.cert == cert;
-    if (!known) return false;
-    failed_at_.erase(cert.string());
+    if (!site_of(sites_, cert)) return false;
     forced_.push_back(cert.string());
     check();
     return true;
@@ -986,20 +1041,24 @@ void AcmeManager::arm(std::chrono::seconds delay) {
 void AcmeManager::check() {
     if (busy_ || stopped_ || !ctx_) return;
     const auto now = std::chrono::steady_clock::now();
-    std::vector<AcmeSite> due;
+    struct Due {
+        AcmeSite site;
+        int failed;  // orders in a row before this one; none counted when a person asks for it (renew_now)
+    };
+    std::vector<Due> due;
     for (const auto& site : sites_) {
-        auto failed = failed_at_.find(site.cert.string());
-        if (failed != failed_at_.end() && now - failed->second < std::chrono::hours(1)) continue;
-        std::string why;
+        const auto failed = failures_.find(site.cert.string());
         const bool forced = std::find(forced_.begin(), forced_.end(), site.cert.string()) != forced_.end();
+        if (!forced && failed != failures_.end() && now < failed->second.next) continue;
+        std::string why;
         if (forced) why = "requested";
         if (forced || acme::needs_renewal(site.cert, site.names, Clock::now(), why)) {
             log_.info("acme: ordering a certificate for " + site.names.front() + " (" + why + ")");
-            due.push_back(site);
+            due.push_back({site, forced || failed == failures_.end() ? 0 : failed->second.in_a_row});
         }
     }
     if (due.empty()) {
-        arm(std::chrono::hours(1));
+        arm(acme::retry_unit());
         return;
     }
     forced_.clear();
@@ -1009,37 +1068,41 @@ void AcmeManager::check() {
     // either ended the server (the memory-safety review of 2026-11-19, M19).
     try {
         worker_ = std::thread([this, due = std::move(due), cfg = cfg_] {
-            std::vector<std::tuple<std::string, bool, std::string>> results;  // cert path, success, error
-            for (const auto& site : due) {
+            struct Result {
+                AcmeSite site;
+                bool ok;
+                Failure failure;
+            };
+            std::vector<Result> results;
+            for (const auto& [site, failed] : due) {
                 std::string error;
+                std::chrono::seconds asked{};
                 bool ok = false;
                 try {
-                    ok = acme::issue(cfg, site, challenges_, log_, error);
+                    ok = acme::issue(cfg, site, challenges_, log_, error, asked);
                 } catch (const std::exception& e) {
                     error = std::string("internal error: ") + e.what();
                 } catch (...) {
                     error = "internal error: an exception of no known type";
                 }
+                const std::chrono::seconds wait = acme::retry_delay(failed + 1, asked);
+                const auto hours = std::chrono::ceil<std::chrono::hours>(wait).count();
                 if (ok) log_.warn("acme: certificate issued for " + site.names.front() + " -> " + site.cert.string());
-                else log_.error("acme: " + site.names.front() + ": " + error + " (retry in an hour)");
-                results.emplace_back(site.cert.string(), ok, error);
+                else log_.error("acme: " + site.names.front() + ": " + error + " (next try in " + (hours == 1 ? "an hour)" : std::to_string(hours) + " hours)"));
+                results.push_back({site, ok, {Clock::now(), std::move(error), std::chrono::steady_clock::now() + wait, failed + 1}});
             }
             asio::post(*ctx_, [this, results = std::move(results)] {
                 busy_ = false;
                 bool renewed = false;
-                for (const auto& [path, ok, error] : results) {
-                    if (ok) {
-                        failed_at_.erase(path);
-                        failures_.erase(path);
-                        renewed = true;
-                    } else {
-                        failed_at_[path] = std::chrono::steady_clock::now();
-                        failures_[path] = Failure{std::chrono::system_clock::now(), error};
-                    }
+                for (const auto& [site, ok, failure] : results) {
+                    const AcmeSite* now_is = site_of(sites_, site.cert);
+                    renewed = renewed || ok;
+                    if (ok) failures_.erase(site.cert.string());
+                    else if (now_is && now_is->names == site.names) failures_[site.cert.string()] = failure;  // of what is still wanted
                 }
                 if (stopped_) return;
                 if (renewed && on_renewed_) on_renewed_();
-                check();  // sites added meanwhile; failures wait their hour, so this cannot spin
+                check();  // sites added meanwhile; a failure waits at least its hour, so this cannot spin
             });
         });
     } catch (const std::system_error& e) {

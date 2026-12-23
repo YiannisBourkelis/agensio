@@ -78,7 +78,12 @@ CertificateState certificate_state(const TlsConfig& tls, std::time_t now);  // t
 // order per certificate.
 struct TlsFacts {
     std::map<std::string, CertificateState> served;                              // by "cert\nkey"
-    std::map<std::string, std::pair<std::time_t, std::string>> acme_failures;  // by cert path: when, the error
+    struct AcmeFailure {
+        std::time_t at = 0;
+        std::string error;
+        std::time_t next = 0;  // the next order goes out at the hourly check after this
+    };
+    std::map<std::string, AcmeFailure> acme_failures;  // by cert path
     std::map<std::string, std::string> load_errors;  // by "cert\nkey": why its files did not load the last time (T3)
     // By site name: the HSTS its application sent while the site had no hsts line, and when
     // (core/site_notices.hpp, docs/redirects.md 4.2): hsts_from_application instead of hsts_suggested.

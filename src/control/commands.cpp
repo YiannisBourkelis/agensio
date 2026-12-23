@@ -2224,12 +2224,17 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             if (auto it = tls->served.find(pair); it != tls->served.end()) served = &it->second;
         const CertificateState& st = served ? *served : disk;
         const std::string what = served ? "the certificate served" : "certificate";
+        // The last failed automatic order, as the manager recorded it, and when it tries again (docs/tls.md 2.2).
+        std::string failure;
+        if (tls)
+            if (auto f = tls->acme_failures.find(s.tls->cert.string()); s.tls->automatic && f != tls->acme_failures.end())
+                failure = "the last attempt failed at " + utc_minute(f->second.at) + ": " + f->second.error + "; the next is after " + utc_minute(f->second.next);
         if (!st.present) {
             add("error", "certificate_unreadable", name, "certificate cannot be read: " + st.error, "check tls.cert");
         } else if (st.placeholder) {
             add("error", "certificate_not_issued", name,
-                "still on the placeholder certificate; the ACME order has not succeeded",
-                "make sure the names resolve here and port 80 is reachable, then read the acme lines in the error log");
+                "still on the placeholder certificate; the ACME order has not succeeded" + (failure.empty() ? "" : ": " + failure),
+                "make sure the names resolve here and port 80 is reachable, then agensio ctl cert-renew " + name + " (MCP cert_renew) to try at once; the error log has the acme lines");
         } else if (st.days_left < 0) {
             add("error", "certificate_expired", name, what + " expired on " + date(st.not_after),
                 s.tls->automatic ? "read the acme lines in the error log" : "install a new certificate and reload");
@@ -2269,14 +2274,6 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         // after that point, with the last failure the manager recorded.
         if (s.tls->automatic && served && served->present && !served->placeholder && tls) {
             const std::time_t due = served->not_after - (served->not_after - served->not_before) / 3;
-            std::string failure;
-            if (auto f = tls->acme_failures.find(s.tls->cert.string()); f != tls->acme_failures.end()) {
-                std::tm tm{};
-                gmtime_r(&f->second.first, &tm);
-                char at[32] = {};
-                std::strftime(at, sizeof at, "%Y-%m-%d %H:%M UTC", &tm);
-                failure = std::string("the last attempt failed at ") + at + ": " + f->second.second;
-            }
             const std::string acme_fix = "make sure every name resolves to this host and port 80 reaches it (HTTP-01), then agensio ctl cert-renew " + name +
                                          " (MCP cert_renew) to try at once";
             if (now > due + 86400)
@@ -2287,7 +2284,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                     acme_fix);
             else if (!failure.empty())
                 add(hsts ? "error" : "warn", "acme_renewal_failed", name,
-                    failure + "; the manager tries again every hour, the certificate served expires in " + std::to_string(served->days_left) + " days (" +
+                    failure + "; the certificate served expires in " + std::to_string(served->days_left) + " days (" +
                         date(served->not_after) + ")" + hsts_why,
                     acme_fix);
         }

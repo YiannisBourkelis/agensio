@@ -100,9 +100,10 @@ way; only files: anything else under those two prefixes is a `404`, and no appli
 plain HTTP. At the first start a self-signed placeholder lets the TLS listener come up and an order is
 placed at once; the certificate replaces the placeholder through a reload, with no connection
 dropped. Once an hour the certificates are checked and renewed when a third of their lifetime
-is left; a failed order is logged with the CA's reason and tried again an hour later while the
-current certificate keeps serving. No client to install, no cron job, no reload hook. The key
-and the chain live in `/var/lib/agensio/acme/<first server_name>/`, the one tree to back up.
+is left; a failed order is logged with the CA's reason and tried again an hour later, then less and
+less often, once a day in the end ([tls.md](../tls.md) 2.2), while the current certificate keeps
+serving. No client to install, no cron job, no reload hook. The key and the chain live in
+`/var/lib/agensio/acme/<first server_name>/`, the one tree to back up.
 Easy to get wrong: every name in `server_name` must resolve here, since the CA fetches the
 challenge for each; wildcard names and hosts without port 80 need DNS-01 or TLS-ALPN-01, which
 this release does not have; adding a name orders a new certificate at the next reload. To keep

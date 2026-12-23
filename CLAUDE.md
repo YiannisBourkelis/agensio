@@ -1034,7 +1034,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   and CSRs through OpenSSL. Placeholder certificate at start, order at once, challenge
   answered by the dispatcher before routing, new certificate swapped in through
   `Server::reload`, hourly renewal check on worker 0 (renew at a third of the lifetime
-  left), the network work blocking on the manager's own thread. `tests/acme.sh` runs 17
+  left; after a failed order an hour, doubled each time up to a day, or the CA's `Retry-After`,
+  `acme::retry_delay`, alpha.167, Let's Encrypt's integration guide; `renew_now` and changed names wait for
+  nothing; a `badNonce` tried five times at once, RFC 8555 6.5), the network work blocking on the manager's
+  own thread. `tests/acme-retry.sh` (its own refusing CA, no docker; run by the integration suite) and
+  `AGENSIO_ACME_RETRY_SECONDS` for it. `tests/acme.sh` runs 17
   checks against Pebble (`bench/acme/docker-compose.yml`, `docker compose` needed).
 - **Control socket** (F0/F1, `src/control/`): `[control]` enables a unix socket served by
   `Http1Connection<local socket>` on worker 0 through a synthetic site of kind `control`;

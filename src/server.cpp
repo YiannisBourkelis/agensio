@@ -551,8 +551,10 @@ control::TlsFacts Server::tls_facts() {
         st.fingerprint = info.fingerprint;
         facts.served.emplace(pair, std::move(st));
     }
-    for (const auto& [path, f] : acme_.failures())
-        facts.acme_failures.emplace(path, std::make_pair(std::chrono::system_clock::to_time_t(f.at), f.error));
+    for (const auto& [path, f] : acme_.failures()) {
+        const auto left = std::chrono::duration_cast<std::chrono::seconds>(f.next - std::chrono::steady_clock::now());
+        facts.acme_failures.emplace(path, control::TlsFacts::AcmeFailure{std::chrono::system_clock::to_time_t(f.at), f.error, now + left.count()});
+    }
     facts.load_errors = cert_load_errors_;
     if (cert_watch_.armed != std::chrono::steady_clock::time_point{}) {  // armed at the start (certificate_watch_stalled)
         const auto since = std::chrono::steady_clock::now() - (cert_watch_.runs ? cert_watch_.last : cert_watch_.armed);

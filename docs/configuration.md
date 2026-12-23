@@ -3235,7 +3235,7 @@ placeholder; `certificate_not_loaded` is a file on disk newer than the one serve
 reload loads it, or the server could not load it, with the error); `acme_renewal_overdue` (an
 error) is an automatic certificate more than a day past its renewal point, a third of its
 lifetime left, with the CA's error from the last failed order; `acme_renewal_failed` (a warning)
-is a failed order before that point, retried every hour.
+is a failed order before that point, with when the next is tried.
 
 ### Automatic certificates
 
@@ -3278,7 +3278,8 @@ What happens:
 5. **Renew.** Once an hour the certificates are checked and renewed when a third of
    their lifetime is left (day 60 of a 90-day certificate, day 4 of a 6-day one), so
    short-lived profiles work too. A failed order is logged with the CA's reason and
-   retried an hour later; the current certificate keeps serving meanwhile. Adding a
+   tried again after an hour, then after 2, 4, 8, 16 and 24, or when the CA says
+   (`docs/tls.md` 2.2); the current certificate keeps serving meanwhile. Adding a
    name to `server_name` triggers a new order at the next check (or at once on reload).
 
 `[server] acme` keys:
