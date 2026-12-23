@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.166
+## 0.1.0-alpha.166 (2026-12-23)
 
 - **A file missing in a cached directory is a 404 again** (the test VPS's report on alpha.165, F2).
   Alpha.165 took the location of a managed site's `rules.cache` away and left its header rule, so
