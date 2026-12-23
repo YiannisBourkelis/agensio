@@ -21950,6 +21950,28 @@ static void test_front_controller_not_run() {
     says(head + "try_files = [\"$uri\", \"/index.php\"]\n" + php + only("/forms/"), {"PHP does not run /index.php", "try_files", "directly in /forms/", add});
     says(head + php, {"no location has PHP run", "/index.php is 404", "take the php table out"});
     says(app("php") + location(".php", suffix + "handler = \"deny\"\n"), {"no location has PHP run", "/index.php is 404"});
+    // A static .php location that never looks at the file sends no source (the alpha.165 report, F3): the 404 its line says.
+    for (const std::string& site : {app("wordpress"), head + "try_files = [\"$uri\", \"/index.php\"]\n" + php + location("/a.php", exact + fcgi)}) {
+        says(site + location(".php", suffix + "handler = \"static\"\ntry_files = [\"=404\"]\n"), {"PHP does not run /index.php", "the location .php (suffix) never sends it (its try_files has no \"$uri\")"});
+        CHECK(notes(site + location(".php", suffix + "handler = \"static\"\ntry_files = [\"=404\"]\n")).find("source") == std::string::npos);
+    }
+    says(head + php + location(".php", suffix + "handler = \"static\"\ntry_files = [\"=404\"]\n"), {"no location has PHP run", "/index.php is not served"});
+    // An index written by hand, on a site without a preset, that PHP does not run: "/" is a 403, and nothing said why.
+    const std::string index = "index = [\"index.php\"]\n";
+    says(head + index + php + only("/forms/"), {"PHP does not run /index.php", "the site's index", "directly in /forms/", add});
+    {
+        std::ofstream(dir / "w" / "index.php") << "<?php";
+        std::string err;
+        const json::Value v = c ? control::path_check(*c, c->sites[0], "/", err) : json::Value();
+        CHECK_EQ(std::string(v.get("decision")) + " " + v["status"].dump(), std::string("forbidden 403"));
+        fs::remove(dir / "w" / "index.php");
+    }
+    says(head + index + php + location("/a.php", exact + fcgi), {"PHP does not run /index.php", "the site's index", "answers 404", add});
+    says(head + index, {"PHP does not run /index.php", "the site's index", "as its source"});
+    CHECK_EQ(notes(head + index + php + location(".php", suffix + fcgi)), std::string());
+    CHECK_EQ(notes(head + index + php + location("/index.php", exact + fcgi)), std::string());
+    CHECK_EQ(notes(head + "index = [\"index.html\", \"index.php\"]\n"), std::string());  // a site of files with one more name to try
+    CHECK_EQ(notes(head + index + location("/", "upstream = \"http://127.0.0.1:18529\"\n")), std::string());
     // health says it in the same words, with the fix.
     {
         notes(app("wordpress") + only("/forms/"));

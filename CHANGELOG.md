@@ -25,6 +25,13 @@
   person's code. Whatever the site's rules hold that this version refuses to read, a change of
   `rules` waits now and the reason says what could not be read; a change of anything else on the
   site is judged as before.
+- **`script_not_run` says what happens, and says it of a hand-written index** (the test VPS's report
+  on alpha.165, F3). For a `.php` location with `handler = "static"` and `try_files = ["=404"]` it
+  said that the script is sent as its source, where it is a 404: it says that the location never
+  sends it. On a site without `app`, `index = ["index.php"]` beside a `.php` location for one
+  directory alone, or beside exact scripts, left `/` a 403 with nothing said: `-t`, the error log
+  and health name the location that takes `/index.php` and the line that has PHP run it. The first
+  name of the list is judged, and nothing of the answers changes.
 
 ## 0.1.0-alpha.165 (2026-12-23)
 

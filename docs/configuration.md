@@ -1629,7 +1629,9 @@ handler = "fastcgi"
 `-t`, the error log and health warn of it (`script_not_run`, 0.1.0-alpha.165) wherever PHP does not run
 the script a `try_files` sends people to, with the location that takes it and the lines to write. They
 warn as well of an ending in capitals (`path = ".PHP"`), which takes `.php` files and runs only the ones
-named `.PHP`, and of a site with a `php` table and no location that has PHP run anything. Nothing is said
+named `.PHP`, of a site with a `php` table and no location that has PHP run anything, and (since
+0.1.0-alpha.166) of a site without an `app` whose `index` names a script first that PHP does not run,
+`index = ["index.php"]` with a `.php` location for `/forms/` alone, where `/` is a 403. Nothing is said
 of an `app = "php"` site whose scripts are in some directories only: that is what its lines say.
 
 **A location for `.php` files says what answers them.** An exact or suffix location for `.php` without a

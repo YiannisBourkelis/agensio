@@ -4468,8 +4468,9 @@ static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
 // A script the site sends people to and PHP does not run, with nothing said of it before 2026-12-22: the
 // .php a try_files falls back to, where a location of the site's own stands in place of the preset's
 // (WordPress with one for /forms/ alone: every page a 404), and the index where an ending in capitals takes
-// .php and runs none of it. Then a `php` table no location uses. The routing is what the lines say; an index
-// that a site's directories of scripts leave out is said nowhere, being a default nobody wrote.
+// .php and runs none of it, or on a site without a PHP preset, whose index its own line names: the first name
+// there, the others being names to try. Then a `php` table no location uses. The routing is what the lines say;
+// an index that a preset's directories of scripts leave out is said nowhere, being a default nobody wrote.
 static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
     if (site.locations.empty()) return;  // a loaded site has its "/"; one a test builds may not
     const std::string& name = site.server_names.front();
@@ -4484,14 +4485,18 @@ static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
     }
     const PhpPreset* preset = php_preset(site.app);
     const std::string replaced = own && preset && preset->any_php ? "the " + site.app + " preset's" : "";
+    // A location of files whose try_files never looks at the file ("=404" alone) sends no source.
+    auto looks = [](const LocationConfig& l) {
+        return l.try_files.empty() || std::any_of(l.try_files.begin(), l.try_files.end(), [](const TryStep& t) { return t.kind == TryStep::Kind::uri; });
+    };
     std::set<std::string> said;
     auto judge = [&](const std::string& script, const std::string& why, bool index) {
         const LocationConfig& l = Router::location(site, script);
         const bool capitals = l.suffix && l.kind != HandlerKind::static_ && !script.ends_with(l.path);  // FcgiHandler::start, CgiHandler::start
-        if (!script.ends_with(".php") || (!capitals && (index || l.kind != HandlerKind::static_)) || !said.insert(script).second) return;
+        if (!script.ends_with(".php") || (!capitals && ((index && preset) || l.kind != HandlerKind::static_)) || !said.insert(script).second) return;
         AccessNotice n{"script_not_run", "warning", name, name + ": PHP does not run " + script + ", " + why + ": ", {}};
         if (capitals) n.text += "the location " + location_name(l) + " takes it and runs only a script whose name ends with " + l.path + " as written";
-        else if (l.handler != "deny") n.text += "the location " + location_name(l) + " sends it as its source (handler = \"static\")";
+        else if (l.handler != "deny") n.text += "the location " + location_name(l) + (looks(l) ? " sends it as its source (handler = \"static\")" : " never sends it (its try_files has no \"$uri\")");
         else if (!dirs.empty()) n.text += "the location " + location_name(*own) + " takes the scripts directly in " + dirs + " alone, and any other is 404";
         else n.text += "the location " + location_name(l) + " answers 404 (handler = \"deny\")";
         if (!replaced.empty()) n.text += ", and it stands in place of " + replaced + ", which runs every script";
@@ -4507,12 +4512,13 @@ static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
         for (const TryStep& step : l.try_files)
             if (step.kind == TryStep::Kind::fallback) judge(step.target, "where try_files sends a path that is no file", false);
         if (l.path == "/" && !l.exact)
-            for (const std::string& i : l.index) judge("/" + i, "the site's index", true);
+            for (const std::string& i : l.index)
+                if (preset || &i == &l.index.front()) judge("/" + i, "the site's index", true);
     }
     const LocationConfig& any = Router::location(site, "/index.php");
     if (!said.empty() || runs || !site.php.configured || any.kind != HandlerKind::static_) return;
     out.push_back({"script_not_run", "warning", name,
-                   name + " has a php table and no location has PHP run a script: /index.php " + (any.handler == "deny" ? "is 404" : "is sent as its source") + ", and so is any other",
+                   name + " has a php table and no location has PHP run a script: /index.php " + (any.handler == "deny" ? "is 404" : looks(any) ? "is sent as its source" : "is not served") + ", and so is any other",
                    "add a location for the scripts that run (path = \".php\", match = \"suffix\", handler = \"fastcgi\", or an exact path each), or take the php table out"});
 }
 
