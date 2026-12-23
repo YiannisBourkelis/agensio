@@ -9,6 +9,9 @@ services:
     command: ["-config", "/test/config/pebble-config.json", "-strict"]
     environment:
       PEBBLE_VA_NOSLEEP: "1"
+      # One nonce in ten refused (Pebble's own default is one in twenty): an order has about twelve requests, and each
+      # is tried again (RFC 8555 6.5; tests/acme-retry.sh counts the tries).
+      PEBBLE_WFE_NONCEREJECT: "10"
     ports:
       - "127.0.0.1:14000:14000"
       - "127.0.0.1:15000:15000"

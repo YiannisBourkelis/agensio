@@ -505,9 +505,13 @@ public:
     const std::string& thumbprint() const noexcept { return thumbprint_; }
     const std::string& new_order() const noexcept { return new_order_; }
 
-    // A signed POST (payload "" is POST-as-GET). Retries once on a bad nonce.
+    // A signed POST (payload "" is POST-as-GET). A refused nonce is not a refused request: it is sent again with the
+    // nonce the refusal carried, which is the one to use (RFC 8555 6.5). At most five times, one after the other: the
+    // server takes each nonce once, and one of ours is refused when another of its machines gets it or it restarted.
+    // One retry (until alpha.167) lost an order an hour for two such answers in a row. Five are far below what Let's
+    // Encrypt takes from an address (its rate limits of 2026-08: 250 requests a second), and no failed validation.
     bool post(const std::string& url, const std::string& payload, HttpReply& reply, std::string& error) {
-        for (int attempt = 0; attempt < 2; ++attempt) {
+        for (int attempt = 0; attempt < 5; ++attempt) {
             if (nonce_.empty() && !fetch_nonce(error)) return false;
             json::Value header = json::Value::object();
             header.set("alg", "ES256").set("nonce", nonce_).set("url", url);
@@ -528,7 +532,7 @@ public:
             if (reply.status == 400 && reply.body.find("badNonce") != std::string::npos) continue;
             return true;
         }
-        error = "badNonce twice from " + url;
+        error = url + " refused five nonces in a row (badNonce)";
         return false;
     }
 

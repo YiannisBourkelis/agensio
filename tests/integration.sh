@@ -1674,6 +1674,9 @@ check "shared pool: four workers hold one connection to an origin they ask seldo
 # An origin's answer on its way to the client (docs/design-proxy-streaming.md; tests/proxy-streaming.sh, its own server and origin).
 check "proxy answers: every size in every framing, streamed and buffered, over each protocol (tests/proxy-streaming.sh)" "0" \
   "$(tests/proxy-streaming.sh "$BIN" > bench/tmp/proxy-streaming.out 2>&1; echo $?)"
+# An automatic certificate's order a CA refuses (docs/tls.md 2.2; tests/acme-retry.sh, its own server and a CA that only refuses).
+check "automatic certificates: what an order does when the CA refuses it (tests/acme-retry.sh)" "0" \
+  "$(tests/acme-retry.sh "$BIN" > bench/tmp/acme-retry.out 2>&1; echo $?)"
 # A path answered as another path (docs/design-rewrite.md; tests/rewrite.sh, its own server, application, scripts and php-fpm).
 check "rewrite rules: what each handler is told, the protections on both paths, the limits, every protocol, a reload (tests/rewrite.sh)" "0" \
   "$(tests/rewrite.sh "$BIN" > bench/tmp/rewrite.out 2>&1; echo $?)"

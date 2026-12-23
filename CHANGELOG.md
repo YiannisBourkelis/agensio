@@ -72,6 +72,11 @@
   is refused is still an error, and so is a `/` that hands its index to PHP itself when the first name,
   the one it runs, is refused. A proxied `/`, which has no index, is no longer checked for one. Nothing
   on the request path changed.
+- **A certificate order survives a CA that refuses its nonces.** Each request to the CA carries a number
+  the CA gave before, and the CA may refuse one at any time and hand out a new one (`badNonce`); agensio
+  tried again once and then gave the order up for an hour. It tries five times now, one after the
+  other, each time with the nonce the refusal gave (RFC 8555 6.5). That is far below what Let's Encrypt
+  takes from one address, and it is no failed validation.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 
