@@ -5,6 +5,7 @@
 // certificate is picked up through the reload path (H1), so no request is interrupted.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -106,9 +107,10 @@ bool renewal_due(std::chrono::system_clock::time_point not_before, std::chrono::
 
 // Runs one order end to end (account, order, HTTP-01 for every name, finalize, download)
 // and writes the site's key and chain. Blocking; meant for the manager's thread. After a failure
-// `asked` is how long the CA's last answer asked to wait (retry_after), 0 for nothing.
+// `asked` is how long the CA's last answer asked to wait (retry_after), 0 for nothing. Once `stop` is set it
+// fails at once, whatever it waits for but the lookup of the CA's name.
 bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challenges, ErrorLog& log,
-           std::string& error, std::chrono::seconds& asked);
+           std::string& error, std::chrono::seconds& asked, const std::atomic<bool>& stop);
 
 // A Retry-After (RFC 9110 10.2.3: seconds or a date; a CA over a rate limit sends one, RFC 8555 6.6) as the
 // time from `now`: at most seven days, so a wrong one cannot end the renewals, and 0 for one that does not read.
@@ -150,6 +152,7 @@ public:
     void update(const AcmeConfig& cfg, std::vector<AcmeSite> sites);
     // Orders `cert` again now, whatever its state; false when no managed site has it.
     bool renew_now(const std::filesystem::path& cert);
+    // Ends the order on its way and waits for its thread: worker 0 serves nobody meanwhile, so nothing here may take long.
     void stop();
     // The last failed order of each certificate (by its path) since the start, with the CA's or the
     // network's error, and when the next may go out; a success clears it. On worker 0's loop, where
@@ -177,7 +180,7 @@ private:
     AcmeChallenges challenges_;
     std::thread worker_;  // not jthread: libc++ (macOS) ships it only as experimental
     bool busy_ = false;
-    bool stopped_ = false;
+    std::atomic<bool> stopped_{false};  // read by worker_ too: a stop ends the order it is on
 };
 
 }  // namespace agensio

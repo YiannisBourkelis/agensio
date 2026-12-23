@@ -338,8 +338,8 @@ std::string dechunk(std::string_view in) {
     }
 }
 
-bool https_request(const AcmeConfig& cfg, const std::string& method, const std::string& url, const std::string& body,
-                   HttpReply& reply, std::string& error) {
+bool https_request(const AcmeConfig& cfg, const std::atomic<bool>& stop, const std::string& method, const std::string& url,
+                   const std::string& body, HttpReply& reply, std::string& error) {
     std::string host, port, path;
     if (!split_url(url, host, port, path)) {
         error = "ACME directory URLs must be https://: " + url;
@@ -374,14 +374,14 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
                 asio::async_connect(stream.lowest_layer(), endpoints,
                                     [done](const asio::error_code& e, const asio::ip::tcp::endpoint&) { done(e); });
             },
-            close);
+            close, &stop);
         if (ec) return failed("connecting", ec);
         stream.lowest_layer().set_option(asio::ip::tcp::no_delay(true));
         (void)tls::send_server_name(stream.native_handle(), host.c_str());
         (void)tls::expect_peer_name(stream.native_handle(), host.c_str());
         ec = timed_io::run(
             io, limit,
-            [&](auto done) { stream.async_handshake(asio::ssl::stream_base::client, [done](const asio::error_code& e) { done(e); }); }, close);
+            [&](auto done) { stream.async_handshake(asio::ssl::stream_base::client, [done](const asio::error_code& e) { done(e); }); }, close, &stop);
         if (ec) return failed("TLS handshake", ec);
 
         std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + host + (port == "443" ? "" : ":" + port) +
@@ -392,7 +392,7 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
         ec = timed_io::run(
             io, limit,
             [&](auto done) { asio::async_write(stream, asio::buffer(req), [done](const asio::error_code& e, std::size_t) { done(e); }); },
-            close);
+            close, &stop);
         if (ec) return failed("sending the request", ec);
 
         std::string raw;
@@ -407,9 +407,9 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
                         done(r);
                     });
                 },
-                close);
+                close, &stop);
             if (n) raw.append(buf, n);
-            if (ec == asio::error::timed_out) return failed("reading the answer", ec);
+            if (ec == asio::error::timed_out || ec == asio::error::operation_aborted) return failed("reading the answer", ec);
             if (ec) break;
             if (raw.size() > (1u << 20)) break;
         }
@@ -452,7 +452,8 @@ bool https_request(const AcmeConfig& cfg, const std::string& method, const std::
 // The account and the signed requests of one session.
 class Session {
 public:
-    Session(const AcmeConfig& cfg, ErrorLog& log, std::chrono::seconds& asked) : cfg_(cfg), log_(log), asked_(asked) {}
+    Session(const AcmeConfig& cfg, ErrorLog& log, std::chrono::seconds& asked, const std::atomic<bool>& stop)
+        : cfg_(cfg), log_(log), asked_(asked), stop_(stop) {}
 
     bool open(const fs::path& account_key, std::string& error) {
         std::string pem;
@@ -538,6 +539,14 @@ public:
         return false;
     }
 
+    // Waits `time` out; false as soon as the server stops.
+    bool pause(std::chrono::seconds time) const {
+        using std::chrono::steady_clock;
+        for (const auto until = steady_clock::now() + time; !stop_ && steady_clock::now() < until;)
+            std::this_thread::sleep_for(std::min<steady_clock::duration>(until - steady_clock::now(), timed_io::kStopCheck));
+        return !stop_;
+    }
+
     static std::string problem(const HttpReply& r) {
         json::Value p;
         std::string ignored;
@@ -551,7 +560,7 @@ private:
     // The wait an error answer asks for is the order's when it is the last one.
     bool request(const char* method, const std::string& url, const std::string& body, HttpReply& reply, std::string& error) {
         asked_ = {};
-        if (!https_request(cfg_, method, url, body, reply, error)) return false;
+        if (!https_request(cfg_, stop_, method, url, body, reply, error)) return false;
         if (reply.status >= 400) asked_ = retry_after(reply.retry_after, Clock::now());
         return true;
     }
@@ -573,6 +582,7 @@ private:
     const AcmeConfig& cfg_;
     ErrorLog& log_;
     std::chrono::seconds& asked_;
+    const std::atomic<bool>& stop_;
     Pkey key_;
     std::string pem_, jwk_, thumbprint_, kid_, nonce_;
     std::string new_nonce_, new_account_, new_order_;
@@ -595,7 +605,7 @@ bool poll(Session& s, const std::string& url, std::string_view waiting1, std::st
         if (status != waiting1 && status != waiting2) return true;
         if (left == seconds(0)) break;
         const seconds pause = std::clamp(retry_after(r.retry_after, Clock::now()), seconds(1), left);
-        std::this_thread::sleep_for(pause);
+        if (!s.pause(pause)) break;
         left -= pause;
     }
     error = "timed out waiting for " + url;
@@ -871,8 +881,8 @@ std::chrono::seconds retry_delay(int failures, std::chrono::seconds asked) noexc
 }
 
 bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challenges, ErrorLog& log,
-           std::string& error, std::chrono::seconds& asked) {
-    Session s(cfg, log, asked);
+           std::string& error, std::chrono::seconds& asked, const std::atomic<bool>& stop) {
+    Session s(cfg, log, asked, stop);
     if (!s.open(fs::path(cfg.storage) / "account.key", error)) return false;
 
     json::Value order = json::Value::object();
@@ -1028,7 +1038,7 @@ void AcmeManager::stop() {
         timer_->cancel();
         timer_.reset();
     }
-    if (worker_.joinable()) worker_.join();  // an order in flight finishes (bounded by its polls)
+    if (worker_.joinable()) worker_.join();  // an order on its way ends within timed_io::kStopCheck
 }
 
 void AcmeManager::arm(std::chrono::seconds delay) {
@@ -1075,15 +1085,20 @@ void AcmeManager::check() {
             };
             std::vector<Result> results;
             for (const auto& [site, failed] : due) {
+                if (stopped_) return;  // the next start orders what is still due
                 std::string error;
                 std::chrono::seconds asked{};
                 bool ok = false;
                 try {
-                    ok = acme::issue(cfg, site, challenges_, log_, error, asked);
+                    ok = acme::issue(cfg, site, challenges_, log_, error, asked, stopped_);
                 } catch (const std::exception& e) {
                     error = std::string("internal error: ") + e.what();
                 } catch (...) {
                     error = "internal error: an exception of no known type";
+                }
+                if (!ok && stopped_) {
+                    log_.info("acme: " + site.names.front() + ": the server stops, and this order with it");
+                    return;
                 }
                 const std::chrono::seconds wait = acme::retry_delay(failed + 1, asked);
                 const auto hours = std::chrono::ceil<std::chrono::hours>(wait).count();

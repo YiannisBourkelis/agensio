@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-alpha.168 (unreleased)
+
+- **A stop of the server ends a certificate order at once** (the test VPS's report on alpha.167, F1). A
+  stop or restart waited for the order on its way and then placed the orders of the other sites that
+  were due: with a CA that accepts connections and answers nothing half a minute a site, with one that
+  keeps answering "not yet" a minute, and past 90 seconds systemd killed the server. The first
+  worker's visitors got no answer meanwhile. Now every wait of an order ends within a tenth of a
+  second of the stop, no other order begins, and the one that was dropped counts as no failure: the
+  next start places it again. Only a lookup of the CA's name that is under way can still hold a stop,
+  as long as the system's resolver tries.
+
 ## 0.1.0-alpha.167 (2026-12-23)
 
 - **A deny that only the preset wrote is not told** (the test VPS's report on alpha.166, F1). `app =

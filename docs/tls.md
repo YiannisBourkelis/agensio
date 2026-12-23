@@ -87,6 +87,11 @@ tls = "auto"
    last failure and when the next try is (`acme_renewal_failed`, or in `certificate_not_issued` for a
    site that has none yet) and, a day past the renewal point, raises it to an error
    (`acme_renewal_overdue`) with the CA's message, weeks before the certificate expires.
+7. **A stop.** A stop or a restart of the server does not wait for the CA: the order on its way is
+   dropped, which is no failure, and the next start places another. Only a lookup of the CA's name
+   that gets no answer can hold it, as long as the system's resolver tries. Until 0.1.0-alpha.168 a
+   stop waited for every order that was due, up to minutes with a CA that did not answer, and the
+   visitors of the first worker waited with it.
 
 `agensio ctl cert-renew example.com` (MCP `cert_renew`) orders again at once, for example after
 fixing DNS. Fix the cause first: Let's Encrypt takes five failed validations of a name an hour and

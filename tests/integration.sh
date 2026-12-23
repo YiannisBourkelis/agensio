@@ -17,6 +17,9 @@ printf '<html><body>app shell</body></html>\n' > bench/www/app.html
 mkdir -p bench/tmp/exact/sub; printf '<html><body>sub index</body></html><!-- the exact location -->\n' > bench/tmp/exact/sub/index.html
 
 mkdir -p bench/tmp
+# How long an automatic certificate's order waits (docs/tls.md 2.2; tests/acme-wait.sh, its own servers and CAs): beside the
+# rest of the suite, its row further down.
+tests/acme-wait.sh "$BIN" > bench/tmp/acme-wait.out 2>&1 & ACME_WAIT=$!
 # A pattern rule (match = "regex"): Django's form, a plain name and a date that is no hash, written an hour ago (file_settled).
 rm -rf bench/tmp/hashed; mkdir -p bench/tmp/hashed
 for n in app.css app.55e7cbb9ba48.css app.20261219.css; do echo 'body{}' > bench/tmp/hashed/$n; done; touch -d '-1 hour' bench/tmp/hashed/*
@@ -1685,6 +1688,8 @@ check "proxy answers: every size in every framing, streamed and buffered, over e
 # An automatic certificate's order a CA refuses (docs/tls.md 2.2; tests/acme-retry.sh, its own server and a CA that only refuses).
 check "automatic certificates: what an order does when the CA refuses it (tests/acme-retry.sh)" "0" \
   "$(tests/acme-retry.sh "$BIN" > bench/tmp/acme-retry.out 2>&1; echo $?)"
+wait "$ACME_WAIT"; ACME_WAIT=$?
+check "automatic certificates: a stop ends an order's waits at once (tests/acme-wait.sh)" "0" "$ACME_WAIT"
 # A path answered as another path (docs/design-rewrite.md; tests/rewrite.sh, its own server, application, scripts and php-fpm).
 check "rewrite rules: what each handler is told, the protections on both paths, the limits, every protocol, a reload (tests/rewrite.sh)" "0" \
   "$(tests/rewrite.sh "$BIN" > bench/tmp/rewrite.out 2>&1; echo $?)"

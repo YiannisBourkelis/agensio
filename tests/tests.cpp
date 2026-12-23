@@ -11188,7 +11188,8 @@ static void test_network_steps_bounded() {
             ErrorLog log;
             std::string err;
             std::chrono::seconds wait{};
-            return acme::issue(cfg, site, challenges, log, err, wait) ? std::string("issued") : err;
+            const std::atomic<bool> stop{false};
+            return acme::issue(cfg, site, challenges, log, err, wait, stop) ? std::string("issued") : err;
         };
     };
     const auto bounded = [](const char* what, const std::optional<std::pair<std::string, double>>& got) {
