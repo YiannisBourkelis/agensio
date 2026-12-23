@@ -223,6 +223,72 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-23, the release check of 0.1.0-alpha.167, before the tag, on the working tree of the seven commits since
+alpha.166 (from the test VPS's report on it: a directory or an ending of a site's own that `refuse` covers is a
+warning, no longer a load error; what a copy of a preset would do is told before it is made; no note for a
+`.php` deny only a preset wrote; the fix text of `script_not_run`; an update that renames a site refused).
+Findings: two older defects, both mended in the series: a refused file named `x.php` stood for every script of
+its directory, and `site_update` with another `domain` renamed the site in its file. None in memory, threads or
+parsers. The release build: unit (under umask 0022 and 0002; each of the seven commits passes them alone),
+integration (956 checks, the cookbook, the rewrite suite, isolation, `shared-pool.sh`, `proxy-streaming.sh`,
+`h3-attacks.py` and the rest inside it), reload (33), pools (29), provision (69), tasks (155), control (33),
+install (31), trash (27), files (30), site-user (30), protection (33), auth (59, in `agensio-devbox:php`), the
+installations of Kanboard (10), DokuWiki (23) and a WordPress network (27), isolation (53) and Pebble (21) pass;
+the builds without OpenSSL, without libxcrypt, without libbrotli and without libzstd link and pass their unit
+tests. The sanitizer build (`build-asan`, GCC 14): unit, integration (956) and reload (33) clean, with
+`log_path` set and no report written; Pebble passes 21 in one run of three and 19 in two: Pebble refuses a nonce
+now and then on purpose, `acme.cpp` asks again once, and after two refusals in a row the renewal waits for the
+hour (no report there either; the code is alpha.166's). `scripts/asan-root-check.sh`, the nine root suites,
+clean. `scripts/tsan-check.sh`: unit, integration (948) and reload (33) pass and ThreadSanitizer reported
+nothing, in two runs; the first had one row of the integration suite fail by its own fault (`grep -q` ending a
+pipe that was still written), mended with the series. The release workflow's jobs (`scripts/release-check.sh`,
+242 s): packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC
+16.2.1) 10, all passing, 101 compiler warnings on Arch. `scripts/fuzz-all.sh -t 120`, every target
+(twenty-eight, twenty-four at once, one process each): 0.28 G runs, no finding. Three checks of this series'
+own, made for it and not kept in the tree: alpha.166 beside this build on 400 sites written at random (some
+120,000 requests a side) answers alike wherever both load the site, no site alpha.166 loads is lost, every path
+`refuse` covers is 404 by a matcher written apart, and no PHP source is sent on a site with PHP; the two new
+warnings agree with a model written apart; and some 2,000 random updates over the control socket of the
+sanitizer build leave no site broken. The A/B against alpha.166 in the devbox: `bench/ab.sh v0.1.0-alpha.166 -2
+-P -A -C -r 3` (`ab-20261223-054233.md`) 0.969 to 1.021, the plain 10 MB file 0.915; `-3 -r 3`
+(`ab-20261223-060906.md`) the HTTP/3 rows 1.017, 1.046, 0.991 and 1.016, the static rows 0.984 to 1.018. The
+code-layout check (`bench/layout.sh`, eleven copies of each binary, the server pinned alone on a core,
+`layout-20261223-061433.md`): 1.034 and 1.038 of alpha.166's cycles on the HTTP/3 rows at ten and sixty-four
+streams, 1.017 on h2c, the same instructions. Those rows above 1.03 are the code's layout: the compiled code
+differs from alpha.166's in the loader, `main` and the control plane alone, and every file a request runs
+through has the same instructions.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 5.37 M | 695 | clean |
+| fuzz_auth_users | 9.46 M | 497 | clean |
+| fuzz_chunked | 48.64 M | 63 | clean |
+| fuzz_compressed_body | 0.24 M | 606 | clean |
+| fuzz_cron_lines | 3.76 M | 120 | clean |
+| fuzz_dotenv | 0.61 M | 2358 | clean |
+| fuzz_fcgi | 23.82 M | 96 | clean |
+| fuzz_fields | 2.09 M | 588 | clean |
+| fuzz_h2_bodies | 0.01 M | 9659 | clean |
+| fuzz_h2_conn | 0.33 M | 12362 | clean |
+| fuzz_hpack | 1.00 M | 526 | clean |
+| fuzz_hpack_roundtrip | 0.19 M | 466 | clean |
+| fuzz_http_head | 23.50 M | 152 | clean |
+| fuzz_json | 4.03 M | 553 | clean |
+| fuzz_linre | 0.03 M | 2563 | clean |
+| fuzz_log_line | 2.78 M | 770 | clean |
+| fuzz_parser | 15.66 M | 280 | clean |
+| fuzz_path | 3.05 M | 236 | clean |
+| fuzz_php_constraint | 6.45 M | 749 | clean |
+| fuzz_qpack | 2.96 M | 646 | clean |
+| fuzz_quic_conn | 0.16 M | 1836 | clean |
+| fuzz_quic_packet | 9.59 M | 217 | clean |
+| fuzz_redirect | 2.65 M | 1240 | clean |
+| fuzz_refuse | 1.21 M | 1172 | clean |
+| fuzz_response_headers | 0.13 M | 5187 | clean |
+| fuzz_rewrite | 0.05 M | 3549 | clean |
+| fuzz_sql_scan | 2.68 M | 158 | clean |
+| fuzz_transport_params | 105.21 M | 211 | clean |
+
 2026-12-23, the release check of 0.1.0-alpha.165, on 77d4282c: the eleven suites and the release workflow's jobs
 before the tag, the rest after it, the owner having tagged first so that the test VPS could start (the series
 since alpha.164, steps 3 to 5 of `docs/design-refusals.md`: what a site never answers is `refuse`'s alone, a
