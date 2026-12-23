@@ -7,6 +7,10 @@
   location `.php` (`handler = "deny"`) is not asked below `/api/`: a line the site's file does not
   hold, and one that is right as it is. The note is for a deny the site or root's additions write. No
   answer changes.
+- **The fix of `script_not_run` loads as written** (the test VPS's report on alpha.166, F4). For a site
+  with `index = ["index.php"]` and no PHP of its own it said to add `/index.php` with `handler =
+  "fastcgi"`, which is refused without a socket. It names the site's `php = { socket = ... }` line too,
+  where the site has neither that table nor a `user`. No answer changes.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

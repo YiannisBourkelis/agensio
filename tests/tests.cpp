@@ -22031,6 +22031,19 @@ static void test_front_controller_not_run() {
     }
     says(head + index + php + location("/a.php", exact + fcgi), {"PHP does not run /index.php", "the site's index", "answers 404", add});
     says(head + index, {"PHP does not run /index.php", "the site's index", "as its source"});
+    // Where the site has no PHP yet the fix gives that line too, and the two as written load (the alpha.166 report, F4):
+    // the location alone is refused, having no socket. With an account agensio makes the socket, and with a table it is there.
+    {
+        const std::string socket = "php = { socket = \"unix:/run/php/php-fpm.sock\" }";
+        for (const std::string& site : {head + index, head + "try_files = [\"$uri\", \"/index.php\"]\n",
+                                        head + index + location(".php", suffix + "handler = \"fastcgi\"\nscripts_only_directly_in = \"/forms/\"\nfastcgi = { socket = \"unix:/run/php/fpm.sock\" }\n")})
+            says(site, {"PHP does not run /index.php", socket, add});
+        CHECK(notes(head + index + location("/index.php", exact + fcgi)).starts_with("refused: "));
+        CHECK_EQ(notes(head + index + socket + "\n" + location("/index.php", exact + fcgi)), std::string());
+        CHECK(notes(head + index + php + only("/forms/")).find("php = {") == std::string::npos);
+        CHECK(notes(head + index + "user = \"web1\"\n").find("php = {") == std::string::npos);
+        CHECK_EQ(notes(head + index + "user = \"web1\"\n" + location("/index.php", exact + fcgi)), std::string());
+    }
     CHECK_EQ(notes(head + index + php + location(".php", suffix + fcgi)), std::string());
     CHECK_EQ(notes(head + index + php + location("/index.php", exact + fcgi)), std::string());
     CHECK_EQ(notes(head + "index = [\"index.html\", \"index.php\"]\n"), std::string());  // a site of files with one more name to try

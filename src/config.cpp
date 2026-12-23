@@ -4547,7 +4547,9 @@ static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
         if (!replaced.empty()) n.text += ", and it stands in place of " + replaced + ", which runs every script";
         const std::string exact = "path = \"" + script + "\", match = \"exact\", handler = \"fastcgi\"", without = ", or take that location out, and " + replaced + " runs every script again";
         if (capitals) n.fix = "write path = \".php\"";
-        else if (replaced.empty()) n.fix = "add a location for it: " + exact;
+        else if (replaced.empty())  // with the socket where the site has none: the location alone would not load (the alpha.166 report, F4)
+            n.fix = (site.php.configured || !site.user.empty() ? "add a location for it: "
+                                                               : "say where php-fpm listens, php = { socket = \"unix:/run/php/php-fpm.sock\" } on the site, and add a location for it: ") + exact;
         else if (!dirs.empty()) n.fix = "add one after it for the scripts of every other directory: path = \".php\", match = \"suffix\", handler = \"fastcgi\"" + without;
         else n.fix = "add a location for each script that runs: " + exact + without;
         out.push_back(std::move(n));
