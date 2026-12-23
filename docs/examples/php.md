@@ -1779,20 +1779,23 @@ agensio ctl path-check blog.example.com /wp-login.php                         # 
 **On a managed site.** The site takes its own copy of the preset's rules, and then leaves one out:
 
 ```sh
+agensio ctl site-update blog.example.com --from-preset wordpress                      # the check: changes nothing
 agensio ctl site-update blog.example.com --from-preset wordpress --yes --reason "our own copy of the rules"
 agensio ctl site-update blog.example.com --refuse-remove /readme.html --yes --reason "the readme is public"
 ```
 
-The first changes no answer: the site is `app = "php"` with everything the preset did written as its
-own `rules`. The second waits for a person's approval, whose reason names the path. Here agensio still
+The first says whether the site keeps working with the copy and which of its own lines to look at later.
+The second makes it: the site is `app = "php"` with everything the preset did written as its own `rules`,
+and what the preset keeps back stays back (a few other answers differ, the manual's section 15 lists
+them). The third waits for a person's approval, whose reason names the path. Here agensio still
 knows the files as WordPress's (the credentials, `site-install`, the login jail), so only the updates
 of the preset are the site's to fetch: health says `preset_copy_behind` with what is missing, and the
 first line again adds it. Back: `agensio ctl site-update blog.example.com --app wordpress --no-rules
 --yes --reason "the preset again"`.
 
 **MCP:** `path_check` names the pattern behind a 404 and whose it is; `site_copy` makes the file's
-copy; `site_update` with `from_preset`: `"wordpress"`, then with the `rules` `site_show` gives less
-`/readme.html`; `health_check` says `preset_copy_behind` when the preset refuses more than the copy.
+copy; `site_update` with `from_preset`: `"wordpress"` and no `confirm` for the check, whose `summary` the
+agent shows you, then with `confirm`, then with the `rules` `site_show` gives less `/readme.html`; `health_check` says `preset_copy_behind` when the preset refuses more than the copy.
 
 **Reference:** [Customising a preset](../configuration.md#5-customising-a-preset),
 [Refused paths](../configuration.md#6b-refused-paths-refuse),

@@ -43,6 +43,7 @@
 #include "control/roles.hpp"
 #include "control/commands.hpp"
 #include "control/probe.hpp"
+#include "control/preset_copy.hpp"
 #include "control/protection.hpp"
 #include "control/sql_scan.hpp"
 #include "core/strings.hpp"
@@ -21328,6 +21329,73 @@ static void test_preset_refusals() {
 // from_preset (docs/design-refusals.md 10, 2026-12-22): a managed site gets its own copy of a preset, app =
 // "php" with every rule of the preset written as the site's own, so that a line of it can be changed. Judged
 // here by what the two sites answer, path by path, both loaded from the file the control plane writes.
+// The check before a copy (from_preset without confirm, 2026-12-23): what copy_summary tells the person, whose
+// wire side is tests/integration.sh.
+static void test_copy_summary() {
+    using control::CopyCheck;
+    const auto spec_of = [](const char* app, const char* rules, const char* copy = "") {
+        control::SiteSpec s;
+        s.domain = "s.test";
+        s.app = app;
+        s.copied_from.preset = copy;
+        std::string err;
+        CHECK(json::parse(rules, s.rules, err));
+        return s;
+    };
+    const auto has = [](const std::string& text, std::initializer_list<const char*> parts) {
+        for (const char* p : parts)
+            if (text.find(p) == std::string::npos) {
+                std::printf("copy_summary: no \"%s\" in:\n%s\n", p, text.c_str());
+                return false;
+            }
+        return true;
+    };
+    const auto lacks = [](const std::string& text, const char* p) { return text.find(p) == std::string::npos; };
+    const control::SiteSpec grav = spec_of("grav", R"({"refuse":["*.pdf"]})"), copied = spec_of("php", R"({"refuse":["*.pdf","/logs/"]})", "grav");
+    // The site's own preset, with a line of the site's to look at: said, with the suggestion, and nothing done.
+    CopyCheck check;
+    check.later.push_back({"ending_refused", "warning", "s.test", "s.test: .pdf is listed and refused", "take one out"});
+    std::string text = control::copy_summary("grav", grav, copied, check);
+    CHECK(has(text, {"Nothing was changed. What the copy of the grav preset would do to s.test", "The site keeps working.", "To look at later, the copy changes none of it:\n  - s.test: .pdf is listed and refused\n    Suggestion: take one out\n",
+                     "To make the copy: the same command with --yes"}));
+    CHECK(lacks(text, "waits for a person") && lacks(text, "cannot be made") && lacks(text, "more than the rules"));
+    // Nothing to say, and the other fields of the same command named as not judged here.
+    check = {};
+    check.also = {"root", "aliases"};
+    text = control::copy_summary("grav", grav, copied, check);
+    CHECK(has(text, {"The copy brings nothing new to look at.", "changes more than the rules, which nothing here speaks of: root, aliases.\n"}));
+    // Another application's rules: the site stays up, and what runs changes, with a person's approval.
+    check = {};
+    check.approval = {"changes what the site runs"};
+    text = control::copy_summary("grav", spec_of("wordpress", "{}"), copied, check);
+    CHECK(has(text, {"The site stays up, but what it runs and what it refuses changes", "app = \"wordpress\"", "Its files have to be grav's.", "waits for a person's approval:\n  - changes what the site runs\n"}));
+    CHECK(lacks(text, "The site keeps working"));
+    CHECK(has(control::copy_summary("grav", spec_of("php", "{}", "drupal"), copied, {}), {"where it has a copy of the drupal preset now"}));
+    // A copy already: what it lacks, or that it lacks nothing, and then there is no copy to make.
+    text = control::copy_summary("grav", spec_of("php", R"({"refuse":["*.pdf"]})", "grav"), copied, {});
+    CHECK(has(text, {"It is a copy of this preset already", "a 404: /logs/\n", "To make the copy"}));
+    text = control::copy_summary("grav", copied, copied, {});
+    CHECK(has(text, {"lacks nothing"}) && lacks(text, "To make the copy"));
+    check = {};
+    check.also = {"root"};
+    CHECK(has(control::copy_summary("grav", copied, copied, check), {"lacks nothing", "speaks of: root.\n", "To make the other changes: the same command with --yes"}));
+    // One that cannot be made, one that needs an answer, and a site that is not served now.
+    check = {};
+    check.refused = "from_preset: why, and what to do";
+    text = control::copy_summary("grav", grav, grav, check);
+    CHECK(has(text, {"The copy of the grav preset cannot be made. Nothing was changed and the site keeps working as it is now.\n\n  from_preset: why, and what to do\n"}) && lacks(text, "To make the copy"));
+    check.served = false;
+    CHECK(lacks(control::copy_summary("grav", grav, grav, check), "keeps working"));
+    CHECK(has(control::copy_summary("", grav, grav, check), {"The copy cannot be made. Nothing was changed.\n"}));
+    check = {};
+    check.questions = {"Which directory?\n  Answer with --served-dir (an agent: served_dir)."};
+    CHECK(has(control::copy_summary("drupal", grav, grav, check), {"The copy of the drupal preset needs an answer first. Nothing was changed and the site keeps working", "Which directory?"}));
+    check = {};
+    check.served = false;
+    text = control::copy_summary("grav", grav, copied, check);
+    CHECK(has(text, {"The site is not served now", "With the copy it loads again."}) && lacks(text, "keeps working"));
+}
+
 static void test_preset_copy() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-copy-" + std::to_string(::getpid()));
@@ -23939,6 +24007,7 @@ int main() {
     test_php_source_is_never_an_accident();
     test_front_controller_not_run();
     test_refusals_are_refuse();
+    test_copy_summary();
     test_preset_copy();
     test_never_served();
     test_h2_frame_and_settings();

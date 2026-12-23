@@ -346,9 +346,11 @@ A preset fits the application and one of its rules does not fit you:
 > **Agent:** `path_check` says the WordPress preset refuses it, which nothing added to the site
 > lifts. It offers a copy under another name first (`site_copy`), the preset kept. If the address
 > matters, it explains that the site can have its own copy of the preset's rules, which agensio no
-> longer keeps up to date by itself, and with your agreement calls `site_update` with `from_preset:
-> "wordpress"`, then with the site's `rules` less `/readme.html`. The second waits for your code, and
-> its reason names the path. `path_check` then shows the file served and `/license.txt` still refused.
+> longer keeps up to date by itself, and calls `site_update` with `from_preset: "wordpress"` and no
+> `confirm`: a check that changes nothing. It shows you what the check says, that the site keeps working
+> and what of your own lines to look at later, and changes none of them for you. With your agreement it
+> makes the copy, then sends the site's `rules` less `/readme.html`. That one waits for your code, and its
+> reason names the path. `path_check` then shows the file served and `/license.txt` still refused.
 
 When you ask for what no field covers (an alias outside the root, a second upstream, CGI), the agent does not edit the site's file, which would
 unmanage it. (A field on one path, or a year only for the names a build hashes, is a

@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <vector>
 #include <memory>
@@ -23,6 +24,7 @@
 
 #include "control/binaries.hpp"
 #include "control/commands.hpp"
+#include "control/preset_copy.hpp"
 #include "control/protection.hpp"
 #include "control/reference.hpp"
 #include "control/settings.hpp"
@@ -841,6 +843,9 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
                           .set("hint", "without dry_run the call makes the change, after a person's approval where one is needed"));
         return false;
     }
+    // A site asked to take its own copy of a preset without confirm gets the check of it, a dry run whose summary
+    // says whether the site keeps working and what to look at later (2026-12-23): the copy itself takes confirm.
+    if (site_path && action.empty() && !body["from_preset"].is_null() && !body["confirm"].boolean() && body["dry_run"].is_null()) body.set("dry_run", true);
     // A dry run changes nothing, so it needs no confirm, through the API and MCP as through ctl since
     // alpha.122 (the alpha.125 report: the agent had to claim the user's agreement to preview a change);
     // only a command that has one gets here with dry_run set.
@@ -2077,18 +2082,42 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
             return true;
         }
     }
+    const control::SiteSpec before = spec;
     const auto needs = control::apply_request(body, cfg, spec, error, ctx);
+    // The check of a copy says in plain words what its answer means (from_preset, control::copy_summary).
+    const auto answer = [&](int status, json::Value r, control::CopyCheck check) {
+        if (body["dry_run"].boolean() && !body["from_preset"].is_null()) {
+            check.served = existing != nullptr;
+            if (const auto it = notes_.find(&s); it != notes_.end())
+                for (const auto& why : it->second.items()) check.approval.emplace_back(why.str());
+            static constexpr std::array<std::string_view, 7> kOfTheCopy{"from_preset", "served_dir", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
+            for (const auto& [field, value] : body.members())
+                if (!value.is_null() && std::find(kOfTheCopy.begin(), kOfTheCopy.end(), field) == kOfTheCopy.end()) check.also.push_back(field);
+            r.set("summary", control::copy_summary(std::string(body.get("from_preset")), before, spec, check));
+        }
+        reply(s, status, r);
+    };
     if (!error.empty()) {
-        reply(s, 400, json::Value::object().set("error", error));
+        control::CopyCheck check;
+        check.refused = error;
+        answer(400, json::Value::object().set("error", error), std::move(check));
         return false;
     }
     if (!needs.empty()) {
-        reply(s, 422, json::Value::object().set("error", "decisions needed").set("needs", decisions_json(needs)).set("spec", spec.to_json()));
+        control::CopyCheck check;
+        for (const auto& d : needs) {
+            std::string flag = d.field;
+            std::replace(flag.begin(), flag.end(), '_', '-');
+            check.questions.push_back(d.question + "\n  Answer with --" + flag + " (an agent: " + d.field + ").");
+        }
+        answer(422, json::Value::object().set("error", "decisions needed").set("needs", decisions_json(needs)).set("spec", spec.to_json()), std::move(check));
         return false;
     }
     json::Value warnings = json::Value::array();
     if (json::Value refusal = auth_users_needed(spec, cfg, backend_->provision_available(), warnings); !refusal.is_null()) {
-        reply(s, 409, refusal);
+        control::CopyCheck check;
+        check.refused = std::string(refusal.get("error"));
+        answer(409, refusal, std::move(check));
         return false;
     }
     auto problems = control::preflight(spec, cfg, backend_->privileged());
@@ -2097,10 +2126,14 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     // What -t would note about the site's access rules, for the agent to relay before the user
     // confirms (alpha.52 report: a whole-site rule's dry run answered warnings: null).
     for (const auto& n : control::access_notices_for(spec, cfg)) warnings.push("access: " + n.text);
-    for (const auto& n : control::ending_notices_for(spec)) warnings.push(n.text + "; fix: " + n.fix);
     // A compiled site's queue worker and scheduler without its account (the alpha.156 trial's N3: this dry run answered ok and
     // nothing more): no unit of theirs comes, dry run or not.
     if (const std::string w = control::units_without_account(spec); !w.empty()) warnings.push(w);
+    // The lines of the site its refuse answers 404 for, with root's additions where the site was loaded with them.
+    const auto tell_refused = [domain = spec.domain, ruled = control::ending_notices_for(spec)](const Config& loaded, json::Value& list) {
+        const SiteConfig* site = control::find_site(loaded, domain);
+        for (const auto& n : site ? ending_notices(*site) : ruled) list.push(n.text + "; fix: " + n.fix);
+    };
     if (body["dry_run"].boolean()) {
         // The file loaded as the reload would load it, with the site's root additions (the alpha.160
         // report's F5: this answered ok for a change the reload refused); a person approving a change is
@@ -2111,6 +2144,12 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
             problems.push_back({"load_refused", "the reload would refuse the file this change writes, so the change would be undone: " + why, "", true, json::Value()});
             blocking = true;
         }
+        tell_refused(loaded, warnings);
+        control::CopyCheck check;
+        const bool fixed = helper_fixes_all(problems, backend_->provision_available());
+        for (const auto& p : problems)
+            if (p.blocks && !fixed) check.refused += (check.refused.empty() ? "" : "\n  ") + p.detail;
+        if (!loaded.sites.empty()) check.later = control::new_notices(cfg, loaded, spec.domain);
         json::Value r = json::Value::object().set("ok", !blocking).set("dry_run", true).set("file", file.string())
                             .set("would_write", text).set("problems", problems_json(problems))
                             .set("run_as_root", commands_of(problems, false)).set("spec", spec.to_json()).set("warnings", warnings)
@@ -2119,8 +2158,8 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         // F4: a pattern noted header_pattern_plain_name in path_check's preview and after the change, and
         // nothing in this answer, which the user confirms by).
         add_redirect_notes(r, loaded, spec.domain);
-        if (helper_fixes_all(problems, backend_->provision_available())) r.set("helper_fixes", true);
-        reply(s, 200, r);
+        if (fixed) r.set("helper_fixes", true);
+        answer(200, std::move(r), std::move(check));
         return false;
     }
     json::Value done = json::Value::array();
@@ -2157,7 +2196,7 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     }
     // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): a site moving to another
     // version comes up there before agensio sends it there; the answer waits when the caller can.
-    auto after = [this, &s, file, what = std::string(what), done, held_now = !held.empty(), spec, warnings, note = ctx.note, finish](ReloadOutcome o) {
+    auto after = [this, &s, file, what = std::string(what), done, held_now = !held.empty(), spec, warnings, tell_refused, note = ctx.note, finish](ReloadOutcome o) {
         if (!o.ok) {  // refused too when the changed file would be set aside, or a new pool could not come up
             std::error_code ec;
             std::filesystem::rename(file.string() + ".bak", file, ec);
@@ -2174,6 +2213,7 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         pool_report(s, o, spec.domain, what, done_now, steps);
         for (const auto& p : protection_steps()) steps.push_back(p);
         json::Value all_warnings = warnings;
+        tell_refused(backend_->running(), all_warnings);
         for (const auto& w : o.warnings) all_warnings.push(w);  // what the preflight said and nothing refused
         json::Value answer = json::Value::object().set("ok", true).set("file", file.string()).set("spec", spec.to_json())
                                  .set("done", done_now).set("next_steps", strings(steps)).set("warnings", all_warnings);

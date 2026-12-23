@@ -1219,7 +1219,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `app` or `rules`) has `control/preset_copy.*` write the preset (`preset_patterns`, `preset_rules`) into
   the site's rules on `app = "php"`, the site's own staying; `SiteSpec::copied_from` keeps the preset, the
   version and the copied patterns, so a second copy adds only what the preset refuses since, and health
-  says `preset_copy_behind`. What agensio knows about the files (credentials, requirements, admin paths,
+  says `preset_copy_behind`; the preset is copied as it is and nothing is repaired: `site_update` with
+  `from_preset` and no `confirm` (ctl: without `--yes`) is a dry run with a plain-words `summary` of whether
+  the site keeps working and what to look at later (`copy_summary`, alpha.167, `docs/design-refusals.md`
+  10.1 item 9). What agensio knows about the files (credentials, requirements, admin paths,
   jails, the source) asks `application(site)`, the copied preset or `app`; routing never does. ctl
   `--refuse-remove` takes one pattern out and keeps the others.
 - **Root additions** (2026-10-02, design section 20, `docs/configuration.md` 15): a root-owned

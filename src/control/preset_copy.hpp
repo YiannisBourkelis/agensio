@@ -23,6 +23,19 @@ std::vector<std::string> preset_copy_behind(const SiteSpec& spec);
 // Whether a plain path or name is refused by one of `patterns`. One with a wildcard is compared by its text
 // alone, since what covers it may cover it in part.
 bool refusal_covered(const std::vector<std::string>& patterns, const std::string& path);
+// The check before a copy (from_preset without confirm, 2026-12-23): what the person who asks for one is told before
+// they decide. It changes and repairs nothing: whether the site keeps working, and suggestions for later.
+struct CopyCheck {
+    bool served = true;                  // the site answers now; false while its file is set aside
+    std::string refused;                 // why the copy cannot be made; "" when it can
+    std::vector<std::string> questions;  // what has to be answered first
+    std::vector<AccessNotice> later;     // what -t and health would say of the site that they do not say now
+    std::vector<std::string> approval;   // why the copy would wait for a person's code
+    std::vector<std::string> also;       // the fields the same command changes beside the copy
+};
+std::string copy_summary(const std::string& preset, const SiteSpec& before, const SiteSpec& after, const CopyCheck& check);
+// The notices of `site` in `then` that `now` does not have.
+std::vector<AccessNotice> new_notices(const Config& now, const Config& then, const std::string& site);
 // What stays open below a protected /wp-admin on a site that is a copy of WordPress: the rules the loader adds
 // to a WordPress site (wordpress_openings), here written into the site's file. {path, match?}.
 json::Value copied_openings(const SiteSpec& spec, bool passwords);

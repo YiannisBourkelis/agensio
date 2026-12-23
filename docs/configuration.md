@@ -4276,14 +4276,39 @@ the site lifts (section 5). A site that needs one of those rules otherwise, Word
 public say, takes the whole preset as its own rules, and then changes the one:
 
 ```sh
+agensio ctl site-update blog.example.com --from-preset wordpress                      # the check: changes nothing
 agensio ctl site-update blog.example.com --from-preset wordpress --yes --reason "our own copy of the rules"
 agensio ctl site-update blog.example.com --refuse-remove /readme.html --yes --reason "the readme is public"
 ```
 
-The first answers every request as before: the site is `app = "php"` now, and what the preset did is
-written in its file as rules, each marked `# rules`. The second takes one pattern out, so it waits
-for a person's approval. `from_preset` takes the place of `app` in `site-create` and `site-update`
-(`wordpress`, `laravel`, `drupal`, `grav`), and `rules` cannot be in the same call. What it writes:
+The first, without `--yes`, is a check (since 0.1.0-alpha.167): it says whether the site keeps working
+with the copy and what to look at later, and changes nothing. The second makes the copy: the site is
+`app = "php"` now, and what the preset did is written in its file as rules, each marked `# rules`.
+Every file and script the preset keeps back stays back; a few other answers differ, listed below. The
+third takes one pattern out, so it waits for a person's approval. `from_preset` takes the place of
+`app` in `site-create` and `site-update` (`wordpress`, `laravel`, `drupal`, `grav`), and `rules`
+cannot be in the same call.
+
+For a Grav site that refuses every PDF, the check says:
+
+```
+Nothing was changed. What the copy of the grav preset would do to docs.example.com:
+
+The site keeps working. What the preset keeps back stays back; a few other answers differ (docs/configuration.md 15 lists them).
+
+To look at later, the copy changes none of it:
+  - docs.example.com: the location /user/data/ lists .pdf in rules.only_endings, but refuse '*.pdf' answers 404 for every such file, so none is served there
+    Suggestion: take .pdf out of rules.only_endings, or take '*.pdf' out of rules.refuse
+
+To make the copy: the same command with --yes (an agent: confirm true, once the user agreed).
+```
+
+Neither the preset's lists nor the site's are changed to fit each other: what does not fit is named, with
+what could be written instead, and is the site's to change. Where the site could not be loaded with the
+copy (its rules name `/x.php` as a script to run and the preset refuses it, its list and the preset's come
+to more than 128 patterns), the check says that the copy cannot be made and why, and that the site keeps
+working as it is. On the control socket and through MCP the same check is `from_preset` without
+`confirm`: an answer with `dry_run: true` and the words in `summary`. What the copy writes:
 
 | From the preset | On the site |
 |---|---|

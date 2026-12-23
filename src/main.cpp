@@ -680,7 +680,9 @@ int main(int argc, char** argv) {
                              "                    (visitors connect directly), --trusted-proxies-default goes back to the server's list\n"
                              "        --from-preset wordpress|laravel|drupal|grav (site-create and site-update, in place of --app): the\n"
                              "                    preset's rules written into the site as its own, on app = \"php\", so that one of them can\n"
-                             "                    be changed (a file the preset refuses published); the site keeps the rules it has. What the\n"
+                             "                    be changed (a file the preset refuses published); the site keeps the rules it has. site-update\n"
+                             "                    without --yes checks it: whether the site keeps working and what to look at later,\n"
+                             "                    nothing changed. What the\n"
                              "                    preset refuses later does not reach a copy by itself: health's preset_copy_behind names it,\n"
                              "                    and the same flag again adds it. site-create, or a change to another application's rules,\n"
                              "                    waits for approval where the site's directory holds files\n"
@@ -1714,6 +1716,16 @@ int main(int argc, char** argv) {
                 }
             }
 #endif
+            // The check before a site takes its own copy of a preset (--from-preset without --yes): what the
+            // server found, in its words. --dry-run prints the whole answer.
+            if (command == "site-update" && !yes && !body["from_preset"].is_null() && body["dry_run"].is_null()) {
+                agensio::json::Value checked;
+                std::string perr;
+                if (agensio::json::parse(reply.body, checked, perr) && checked["summary"].is_string()) {
+                    std::cout << agensio::control::escape_for_terminal(checked.get("summary"));
+                    return checked["ok"].boolean() ? 0 : 1;
+                }
+            }
             if (reply.status == 428 && !yes) {
                 std::cerr << "this command changes the server: add --yes (and --reason \"why\") to confirm\n";
                 return 1;

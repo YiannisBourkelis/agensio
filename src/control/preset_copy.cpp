@@ -75,9 +75,13 @@ std::string copy_preset(const std::string& preset, const json::Value& body, cons
     const bool again = spec.copied_from.preset == preset;
     json::Value rules = spec.rules.is_object() ? spec.rules : json::Value::object();
     std::vector<std::string> refuse = strings_of(rules["refuse"]);
+    const std::size_t own = refuse.size();
     for (const std::string& text : patterns)
         if (!contains(refuse, text) && !(again && contains(spec.copied_from.refuse, text))) refuse.push_back(text);
     rules.set("refuse", list_of(refuse));
+    if (refuse.size() > refuse::kMaxPatterns)
+        return "from_preset: rules.refuse with the " + preset + " preset's patterns comes to " + std::to_string(refuse.size()) + ", at most " + std::to_string(refuse::kMaxPatterns) +
+               "; shorten the site's own list, which has " + std::to_string(own);
     if (!again) {
         // The scripts: the site's own list where it has one, always with the scripts the preset runs by name.
         std::vector<std::string> entries = strings_of(rules["entry_points"]);
@@ -158,6 +162,55 @@ std::vector<std::string> preset_copy_behind(const SiteSpec& spec) {
     for (std::string& text : preset_patterns(spec.app)) now.push_back(std::move(text));
     for (const std::string& text : own_patterns(spec.copied_from.preset))
         if (!contains(spec.copied_from.refuse, text) && !refusal_covered(now, text)) out.push_back(text);
+    return out;
+}
+
+std::string copy_summary(const std::string& preset, const SiteSpec& before, const SiteSpec& after, const CopyCheck& check) {
+    if (!check.refused.empty() || !check.questions.empty()) {
+        std::string out = "The copy " + (preset.empty() ? std::string() : "of the " + preset + " preset ") + (check.refused.empty() ? "needs an answer first" : "cannot be made") + ". Nothing was changed" +
+                          (check.served ? " and the site keeps working as it is now.\n" : ".\n");
+        if (!check.refused.empty()) out += "\n  " + check.refused + "\n";
+        for (const std::string& q : check.questions) out += "\n  " + q + "\n";
+        return out;
+    }
+    std::string out = "Nothing was changed. What the copy of the " + preset + " preset would do to " + before.domain + ":\n\n";
+    std::string added;  // what the site's own list gains
+    const std::vector<std::string> had = strings_of(before.rules["refuse"]);
+    for (const std::string& p : strings_of(after.rules["refuse"]))
+        if (!contains(had, p)) added += (added.empty() ? "" : ", ") + p;
+    const bool again = before.copied_from.preset == preset;
+    if (!check.served) out += "The site is not served now, its file being set aside. With the copy it loads again.\n";
+    else if (again && added.empty()) out += "The site keeps working. It is a copy of this preset already and lacks nothing: the copy changes none of its answers.\n";
+    else if (again) out += "The site keeps working. It is a copy of this preset already, and what the preset refuses since is added, so that a file they name is a 404: " + added + "\n";
+    else if (application(before) == preset) out += "The site keeps working. What the preset keeps back stays back; a few other answers differ (docs/configuration.md 15 lists them).\n";
+    else out += "The site stays up, but what it runs and what it refuses changes: it gets the rules of the " + preset + " preset beside its own, where it has " +
+                (before.copied_from.preset.empty() ? "app = \"" + before.app + "\"" : "a copy of the " + before.copied_from.preset + " preset") + " now. Its files have to be " + preset + "'s.\n";
+    if (!check.also.empty()) {
+        out += "\nThe same command changes more than the rules, which nothing here speaks of:";
+        for (const std::string& field : check.also) out += (&field == &check.also.front() ? " " : ", ") + field;
+        out += ".\n";
+    }
+    if (check.later.empty()) {
+        out += "\nThe copy brings nothing new to look at.\n";
+    } else {
+        out += "\nTo look at later, the copy changes none of it:\n";
+        for (const AccessNotice& n : check.later) out += "  - " + n.text + "\n" + (n.fix.empty() ? "" : "    Suggestion: " + n.fix + "\n");
+    }
+    if (!check.approval.empty()) {
+        out += "\nThe copy waits for a person's approval:\n";
+        for (const std::string& why : check.approval) out += "  - " + why + "\n";
+    }
+    if (!again || !added.empty() || !check.also.empty())
+        out += std::string("\nTo make the ") + (again && added.empty() ? "other changes" : "copy") + ": the same command with --yes (an agent: confirm true, once the user agreed).\n";
+    return out;
+}
+
+std::vector<AccessNotice> new_notices(const Config& now, const Config& then, const std::string& site) {
+    const std::vector<AccessNotice> before = access_notices(now);
+    std::vector<AccessNotice> out;
+    for (AccessNotice& n : access_notices(then))
+        if (n.site == site && std::none_of(before.begin(), before.end(), [&](const AccessNotice& b) { return b.site == site && b.code == n.code && b.text == n.text; }))
+            out.push_back(std::move(n));
     return out;
 }
 

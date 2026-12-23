@@ -455,6 +455,16 @@ expands from), so a preset row changed later is copied as it is then.
    it. A root additions location below an `only_endings` directory does not inherit its endings.
 8. **`ctl --refuse-remove`** was added: `--refuse` replaces the list, so taking one pattern out of a copy
    meant repeating forty.
+9. **The check before the copy** (the owner, 2026-12-23, after the test VPS's report on alpha.166: a Grav
+   site that refused `*.pdf` could not take its copy, since the preset lists `.pdf` for `/user/data/`).
+   The copy is the preset as it is and the site's own rules as they are; nothing is taken out of either to
+   make them fit. `from_preset` without `confirm` (ctl: without `--yes`) is a dry run whose `summary` says
+   in plain words whether the site keeps working, what the copy brings to look at later with what could be
+   written instead, and what waits for approval; or that the copy cannot be made, why, and that the site
+   keeps working as it is (`control::copy_summary`). An agent is told to show it before it asks for a yes.
+   Two lines that say opposite things are a warning and not a refusal (9, the note of 2026-12-23), so what
+   still stops a copy is what no answer could be given for: more than 128 patterns, a script to run that
+   the preset refuses, a directory root's additions have a location for already.
 
 ## 11. Cost and measurement
 

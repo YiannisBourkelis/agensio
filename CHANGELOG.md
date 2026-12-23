@@ -27,6 +27,15 @@
   preset serves (`/build/` on Laravel) takes its own copy of the preset as well. What names one path
   or one ending alone and is refused, an exact or a suffix location, a redirect or a rewrite rule, is
   still an error.
+- **A copy of a preset is checked before it is made.** `agensio ctl site-update blog.example.com
+  --from-preset wordpress` without `--yes` changes nothing and says in plain words whether the site
+  keeps working with the copy, which of its lines to look at later and what could be written instead,
+  and what would wait for a person's approval. Where the copy cannot be made (the site's list and the
+  preset's come to more than 128 patterns, the site runs a script the preset refuses) it says why and
+  that the site keeps working as it is, and the command's status is 1. On the control socket and through
+  MCP it is `from_preset` without `confirm`, which was answered 428 before: a dry run, with the words in
+  `summary`, and the agent is told to show them before it asks for a yes. Nothing is taken out of the
+  preset's lists or the site's to make them fit.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

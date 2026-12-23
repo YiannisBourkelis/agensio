@@ -738,7 +738,8 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
         const bool same_path = loc.suffix ? Headers::iequals(other.path, loc.path) : other.path == loc.path;
         if (!same_path || other.exact != loc.exact || other.suffix != loc.suffix) continue;
         if (other.script_dir == loc.script_dir)
-            fail(where + ": duplicate location '" + loc.path + "'" + (loc.script_dir.empty() ? "" : " for scripts directly in " + loc.script_dir));
+            fail(where + ": duplicate location '" + loc.path + "'" + (loc.script_dir.empty() ? "" : " for scripts directly in " + loc.script_dir) +
+                 "; the site has one there already (its own lines, or a managed site's rules), so keep one of the two");
         // The first of one ending in the order written whose directory matches takes the request.
         if (other.script_dir.empty())
             fail(where + ": the suffix location " + loc.path + " for scripts directly in " + loc.script_dir +

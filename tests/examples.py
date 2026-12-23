@@ -173,7 +173,8 @@ ctl_help = subprocess.run([BIN, "ctl", "--help"], capture_output=True, text=True
 ctl_help = ctl_help.stdout + ctl_help.stderr
 # The commands ctl sends as changes, refused with 428 without --yes: main.cpp's `mutation`, which
 # this mirrors (keep the two in step). A recipe's line for one carries --yes (the alpha.119 report:
-# the compression recipe's site-update without it failed as written).
+# the compression recipe's site-update without it failed as written), unless it is the check of a
+# preset copy: site-update --from-preset without --yes changes nothing and says what the copy would do.
 CTL_SITE_READS = {"site-tasks", "site-env", "site-unit", "site-auth-users", "site-service", "site-service-logs", "site-task-output",
                   "site-files", "site-file-read", "site-file-history"}
 
@@ -234,7 +235,8 @@ for path in CATEGORIES:
                            if not re.search(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", ctl_help)]
                 check(f"{label}: `agensio ctl {m.group(1)}` and its flags exist", not unknown, " ".join(unknown))
                 if ctl_changes(m.group(1)):
-                    confirmed = re.search(r"(?<![\w-])--(yes|dry-run)(?![\w-])", args) is not None
+                    confirmed = re.search(r"(?<![\w-])--(yes|dry-run)(?![\w-])", args) is not None or \
+                        (m.group(1) == "site-update" and "--from-preset" in args.split())
                     check(f"{label}: `agensio ctl {m.group(1)}` changes the server and carries --yes", confirmed, line.strip())
         for line in prose:
             if "**MCP:**" in line:
