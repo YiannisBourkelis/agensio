@@ -221,9 +221,10 @@ constexpr std::string_view kManagedMarker = "# agensio:managed ";
 std::string render_site(const SiteSpec& spec, std::string_view stamp);
 // The locations a site's rules render, as the loader will see them (a suffix location's path
 // without its leading slash): the renderer writes them, site_show labels them "rules"
-// (2026-10-02 report: they said nothing, like hand-written ones).
+// (2026-10-02 report: they said nothing, like hand-written ones). A cached directory's is one of files, so
+// that a file missing there is a 404 and never the front controller's page under the rule's lifetime.
 struct RuleLocation {
-    enum class Kind { entry, script_dir, no_other_php, only_endings } kind;
+    enum class Kind { entry, script_dir, no_other_php, only_endings, cached } kind;
     std::string path;
     bool exact = false, suffix = false;
     std::string dir = {};                   // script_dir: scripts_only_directly_in
@@ -236,6 +237,7 @@ std::vector<RuleLocation> rule_locations(const SiteSpec& spec);
 // Rendered before the site's own rules, judged with them, kept beside proposed ones in path_check's
 // preview, and left out of site_show's response_headers (rules.cache shows them).
 json::Value cache_header_rules(const SiteSpec& spec);
+json::Value cache_header_rule(const json::Value& entry);  // the one of a rules.cache entry
 // The locations a site's stream_paths render (0.1.0-alpha.149), each (path, exact) once: a path
 // ending in '/' covers what lies below it; any other covers itself (an exact location) and what lies
 // below it (a prefix location of the path and '/'), whole segments as the access rules and Apache's

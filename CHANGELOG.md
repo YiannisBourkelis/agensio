@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.0-alpha.166
+
+- **A file missing in a cached directory is a 404 again** (the test VPS's report on alpha.165, F2).
+  Alpha.165 took the location of a managed site's `rules.cache` away and left its header rule, so
+  `/assets/gone.css` went to the front controller, and an application that answers such a path with a
+  `200` page had that page kept under the file's address for the directory's lifetime. The directory
+  is a location again, `try_files = ["$uri", "$uri/", "=404"]`, on every PHP and static site: also
+  where the site names its own `front_controller`, whose cached directories fell back to it before
+  alpha.165 too. What runs and what is refused there stays the site's, as in alpha.165. Drupal's
+  `/sites/default/files/` and Grav's `/images/` and `/assets/`, whose files the application makes on
+  request, keep the preset's location; another directory of that kind takes its lifetime in
+  `response_headers` (`docs/configuration.md` 15). A site's own copy of a preset (`from_preset`) has
+  the preset's lifetimes in `rules.cache`, where alpha.165 wrote them into `response_headers`.
+
+  The site file changes when the site is written again: `agensio ctl site-update NAME --yes --reason
+  "404 for missing assets"` for each site with `rules.cache` (`ctl site NAME` shows it). A copy made
+  by alpha.165 keeps its lifetimes in `response_headers`; `--cache` for the same directory, with that
+  rule taken out, gives it the 404.
+
 ## 0.1.0-alpha.165 (2026-12-23)
 
 - **What a preset refuses is a list of `refuse` patterns, and no location of the site lifts it.** A

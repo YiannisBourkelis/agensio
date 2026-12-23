@@ -336,8 +336,10 @@ set = { "Cache-Control" = "public, max-age=31536000, immutable" }
 Only for files whose names change with their content (`app.3f9a1c.js`); otherwise a browser keeps
 the old file for a year. `immutable` (RFC 8246) only holds while the answer is fresh, and browsers
 honour it over HTTPS only. A managed site has this as `rules.cache` with `immutable: true`
-(`docs/configuration.md` 15, since 0.1.0-alpha.101), or as the same rule through `site_update`'s
-`response_headers`. The same by kind of file, for themes and plugins whose names do not change, with
+(`docs/configuration.md` 15, since 0.1.0-alpha.101), which also answers a file missing there with
+404, never with the front controller's page; or as the same rule through `site_update`'s
+`response_headers`, which leaves a missing file to the site's `try_files`: for a directory whose
+files the application makes on request. The same by kind of file, for themes and plugins whose names do not change, with
 a shorter lifetime:
 
 ```toml
@@ -602,9 +604,8 @@ their files). Two mechanisms for one job is what the owner asked to end (2026-12
   form is kept, as for every alpha change.
 - The presets' fields are their own rules (4.3).
 - A managed site's `rules.cache` renders a rule per directory (`default`, `when = "success"`, marked
-  `# rules: cached`), and until 0.1.0-alpha.165 a location where nothing runs beside it where the preset
-  had none of its own there; the rule is all it renders now, and what a directory never answers is
-  `refuse` (`docs/design-refusals.md` step 4). A
+  `# rules: cached`) and, where the preset has none of its own there, a location whose missing files are
+  404 (`docs/design-refusals.md` 8.4 item 3); what a directory never answers is `refuse`. A
   `response_headers` rule naming `Cache-Control` at the same directory is refused naming both.
 - What is lost: a field for the answers of one location whatever the address; a rule is decided by the
   address asked for. Nothing in the presets or the cookbook needed the other.

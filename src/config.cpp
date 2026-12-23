@@ -3140,7 +3140,7 @@ void note_cache_over_fallback(SiteConfig& site) {
         return nullptr;
     };
     const std::string fix = "give the directory a location of its own with try_files = [\"$uri\", \"=404\"], so a file missing there is a 404 and "
-                            "never the shell (the single-page application recipe), or keep the lifetime to a directory that has one";
+                            "never the shell (the single-page application recipe; a managed site's rules.cache writes both), or keep the lifetime to a directory that has one";
     for (const HeaderRule& r : site.response_headers.rules) {
         if (r.baseline) continue;
         const std::string* value = lasting(r.set);
@@ -3920,6 +3920,7 @@ std::optional<PresetRules> preset_rules(const std::string& app) {
     for (const Shield& sh : p->shields) {
         if (sh.allow) r.only_endings.emplace_back(sh.path, *sh.allow);
         if (sh.cache) r.lifetimes.emplace_back(sh.path, sh.cache);
+        r.directories.emplace_back(sh.path, sh.fallback);
     }
     return r;
 }

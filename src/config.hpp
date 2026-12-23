@@ -1034,6 +1034,7 @@ struct PresetRules {
     std::vector<std::string> script_dirs, entry_points;
     std::vector<std::pair<std::string, std::vector<std::string>>> only_endings;  // directories that serve these endings alone
     std::vector<std::pair<std::string, std::string>> lifetimes;                  // the Cache-Control of a directory's files
+    std::vector<std::pair<std::string, bool>> directories;                       // each it has a location for: does a file missing there go to the front controller?
 };
 std::optional<PresetRules> preset_rules(const std::string& app);
 // A rule of a site by its path (an address rule or a password rule), and what WordPress's public pages and

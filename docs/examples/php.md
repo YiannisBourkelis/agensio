@@ -334,7 +334,7 @@ agensio ctl path-check magazine.example.com /themes/custom/news/news.theme      
 agensio ctl path-check magazine.example.com /themes/custom/news/news.info.yml      # 404
 ```
 
-The rule gives a lifetime and opens nothing: what Drupal refuses below `/themes/`, every PHP
+The rule gives a lifetime, answers 404 for a file missing below `/themes/`, and opens nothing: what Drupal refuses below `/themes/`, every PHP
 spelling, `.module`, `.theme`, `.install`, `.yml`, `.twig`, the backups and dumps, `composer.json`,
 `package.json` and the other manifests, is the preset's `refuse` list (`--explain` prints it),
 which no location changes.

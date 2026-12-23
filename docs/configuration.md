@@ -4212,14 +4212,22 @@ directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer 
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
-naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. The
-rule is a lifetime and nothing else: what the directory serves, refuses and runs is what the site
-does there without it. So on an application where every `.php` runs, one below `/assets/` still
-runs, unless the site names its `entry_points` or refuses it (`"refuse": ["/assets/**/*.php"]`).
-Until 0.1.0-alpha.165 the rule also rendered a location of its own, where nothing ran and what the
-preset refuses was written out again; that is the site's and the preset's `refuse` now, which hold
-there as everywhere. A directory `refuse` covers whole, the site's own or its preset's (Grav's
-`logs/`), is refused as a cached one, naming the pattern: nothing there is served.
+naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. A file
+missing there is a `404`: the directory is a location of its own with
+`try_files = ["$uri", "$uri/", "=404"]`, so a mistyped or removed `/assets/app.old.css` never
+reaches the front controller, whose page (a `200` on many applications) browsers would keep under
+the file's address for the whole lifetime (0.1.0-alpha.165 rendered the header rule alone, and did
+send that page). The lifetime says nothing of what runs: where every `.php` runs, one below
+`/assets/` runs too, unless the site names its `entry_points` or refuses it
+(`"refuse": ["/assets/**/*.php"]`). At or below a directory the preset has a location for, that
+one stands and the rule is the lifetime alone: Drupal's `/sites/default/files/` and Grav's
+`/images/` and `/assets/` still make a missing file on request. **A directory of any other site
+whose files the application makes on request** (thumbnails, combined CSS) is no `cache` directory:
+give it its lifetime in `response_headers`, which leaves a missing file to the application. A
+root additions location at a cached directory's path is refused at load as a second one there: use
+`response_headers` for the lifetime there too. A directory `refuse` covers whole, the site's own or
+its preset's (Grav's `logs/`), is refused as a cached one, naming the pattern: nothing there is
+served.
 `immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox
 and Safari honour over HTTPS (Chrome no longer revalidates on a reload anyway). It is for a
@@ -4266,10 +4274,12 @@ for a person's approval. `from_preset` takes the place of `app` in `site-create`
 | the scripts that run | `rules.entry_points` (Laravel, Grav: `/index.php`), `rules.script_dirs` (Drupal: `/`, `/core/`) |
 | where a missing path goes | `rules.front_controller` |
 | the directories that serve some endings alone | `rules.only_endings` (Grav's `/user/accounts/`, `/user/data/`) |
-| lifetimes | `response_headers` |
+| lifetimes | `rules.cache` |
 | login paths, the served directory, Laravel's `.env` | `login_paths`, `served_dir`, `env_file` |
 
-What the site had already stays, and where both say something the site's own is kept. agensio still
+What the site had already stays, and where both say something the site's own is kept (a `cache`
+directory of its own whose files the application makes on request, Drupal's `/sites/default/files/`,
+becomes the same lifetime in `response_headers`, so they are still made). agensio still
 knows the files as that application's: which files hold credentials, which PHP versions and extensions
 it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `ctl site` says
 `copied_from` with the version it was copied from.
@@ -4285,8 +4295,8 @@ it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `c
   `rails`, `django`, `node` and the rest are more than their rules, since their tasks and their unit
   belong to `app`.
 - **Two answers differ from the preset's.** A missing file in a directory where the preset runs no
-  script (`/wp-content/uploads/gone.jpg`) goes to the front controller, the application's own 404
-  page, where the preset answers 404 itself; and a directory that holds an `index.html` and no
+  script and gives no lifetime (`/wp-admin/css/gone.css`) goes to the front controller, the application's
+  own 404 page, where the preset answers 404 itself; and a directory that holds an `index.html` and no
   `index.php` is answered with it.
 
 **Access by client address** (`rules.restricted`, 2026-10-07, section 19): on any app, a list

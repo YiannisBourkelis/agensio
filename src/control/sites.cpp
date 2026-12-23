@@ -878,21 +878,30 @@ std::vector<RuleLocation> rule_locations(const SiteSpec& spec) {
     for (const auto& e : r["entry_points"].items()) out.push_back({RuleLocation::Kind::entry, std::string(e.str()), true, false});
     for (const auto& d : r["script_dirs"].items()) out.push_back({RuleLocation::Kind::script_dir, ".php", false, true, std::string(d.str())});
     if (!out.empty()) out.push_back({RuleLocation::Kind::no_other_php, ".php", false, true});  // behind the directories': the first that takes a script decides
-    for (const auto& o : r["only_endings"].items()) out.push_back({RuleLocation::Kind::only_endings, std::string(o.get("path")), false, false, "", string_list(o["endings"])});
+    // A cached directory: not at or below one the preset, or only_endings, has a location for, which stands
+    // with what it serves and where a missing file goes (Drupal's sites/default/files/ makes images on request).
+    std::vector<std::string> owned;
+    for (const auto& [dir, _] : preset_rules(spec.app).value_or(PresetRules{}).directories) owned.push_back(dir);
+    for (const auto& o : r["only_endings"].items()) {
+        out.push_back({RuleLocation::Kind::only_endings, std::string(o.get("path")), false, false, "", string_list(o["endings"])});
+        owned.push_back(out.back().path);
+    }
+    for (const auto& c : r["cache"].items())
+        if (std::none_of(owned.begin(), owned.end(), [&](const std::string& dir) { return c.get("path").starts_with(dir); }))
+            out.push_back({RuleLocation::Kind::cached, std::string(c.get("path"))});
     return out;
+}
+
+json::Value cache_header_rule(const json::Value& entry) {
+    const bool immutable = entry["immutable"].type() == json::Value::Type::boolean && entry["immutable"].boolean();
+    const std::string value = "public, max-age=" + std::to_string(static_cast<long>(entry["max_age"].num())) + (immutable ? ", immutable" : "");
+    return json::Value::object().set("path", entry.get("path")).set("when", "success").set("default", json::Value::object().set("Cache-Control", value));
 }
 
 json::Value cache_header_rules(const SiteSpec& spec) {
     json::Value out = json::Value::array();
     if (!spec.rules.is_object()) return out;
-    for (const auto& c : spec.rules["cache"].items()) {
-        const bool immutable = c["immutable"].type() == json::Value::Type::boolean && c["immutable"].boolean();
-        const std::string value = "public, max-age=" + std::to_string(static_cast<long>(c["max_age"].num())) + (immutable ? ", immutable" : "");
-        out.push(json::Value::object()
-                     .set("path", c.get("path"))
-                     .set("when", "success")
-                     .set("default", json::Value::object().set("Cache-Control", value)));
-    }
+    for (const auto& c : spec.rules["cache"].items()) out.push(cache_header_rule(c));
     return out;
 }
 
@@ -1980,9 +1989,9 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
         }
     };
     // The scripts the rules name as locations (2026-10-01): fastcgi for each entry point and every other
-    // .php denied. Hand-written in the file's terms, so the loader needs nothing new; the comments say
-    // where they come from. What is refused is the site's `refuse` above, a cached directory's lifetime
-    // a header rule below.
+    // .php denied, and each directory of files with rules of its own. Hand-written in the file's terms, so
+    // the loader needs nothing new; the comments say where they come from. What is refused is the site's
+    // `refuse` above, a cached directory's lifetime a header rule below.
     auto rules_locations = [&](std::string& s) {
         for (const RuleLocation& rl : rule_locations(spec)) switch (rl.kind) {
                 case RuleLocation::Kind::entry:
@@ -1995,6 +2004,9 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
                 case RuleLocation::Kind::only_endings:
                     s += "\n[[site.location]]   # rules: files with these endings alone\npath = " + toml_string(rl.path) + "\ntry_files = [\"$uri\", \"=404\"]\nallow_suffixes = " +
                          toml_list(rl.endings) + "\n";
+                    break;
+                case RuleLocation::Kind::cached:
+                    s += "\n[[site.location]]   # rules: cached, a file missing here is 404\npath = " + toml_string(rl.path) + "\ntry_files = [\"$uri\", \"$uri/\", \"=404\"]\n";
                     break;
                 case RuleLocation::Kind::no_other_php:
                     s += "\n[[site.location]]   # rules: no other PHP runs\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\n";

@@ -1,6 +1,7 @@
 #include "control/preset_copy.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <utility>
 
@@ -94,12 +95,24 @@ std::string copy_preset(const std::string& preset, const json::Value& body, cons
             }
             rules.set("only_endings", only);
         }
-        for (const auto& [dir, value] : from.lifetimes)
-            if (!names_lifetime(spec, dir))
-                spec.response_headers.push(json::Value::object()
-                                               .set("path", dir.substr(0, dir.size() - 1))
-                                               .set("when", "success")
-                                               .set("default", json::Value::object().set("Cache-Control", value)));
+        // The lifetimes are rules.cache's, where a missing file is a 404 as it is under the preset. One of the
+        // site's own that meets a directory whose files the application makes on request (Drupal's image
+        // styles) becomes the header rule alone: no preset's location keeps the front controller there now.
+        json::Value cache = json::Value::array();
+        for (const auto& c : rules["cache"].items()) {
+            const std::string_view p = c.get("path");
+            const bool made = std::any_of(from.directories.begin(), from.directories.end(),
+                                          [&](const auto& d) { return d.second && (p.starts_with(d.first) || std::string_view(d.first).starts_with(p)); });
+            if (made) spec.response_headers.push(cache_header_rule(c));
+            else cache.push(c);
+        }
+        for (const auto& [dir, value] : from.lifetimes) {
+            if (names_lifetime(spec, dir)) continue;
+            json::Value entry = json::Value::object().set("path", dir).set("max_age", std::strtod(value.c_str() + value.find("max-age=") + 8, nullptr));
+            if (value.ends_with("immutable")) entry.set("immutable", true);
+            cache.push(std::move(entry));
+        }
+        rules.set("cache", cache);
         for (const std::string& p : preset_login_paths(preset))
             if (!contains(spec.login_paths, p)) spec.login_paths.push_back(p);
         if (spec.login_paths.size() > 16)

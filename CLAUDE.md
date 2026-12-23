@@ -1185,9 +1185,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   cache on PHP and static sites, no entry point or cached directory a refused path covers, counts and
   path syntax bounded, `/` refused) and `render_site` turns into what the loader already reads, marked
   `# rules:`: an exact location per entry point, a `.php` suffix location with `handler = "deny"` for
-  every other script, and for a cached directory a `[[site.response_headers]]` rule alone
-  (`cache_header_rules`, alpha.161; its location gone since alpha.165, so a `.php` there runs where the
-  site runs every one; a Cache-Control rule of the site's at the same directory refused). Refusals are
+  every other script, and for a cached directory a `[[site.response_headers]]` rule
+  (`cache_header_rules`, alpha.161; a Cache-Control rule of the site's at the same directory refused) with a
+  location of files whose missing ones are 404, never the front controller's page under that lifetime
+  (`RuleLocation::Kind::cached`, not at or below a location of the preset's or of `only_endings`; alpha.165
+  had dropped it, the test VPS's F2); a `.php` there runs where the site runs every one. Refusals are
   `refuse`'s alone since alpha.165 (`docs/design-refusals.md` step 4): `final` and `deny_suffixes` are
   unknown keys, `handler = "deny"` is a suffix location's, and an exact or prefix one, or a prefix but
   `/` whose only `try_files` step is `"=404"`, is refused at load with the pattern to write

@@ -252,7 +252,7 @@ path = "/assets/"                  # /assets/x.php still reaches the .php deny: 
 | a location of the site's below a shield inheriting its refusals and made final | nothing to inherit: the patterns cover the paths |
 | a location of the site's below a never-answered directory, refused at load | the general rule: a location a `refuse` pattern covers whole is refused at load, naming the pattern and its origin |
 | managed `rules.private` | removed; `rules.refuse` does the job |
-| managed `rules.cache` | its header rule only (alpha.161); its location goes, nothing is left for it to shield |
+| managed `rules.cache` | its header rule (alpha.161); its location shields nothing any more and keeps one job, a missing file's 404 (8.4 item 3) |
 | managed `rules.entry_points`, `rules.front_controller` | unchanged |
 
 The load refusals read, for example:
@@ -349,6 +349,14 @@ with 64 neither the printed form of `--explain` nor step 5's `from_preset` would
    rule alone, a site where every `.php` runs runs them there too. Nothing is written in its place:
    a lifetime does not say who runs, and `refuse` does. The texts an administrator and an agent read
    (`docs/configuration.md` 15, `site_update`'s `cache`, `ctl` help) say so with the pattern.
+   *Corrected in alpha.166 (the test VPS's report on alpha.165, F2).* Built that way, dropping the location dropped
+   its other effect too: a file missing below `/assets/` went to the front controller, and where the
+   application answers such a path with a 200 page the lifetime went out with it. The location is
+   rendered again, a plain one of files (`try_files = ["$uri", "$uri/", "=404"]`), which shields
+   nothing: what runs and what is refused stays the site's. Not at or below a location of the preset's
+   or of `only_endings`, which stands. Considered and not taken: `when = "file"` on a header rule (a
+   value whose one use would be this), and a note alone (an application that answers 404, as Laravel
+   does, would be warned of nothing).
 4. **The endings a certificate validation path refuses moved to the dispatcher.** That location is
    built by the server and was the last user of a location's refused endings: it answers 404 to a
    script or a backup below `/.well-known/acme-challenge/`, one test on those requests alone
@@ -379,7 +387,7 @@ Each is a load refusal or a note, never a request-path test:
 ## 10. Managed sites and the copy
 
 `rules.private` is removed; its paths go in `rules.refuse`, which catches more spellings. `rules.cache`
-renders its header rule alone. `site_show` lists the preset's patterns apart from the site's.
+renders its header rule and a location of files, whose missing ones are 404. `site_show` lists the preset's patterns apart from the site's.
 
 **`from_preset`** (a field of `site_create` and `site_update`; `agensio ctl site-update NAME
 --from-preset wordpress`): writes the preset's rules into the site as its own and sets `app` to the
@@ -485,8 +493,8 @@ reference rows, `docs/keys.md`, the cookbook, the MCP texts and the changelog.
    refused path is refused (`/.ENV` on Rails); a site's own location at a refused single file is
    refused at load (`/readme.html`, decision 2). Gate: A/B with the new rows.
 4. **`final`, `deny_suffixes`, the exact and prefix deny and `rules.private` go** (sections 8 and 9;
-   `rules.cache` renders its header rule alone; built for alpha.165, section 8.4). Behaviour: the load
-   refusals of section 9, and a cached directory that runs, refuses and falls back as the rest of its
+   `rules.cache` renders nothing that refuses; built for alpha.165, section 8.4). Behaviour: the load
+   refusals of section 9, and a cached directory that runs and refuses as the rest of its
    site. Gate: A/B (the router's `final` branch and the static handler's endings check leave the
    request path).
 5. **`from_preset`** (section 10; built for alpha.165, section 10.1). Load and control plane only.

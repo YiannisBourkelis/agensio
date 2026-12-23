@@ -3125,6 +3125,12 @@ static std::string refused_at(const SiteConfig& site, std::string_view path) {
     return p ? p->text + (p->preset ? " (preset)" : "") : "";
 }
 
+// Where a path that is no file goes: "404", or the target its location's try_files falls back to.
+static std::string missing_goes(const SiteConfig& site, std::string_view path) {
+    const std::vector<TryStep>& steps = Router::location(site, path).try_files;
+    return !steps.empty() && steps.back().kind == TryStep::Kind::fallback ? steps.back().target : std::string("404");
+}
+
 // Whether `path` is 404 whatever the disk holds: a pattern, or the location that takes it, refuses it.
 static bool never_answers(const SiteConfig& site, std::string_view path) {
     return !refused_at(site, path).empty() || refused_request(site, Router::location(site, path), path);
@@ -9575,9 +9581,11 @@ static void test_control_sites() {
             CHECK(Router::location(ks, "/index.php").kind == HandlerKind::fastcgi && Router::location(ks, "/jsonrpc.php").kind == HandlerKind::fastcgi &&
                   Router::location(ks, "/other.php").handler == "deny" && Router::location(ks, "/libs/x.php").handler == "deny");
             const LocationConfig& ca = Router::location(ks, "/assets/css/app.css");
-            // The lifetime is a [[site.response_headers]] rule and nothing else (a location of its own until
-            // alpha.165): the site's locations serve the directory, and a script there is not one the rules name.
-            CHECK(ca.path == "/" && ca.origin == "preset:php" && answer_field(ks, "/assets/css/app.css", "Cache-Control") == "default:public, max-age=604800" &&
+            // The lifetime is a [[site.response_headers]] rule; the directory is a location too, so a file missing
+            // there is a 404 and never the front controller's page, which the rule would have browsers keep under the
+            // file's address (alpha.165 rendered the rule alone; the test VPS's report on it, F2).
+            CHECK(ca.path == "/assets/" && missing_goes(ks, "/assets/gone.css") == "404" && missing_goes(ks, "/build/gone.js") == "404" && missing_goes(ks, "/board/1") == "/index.php" &&
+                  answer_field(ks, "/assets/css/app.css", "Cache-Control") == "default:public, max-age=604800" &&
                   Router::location(ks, "/assets/x.php").handler == "deny" && refused_at(ks, "/assets/x.phtml") == "*.phtml (preset)" && refused_at(ks, "/assets/x.bak") == "*.bak (preset)" &&
                   !never_answers(ks, "/assets/app.css"));
             CHECK(answer_field(ks, "/build/app.3f9a1c.js", "Cache-Control") == "default:public, max-age=31536000, immutable");
@@ -9590,8 +9598,9 @@ static void test_control_sites() {
             // The rule-made locations as the loader sees them, and site_show's "rules" label on
             // exactly those (2026-10-02 report), a managed file in sites.d standing for the site.
             const std::vector<RuleLocation> rl = rule_locations(full);
-            CHECK(rl.size() == 3 && rl[0].kind == RuleLocation::Kind::entry && rl[0].exact && rl[0].path == "/index.php" && rl[1].path == "/jsonrpc.php" &&
-                  rl[2].kind == RuleLocation::Kind::no_other_php && rl[2].suffix && rl[2].path == ".php");
+            CHECK(rl.size() == 5 && rl[0].kind == RuleLocation::Kind::entry && rl[0].exact && rl[0].path == "/index.php" && rl[1].path == "/jsonrpc.php" &&
+                  rl[2].kind == RuleLocation::Kind::no_other_php && rl[2].suffix && rl[2].path == ".php" && rl[3].kind == RuleLocation::Kind::cached && rl[3].path == "/assets/" &&
+                  rl[4].path == "/build/");
             std::ofstream(dir / "sites.d" / "kb.test.toml") << text;
             const json::Value shown = control::site(kc, ks, std::time(nullptr));
             std::filesystem::remove(dir / "sites.d" / "kb.test.toml");
@@ -9600,18 +9609,18 @@ static void test_control_sites() {
                 if (l.get("from") == "rules") ++ruled;
                 if (l["from"].is_null()) ++unlabelled;
             }
-            CHECK(ruled == 3 && unlabelled == 0);  // "/" is the php preset's front controller (preset:php): every location says where it is from
+            CHECK(ruled == 5 && unlabelled == 0);  // "/" is the php preset's front controller (preset:php): every location says where it is from
             // The rules rules.cache renders are shown there, not again under response_headers (alpha.161).
             CHECK(shown["response_headers"].is_null() && shown["response_headers_preset"].is_null());
-            if (ruled != 3 || unlabelled != 0) {
+            if (ruled != 5 || unlabelled != 0) {
                 std::printf("rules label: ruled %zu unlabelled %zu of %zu\n", ruled, unlabelled, shown["locations"].items().size());
                 for (const auto& l : shown["locations"].items()) std::printf("  %s %s from=%s\n", std::string(l.get("path")).c_str(), std::string(l.get("match")).c_str(), std::string(l.get("from")).c_str());
             }
             CHECK(rule_locations(ok).empty());
-            // A cached directory answers what the site answers there without the rule, with a lifetime: the
-            // preset's patterns and locations stand (docs/design-refusals.md 8). With a location of its own,
-            // until alpha.165, it had to write them out, and at first forgot some (2026-12-19: on Drupal a cached
-            // /themes/ served x.theme, PHP source; Grav's /user/ served page markdown and theme blueprints).
+            // A cached directory refuses and runs what the site does there without the rule: the preset's patterns
+            // and .php locations hold whatever the locations are (docs/design-refusals.md 8). Until alpha.165 its
+            // location had to write them out, and at first forgot some (2026-12-19: on Drupal a cached /themes/
+            // served x.theme, PHP source; Grav's /user/ served page markdown and theme blueprints).
             {
                 auto cached = [&](const char* app, const char* name, const char* rules_json, const std::string& extra = "") {
                     SiteSpec cs = ok;
@@ -9630,7 +9639,7 @@ static void test_control_sites() {
                 auto refused = [](const SiteConfig& s, const char* path) { return never_answers(s, path); };
                 const Config dc = cached("drupal", "dr", R"({"rules":{"cache":[{"path":"/themes/","max_age":604800}]}})");
                 const SiteConfig& ds = dc.sites[0];
-                CHECK(Router::location(ds, "/themes/custom/x/style.css").path == "/" && refused(ds, "/themes/custom/x/x.theme") &&
+                CHECK(Router::location(ds, "/themes/custom/x/style.css").path == "/themes/" && missing_goes(ds, "/themes/custom/x/gone.css") == "404" && refused(ds, "/themes/custom/x/x.theme") &&
                       refused(ds, "/themes/custom/x/x.info.yml") && refused(ds, "/themes/custom/x/templates/page.html.twig") &&
                       refused(ds, "/themes/custom/x/package.json") && refused(ds, "/themes/custom/x/x.php") && refused(ds, "/themes/custom/x/x.bak") &&
                       !refused(ds, "/themes/custom/x/style.css") && !refused(ds, "/themes/custom/x/logo.svg") && !refused(ds, "/themes/custom/x/xpackage.json"));
@@ -9653,6 +9662,7 @@ static void test_control_sites() {
                 // preset's location stays with its fallback (the alpha.160 report's F4: Drupal's image styles and
                 // Grav's assets were 404 behind a cached directory's own location), and the rule's lifetime takes
                 // the place of the preset's there; elsewhere the preset's own stands.
+                CHECK(missing_goes(gs, "/assets/gone.js") == "/index.php" && missing_goes(gs, "/user/themes/t/gone.css") == "404" && missing_goes(ws, "/wp-content/uploads/gone.jpg") == "404");
                 CHECK(Router::location(gs, "/assets/app.js").origin == "preset:grav" && Router::location(gs, "/user/themes/t/css/a.css").origin == "preset:grav" &&
                       answer_field(gs, "/assets/app.js", "Cache-Control") == "default:public, max-age=604800" &&
                       answer_field(gs, "/user/accounts/avatar.png", "Cache-Control") == "default:public, max-age=60");
@@ -9672,7 +9682,21 @@ static void test_control_sites() {
                 const LocationConfig& files = Router::location(fc.sites[0], "/sites/default/files/styles/thumb/a.jpg");
                 CHECK(files.origin == "preset:drupal" && files.try_files.size() == 2 && files.try_files[1].kind == TryStep::Kind::fallback &&
                       answer_field(fc.sites[0], "/sites/default/files/a.jpg", "Cache-Control") == "default:public, max-age=86400");
-                CHECK(Router::location(ds, "/themes/a.css").origin == "preset:drupal" &&
+                // Above a directory the preset serves itself, or one of the site's only_endings, that one's location stands
+                // for what lies below it; at or below one, it alone.
+                const Config ac = cached("drupal", "dra", R"({"rules":{"cache":[{"path":"/sites/","max_age":60}]}})");
+                CHECK(missing_goes(ac.sites[0], "/sites/all/gone.css") == "404" && missing_goes(ac.sites[0], "/sites/default/files/styles/thumb/a.jpg") == "/index.php");
+                const Config oc = cached("php", "oe", R"({"rules":{"refuse":["/user/**/*.php"],"only_endings":[{"path":"/user/data/","endings":[".jpg"]}],)"
+                                                      R"("cache":[{"path":"/user/","max_age":60},{"path":"/user/data/","max_age":61},{"path":"/user/data/pub/","max_age":62}]}})");
+                const SiteConfig& os = oc.sites[0];
+                CHECK(Router::location(os, "/user/a.css").path == "/user/" && Router::location(os, "/user/data/a.jpg").path == "/user/data/" &&
+                      Router::location(os, "/user/data/pub/a.jpg").path == "/user/data/" && refused(os, "/user/data/pub/a.yaml") && !refused(os, "/user/data/pub/a.jpg") &&
+                      answer_field(os, "/user/data/pub/a.jpg", "Cache-Control") == "default:public, max-age=62");
+                // A directory's own index still answers, on a site of files as on any.
+                const Config sc = cached("static", "st", R"({"rules":{"cache":[{"path":"/gallery/","max_age":60}]}})");
+                const LocationConfig& gallery = Router::location(sc.sites[0], "/gallery/2026/");
+                CHECK(gallery.path == "/gallery/" && gallery.try_files.size() == 3 && gallery.try_files[1].kind == TryStep::Kind::uri_dir && missing_goes(sc.sites[0], "/gallery/gone.jpg") == "404");
+                CHECK(Router::location(ds, "/themes/a.css").origin.empty() &&
                       answer_field(ds, "/themes/a.css", "Cache-Control") == "default:public, max-age=604800");
                 // A response_headers rule naming Cache-Control at a cached directory is refused with both named;
                 // another field there, or Cache-Control for some endings of it, is the site's to add.
@@ -21337,6 +21361,10 @@ static void test_preset_copy() {
         CHECK(spec.app == "php" && spec.rules.dump() != rules_before);
         const Config copy = load(spec);
         same("copied", a, preset, copy);
+        // A lifetime of the preset's is rules.cache's on the copy, so a file missing there is 404 as the preset has it.
+        const PresetRules own = *preset_rules(app);
+        for (const auto& [where, value] : own.lifetimes)
+            CHECK(missing_goes(preset.sites[0], where + "gone.css") == "404" && missing_goes(copy.sites[0], where + "gone.css") == "404");
         const control::SiteSpec at_once = created(app, ",\"from_preset\":\"" + app + "\"");
         CHECK(at_once.rules.dump() == spec.rules.dump() && at_once.served_dir == spec.served_dir && at_once.to_json()["copied_from"].dump() == spec.to_json()["copied_from"].dump());
         // Everything it says is the site's own: no pattern is the preset's but the plain PHP ones, no location of
@@ -21438,6 +21466,15 @@ static void test_preset_copy() {
         const Config p2 = load(spec);
         CHECK_EQ(apply(spec, "{\"from_preset\":\"wordpress\"}"), std::string());
         same("restricted", wp, p2, load(spec));
+        // A lifetime of the site's own where the application makes files on request (Drupal's image styles) stays,
+        // and a file not made yet still reaches the front controller; anywhere else a missing one is 404.
+        spec = created("drupal", ",\"app\":\"drupal\",\"rules\":{\"cache\":[{\"path\":\"/sites/default/files/\",\"max_age\":60},{\"path\":\"/themes/\",\"max_age\":61}]}");
+        const Config p4 = load(spec);
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"drupal\"}"), std::string());
+        const Config c4 = load(spec);
+        same("cached", apps[2], p4, c4);
+        for (const Config* c : {&p4, &c4})
+            CHECK(missing_goes(c->sites[0], "/sites/default/files/styles/thumb/a.jpg") == "/index.php" && missing_goes(c->sites[0], "/themes/t/gone.css") == "404");
         // Entry points the site had already decide which .php run, beside the preset's own (Drupal's one script).
         spec = created("drupal", ",\"app\":\"drupal\",\"rules\":{\"entry_points\":[\"/index.php\",\"/update.php\"]}");
         const Config p3 = load(spec);
@@ -21601,11 +21638,12 @@ static void test_preset_copy() {
         CHECK(reasons("/v1/sites", "{\"domain\":\"b.test\",\"root\":\"/srv/b\",\"from_preset\":\"grav\"}").find("the directory /srv/b is not empty") != std::string::npos);
     }
 
-    // The differences there are, held as documented (docs/configuration.md 4d): below a directory where the preset
-    // answers a missing file itself, the copy's front controller does.
+    // The differences there are, held as documented (docs/configuration.md 15): below a directory where the preset
+    // answers a missing file itself, the copy's front controller does, but where the directory has a lifetime.
     {
         const Config preset = load(created("wordpress", ",\"app\":\"wordpress\"")), copy = load(created("wordpress", ",\"from_preset\":\"wordpress\""));
-        CHECK(answer(preset, "/wp-content/uploads/none.jpg").starts_with("not_found") && answer(copy, "/wp-content/uploads/none.jpg").starts_with("runs"));
+        CHECK(answer(preset, "/wp-admin/css/none.css").starts_with("not_found") && answer(copy, "/wp-admin/css/none.css").starts_with("runs"));
+        CHECK(answer(preset, "/wp-content/uploads/none.jpg").starts_with("not_found") && answer(copy, "/wp-content/uploads/none.jpg").starts_with("not_found"));
     }
     (void)gv;
     fs::remove_all(dir);
@@ -22009,8 +22047,8 @@ static void test_refusals_are_refuse() {
     // A script location that takes one directory's scripts alone takes none of the alias's.
     CHECK_EQ(alias_note(head + php + location(".php", "match = \"suffix\"\nhandler = \"fastcgi\"\nscripts_only_directly_in = \"/\"\n") + alias), std::string("none"));
 
-    // A managed site: rules.private is rules.refuse; a cached directory is its header rule and no location,
-    // so what the site does with a .php there is what it does elsewhere.
+    // A managed site: rules.private is rules.refuse; a cached directory is a location of files and its header
+    // rule, and what the site does with a .php there is what it does elsewhere.
     {
         control::SiteSpec spec;
         spec.domain = "m.test";
@@ -22026,9 +22064,9 @@ static void test_refusals_are_refuse() {
         CHECK(json::parse(R"({"cache":[{"path":"/assets/","max_age":600}],"refuse":["/app/"]})", given, err));
         CHECK_EQ(control::check_rules(given, spec, normalised), std::string());
         spec.rules = normalised;
-        CHECK(control::rule_locations(spec).empty());
+        CHECK(control::rule_locations(spec).size() == 1 && control::rule_locations(spec)[0].kind == control::RuleLocation::Kind::cached);
         const std::string text = control::render_site(spec, "x");
-        CHECK(text.find("[[site.location]]") == std::string::npos && text.find("[[site.response_headers]]   # rules: cached\npath = \"/assets/\"") != std::string::npos);
+        CHECK(text.find("path = \"/assets/\"\ntry_files = [\"$uri\", \"$uri/\", \"=404\"]") != std::string::npos && text.find("[[site.response_headers]]   # rules: cached\npath = \"/assets/\"") != std::string::npos);
         CHECK_EQ(decision(text, "/assets/x.php"), std::string("runs"));
         CHECK_EQ(decision(text, "/assets/a.css"), std::string("static"));
         CHECK_EQ(decision(text, "/app/x"), std::string("refused"));

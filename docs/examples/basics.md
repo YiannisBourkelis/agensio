@@ -760,9 +760,11 @@ agensio ctl path-check example.com /assets/app.3f9a1c2b.js   # each field and th
 **On a managed site.** `--hsts 1y` writes `hsts = "1y"` as above (`--hsts-subdomains` adds
 `includeSubDomains`; at most two years); `--cache` writes the rule above for a directory,
 `Cache-Control: public, max-age=N` on its successful answers, and `,immutable` after the seconds
-adds `immutable` (0.1.0-alpha.101) for a directory whose names change with their content. It
-changes nothing else there: until 0.1.0-alpha.165 it also wrote a location where no `.php` ran, so on a
-site where every `.php` runs, add `--refuse '/assets/**/*.php'` when none may run in that directory.
+adds `immutable` (0.1.0-alpha.101) for a directory whose names change with their content. A file
+missing there is a 404 and never the front controller's page, which browsers would keep for the
+lifetime; a directory whose files the application makes on request takes the rule through
+`--response-header` instead. On a site where every `.php` runs, add `--refuse '/assets/**/*.php'` when
+none may run in that directory.
 A `response_headers` rule naming `Cache-Control`
 at the same directory is refused: one of the two says it. Each flag replaces its own part of the site's rules and keeps the others
 (passwords, address rules, refused paths; before 0.1.0-alpha.61 `--cache` alone dropped them):
