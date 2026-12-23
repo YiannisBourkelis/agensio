@@ -223,6 +223,66 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-23, the second release check of 0.1.0-alpha.167, before the tag, on b804c4b6: the thirteen commits of the
+series since alpha.166, six of them after the first check below (approval for a redirect to an alias and for a
+redirecting site that takes another name, whichever comes last; a site's certificate loaded in a dry run; a
+refused index name passed over at load as each request does; a refused ACME nonce tried five times; a failing
+certificate ordered less and less often, RFC 8555 6.6 and Let's Encrypt's integration guide). No finding. The
+release build: unit (under umask 0022 and 0002; each of the six commits builds and passes them alone),
+integration (959 checks, with the suite of refused orders, `tests/acme-retry.sh`, in it), reload (33), pools
+(29), provision (69), tasks (155), control (33), install (31), trash (27), files (30), site-user (30),
+protection (33), auth (59, in `agensio-devbox:php`), the installations of Kanboard (10), DokuWiki (23) and a
+WordPress network (27), isolation (53) and Pebble (21, three runs of three) pass; the builds without OpenSSL,
+without libxcrypt, without libbrotli and without libzstd link and pass their unit tests. The sanitizer build
+(`build-asan`, GCC 14): unit, integration (959), reload (33) and Pebble (21; 19 in two runs of three before the
+five tries) clean, with `log_path` set and no report written. `scripts/asan-root-check.sh`, the nine root
+suites, clean (50 s). `scripts/tsan-check.sh`: unit, integration (951) and reload (33) pass and ThreadSanitizer
+reported nothing (732 s). The release workflow's jobs (`scripts/release-check.sh`, 255 s): packages (Ubuntu
+22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 (OpenSSL 3.5.10) 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10,
+all passing, 101 compiler warnings on Arch. `scripts/fuzz-all.sh -t 120`, every target (twenty-eight,
+twenty-four at once, one process each): 0.27 G runs, no finding. The A/B against alpha.166 in the devbox:
+`bench/ab.sh v0.1.0-alpha.166 -2 -P -A -C -r 3` (`ab-20261223-143330.md`) 0.942 to 1.042, above 1.03 the
+proxied 20 ms answer (1.042) and the two WordPress rows (1.032, 1.035); `-3 -r 3` (`ab-20261223-150004.md`) the
+HTTP/3 rows 1.002, 0.960, 0.950 and 1.000, the static rows 0.940 to 1.010. The code-layout check
+(`bench/layout.sh`, eleven copies of each binary, the server pinned alone on a core,
+`layout-20261223-150530.md`): 1.019 and 1.061 of alpha.166's cycles on the HTTP/3 rows at ten and sixty-four
+streams, 1.047 on h2c, the same instructions and more instruction-cache misses (8.9 to 15.9 a request at
+sixty-four streams). The owner's editor held one other core during these three runs. The rows above 1.03 are the
+code's layout: compared function by function, every function that a request runs through has alpha.166's
+instructions, a field's offset apart; what differs is the loader, `main`, the control plane, the certificates and, in `server.cpp`,
+the start, the reload's reports and health.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 7.77 M | 691 | clean |
+| fuzz_auth_users | 8.79 M | 497 | clean |
+| fuzz_chunked | 46.34 M | 63 | clean |
+| fuzz_compressed_body | 0.26 M | 606 | clean |
+| fuzz_cron_lines | 3.74 M | 120 | clean |
+| fuzz_dotenv | 0.55 M | 2357 | clean |
+| fuzz_fcgi | 19.30 M | 96 | clean |
+| fuzz_fields | 1.93 M | 580 | clean |
+| fuzz_h2_bodies | 0.02 M | 9801 | clean |
+| fuzz_h2_conn | 0.31 M | 12503 | clean |
+| fuzz_hpack | 0.94 M | 528 | clean |
+| fuzz_hpack_roundtrip | 0.19 M | 466 | clean |
+| fuzz_http_head | 22.91 M | 152 | clean |
+| fuzz_json | 4.67 M | 553 | clean |
+| fuzz_linre | 0.02 M | 2591 | clean |
+| fuzz_log_line | 2.79 M | 772 | clean |
+| fuzz_parser | 13.99 M | 281 | clean |
+| fuzz_path | 3.26 M | 235 | clean |
+| fuzz_php_constraint | 6.16 M | 760 | clean |
+| fuzz_qpack | 2.92 M | 646 | clean |
+| fuzz_quic_conn | 0.15 M | 1862 | clean |
+| fuzz_quic_packet | 9.61 M | 217 | clean |
+| fuzz_redirect | 2.49 M | 1232 | clean |
+| fuzz_refuse | 1.08 M | 1173 | clean |
+| fuzz_response_headers | 0.13 M | 5167 | clean |
+| fuzz_rewrite | 0.06 M | 3576 | clean |
+| fuzz_sql_scan | 2.26 M | 157 | clean |
+| fuzz_transport_params | 105.61 M | 211 | clean |
+
 2026-12-23, the release check of 0.1.0-alpha.167, before the tag, on the working tree of the seven commits since
 alpha.166 (from the test VPS's report on it: a directory or an ending of a site's own that `refuse` covers is a
 warning, no longer a load error; what a copy of a preset would do is told before it is made; no note for a

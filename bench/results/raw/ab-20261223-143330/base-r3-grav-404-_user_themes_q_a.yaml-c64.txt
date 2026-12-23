@@ -1,0 +1,9 @@
+Running 5s test @ http://127.0.0.1:8077/user/themes/q/a.yaml
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   201.33us  104.69us   5.72ms   91.03%
+    Req/Sec    80.95k    11.51k  111.83k    64.53%
+  1632542 requests in 5.10s, 582.29MB read
+  Non-2xx or 3xx responses: 1632542
+Requests/sec: 320116.88
+Transfer/sec:    114.18MB

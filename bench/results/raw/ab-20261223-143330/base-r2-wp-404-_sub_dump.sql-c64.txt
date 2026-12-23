@@ -1,0 +1,9 @@
+Running 5s test @ http://127.0.0.1:8076/sub/dump.sql
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   181.86us   72.75us   5.33ms   87.22%
+    Req/Sec    88.69k     5.66k   97.21k    68.14%
+  1799480 requests in 5.10s, 641.83MB read
+  Non-2xx or 3xx responses: 1799480
+Requests/sec: 352849.87
+Transfer/sec:    125.85MB

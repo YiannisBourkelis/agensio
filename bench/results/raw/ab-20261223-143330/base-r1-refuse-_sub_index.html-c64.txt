@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8097/sub/index.html
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   182.95us   66.45us   5.41ms   83.86%
+    Req/Sec    87.93k     8.53k   98.05k    75.98%
+  1784669 requests in 5.10s, 439.11MB read
+Requests/sec: 349949.23
+Transfer/sec:     86.10MB
