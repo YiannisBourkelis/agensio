@@ -250,7 +250,7 @@ path = "/assets/"                  # /assets/x.php still reaches the .php deny: 
 | a preset's refused endings on `/` | patterns (`*.sql`); the `.php` itself is the suffix locations' |
 | the proxy presets' deny locations and Node's endings on `/` | patterns (`/.env*`, `/config/master.key`, `*.sqlite3`) |
 | a location of the site's below a shield inheriting its refusals and made final | nothing to inherit: the patterns cover the paths |
-| a location of the site's below a never-answered directory, refused at load | the general rule: a location a `refuse` pattern covers whole is refused at load, naming the pattern and its origin |
+| a location of the site's below a never-answered directory, refused at load | the general rule: a location a `refuse` pattern covers whole is refused at load, naming the pattern and its origin (a directory's is a warning since 0.1.0-alpha.167, section 9) |
 | managed `rules.private` | removed; `rules.refuse` does the job |
 | managed `rules.cache` | its header rule (alpha.161); its location shields nothing any more and keeps one job, a missing file's 404 (8.4 item 3) |
 | managed `rules.entry_points`, `rules.front_controller` | unchanged |
@@ -381,7 +381,12 @@ Each is a load refusal or a note, never a request-path test:
 
 - `handler = "deny"` on an exact or prefix location: refused (section 8).
 - A prefix location whose only `try_files` step is `"=404"`, `/` apart: refused, the same message.
-- A location a `refuse` pattern covers whole: refused, naming the pattern and its origin.
+- A location a `refuse` pattern covers whole: refused, naming the pattern and its origin. Since
+  0.1.0-alpha.167 (the owner's decision of 2026-12-23) that is for an exact and a suffix location; a
+  directory's location loads, serves nothing, and `location_refused` names the two lines, as
+  `ending_refused` does for an ending that is listed and refused. A refusal at load took the whole
+  site down for two lines that contradict each other, where `refuse` says which one holds, and it
+  kept a site that refuses one of the preset's directories from its own copy of the preset.
 - The existing checks of a `refuse` pattern against the site's index, its `try_files` targets and
   the scripts it runs: unchanged, and run on the preset's patterns by the unit tests.
 - c264 (a path-only location at a preset location's path) stays for the preset locations that remain;

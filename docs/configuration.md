@@ -1448,9 +1448,11 @@ refused, which the site can only add to.
   and whose it is (`refused_from`). So a location the site writes, in the file, in root additions or
   through a managed site's `rules`, refuses what the rest of the site refuses: a static `/docs/`
   on WordPress sends no `dump.sql`, `debug.log` or `x.php.bak` that lies in it, and a proxied
-  `/api/` forwards no request for one. A location, a `[[site.redirect]]` or a rewrite rule that such a
-  pattern covers whole could never act and is refused at load with the pattern named
-  (`/readme.html` on WordPress, anything below Grav's `/logs/`).
+  `/api/` forwards no request for one. A location of the site's for a directory such a pattern covers
+  whole (anything below Grav's `/logs/`) is taken and serves nothing: `-t`, the error log and health
+  name the location and the pattern (`location_refused`). A location for one path (`/readme.html` on
+  WordPress), a `[[site.redirect]]` or a rewrite rule that a pattern covers whole is refused at load
+  with the pattern named.
 - **A site that must answer a path its preset refuses** has the preset's rules as its own, and
   leaves that one out. A managed site takes its own copy with one field, `from_preset` (section 15,
   "A site's own copy of a preset"); a site file is written without `app`, from the lines
@@ -1729,7 +1731,7 @@ so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other `.php` is 404, by the location agensio adds (above). Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
-| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]`. An ending that a `refuse` pattern, the site's or its preset's, keeps from everyone below the location is refused at load with the pattern named (since 0.1.0-alpha.166; before, the file was a 404 whatever the list said) |
+| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]`. Where the list has an ending that `refuse`, the site's or its preset's, answers 404 for, `refuse` decides: the file is a 404, and `-t`, the error log and health say it (`ending_refused`, warn, since 0.1.0-alpha.167; 0.1.0-alpha.166 refused to load such a site) |
 | `final`, `deny_suffixes` | gone in 0.1.0-alpha.165, refused at load as any unknown key: what a site never answers is `refuse` (above, section 6b) |
 | `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load as any unknown key: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
@@ -1788,9 +1790,14 @@ The rules, all of them on purpose:
   the rest, what the preset refuses is a list of the same patterns (sections 3 to 4g), which the
   site adds to and never removes from (section 5). `-t --explain` prints them in one list under
   `# the site's` and `# preset:<app>`.
-- **Nothing a pattern covers whole may be written.** A location, a `[[site.redirect]]` or a rewrite
-  rule whose every request a pattern answers first is refused at load, naming the pattern and whose
-  it is; so is a `[[site.response_headers]]` rule for an ending the site refuses.
+- **Two lines that say opposite things: `refuse` decides, and you are told.** A location for a
+  directory with `refuse = ["/user/data/"]` beside it loads and serves nothing, every path below it a
+  404; `-t`, the error log and health name both lines (`location_refused`), for you to take out the
+  one you do not mean. An ending in a location's `allow_suffixes` that `refuse` has too is the same
+  (`ending_refused`). Until 0.1.0-alpha.167 the site did not load. What names one path or one ending
+  alone is still refused at load when a pattern covers it, naming the pattern and whose it is: an
+  exact or a suffix location, a `[[site.redirect]]`, a rewrite rule, and a
+  `[[site.response_headers]]` rule for an ending the site refuses.
 - **Wildcards are `*` and `**` only.** No `?`, brackets or braces (write one pattern per
   alternative), no percent escapes (paths are matched decoded), at most one `**`, at most 128
   patterns of 200 characters (64 before 0.1.0-alpha.165), and 255 with the preset's; matching is linear and allocates nothing. A pattern of
@@ -4216,8 +4223,8 @@ by a denying one). `script_dirs` (PHP presets only, 0.1.0-alpha.165) names direc
 must not: files with these endings are served from it, every other one is 404 (a static location with
 `allow_suffixes`). A `.php` ending is refused there, and on a site where every `.php` runs the
 directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer names. An ending
-that `refuse` or the preset keeps from everyone there (`.sql` on a PHP preset) is refused with the
-pattern named: no file of it would be served. `cache` (PHP and static sites) gives directories `Cache-Control: public,
+in the list that `refuse` or the preset answers 404 for (`.sql` on a PHP preset) is taken and stays a
+404: the answer of `site-update` has it in `warnings`, and health says `ending_refused`. `cache` (PHP and static sites) gives directories `Cache-Control: public,
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
@@ -4235,8 +4242,9 @@ whose files the application makes on request** (thumbnails, combined CSS) is no 
 give it its lifetime in `response_headers`, which leaves a missing file to the application. A
 root additions location at a cached directory's path is refused at load as a second one there: use
 `response_headers` for the lifetime there too. A directory `refuse` covers whole, the site's own or
-its preset's (Grav's `logs/`), is refused as a cached one, naming the pattern: nothing there is
-served.
+its preset's (Grav's `logs/`), may be written as a cached one and nothing there is served: the answer
+of the command, `-t`, the error log and health name the two lines (`location_refused`; refused until
+0.1.0-alpha.167).
 `immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox
 and Safari honour over HTTPS (Chrome no longer revalidates on a reload anyway). It is for a
@@ -4248,7 +4256,7 @@ one of `entry_points`, one directly in a `script_dirs` directory, or any where e
 one of `entry_points` alone until 0.1.0-alpha.165) makes a path the site has nothing to serve for (no file, and no directory
 with an index it serves: a directory whose `index.php` is not an entry point included) reach
 that script with the query string (Kanboard's nice URLs, TYPO3's `/typo3/`). Every rule only
-narrows what the bare preset serves: a refused path cannot be an entry point or cached, at most 128
+narrows what the bare preset serves: a refused path cannot be an entry point, at most 128
 patterns, 16 entry points, 16 script directories, 16 directories with endings and 16 cached ones, an entry point or a cached directory is
 `/`-rooted plain characters without `..`, and `/` itself is refused. `rules` replaces the whole object (`{}` clears it); a later `app` change the rules
 no longer fit is refused until they are cleared. `site-install` reports the directories an
@@ -4288,7 +4296,10 @@ for a person's approval. `from_preset` takes the place of `app` in `site-create`
 
 What the site had already stays, and where both say something the site's own is kept (a `cache`
 directory of its own whose files the application makes on request, Drupal's `/sites/default/files/`,
-becomes the same lifetime in `response_headers`, so they are still made). agensio still
+becomes the same lifetime in `response_headers`, so they are still made). The preset's lists are
+written as they are, also where the site refuses something of them: a Grav site with `*.pdf` in
+`refuse` gets the `.pdf` of `/user/data/`'s list too, its PDFs stay 404, and the answer's `warnings`
+name the two lines, for the site to take out the one it does not mean. agensio still
 knows the files as that application's: which files hold credentials, which PHP versions and extensions
 it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `ctl site` says
 `copied_from` with the version it was copied from.

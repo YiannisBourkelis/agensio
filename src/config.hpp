@@ -842,12 +842,15 @@ struct AccessNotice {
                            // exact_rule_proxied_script, auth_plain_http, auth_users_mixed_methods, php_keep_conn_ondemand,
                            // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, redirect_chain, redirect_soft_404,
                            // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link,
-                           // alias_script_location, suffix_location_not_asked, script_not_run
+                           // alias_script_location, suffix_location_not_asked, script_not_run, ending_refused, location_refused
     std::string severity;  // "warning" or "info"
     std::string site, text;
     std::string fix;       // for health, where the notice knows it (the listen notices name the sites to hand back); else health's own
 };
 std::vector<AccessNotice> access_notices(const Config& cfg);
+// What a site's locations are to serve and its refuse answers 404 for: a directory whole (location_refused), endings of a
+// list (ending_refused, one notice for what a pattern takes of it).
+std::vector<AccessNotice> ending_notices(const SiteConfig& site);
 
 // A normalised listen address ("host:port", an IPv6 host unbracketed: "::1:443") that only this
 // machine reaches: 127.0.0.0/8, ::1 (an IPv4-mapped 127.x too) or localhost. Judged on the parsed

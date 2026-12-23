@@ -617,9 +617,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`kSourceBackups`) as `*.EXT`, a shield's own endings as `/dir/**/*.EXT`, a directory or a file as its
   path), appended to the site's own in `apply_preset`, so no location of the site lifts one (before,
   they lay on the preset's locations and `/docs/dump.sql` below a location the site wrote was served);
-  a location, redirect or rewrite rule one covers whole is refused at load (`check_covered_locations`),
-  and an ending the site lists in `allow_suffixes` or `rules.only_endings` that one refuses there
-  (`check_allowed_endings`, `refuses_ending`, alpha.166; not a preset's own list);
+  an exact or suffix location, a redirect or a rewrite rule one covers whole is refused at load
+  (`check_covered_locations`); a directory's location one covers whole serves nothing, and an ending the site
+  lists in `allow_suffixes` or `rules.only_endings` that one refuses there stays a 404, each with a warning
+  naming the two lines in `-t`, the error log, health and the command's answer (`ending_notices`:
+  `location_refused`, `ending_refused`, alpha.167; both refused at load before, which took a site down for two
+  lines that contradict each other and kept a Grav site refusing `*.pdf` or `/user/data/` from its own copy of
+  the preset; not of a preset's own locations);
   the `.php` itself is the suffix locations': it runs, or a denying one answers 404 (`deny_other_php`, which
   the loader also calls for a site without a PHP preset that runs PHP, `site_runs_php`, alpha.165: before, a
   `.php` no location ran was sent as its source; the location's origin is `agensio`; a script the site sends
@@ -1185,7 +1189,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `cache` directories with a `max_age`, `front_controller`, and `refuse`, below; `private` paths until
   alpha.165, `refuse`'s job now), one bounded object `control::check_rules` validates against the preset
   (entry points and the front controller on PHP presets only, the controller one of the entry points, a
-  cache on PHP and static sites, no entry point or cached directory a refused path covers, counts and
+  cache on PHP and static sites, no entry point a refused path covers, counts and
   path syntax bounded, `/` refused) and `render_site` turns into what the loader already reads, marked
   `# rules:`: an exact location per entry point, a `.php` suffix location with `handler = "deny"` for
   every other script, and for a cached directory a `[[site.response_headers]]` rule

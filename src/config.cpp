@@ -1795,43 +1795,23 @@ const RefusePattern* refused_whole(const SiteConfig& site, const std::string& pa
     return own && (!subtree || refuse::decide(site, path.back() == '/' ? path + "x" : path + "/x", scratch)) ? own : nullptr;
 }
 
-// A location of the site's that `refuse` covers whole can never answer (docs/design-refusals.md 9): a
-// preset's refusal the site meant to lift, or two lines of its own that say opposite things. The
-// site's locations only (a preset's are its own patterns' business), and not a deny, which agrees.
+// A location of the site's for one path or one ending that `refuse` covers can never answer (docs/design-refusals.md
+// 9): a preset's refusal the site meant to lift, or two lines of its own that say opposite things. The site's
+// locations only (a preset's are its own patterns' business), and not a deny, which agrees. A directory's is taken
+// and told (ending_notices).
 void check_covered_locations(const SiteConfig& site, const std::string& where) {
     if (site.refuse.empty()) return;
     std::string scratch;
     for (const LocationConfig& l : site.locations) {
-        if (l.handler == "deny" || l.origin.starts_with("preset:")) continue;
+        if (l.handler == "deny" || l.origin.starts_with("preset:") || (!l.exact && !l.suffix)) continue;
         const RefusePattern* p = nullptr;
-        if (l.suffix) {
+        if (l.exact) p = refuse::decide(site, l.path, scratch);
+        else
             for (const RefusePattern& r : site.refuse.patterns)
                 if (!p && r.ending && refuse::segment_matches(r.tail.front(), l.path)) p = &r;
-        } else {
-            p = refused_whole(site, l.path, !l.exact, scratch);
-            // "/docs" takes "/docs-old/x" too, which "/docs/" does not refuse.
-            if (p && !l.exact && l.path.back() != '/' && !refuse::decide(site, l.path + "x", scratch)) p = nullptr;
-        }
         if (p)
             throw LocationError(l.origin, where + ": the location " + location_name(l) + " can never answer: " + (p->preset ? "the " + site.app + " preset's " : "") +
                                               "refuse '" + p->text + "' refuses every path it takes; " + refuse_advice(site, *p) + ", or remove the location");
-    }
-}
-
-// An ending a location is to serve (allow_suffixes) and a pattern refuses for everyone says two opposite things
-// (the alpha.165 report, F5). The lists the site wrote only: a preset's, and one a location below it takes from it,
-// are what the preset would serve, of which the site refuses what it likes.
-void check_allowed_endings(const SiteConfig& site, const std::string& where) {
-    const PhpPreset* preset = php_preset(site.app);
-    for (const LocationConfig& l : site.locations) {
-        if (l.exact || l.suffix || l.origin.starts_with("preset:")) continue;
-        const Shield* owner = preset ? nearest_shield(*preset, l.path) : nullptr;
-        if (owner && owner->allow && l.allow_suffixes == *owner->allow) continue;
-        for (const std::string& e : l.allow_suffixes)
-            if (const RefusePattern* p = refuses_ending(site.refuse, l.path.back() == '/' ? l.path : l.path + "/", e))
-                throw LocationError(l.origin, where + ": the location " + location_name(l) + " lists " + e + " in allow_suffixes, and " +
-                                                  (p->preset ? "the " + site.app + " preset's " : "") + "refuse '" + p->text + "' answers 404 for every such file; " +
-                                                  (p->preset ? refuse_advice(site, *p) + ", or take " + e + " out of allow_suffixes" : "take it out of one of the two"));
     }
 }
 
@@ -3651,7 +3631,6 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         if (!php_preset(site.app) && site_runs_php(site)) deny_other_php(site, kAgensioOrigin);
         finalize_site(site);
         check_covered_locations(site, where);
-        check_allowed_endings(site, where);
         check_php_handlers(site, where);
     } catch (const LocationError& e) {  // a location of a root additions file: that file is root's to correct
         if (root_adds)
@@ -4510,6 +4489,49 @@ static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
     }
 }
 
+// What a location is to serve and refuse answers 404 for: a directory it covers whole, or an ending of the location's list
+// (allow_suffixes, a managed site's rules.only_endings). Refuse decides, and the site's two lines say opposite things (the
+// alpha.165 report, F5). Until alpha.166 such a file was refused at load, so one word or one folder left the whole site
+// out, and a site refusing something of Grav's could not take its copy of that preset (the alpha.166 report, F5). The
+// lines the site wrote only: a preset's, and a list a location below it takes from it, are what the preset would
+// serve, of which the site refuses what it likes.
+std::vector<AccessNotice> ending_notices(const SiteConfig& site) {
+    std::vector<AccessNotice> out;
+    if (site.refuse.empty()) return out;
+    const PhpPreset* preset = php_preset(site.app);
+    const std::string& name = site.server_names.front();
+    std::string scratch;
+    auto refused_by = [&](const RefusePattern& p) { return (p.preset ? "the " + site.app + " preset's " : "") + "refuse '" + p.text + "' answers 404 for every "; };
+    auto or_pattern = [&](const RefusePattern& p) { return p.preset ? "; " + refuse_advice(site, p) : ", or take '" + p.text + "' out of " + (site.managed ? "rules.refuse" : "refuse"); };
+    for (const LocationConfig& l : site.locations) {
+        if (l.exact || l.suffix || l.origin.starts_with("preset:")) continue;
+        const bool ruled = site.managed && l.origin.empty();  // what the control plane wrote the location from
+        const RefusePattern* whole = refused_whole(site, l.path, true, scratch);
+        if (whole && (l.path.back() == '/' || refuse::decide(site, l.path + "x", scratch))) {  // "/docs" takes "/docs-old/x" too, which "/docs/" does not refuse
+            const char* rule = !l.allow_suffixes.empty() ? "rules.only_endings" : l.kind == HandlerKind::proxy ? "stream_paths" : "rules.cache";
+            out.push_back({"location_refused", "warning", name, name + ": the location " + location_name(l) + " serves nothing: " + refused_by(*whole) + "path it takes",
+                           (ruled ? "take " + l.path + " out of " + rule : std::string("remove the location")) + or_pattern(*whole)});
+            continue;
+        }
+        const Shield* owner = preset ? nearest_shield(*preset, l.path) : nullptr;
+        if (owner && owner->allow && l.allow_suffixes == *owner->allow) continue;
+        std::vector<std::pair<const RefusePattern*, std::string>> by;  // the endings each pattern refuses there
+        for (const std::string& e : l.allow_suffixes) {
+            const RefusePattern* p = refuses_ending(site.refuse, l.path.back() == '/' ? l.path : l.path + "/", e);
+            if (!p) continue;
+            const auto known = std::find_if(by.begin(), by.end(), [&](const auto& b) { return b.first == p; });
+            if (known == by.end()) by.emplace_back(p, e);
+            else known->second += ", " + e;
+        }
+        const std::string list = ruled ? "rules.only_endings" : "allow_suffixes";
+        for (const auto& [p, endings] : by)
+            out.push_back({"ending_refused", "warning", name,
+                           name + ": the location " + location_name(l) + " lists " + endings + " in " + list + ", but " + refused_by(*p) + "such file, so none is served there",
+                           "take " + endings + " out of " + list + or_pattern(*p)});
+    }
+    return out;
+}
+
 // A script the site sends people to and PHP does not run, with nothing said of it before 2026-12-22: the
 // .php a try_files falls back to, where a location of the site's own stands in place of the preset's
 // (WordPress with one for /forms/ alone: every page a 404), and the index where an ending in capitals takes
@@ -4604,6 +4626,7 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
                                               : "take it out of one of the two (refuse to keep it from everyone, public_archives to publish it)")});
         suffix_notices(site, out);
         script_notices(site, out);
+        for (AccessNotice& n : ending_notices(site)) out.push_back(std::move(n));
         // A script below an alias (docs/design-refusals.md 14.2): its location looks for it under its own
         // root, not the alias, as nginx's does without ^~. Said where one would take such a path and no
         // pattern refuses it.

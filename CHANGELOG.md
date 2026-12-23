@@ -11,6 +11,22 @@
   with `index = ["index.php"]` and no PHP of its own it said to add `/index.php` with `handler =
   "fastcgi"`, which is refused without a socket. It names the site's `php = { socket = ... }` line too,
   where the site has neither that table nor a `user`. No answer changes.
+- **An ending that is listed and refused is a warning, not an error** (the test VPS's report on
+  alpha.166, F5). A location with `allow_suffixes = [".jpg", ".pdf"]` on a site with `refuse =
+  ["*.pdf"]` was refused at load since alpha.166: a start left the whole site out for one word in a
+  list, and a Grav site that refuses `*.pdf` could not take its own copy of the preset (`site-update
+  --from-preset grav`), whose list for `/user/data/` has `.pdf`. Such a site loads. `refuse` decides,
+  so the PDFs stay 404, and `-t`, the error log and health name the two lines (`ending_refused`), for
+  the site to take out the one it does not mean; `site-create` and `site-update` have the same words
+  in `warnings`, in a dry run too. A copy has the preset's lists exactly as they are.
+- **A directory that is given a location and refused is a warning too.** `[[site.location]]` with `path
+  = "/user/data/"` on a site with `refuse = ["/user/data/"]` was refused at load, by hand, in root's
+  additions and in a managed site's `rules.only_endings` and `rules.cache`. The site loads and the
+  directory stays a 404, `refuse` being asked before any location: `-t`, the error log, health and the
+  command's `warnings` name the two lines (`location_refused`). So a site that refuses a directory its
+  preset serves (`/build/` on Laravel) takes its own copy of the preset as well. What names one path
+  or one ending alone and is refused, an exact or a suffix location, a redirect or a rewrite rule, is
+  still an error.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

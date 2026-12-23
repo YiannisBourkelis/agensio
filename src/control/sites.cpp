@@ -740,11 +740,6 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
                 if (php_ending("/x" + e)) return "rules.only_endings: " + e + " files are PHP source, which is run or refused, never served";
                 if (std::find(endings.begin(), endings.end(), e) == endings.end()) endings.push_back(std::move(e));
             }
-            if (const std::string by = refused_by(p); !by.empty() && !refused_by(p + "x").empty()) return "rules.only_endings: the directory " + p + " is refused by " + by + ": nothing there is served";
-            for (const std::string& e : endings)
-                if (refuses_ending(refused, p, e) || refuses_ending(by_preset, p, e))
-                    return "rules.only_endings: " + p + " is to serve " + e + " files, and " + refused_by(p + "z" + e) + " answers 404 for every one of them: take it out of " +
-                           (refuses_ending(refused, p, e) ? "one of the two" : "endings");
             for (const auto& [dir, _] : preset.only_endings)
                 if (p.starts_with(dir) || dir.starts_with(p))
                     return "rules.only_endings: the " + spec.app + " preset says itself which endings " + dir + " serves; a site that needs other ones there takes its own copy of the "
@@ -787,10 +782,6 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (immutable && age.num() == 0)
                 return "rules.cache: immutable for " + p + " needs a max_age: it holds only while the answer is fresh (RFC 8246 2), so with 0 a browser "
                        "revalidates as before";
-            // A directory refused whole, by the site or by its preset (Grav's logs/, cache/, backup/), serves
-            // nothing to cache: said here with the pattern, where the header rule would only never apply.
-            if (const std::string by = refused_by(p); !by.empty() && !refused_by(p + "x").empty())
-                return "rules.cache: the directory " + p + " is refused by " + by + ": nothing there is served, so nothing there is cached";
             json::Value entry = json::Value::object().set("path", p).set("max_age", age.num());
             if (immutable) entry.set("immutable", true);
             cache.push(std::move(entry));
@@ -941,6 +932,36 @@ std::vector<std::string> spec_listen(const SiteSpec& spec, const Config& cfg, st
         own = spec.listen_plain.empty() ? cfg.listen_plain : std::vector<std::string>{canonical(spec.listen_plain)};
     }
     return own;
+}
+
+std::vector<AccessNotice> ending_notices_for(const SiteSpec& spec) {
+    SiteConfig site;  // what the judging reads of the file this request writes
+    site.server_names = {spec.domain};
+    site.managed = true;
+    site.app = spec.app;
+    const auto refuse_pattern = [&](std::string_view text, bool preset) {
+        RefusePattern p;
+        if (!refuse::compile(text, p).empty()) return;  // checked by check_rules already
+        p.preset = preset;
+        site.refuse.patterns.push_back(std::move(p));
+    };
+    for (const auto& r : spec.rules["refuse"].items()) refuse_pattern(r.str(), false);
+    for (const std::string& text : preset_patterns(spec.app)) refuse_pattern(text, true);
+    refuse::index(site.refuse);
+    for (const RuleLocation& r : rule_locations(spec)) {
+        LocationConfig& l = site.locations.emplace_back();
+        l.path = r.path;
+        l.exact = r.exact;
+        l.suffix = r.suffix;
+        l.allow_suffixes = r.endings;
+    }
+    for (const StreamLocation& r : stream_locations(spec)) {
+        LocationConfig& l = site.locations.emplace_back();
+        l.path = r.path;
+        l.exact = r.exact;
+        l.kind = HandlerKind::proxy;
+    }
+    return ending_notices(site);
 }
 
 std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config& cfg) {
