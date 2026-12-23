@@ -365,8 +365,9 @@ refuse = [
 **What it does.** A request whose path matches a pattern gets `404`, whichever location would
 serve it, on every internal redirect and on a directory's index too. Case and trailing dots are
 ignored (`/VENDOR/`, `/config.php.`). There is no order and no exception: a match is a 404. A
-pattern that would refuse the site's own index or front controller is refused by `agensio -t`
-with both names.
+pattern that would refuse the site's front controller, or the last index name left to it, is refused
+by `agensio -t` with both names; `*.html` beside `index = ["index.php", "index.html"]` is fine, and
+`/` is answered by `index.php`.
 
 What is easy to get wrong: a pattern refuses what it says and no more. With `/config.php` a copy
 somebody left as `config.txt` or `config.php.old` is served, the password in it; one ending in

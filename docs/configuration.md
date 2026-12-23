@@ -1803,10 +1803,22 @@ The rules, all of them on purpose:
   patterns of 200 characters (64 before 0.1.0-alpha.165), and 255 with the preset's; matching is linear and allocates nothing. A pattern of
   wildcards alone (`/*`, `**/*`) or `/` is refused: disable the site or restrict it by
   address instead.
-- **A pattern may not refuse what the site serves on purpose**: the index of its root, a
+- **A pattern may not refuse what the site serves on purpose**: every index name of its root, a
   path `try_files` sends a miss to (a front controller), or an exact location that runs
-  something. `-t` refuses the configuration with both named: `'*.php' refuses /index.php,
+  something. `-t` refuses the configuration with both named: `'*.html' refuses /index.html,
   the site's index`.
+- **An index name that is refused is passed over.** The names of `index` are tried in the order
+  written, and one that is missing or refused gives way to the next:
+
+  ```toml
+  index = ["index.php", "index.html", "index.htm"]
+  refuse = ["*.html"]        # / is answered by index.php, else index.htm; index.html is a 404
+  ```
+
+  With none left in a directory it goes on to `try_files`' next step, or is a 403, as with no index
+  there. Until 0.1.0-alpha.167 one refused name kept the site from loading. A `/` that hands its
+  index to PHP or CGI itself (`path = "/"`, `handler = "fastcgi"`) takes the first name alone, so
+  that one may not be refused.
 
 Translating another server's rules: `location ~* \.(yaml|yml)$ { deny all; }` is `*.yaml`,
 `*.yml`; `location ~ /\.git { deny all; }` needs nothing (dotfiles are hidden by default);
@@ -4386,8 +4398,8 @@ gitignore-style patterns (`"/vendor/"`, `"*.yaml"`, `"/ext/*/Resources/Private/"
 `"/a/**/*.ts"`) rendered as the site's `refuse` key, marked `# rules`; each pattern is
 compiled when the change arrives, so a bad one is answered with what to write instead (a `/`
 inside without a leading one, a `?` or a brace, a percent escape), and one that would refuse
-the site's index, its front controller or an entry point is refused when the change is
-validated, the site keeping the rules it had. `--refuse PATTERN` (repeatable) replaces the
+every index name of the site, its front controller or an entry point is refused when the change
+is validated, the site keeping the rules it had. `--refuse PATTERN` (repeatable) replaces the
 list and keeps the other rules, `--refuse-remove PATTERN` takes one out and keeps the others,
 `--no-refuse` clears the list. A pattern is added at once; one taken out,
 unless another of the site's or its preset's covers the same path, has the site answer what it

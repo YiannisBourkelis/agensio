@@ -1277,8 +1277,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   asked of what follows a script that runs (`past_script` in `core/refuse.cpp` over
   `access::script_run`: `/pluginfile.php/5/dump.sql` reaches the script, RFC
   3875 4.1.5), every other pattern is;
-  `check_refuse_conflicts` refuses a pattern that would refuse the site's index, a `try_files`
-  target or an exact location that runs something. Name patterns are bucketed by their last
+  `check_refuse_conflicts` refuses patterns that would refuse every index name of the site (one refused name
+  is passed over, as each request does; alpha.167), a `try_files` target or an exact location that runs
+  something. Name patterns are bucketed by their last
   byte, anchored ones grouped by their first segment (`RefuseSet`): TYPO3's 48 cost 2 to 92 ns.
   `path_check` (`control::path_check`, `ctl path-check`, MCP `path_check`) describes what a site
   does with one GET for a path and why, in the worker's order. The agent's way for an

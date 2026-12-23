@@ -17820,6 +17820,28 @@ static void test_refuse_config() {
     CHECK(error_of(many + "\"/one-more/\"]\n").find("at most 128") != std::string::npos);
     // What the site runs cannot be refused: its index, a try_files fallback, an exact entry point.
     CHECK(error_of(head + "refuse = [\"*.html\"]\n").find("'*.html' refuses /index.html") != std::string::npos);
+    // The names of `index` are tried in order and a refused one is passed over, so the site has an index while one of
+    // them is left (until alpha.167 any refused name of the list was an error); a list with none left is an error.
+    const std::string fcgi = "handler = \"fastcgi\"\nfastcgi = { socket = \"unix:/tmp/agensio-no.sock\" }\n", php = "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\n" + fcgi,
+                      names = "index = [\"index.php\", \"index.html\", \"index.htm\"]\n", turned = "index = [\"index.html\", \"index.php\"]\n";
+    CHECK_EQ(error_of(head + names + "refuse = [\"*.html\"]\n" + php), std::string());
+    CHECK_EQ(error_of(head + turned + "refuse = [\"*.html\"]\n" + php), std::string());
+    const std::string none = error_of(head + "index = [\"index.html\", \"index.htm\"]\nrefuse = [\"*.htm\", \"*.html\"]\n");
+    CHECK(none.find("'*.html' refuses /index.html") != std::string::npos && none.find("every other name") != std::string::npos);
+    // A "/" that runs the script itself takes the first name alone, and a proxied one none.
+    CHECK(error_of(head + turned + "refuse = [\"*.html\"]\n[[site.location]]\npath = \"/\"\n" + fcgi).find("'*.html' refuses /index.html") != std::string::npos);
+    CHECK_EQ(error_of(head + names + "refuse = [\"*.html\"]\n[[site.location]]\npath = \"/\"\n" + fcgi), std::string());
+    CHECK_EQ(error_of(head + "refuse = [\"*.html\"]\n[[site.location]]\npath = \"/\"\nupstream = \"http://127.0.0.1:9\"\n"), std::string());
+    // A refused index.php is never sent, so nothing says that its source is.
+    const Config quiet = load(head + names + "refuse = [\"*.php\"]\n");
+    CHECK(access_notices(quiet).empty());
+    // What / answers: the first name that is there and not refused.
+    for (const char* f : {"index.html", "index.htm", "index.php"}) std::ofstream(dir / "www" / f) << "x";
+    std::string why;
+    const Config order = load(head + "index = [\"index.html\", \"index.htm\"]\nrefuse = [\"*.html\"]\n");
+    CHECK(std::string(control::path_check(order, order.sites[0], "/", why).get("file")).ends_with("/www/index.htm"));
+    const Config runs = load(head + turned + "refuse = [\"*.html\"]\n" + php);
+    CHECK_EQ(std::string(control::path_check(runs, runs.sites[0], "/", why).get("decision")), std::string("runs"));
     CHECK(error_of(head + "try_files = [\"$uri\", \"/app/shell.html\"]\nrefuse = [\"/app/\"]\n").find("refuses /app/shell.html") != std::string::npos);
     CHECK(error_of(head + "refuse = [\"*.php\"]\n[[site.location]]\npath = \"/run.php\"\nmatch = \"exact\"\nhandler = \"fastcgi\"\n"
                           "fastcgi = { socket = \"unix:/tmp/agensio-no.sock\" }\n").find("the location /run.php (exact) can never answer: refuse '*.php'") != std::string::npos);

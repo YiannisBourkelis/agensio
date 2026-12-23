@@ -1044,8 +1044,8 @@ internal redirect and on a directory's index too, so no location can step around
 
 What is easy to get wrong: translate the rules of the version you run, and read regexes
 closely: nginx's `location ~ ^vendor` refuses nothing as written (a path always starts with
-`/`), the intent is `/vendor/`. A pattern that would refuse the site's index or its front
-controller is refused by `-t` with both names. agensio never reads the application's
+`/`), the intent is `/vendor/`. A pattern that would refuse the site's front controller, or
+every name of its index, is refused by `-t` with both names. agensio never reads the application's
 `.htaccess` files when serving; `site-install` names the directories they deny whole, for you
 to add.
 

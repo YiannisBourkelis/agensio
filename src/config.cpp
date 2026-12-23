@@ -1830,9 +1830,11 @@ void check_php_handlers(const SiteConfig& site, const std::string& where) {
     }
 }
 
-// A pattern may not refuse what the site serves on purpose: the index of its root, a path its
+// A pattern may not refuse what the site serves on purpose: every index of its root, a path its
 // try_files sends a miss to (a front controller), or an exact location that runs something
-// (an entry point). Checked once the locations are final, so a preset's count too.
+// (an entry point). Checked once the locations are final, so a preset's count too. An index is a list
+// of names to try, and a refused one is passed over (StaticHandler::index_lookup), so refuse = ["*.html"]
+// beside index = ["index.php", "index.html"] says what it means (the owner, 2026-12-23: an error until then).
 void check_refuse_conflicts(const SiteConfig& site, const std::string& where) {
     if (site.refuse.empty()) return;
     std::string scratch;
@@ -1842,8 +1844,12 @@ void check_refuse_conflicts(const SiteConfig& site, const std::string& where) {
                  refuse_advice(site, *p));
     };
     for (const auto& loc : site.locations) {
-        if (!loc.exact && !loc.suffix && loc.path == "/")
-            for (const auto& i : loc.index) check("/" + i, "the site's index");
+        if (!loc.exact && !loc.suffix && loc.path == "/" && loc.kind != HandlerKind::proxy && !loc.index.empty()) {
+            // A location that runs the index itself takes the first name alone (FcgiHandler::start, CgiHandler::start).
+            const auto end = loc.kind == HandlerKind::static_ ? loc.index.end() : loc.index.begin() + 1;
+            if (std::all_of(loc.index.begin(), end, [&](const std::string& i) { return refuse::decide(site, "/" + i, scratch); }))
+                check("/" + loc.index.front(), end - loc.index.begin() > 1 ? "the site's index, and every other name of the list is refused too" : "the site's index");
+        }
         for (const TryStep& step : loc.try_files)
             if (step.kind == TryStep::Kind::fallback) check(step.target, "where try_files sends a path it does not find");
         if (loc.exact && (loc.kind == HandlerKind::fastcgi || loc.kind == HandlerKind::cgi || loc.kind == HandlerKind::proxy))
@@ -4558,6 +4564,7 @@ static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
         return l.try_files.empty() || std::any_of(l.try_files.begin(), l.try_files.end(), [](const TryStep& t) { return t.kind == TryStep::Kind::uri; });
     };
     std::set<std::string> said;
+    std::string scratch;
     auto judge = [&](const std::string& script, const std::string& why, bool index) {
         const LocationConfig& l = Router::location(site, script);
         const bool capitals = l.suffix && l.kind != HandlerKind::static_ && !script.ends_with(l.path);  // FcgiHandler::start, CgiHandler::start
@@ -4582,8 +4589,11 @@ static void script_notices(const SiteConfig& site, std::vector<AccessNotice>& ou
         for (const TryStep& step : l.try_files)
             if (step.kind == TryStep::Kind::fallback) judge(step.target, "where try_files sends a path that is no file", false);
         if (l.path == "/" && !l.exact)
-            for (const std::string& i : l.index)
-                if (preset || &i == &l.index.front()) judge("/" + i, "the site's index", true);
+            for (const std::string& i : l.index) {
+                if (refuse::decide(site, "/" + i, scratch)) continue;  // passed over: neither run nor sent
+                judge("/" + i, "the site's index", true);
+                if (!preset) break;
+            }
     }
     const LocationConfig& any = Router::location(site, "/index.php");
     if (!said.empty() || runs || !site.php.configured || any.kind != HandlerKind::static_) return;

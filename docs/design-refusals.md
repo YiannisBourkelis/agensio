@@ -175,7 +175,8 @@ refuse = [
 
 Nothing changes in how `refuse` matches: gitignore-style patterns, `*` within a segment and one `**`,
 case and trailing dots ignored, no order, no exception. A pattern that would refuse the site's index,
-a `try_files` target or a script the site runs is refused at load, as today.
+a `try_files` target or a script the site runs is refused at load, as today (of the index, since
+0.1.0-alpha.167, only where no name of its list is left: a refused one is passed over).
 
 ### 7.2 Phase 2: locations choose a handler
 
@@ -388,7 +389,10 @@ Each is a load refusal or a note, never a request-path test:
   site down for two lines that contradict each other, where `refuse` says which one holds, and it
   kept a site that refuses one of the preset's directories from its own copy of the preset.
 - The existing checks of a `refuse` pattern against the site's index, its `try_files` targets and
-  the scripts it runs: unchanged, and run on the preset's patterns by the unit tests.
+  the scripts it runs: unchanged, and run on the preset's patterns by the unit tests. Since
+  0.1.0-alpha.167 (the owner, 2026-12-23) the index check asks for one name left and not for all of
+  them: `refuse = ["*.html"]` beside `index = ["index.php", "index.html"]` loads, the names being tried
+  in order and a refused one passed over, as the static handler always did.
 - c264 (a path-only location at a preset location's path) stays for the preset locations that remain;
   c269 (`final = false` below a shield) goes with `final`.
 

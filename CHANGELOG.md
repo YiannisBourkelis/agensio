@@ -65,6 +65,13 @@
   refused and undone. Both load the pair first now and answer `certificate_not_loaded` with the reason,
   and with root's lines where it is a permission. A file behind a directory the server may not enter
   (certbot's `live/`) is no longer said to be missing.
+- **A refused index name is passed over, not an error.** `index = ["index.php", "index.html"]` on a
+  site with `refuse = ["*.html"]` was refused at load, and a WordPress site with that pattern could not
+  take its own copy of the preset. The names were always tried in order at each request and a refused
+  one passed over; the check at load now asks only that one name is left. A site whose every index name
+  is refused is still an error, and so is a `/` that hands its index to PHP itself when the first name,
+  the one it runs, is refused. A proxied `/`, which has no index, is no longer checked for one. Nothing
+  on the request path changed.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 
