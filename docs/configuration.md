@@ -4612,10 +4612,12 @@ move a secret or data off the host, grant access or destroy beyond undo is not m
 the commands here: `site-install`, `site-copy`, `site-env-set`, `site-env --reveal`,
 `site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` that
 changes `app`, `root`, `served_dir` or which scripts run (`entry_points`, `script_dirs`, the front
-controller), changes `upstream`,
-redirects to a host that is none of the site's names, removes or widens a password or address
-rule, takes a pattern out of `rules.refuse` or serves more endings in `rules.only_endings`; a `site-create` only when a static or PHP site's root is not empty, its upstream is off this
-host, or a redirect leaves. Typed at a terminal, such a command asks for the code at once.
+controller), changes `upstream`, sets `canonical` or a redirect to a host other than the site's
+domain, that name with or without `www.` or a name below it (one in `aliases` too), removes or widens
+a password or address rule, takes a pattern out of `rules.refuse` or serves more endings in
+`rules.only_endings`; a `site-create` only when a static or PHP site's root is not empty, its upstream
+is off this host, or `canonical` or a redirect leaves. Typed at a terminal, such a command asks for
+the code at once.
 
 **The site's environment.** An application reads settings and secrets from its
 environment: a Rails application without credentials (every ONCE application such as

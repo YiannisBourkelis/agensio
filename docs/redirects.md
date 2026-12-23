@@ -311,6 +311,9 @@ a `*.` entry takes no requests by itself yet. Wildcard routing is a step of its 
 ### 3.3 What is checked
 
 - `canonical` must be one of the site's `server_name` entries: it never points at another site.
+  On a managed site one outside the domain the site was made with (an alias such as `example2.com`
+  on `example.com`) waits for a person's code ([approvals](approvals.md)), as a redirect there does;
+  `www.` and names below the domain do not.
 - With `tls = "auto"` the certificate covers every name. With a certificate of your own, `-t` and
   health warn about each redirecting name it does not cover: its visitors would see a certificate
   error instead of the redirect.

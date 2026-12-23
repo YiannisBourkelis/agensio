@@ -1764,12 +1764,12 @@ queued; one code approves every change waiting, so a batch costs the person one 
 | every file change | the F12 writes (`site_file_write`, `site_file_edit`, `site_dir_create`, `site_path_move`, `site_path_delete`), `site_file_restore`, `site_copy` |
 | secrets leaving | `site_file_read` of a credential or database file (`secret_paths`, `.env*`, `.git/`, `*.key`, `*.pem`, `.sqlite`, `.sqlite3`, `.db`); `site_env` with `reveal` |
 | making files run | `site_update` or `site_create` setting or changing `app` (or `from_preset`), `root`, `served_dir`, `rules.entry_points`, `rules.script_dirs`, `rules.front_controller`; a `site_create` whose root already holds a file its app would run |
-| sending visitors or data elsewhere | `upstream` changed by `site_update`, or set by `site_create` to an address off the host; a `[[site.redirect]]` rule to a host that is not one of the site's names; `site_env_set` |
+| sending visitors or data elsewhere | `upstream` changed by `site_update`, or set by `site_create` to an address off the host; a `[[site.redirect]]` rule or `canonical` to a host that is not the site's domain, that name with or without `www.`, or a name below it (the owner, 2026-12-23: an alias counted as the site's own until alpha.167, and whoever writes the redirect can write the alias); `site_env_set` |
 | granting access | `site_auth_user_set`; a `site_update` that removes or widens a password or address rule (a rule gone, an allow list or `skip_for` grown, `open` or `mode = "report"` added, `plain_http = "allow"`), or takes a pattern out of `rules.refuse` that nothing left covers (the owner, 2026-12-22), or serves more endings in a `rules.only_endings` directory |
 | destroying beyond undo | `trash_delete`, `trash_expire` |
 
-Everything else keeps today's `confirm`: HSTS, response headers, compression, `canonical`,
-redirects within the site, `login_paths`, MIME types, limits, protections added or narrowed,
+Everything else keeps today's `confirm`: HSTS, response headers, compression, `canonical` and
+redirects within the site's own domain, `aliases`, `login_paths`, MIME types, limits, protections added or narrowed,
 disable and enable, reload, `cert-renew`, `site_delete` (to the trash), the other site tasks. None of
 those runs code, moves a secret or data off the host, grants access, or destroys beyond undo; each
 is one audit line and undone by another call. `dry_run` is never gated: it answers the preview and

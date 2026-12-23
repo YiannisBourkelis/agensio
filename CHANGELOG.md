@@ -50,6 +50,15 @@
   preset and its copy over 4,062 paths, and the sentence that a copy answers every request as before is
   gone. Section 14c says that a header rule takes a path in any capitalisation and a location only as
   written (F2).
+- **A redirect to an alias waits for a person's code, and so does `canonical`** (security). A managed
+  site's redirect to another host waits for approval, and a name in the site's `aliases` counted as its
+  own: `site-update a.example --alias evil.example` with a redirect to `https://evil.example/`, in one
+  command or two, sent the visitors away with nobody's code, and `--canonical evil.example` was not
+  asked about at all. The site's own hosts are now the domain it was made with, that name with or
+  without `www.`, and names below it; any other host waits, on `site-create` and `site-update`. A
+  redirect to `shop.a.example` no longer waits, an exact redirect made one for everything below its path
+  does, and an alias alone, which sends nobody anywhere, is still made at once. What a site already has
+  is not asked about again.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

@@ -322,6 +322,10 @@ agensio ctl site-create --domain example.com --alias www.example.com --canonical
 agensio ctl site-update example.com --canonical example.com --yes --reason "the bare name instead"
 ```
 
+The domain, its `www.` form and names below it need no more than that. An alias of another domain
+(`example.org` on `example.com`) sends visitors there, so it waits for a person's code from an
+authenticator app ([approvals.md](../approvals.md)).
+
 **MCP:** `site_create` or `site_update` with `canonical` = `"www.example.com"` (`""` clears it).
 
 **Reference:** [HTTPS only](../configuration.md#https-only), where the same shape is explained,

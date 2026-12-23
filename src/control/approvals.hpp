@@ -100,8 +100,7 @@ std::string pending_text(const PendingChange& c, std::time_t now, std::size_t ma
 // What the gate knows beyond the request (docs/design-site-operations.md 27.2): whether a file read
 // is of a credential or database file (files::secret_path, judged by the handler against the site's
 // credential files); the site's managed spec as it is now, so a site_update is judged by what it
-// changes; the site's names, so a redirect to one of them is not "elsewhere"; and for a site_create
-// whether the root is empty.
+// changes; and for a site_create whether the root is empty.
 struct ApprovalContext {
     bool secret_read = false;
     const SiteSpec* current = nullptr;
@@ -109,7 +108,6 @@ struct ApprovalContext {
     // canonical), so a site_update's rules compare with the spec's like with like; null when the
     // body has none or they do not check, in which case the handler refuses the change anyway.
     const json::Value* rules_after = nullptr;
-    std::vector<std::string> site_names;
     // php_example of the root of a PHP site whose app becomes static (the alpha.131 addendum, N1, the owner's
     // decision: the administrator's to decide, said plainly to the person approving). An example only: "" changes no
     // reason's claim.

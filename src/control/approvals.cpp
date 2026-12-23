@@ -458,14 +458,18 @@ bool upstream_off_host(std::string_view upstream) {
 
 namespace {
 
-bool has_name(const std::vector<std::string>& names, std::string_view host) {
-    for (const auto& n : names) {
-        if (n.size() != host.size()) continue;
-        bool same = true;
-        for (std::size_t i = 0; i < n.size() && same; ++i) same = std::tolower(static_cast<unsigned char>(n[i])) == std::tolower(static_cast<unsigned char>(host[i]));
-        if (same) return true;
-    }
-    return false;
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// Whether a redirect to `host` keeps a site's visitors on it: the domain the site was made with, that name with or
+// without its www., and names below it. Not an alias: whoever may write the redirect may add the alias too, so a host
+// the site was only given a moment before sent its visitors away with nobody's code (2026-12-23). `host` is lower-case.
+bool own_host(std::string_view site_domain, std::string_view host) {
+    const std::string domain = lower(site_domain);
+    return !domain.empty() && (host == domain || host.ends_with("." + domain) || domain == "www." + std::string(host));
 }
 
 std::vector<std::string> strings_of(const json::Value& v) {
@@ -756,15 +760,20 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
                 out.push_back("changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and "
                               "sees no sign of it");
         }
+        const std::string_view domain = cur ? std::string_view(cur->domain) : create ? body.get("domain") : std::string_view();
         for (const auto& rule : body["redirects"].items()) {
             const std::string to(rule.get("to"));
             const std::string host = url_host(to);
-            if (host.empty() || has_name(ctx.site_names, host)) continue;
+            if (host.empty() || own_host(domain, host)) continue;
             bool had = false;
-            if (cur)
-                for (const auto& old : cur->redirects.items()) had = had || (old.get("from") == rule.get("from") && old.get("to") == to);
+            if (cur)  // the same rule, and not an exact path become everything below it
+                for (const auto& old : cur->redirects.items())
+                    had = had || (old.get("from") == rule.get("from") && old.get("to") == to && (old.get("match") != "exact" || rule.get("match") == "exact"));
             if (!had) out.push_back("redirects " + std::string(rule.get("from")) + " to another host: " + to);
         }
+        // canonical sends every other name of the site to that one (docs/redirects.md 3).
+        if (const std::string to = lower(body.get("canonical")); !to.empty() && !own_host(domain, to) && !(cur && cur->canonical == to))
+            out.push_back("redirects the visitors of the site's other names to another host: canonical " + to);
     }
     // One line each, wherever shown: a reason carries names from the request and from the site's tree (F2).
     for (auto& line : out) line = escape_line(line);

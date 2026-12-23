@@ -13505,7 +13505,6 @@ static void test_pending_changes() {
     CHECK(json::parse(R"J([{"from": "/old", "to": "https://b.example/x", "status": 301}])J", cur.redirects, err));
     control::ApprovalContext ctx;
     ctx.current = &cur;
-    ctx.site_names = {"a.test", "www.a.test"};
     CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":"1y","response_headers":[]})", ctx).empty());
     CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", ctx).empty());
     CHECK(reasons("/v1/sites/a.test", "", R"({"app":"php"})", ctx).find("app static becomes php") != std::string::npos);
@@ -13595,6 +13594,42 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301}]})", ctx).empty());  // as it is
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://www.a.test/x","status":301},{"from":"/p","to":"/q","status":301}]})", ctx).empty());
     CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx).find("redirects /new to another host: https://evil.example/x") != std::string::npos);
+    {
+        // The site's own hosts are its domain, that with or without www., and names below it (2026-12-23): an alias is not,
+        // since whoever writes the redirect may add it, in the same call or the one before.
+        const auto free = [&](const char* body, const control::ApprovalContext& c) { return reasons("/v1/sites/a.test", "", body, c).empty(); };
+        const char* const out = R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})";
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["evil.example"],"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx) ==
+              "redirects /new to another host: https://evil.example/x | ");
+        control::SiteSpec named = cur;
+        named.aliases = {"www.a.test", "evil.example"};
+        control::ApprovalContext nctx = ctx;
+        nctx.current = &named;
+        CHECK(!free(out, nctx) && !free(R"({"canonical":"evil.example"})", nctx));
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["Evil.example"],"canonical":"Evil.example"})", ctx) ==
+              "redirects the visitors of the site's other names to another host: canonical evil.example | ");
+        CHECK(free(R"({"aliases":["evil.example"]})", ctx));  // a name to answer for sends nobody away
+        for (const char* own : {"a.test", "www.a.test", "WWW.A.test", "shop.a.test", ""})
+            CHECK(free(("{\"canonical\":\"" + std::string(own) + "\"}").c_str(), nctx));
+        CHECK(free(R"({"redirects":[{"from":"/new","to":"https://shop.a.test:8443/x","status":301}]})", ctx));
+        for (const char* other : {"https://xa.test/", "https://a.test.evil.example/", "https://a.test@evil.example/", "https://test/", "https://a.test./"})
+            CHECK(!free(("{\"redirects\":[{\"from\":\"/new\",\"to\":\"" + std::string(other) + "\",\"status\":301}]}").c_str(), ctx));
+        named.canonical = "evil.example";  // approved once: as it is, it is free
+        CHECK(free(R"({"canonical":"evil.example"})", nctx) && !free(R"({"canonical":"other.example"})", nctx));
+        control::SiteSpec www = cur;  // a site made with its www name: the bare one is its own, the bare one's other names are not
+        www.domain = "www.b.test";
+        nctx.current = &www;
+        CHECK(free(R"({"canonical":"b.test"})", nctx) && !free(R"({"canonical":"shop.b.test"})", nctx) && !free(R"({"canonical":"a.test"})", nctx));
+        // A rule for one path made one for everything below it is another redirect; the other way round is not.
+        control::SiteSpec one = cur;
+        CHECK(json::parse(R"J([{"from": "/", "to": "https://b.example/", "status": 302, "match": "exact"}])J", one.redirects, err));
+        nctx.current = &one;
+        CHECK(free(R"({"redirects":[{"from":"/","to":"https://b.example/","status":302,"match":"exact"}]})", nctx));
+        CHECK(!free(R"({"redirects":[{"from":"/","to":"https://b.example/","status":302}]})", nctx));
+        CHECK(free(R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301,"match":"exact"}]})", ctx));
+        CHECK(!reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["evil.example"],"canonical":"evil.example","app":"static"})").empty());
+        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["www.n.test"],"canonical":"www.n.test","app":"static"})").empty());
+    }
     // Rewrite rules (docs/design-rewrite.md, decision 5): any change waits, the same list or none where there was none is free.
     const std::string rewrites_reason =
         "changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and sees no sign of it | ";
@@ -13720,7 +13755,6 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/sites/a.test", "", wider.c_str(), sctx) == "widens the address rule on /admin to 10.0.0.2 | ");
     // site_create: free, unless the root already runs files, the upstream is off the host or a redirect leaves.
     control::ApprovalContext cctx;
-    cctx.site_names = {"n.test"};
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx).empty());
     // A PHP preset or a static site over a root that is not empty waits, whatever it holds (2026-11-06, the owner's
     // decision, and the alpha.135 report, F1 and F3): one read of the root, nothing walked, no file named.

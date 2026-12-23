@@ -878,8 +878,6 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
                     // One file static would serve as source, the example of a PHP site made static (N1).
                     if (body.get("app") == "static" && php_app(current.app)) actx.root_php = control::php_example(root_after);
                 }
-                actx.site_names.push_back(current.domain);
-                for (const auto& a : current.aliases) actx.site_names.push_back(a);
                 if (action.empty() && body["rules"].is_object()) {  // the rules as the spec would store them, for the comparison
                     control::SiteSpec after = current;
                     if (body["app"].is_string()) after.app = std::string(body["app"].str());
@@ -889,13 +887,9 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
             }
         }
         if (site_path && action == "install") actx.release_binary = release_binary(name, body);
-        if (path == "/v1/sites") {
-            actx.site_names.push_back(std::string(body.get("domain")));
-            // Whether a PHP preset or a static site would serve, or run, files already there: one read of the root.
-            if (php_app(body.get("app")) || body.get("app") == "static" || !body["from_preset"].is_null()) actx.root = control::root_state(std::string(body.get("root")));
-        }
-        for (const auto& a : body["aliases"].items())
-            if (a.is_string()) actx.site_names.push_back(std::string(a.str()));
+        // Whether a new PHP or static site would serve, or run, files already there: one read of the root.
+        if (path == "/v1/sites" && (php_app(body.get("app")) || body.get("app") == "static" || !body["from_preset"].is_null()))
+            actx.root = control::root_state(std::string(body.get("root")));
         std::vector<std::string> why = control::approval_reasons(path, action, body, actx);
         if (!why.empty()) {
             if (!body["dry_run"].boolean()) return queue_for_approval(s, ws, path, action, body, reason, std::move(why), done);

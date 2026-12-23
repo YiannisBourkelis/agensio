@@ -1082,11 +1082,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   copies, the environment (a reveal's values handed out once by id), password users (a generated
   password once by id), the trash's deletes, and a `site_update` judged against the managed spec
   (`ApprovalContext`: `app`/`root`/`served_dir`/entry points/front controller changed, `upstream`
-  changed, a redirect to a host not the site's, a protection removed or widened, since alpha.165 a pattern
+  changed, a redirect or `canonical` to a host not the site's own (`own_host`: its domain, `www.` or not, names below
+  it; an alias is not since alpha.167), a protection removed or widened, since alpha.165 a pattern
   taken out of `rules.refuse` that nothing left covers, `refusals_removed`, or more endings in
   `rules.only_endings`, `endings_widened`, since alpha.166 any change of rules `check_rules` does not read,
   another version's; a copy of the same application's preset is free) or a `site_create`
-  whose root runs files, whose upstream is off the host or with a redirect elsewhere; the suites
+  whose root runs files, whose upstream is off the host or with a redirect or `canonical` elsewhere; the suites
   approve through `tests/approve-lib.sh` (`gated`, `cpost`) and `tests/approve-code.py`.
 - **The site's files** (F12, alpha.120, `services/files.*`, `services/history.*`, design section 3
   and 27.6, `docs/configuration.md` 15): `site_files_list`, `site_file_read`, `site_file_write`,
