@@ -438,6 +438,11 @@ bool php_ending(const std::string& p) {
     return false;
 }
 
+// Stands for any file of a directory: a name no pattern can write (refuse::compile takes no control character), so what
+// refuses it refuses them all. A plain name would be somebody's: "x.php" was, and a site that refused its own /x.php
+// could not name / in script_dirs.
+constexpr char kAnyName[] = "\x01";
+
 }  // namespace
 
 std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Value& normalised, const Config* cfg) {
@@ -695,7 +700,8 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             if (v.is_string() && v.str() == "/") p = "/";
             else if (!(why = rule_path(v, p)).empty()) return "rules.script_dirs: " + why;
             if (p.back() != '/') return "rules.script_dirs: '" + p + "' must be a directory, '" + p + "/'";
-            if (const std::string by = refused_by(p + "x.php"); !by.empty()) return "rules.script_dirs: no script directly in " + p + " can run, refused by " + by;
+            if (const std::string by = refused_by(p + kAnyName + ".php"); !by.empty())
+                return "rules.script_dirs: no script directly in " + p + " can run, refused by " + by + "; name what to refuse more narrowly";
             if (std::find(dirs.begin(), dirs.end(), p) == dirs.end()) dirs.push_back(p);
         }
     }
@@ -747,7 +753,7 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
             for (const std::vector<std::string>* list : std::initializer_list<const std::vector<std::string>*>{&entries, &preset.entry_points, &run_dirs})
                 for (const std::string& e : *list)
                     if (e.starts_with(p)) return "rules.only_endings: PHP runs below " + p + " (" + e + "), where only files with the endings named are to be served; take one of them out";
-            if (every_php && (refused_by(p + "x.php").empty() || refused_by(p + "x/x.php").empty()))
+            if (every_php && (refused_by(p + kAnyName + ".php").empty() || refused_by(p + "x/" + kAnyName + ".php").empty()))
                 return "rules.only_endings: every .php file runs on this site, below " + p + " too; add \"" + p + "**/*.php\" to rules.refuse, or name the scripts that run in rules.entry_points";
             only.push(json::Value::object().set("path", p).set("endings", strings(endings)));
         }

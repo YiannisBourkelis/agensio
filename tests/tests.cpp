@@ -21710,6 +21710,10 @@ static void test_preset_copy() {
         CHECK(dirs == 2);
     }
     rule_taken("php", R"({"script_dirs":["/","/"]})");
+    // One script refused is not every script of the directory, whatever its name (the probe was named x.php until alpha.167).
+    rule_taken("php", R"({"script_dirs":["/","/core/"],"refuse":["/x.php","/core/x.php"]})");
+    rule_refused("php", R"({"script_dirs":["/"],"refuse":["/*.php"]})", {"rules.script_dirs", "no script directly in / can run", "'/*.php'"});
+    rule_refused("php", R"({"only_endings":[{"path":"/media/","endings":[".pdf"]}],"refuse":["/media/**/x.php"]})", {"/media/**/*.php"});
     rule_refused("static", R"({"script_dirs":["/"]})", {"rules.script_dirs", "PHP preset"});
     rule_refused("php", R"({"script_dirs":"/"})", {"rules.script_dirs", "list"});
     rule_refused("php", R"({"script_dirs":["/system"]})", {"'/system/'"});

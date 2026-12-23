@@ -36,6 +36,11 @@
   MCP it is `from_preset` without `confirm`, which was answered 428 before: a dry run, with the words in
   `summary`, and the agent is told to show them before it asks for a yes. Nothing is taken out of the
   preset's lists or the site's to make them fit.
+- **A refused script named `x.php` no longer stands for its whole directory.** `rules.script_dirs`
+  with `/` was refused for a site whose `refuse` has `/x.php` ("no script directly in / can run"), and a
+  copy of Drupal's preset with it, because the check asked about a file of that very name. It asks about
+  a name no pattern can write now. The same probe took `/media/**/x.php` for a pattern that keeps every
+  script out of a directory of `rules.only_endings`; such a site is asked for `/media/**/*.php` again.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 
