@@ -1038,7 +1038,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `acme::retry_delay`, alpha.167, Let's Encrypt's integration guide; `renew_now` and changed names wait for
   nothing; a `badNonce` tried five times at once, RFC 8555 6.5), the network work blocking on the manager's
   own thread, which `Server::stop()` joins on worker 0: every wait of an order looks at the manager's stop flag
-  (`timed_io::run`'s `stop`, `Session::pause`, alpha.168: before, a stop took up to a minute a due site). `tests/acme-retry.sh` (its own refusing CA, `tests/acme-ca.py`, no docker; run by the integration suite, as is
+  (`timed_io::run`'s `stop`, `Session::pause`, alpha.168: before, a stop took up to a minute a due site). `poll`
+  follows `Retry-After` for an order (RFC 8555 7.4, past its minute through `asked` to the next order) and at most ten
+  seconds of it for a validation (7.5.1). `tests/acme-retry.sh` (its own refusing CA, `tests/acme-ca.py`, no docker; run by the integration suite, as is
   `tests/acme-wait.sh`, the same CA taking its time) and `AGENSIO_ACME_RETRY_SECONDS` for it. `tests/acme.sh` runs 17
   checks against Pebble (`bench/acme/docker-compose.yml`, `docker compose` needed).
 - **Control socket** (F0/F1, `src/control/`): `[control]` enables a unix socket served by

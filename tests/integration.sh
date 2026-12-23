@@ -1689,7 +1689,7 @@ check "proxy answers: every size in every framing, streamed and buffered, over e
 check "automatic certificates: what an order does when the CA refuses it (tests/acme-retry.sh)" "0" \
   "$(tests/acme-retry.sh "$BIN" > bench/tmp/acme-retry.out 2>&1; echo $?)"
 wait "$ACME_WAIT"; ACME_WAIT=$?
-check "automatic certificates: a stop ends an order's waits at once (tests/acme-wait.sh)" "0" "$ACME_WAIT"
+check "automatic certificates: a stop ends an order's waits at once, and how long they are is the CA's to say (tests/acme-wait.sh)" "0" "$ACME_WAIT"
 # A path answered as another path (docs/design-rewrite.md; tests/rewrite.sh, its own server, application, scripts and php-fpm).
 check "rewrite rules: what each handler is told, the protections on both paths, the limits, every protocol, a reload (tests/rewrite.sh)" "0" \
   "$(tests/rewrite.sh "$BIN" > bench/tmp/rewrite.out 2>&1; echo $?)"

@@ -64,9 +64,12 @@ tls = "auto"
    placeholder`, valid seven days), so its listener comes up at once, and an order is placed.
    Browsers warn about the placeholder; health says `certificate_not_issued` until the order
    succeeds.
-2. **Validation.** The CA fetches the token over port 80 for every name; agensio answers it.
+2. **Validation.** The CA fetches the token over port 80 for every name; agensio answers it and asks
+   the CA how it went for up to a minute: once a second, or as often as the CA suggests
+   (`Retry-After`), every ten seconds at least.
 3. **Issue.** A new P-256 key is made for each certificate, the CA signs it for all the site's
-   names, and the key and the chain are written to the storage (2.3).
+   names, and the key and the chain are written to the storage (2.3). While the CA works on it
+   agensio asks again when the CA says, for a minute at most.
 4. **Switch.** The server loads the new certificate through the certificate refresh (section 4):
    `certificates refreshed: site example.com: loaded the certificate valid until ...` in the
    error log. New connections get it; connections in flight finish on the old one.
@@ -77,7 +80,8 @@ tls = "auto"
 6. **Failure.** A failed order is logged with the CA's reason (`acme: example.com: ... (next try in
    an hour)`); the current certificate keeps serving. The next one goes out an hour later, and each
    failure after that doubles the wait, up to a day: 1, 2, 4, 8, 16, 24 hours. A CA that says when to
-   come back (`Retry-After`, over a rate limit) is not asked before that. `cert-renew`, a change of
+   come back (`Retry-After`, over a rate limit or for an order it still works on after that minute) is
+   not asked before that. `cert-renew`, a change of
    the site's names or of `acme.directory`, and a restart order at once. Until 0.1.0-alpha.167 an
    order that could not succeed went out every hour for ever, against [Let's Encrypt's
    advice](https://letsencrypt.org/docs/integration-guide/) of once a day at most, and its [rate

@@ -107,7 +107,8 @@ bool renewal_due(std::chrono::system_clock::time_point not_before, std::chrono::
 
 // Runs one order end to end (account, order, HTTP-01 for every name, finalize, download)
 // and writes the site's key and chain. Blocking; meant for the manager's thread. After a failure
-// `asked` is how long the CA's last answer asked to wait (retry_after), 0 for nothing. Once `stop` is set it
+// `asked` is how long the CA's last answer asked to wait (retry_after), 0 for nothing (or for a validation's
+// interval, which is only a suggestion). Once `stop` is set it
 // fails at once, whatever it waits for but the lookup of the CA's name.
 bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challenges, ErrorLog& log,
            std::string& error, std::chrono::seconds& asked, const std::atomic<bool>& stop);

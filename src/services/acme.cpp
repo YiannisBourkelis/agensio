@@ -547,6 +547,8 @@ public:
         return !stop_;
     }
 
+    void next_after(std::chrono::seconds time) { asked_ = time; }
+
     static std::string problem(const HttpReply& r) {
         json::Value p;
         std::string ignored;
@@ -588,12 +590,19 @@ private:
     std::string new_nonce_, new_account_, new_order_;
 };
 
-// Polls `url` (POST-as-GET) until its "status" leaves `waiting`; at most a minute. Once a second, or as often as the CA
-// asks (Retry-After, RFC 8555 7.4 and 7.5.1).
-bool poll(Session& s, const std::string& url, std::string_view waiting1, std::string_view waiting2, json::Value& out,
-          std::string& error) {
+// Asks about `url` (POST-as-GET) until the CA has decided, for a minute at most: once a second, or as often as it asks for
+// (Retry-After). Of an order that is the CA's to say (RFC 8555 7.4: ask "after the time given"), from its answer to
+// finalize on (`first`), and a time the minute does not reach is what the next order waits for. Of a validation it only
+// suggests an interval (7.5.1), and one CA's is a day: ten seconds at most, so a name it validates meanwhile is not lost.
+enum class Polled { validation, order };
+bool poll(Session& s, const std::string& url, Polled what, std::string_view first, json::Value& out, std::string& error) {
     using std::chrono::seconds;
-    for (seconds left(60);;) {
+    const bool order = what == Polled::order;
+    seconds left(60), asked = retry_after(first, Clock::now());
+    do {
+        const seconds pause = std::min({asked, left, order ? left : seconds(10)});
+        if (!s.pause(pause)) break;
+        left -= pause;
         HttpReply r;
         if (!s.post(url, "", r, error)) return false;
         if (r.status != 200) {
@@ -602,12 +611,10 @@ bool poll(Session& s, const std::string& url, std::string_view waiting1, std::st
         }
         if (!json::parse(r.body, out, error)) return false;
         const std::string_view status = out.get("status");
-        if (status != waiting1 && status != waiting2) return true;
-        if (left == seconds(0)) break;
-        const seconds pause = std::clamp(retry_after(r.retry_after, Clock::now()), seconds(1), left);
-        if (!s.pause(pause)) break;
-        left -= pause;
-    }
+        if (status != "processing" && status != (order ? "ready" : "pending")) return true;
+        asked = std::max(retry_after(r.retry_after, Clock::now()), seconds(1));
+    } while (left > seconds(0));
+    if (order) s.next_after(asked);
     error = "timed out waiting for " + url;
     return false;
 }
@@ -941,7 +948,7 @@ bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challeng
             break;
         }
         json::Value result;
-        if (!poll(s, auth_url.str(), "pending", "processing", result, error)) {
+        if (!poll(s, auth_url.str(), Polled::validation, "", result, error)) {
             ok = false;
             break;
         }
@@ -974,7 +981,7 @@ bool issue(const AcmeConfig& cfg, const AcmeSite& site, AcmeChallenges& challeng
         return false;
     }
     json::Value done;
-    if (!poll(s, order_url, "processing", "ready", done, error)) {
+    if (!poll(s, order_url, Polled::order, fr.retry_after, done, error)) {
         cleanup();
         return false;
     }

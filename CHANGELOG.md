@@ -10,6 +10,14 @@
   second of the stop, no other order begins, and the one that was dropped counts as no failure: the
   next start places it again. Only a lookup of the CA's name that is under way can still hold a stop,
   as long as the system's resolver tries.
+- **How long an order waits between two questions to the CA** (the same report, F2). `Retry-After` was
+  followed up to what was left of the order's minute, for a name's validation too, where it only
+  suggests an interval (RFC 8555 7.5.1): a CA that sends a day there had the server ask once more a
+  minute later and give up if the answer was still open. A validation is asked about every ten seconds
+  at least. For an order the CA works on, the time is the CA's to say (7.4): it is followed from the
+  answer to the request to issue on, which had been asked about again at once, and when it lies past
+  the minute the next order waits for it, where it went out an hour later whatever the CA had said.
+  Let's Encrypt sends three seconds, so nothing changes for its certificates.
 
 ## 0.1.0-alpha.167 (2026-12-23)
 
