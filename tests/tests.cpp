@@ -21558,6 +21558,37 @@ static void test_preset_copy() {
     }
     const App &wp = apps[0], &gv = apps[3];
 
+    // Where a copy answers otherwise than its preset, the four rows of the manual's table (docs/configuration.md 15).
+    {
+        fs::create_directories(dir / "wordpress" / "docs");
+        fs::create_directories(dir / "wordpress" / "wp-includes" / "docs");
+        for (const char* f : {"docs/index.html", "wp-includes/docs/index.html", "web.config"}) std::ofstream(dir / "wordpress" / f) << "x";
+        control::SiteSpec spec = created("wordpress", ",\"app\":\"wordpress\"");
+        const Config preset = load(spec);
+        CHECK_EQ(apply(spec, "{\"from_preset\":\"wordpress\"}"), std::string());
+        const Config copy = load(spec);
+        auto said = [&](const Config& c, const std::string& path) {  // the decision with the file or script it names, less the fields
+            std::istringstream words(answer(c, path));
+            std::string out, w;
+            for (words >> out; words >> w;)
+                if (w.starts_with("file=") || w.starts_with("refused_by=")) out += " " + w;
+            return out;
+        };
+        struct Row {
+            const char *path, *preset, *copy;
+        };
+        const std::string www = (dir / "wordpress").string();
+        const std::string app = "runs file=" + www + "/index.php", docs = "static file=" + www + "/docs/index.html", inc = "static file=" + www + "/wp-includes/docs/index.html",
+                          config = "static file=" + www + "/web.config";
+        for (const Row& r : {Row{"/docs/", app.c_str(), docs.c_str()}, Row{"/wp-includes/docs/", "not_found", inc.c_str()}, Row{"/wp-admin/css/gone.css", "not_found", app.c_str()},
+                             Row{"/wp-includes/docs", "not_found", "redirect"}, Row{"/web.config", config.c_str(), "refused refused_by=/web.config"}}) {
+            const std::string x = said(preset, r.path), y = said(copy, r.path);
+            if (x != r.preset || y != r.copy) std::printf("  preset copy, the table, %s: '%s' and '%s'\n", r.path, x.c_str(), y.c_str());
+            CHECK(x == r.preset && y == r.copy);
+        }
+        for (const char* f : {"docs/index.html", "wp-includes/docs/index.html", "web.config"}) fs::remove(dir / "wordpress" / f);
+    }
+
     // The reason to copy: a line of the preset's is the site's to take out.
     {
         control::SiteSpec spec = created("wordpress", ",\"from_preset\":\"wordpress\"");

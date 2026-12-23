@@ -45,6 +45,11 @@
   wrote it into the file of the old one: the site then answered for the new name, and no command could
   change it again under either ("not managed by agensio ctl"). It is refused with what to do instead,
   `aliases` and `canonical` or a new site, and the tool no longer offers the field.
+- **The manual says where a copy answers otherwise than its preset** (the test VPS's report on
+  alpha.166, D1): the table in `docs/configuration.md` 15 is by the four reasons, held against each
+  preset and its copy over 4,062 paths, and the sentence that a copy answers every request as before is
+  gone. Section 14c says that a header rule takes a path in any capitalisation and a location only as
+  written (F2).
 
 ## 0.1.0-alpha.166 (2026-12-23)
 

@@ -449,10 +449,15 @@ expands from), so a preset row changed later is copied as it is then.
 6. **WordPress's public pages below a protected `/wp-admin`** (`admin-ajax.php`, the login page's files)
    are opened by the loader for `app = "wordpress"`. A copy has them as tables of its own, written while
    an address or a password rule covers them, so the file says what it does.
-7. **Not the same as the preset:** a missing file below a shield (`/wp-content/uploads/gone.jpg`) reaches
-   the front controller, since a rule has no way to say "404 here" and `refuse` would refuse the files
-   that exist; and a copy writes no `index`, so a directory with an `index.html` alone is answered with
-   it. A root additions location below an `only_endings` directory does not inherit its endings.
+7. **Not the same as the preset**, by the comparison of 2026-12-23 (each preset and its copy over one
+   planted tree, 4,062 paths by GET, HEAD and POST; no file or script the preset keeps back was answered):
+   a file missing in a directory where the preset runs no script and gives no lifetime
+   (`/wp-admin/css/gone.css`) reaches the front controller, since no rule says "404 here" and `refuse`
+   would refuse the files that exist (one with a lifetime is 404 since 0.1.0-alpha.166); a copy writes no
+   `index`, so a directory with an `index.html` alone is answered with it; a directory asked for without
+   its last slash is a 301, where some of the presets' locations answer 404 or ask the application; and
+   `/web.config` is 404. The manual's table is in `docs/configuration.md` 15. A root additions location
+   below an `only_endings` directory does not inherit its endings.
 8. **`ctl --refuse-remove`** was added: `--refuse` replaces the list, so taking one pattern out of a copy
    meant repeating forty.
 9. **The check before the copy** (the owner, 2026-12-23, after the test VPS's report on alpha.166: a Grav

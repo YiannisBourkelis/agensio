@@ -4233,8 +4233,11 @@ missing there is a `404`: the directory is a location of its own with
 `try_files = ["$uri", "$uri/", "=404"]`, so a mistyped or removed `/assets/app.old.css` never
 reaches the front controller, whose page (a `200` on many applications) browsers would keep under
 the file's address for the whole lifetime (0.1.0-alpha.165 rendered the header rule alone, and did
-send that page). The lifetime says nothing of what runs: where every `.php` runs, one below
-`/assets/` runs too, unless the site names its `entry_points` or refuses it
+send that page). The location is the directory as written, where the lifetime's rule takes any
+capitalisation (section 14c): `/ASSETS/gone.css` is not in it and goes to the front controller,
+whose page has the lifetime if it is a `200` without a `Cache-Control` of its own. The lifetime
+says nothing of what runs: where every `.php` runs, one below `/assets/` runs too, unless the
+site names its `entry_points` or refuses it
 (`"refuse": ["/assets/**/*.php"]`). At or below a directory the preset has a location for, that
 one stands and the rule is the lifetime alone: Drupal's `/sites/default/files/` and Grav's
 `/images/` and `/assets/` still make a missing file on request. **A directory of any other site
@@ -4339,14 +4342,16 @@ it needs, `rules.admin`, the fail2ban jail, `site-install`'s official source. `c
 - **The other presets have no copy**: `php` and `static` are what a site's rules stand on, and
   `rails`, `django`, `node` and the rest are more than their rules, since their tasks and their unit
   belong to `app`.
-- **A few answers differ from the preset's**, none of them a file or a script the preset keeps back:
+- **A few answers differ from the preset's.** None of them is a file or a script the preset keeps
+  back. There are four reasons (WordPress's, Laravel's, Drupal's and Grav's copies compared with their
+  presets, 4,062 paths in all by GET, HEAD and POST):
 
-  | asked for | the preset | the copy |
-  |---|---|---|
-  | a missing file where the preset runs no script and gives no lifetime (`/wp-admin/css/gone.css`) | agensio's 404 | the front controller, the application's own 404 page |
-  | a directory below such a place without its slash (`/wp-includes/css`, `/wp-content/uploads/2024`) | 404 | 301 to it with the slash, then 404 |
-  | a directory that holds an `index.html` and no `index.php` | 404 | that `index.html` |
-  | `/web.config` where the preset has no rule for it (WordPress) | the file if there is one, else the application | 404: its base, `app = "php"`, refuses it |
+  | reason | asked for | the preset | the copy |
+  |---|---|---|---|
+  | `index.html` is an index of every PHP site, after `index.php` | a directory with an `index.html` and no `index.php` that runs (`/docs/`) | the application, or a 404 where the preset runs no script (`/wp-includes/docs/`) | that `index.html` |
+  | a directory where the preset runs no script and gives no lifetime has no location on the copy (`/wp-admin/css/`, `/core/lib/`, Grav's `/system/`, `/vendor/` and `/user/`) | a file or directory that is not there (`/wp-admin/css/gone.css`) | agensio's 404 | the application, so its own 404 page |
+  | the copy sends a directory asked for without its last slash to its address with it | `/wp-includes/css`, `/build/assets`, Drupal's `/sites/default/files/styles` | 404, or the application where it makes the files of that directory | 301 to the same address with the slash |
+  | every PHP site refuses `/web.config` | `/web.config`, where the preset has no rule for it (WordPress, Laravel) | the file if there is one, else the application | 404 |
 
 
 **Access by client address** (`rules.restricted`, 2026-10-07, section 19): on any app, a list
