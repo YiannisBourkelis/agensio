@@ -37,6 +37,13 @@
   everywhere but below `/api/`, whose paths are the application's. Only a `/` that runs something was
   told (`suffix_location_not_asked`); a longer prefix is now too, as information, with the `refuse`
   pattern for a site that means every path. Not of the `.php` denies agensio writes itself.
+- **A directory cannot list an ending the site refuses** (the test VPS's report on alpha.165, F5).
+  `allow_suffixes = [".sql"]` on a location, or `rules.only_endings` with `.sql` on a managed PHP
+  site, loaded and served no such file: the preset refuses `*.sql`, and a refusal has no exception.
+  It is refused at load, naming the pattern. A pattern that refuses some of the files
+  (`/user/data/drafts/`) stands beside the list as before, and so does any pattern of the site's
+  beside a preset's own list (`*.pdf` on Grav). A site file with such an ending is set aside at the
+  next start: `agensio -t --strict` names it.
 
 ## 0.1.0-alpha.165 (2026-12-23)
 

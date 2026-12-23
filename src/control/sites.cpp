@@ -741,6 +741,10 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
                 if (std::find(endings.begin(), endings.end(), e) == endings.end()) endings.push_back(std::move(e));
             }
             if (const std::string by = refused_by(p); !by.empty() && !refused_by(p + "x").empty()) return "rules.only_endings: the directory " + p + " is refused by " + by + ": nothing there is served";
+            for (const std::string& e : endings)
+                if (refuses_ending(refused, p, e) || refuses_ending(by_preset, p, e))
+                    return "rules.only_endings: " + p + " is to serve " + e + " files, and " + refused_by(p + "z" + e) + " answers 404 for every one of them: take it out of " +
+                           (refuses_ending(refused, p, e) ? "one of the two" : "endings");
             for (const auto& [dir, _] : preset.only_endings)
                 if (p.starts_with(dir) || dir.starts_with(p))
                     return "rules.only_endings: the " + spec.app + " preset says itself which endings " + dir + " serves; a site that needs other ones there takes its own copy of the "

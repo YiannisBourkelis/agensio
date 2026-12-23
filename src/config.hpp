@@ -1037,6 +1037,8 @@ struct PresetRules {
     std::vector<std::pair<std::string, bool>> directories;                       // each it has a location for: does a file missing there go to the front controller?
 };
 std::optional<PresetRules> preset_rules(const std::string& app);
+// The pattern that refuses every file whose name ends with `ending` below `dir` (which ends with '/'), or null.
+const RefusePattern* refuses_ending(const RefuseSet& set, const std::string& dir, const std::string& ending);
 // A rule of a site by its path (an address rule or a password rule), and what WordPress's public pages and
 // its login page need open below /wp-admin when `rules` cover /wp-admin and not the whole site: the
 // loader adds these to a WordPress site, the control plane writes them into a copy of its preset.

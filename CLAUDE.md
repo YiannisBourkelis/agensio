@@ -617,7 +617,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`kSourceBackups`) as `*.EXT`, a shield's own endings as `/dir/**/*.EXT`, a directory or a file as its
   path), appended to the site's own in `apply_preset`, so no location of the site lifts one (before,
   they lay on the preset's locations and `/docs/dump.sql` below a location the site wrote was served);
-  a location, redirect or rewrite rule one covers whole is refused at load (`check_covered_locations`);
+  a location, redirect or rewrite rule one covers whole is refused at load (`check_covered_locations`),
+  and an ending the site lists in `allow_suffixes` or `rules.only_endings` that one refuses there
+  (`check_allowed_endings`, `refuses_ending`, alpha.166; not a preset's own list);
   the `.php` itself is the suffix locations': it runs, or a denying one answers 404 (`deny_other_php`, which
   the loader also calls for a site without a PHP preset that runs PHP, `site_runs_php`, alpha.165: before, a
   `.php` no location ran was sent as its source; the location's origin is `agensio`; a script the site sends

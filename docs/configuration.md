@@ -1727,7 +1727,7 @@ so once (`alias_script_location`, 0.1.0-alpha.165) with the pattern that settles
 | `fastcgi = { ... }` | overrides the site's `php = { ... }` for this location (section 7) |
 | `methods` | narrows what the handler serves, e.g. `["GET", "HEAD"]`; the rest get 405 with `Allow` |
 | `scripts_only_directly_in` | suffix only: a script the ending names is taken only when it lies directly in this directory (`"/"`, `"/core/"`: a directory that starts and ends with `/`, as a normalised path, matched as written), its path info kept (`/index.php/node/1`); any other `.php` is 404, by the location agensio adds (above). Two suffix locations of one ending differ by it, and the first written whose directory matches takes the request, so one that takes every directory comes last (`-t` refuses it before a narrower one). Drupal's preset is two of them |
-| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]` |
+| `allow_suffixes` | when set, the only endings served here; every other path, directories and bare names included, is 404 whatever exists (Grav's `user/data`: public media beside private data). It says what this location serves, not what other locations take: a `.php` below it still goes to the site's `.php` location, so where every script runs (`app = "php"`, `"wordpress"`) keeping scripts out of the directory is a pattern, `refuse = ["/dir/**/*.php"]`. An ending that a `refuse` pattern, the site's or its preset's, keeps from everyone below the location is refused at load with the pattern named (since 0.1.0-alpha.166; before, the file was a 404 whatever the list said) |
 | `final`, `deny_suffixes` | gone in 0.1.0-alpha.165, refused at load as any unknown key: what a site never answers is `refuse` (above, section 6b) |
 | `add_headers`, `hashed_names`, `add_headers_hashed` | gone in 0.1.0-alpha.161, refused at load as any unknown key: a response field is a `[[site.response_headers]]` rule (section 14c), names with their content's hash a rule with `match = "regex"` |
 | `priority` | may use the FastCGI pool slots reserved by `priority_reserve` |
@@ -4213,7 +4213,9 @@ by a denying one). `script_dirs` (PHP presets only, 0.1.0-alpha.165) names direc
 "endings": [".jpg", ".pdf"]}`, is for a directory that holds both what visitors fetch and what they
 must not: files with these endings are served from it, every other one is 404 (a static location with
 `allow_suffixes`). A `.php` ending is refused there, and on a site where every `.php` runs the
-directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer names. `cache` (PHP and static sites) gives directories `Cache-Control: public,
+directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer names. An ending
+that `refuse` or the preset keeps from everyone there (`.sql` on a PHP preset) is refused with the
+pattern named: no file of it would be served. `cache` (PHP and static sites) gives directories `Cache-Control: public,
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
 (`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's

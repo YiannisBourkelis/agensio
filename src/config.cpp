@@ -1818,6 +1818,23 @@ void check_covered_locations(const SiteConfig& site, const std::string& where) {
     }
 }
 
+// An ending a location is to serve (allow_suffixes) and a pattern refuses for everyone says two opposite things
+// (the alpha.165 report, F5). The lists the site wrote only: a preset's, and one a location below it takes from it,
+// are what the preset would serve, of which the site refuses what it likes.
+void check_allowed_endings(const SiteConfig& site, const std::string& where) {
+    const PhpPreset* preset = php_preset(site.app);
+    for (const LocationConfig& l : site.locations) {
+        if (l.exact || l.suffix || l.origin.starts_with("preset:")) continue;
+        const Shield* owner = preset ? nearest_shield(*preset, l.path) : nullptr;
+        if (owner && owner->allow && l.allow_suffixes == *owner->allow) continue;
+        for (const std::string& e : l.allow_suffixes)
+            if (const RefusePattern* p = refuses_ending(site.refuse, l.path.back() == '/' ? l.path : l.path + "/", e))
+                throw LocationError(l.origin, where + ": the location " + location_name(l) + " lists " + e + " in allow_suffixes, and " +
+                                                  (p->preset ? "the " + site.app + " preset's " : "") + "refuse '" + p->text + "' answers 404 for every such file; " +
+                                                  (p->preset ? refuse_advice(site, *p) + ", or take " + e + " out of allow_suffixes" : "take it out of one of the two"));
+    }
+}
+
 // A location for .php files says what answers them (the owner's decision, 2026-12-22): without `handler` it
 // is a static one, and a forgotten line sent every script as its source, the database password with it.
 // Sending the source is still one line, handler = "static". One that serves nothing sends nothing.
@@ -3634,6 +3651,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         if (!php_preset(site.app) && site_runs_php(site)) deny_other_php(site, kAgensioOrigin);
         finalize_site(site);
         check_covered_locations(site, where);
+        check_allowed_endings(site, where);
         check_php_handlers(site, where);
     } catch (const LocationError& e) {  // a location of a root additions file: that file is root's to correct
         if (root_adds)
@@ -3904,6 +3922,13 @@ std::string copied_preset(std::string_view text) {
     if (text.find("\"copied_from\"") == std::string_view::npos || !json::parse(text.substr(text.find('{')), spec, error)) return "";
     const std::string preset(spec["copied_from"].get("preset"));
     return spec.get("app") == "php" && copyable_preset(preset) ? preset : std::string();
+}
+
+const RefusePattern* refuses_ending(const RefuseSet& set, const std::string& dir, const std::string& ending) {
+    const RefusePattern* p = nullptr;
+    for (const char* file : {"0", "z", "0/z"})  // two names no pattern of one name takes both of, and one a directory further down
+        if (!(p = refuse::match(set, dir + file + ending))) return nullptr;
+    return p;
 }
 
 std::optional<PresetRules> preset_rules(const std::string& app) {

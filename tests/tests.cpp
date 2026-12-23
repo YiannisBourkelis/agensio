@@ -3531,6 +3531,37 @@ static void test_presets() {
         const LocationConfig& u = Router::location(acfg.sites[0], "/u/x.pdf");
         CHECK(u.path == "/u/" && u.allow_suffixes.size() == 2 && u.allow_suffixes[1] == ".pdf" && refused_by_name(u, "/u/x.txt") && !refused_by_name(u, "/u/x.PDF."));
     }
+    // An ending the location is to serve and a refuse pattern keeps from everyone: two lines that say opposite things, and
+    // the file was a 404 with nothing said (the alpha.165 report, F5). Refused at load with the pattern.
+    {
+        auto judged = [&](const std::string& lines, const char* path, const char* endings, const std::string& needle) {
+            write("allow2.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"www\"\n" + lines + "\n[[site.location]]\npath = \"" + path +
+                                     "\"\nallow_suffixes = [" + endings + "]\n");
+            std::string got;
+            try {
+                (void)load_config(dir / "allow2.toml");
+            } catch (const std::exception& e) {
+                got = e.what();
+            }
+            const bool ok = needle.empty() ? got.empty() : got.find(needle) != std::string::npos;
+            if (!ok) std::printf("  %s, allow_suffixes %s: '%s'\n", lines.c_str(), endings, got.c_str());
+            return ok;
+        };
+        CHECK(judged("refuse = [\"*.sql\"]", "/u/", "\".pdf\", \".SQL\"", "the location /u/ lists .SQL in allow_suffixes, and refuse '*.sql' answers 404 for every such file"));
+        CHECK(judged("refuse = [\"/u/**/*.sql\"]", "/u/", "\".sql\"", "refuse '/u/**/*.sql'"));
+        CHECK(judged("refuse = [\"*.gz\"]", "/u", "\".tar.gz\"", "refuse '*.gz'"));
+        CHECK(judged("app = \"php\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }", "/dumps/", "\".pdf\", \".sql\"",
+                     "the location /dumps/ lists .sql in allow_suffixes, and the php preset's refuse '*.sql' answers 404 for every such file"));
+        // Some of the files alone: the location serves the others.
+        for (const char* some : {"/u/*.sql", "/u/private/", "0.sql", "z*.sql", "*.tar.sql", "/other/**/*.sql", "*.sqlite"})
+            CHECK(judged(std::string("refuse = [\"") + some + "\"]", "/u/", "\".sql\"", ""));
+        // What the preset serves there is its own list, and the site refuses what it likes of it, below it too.
+        fs::create_directories(dir / "grav");
+        write("allow4.toml", "[[site]]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"grav\"\napp = \"grav\"\nrefuse = [\"*.pdf\", \"/user/**/*.png\"]\n"
+                             "php = { socket = \"unix:/run/php/fpm.sock\" }\n[[site.location]]\npath = \"/user/data/media/\"\n");
+        const Config c4 = load_config(dir / "allow4.toml");
+        CHECK(Router::location(c4.sites[0], "/user/data/media/x.jpg").path == "/user/data/media/" && refused_at(c4.sites[0], "/user/data/media/x.pdf") == "*.pdf");
+    }
 
     // Grav (2026-09-23 live report, run on the borrowed drupal preset): only index.php runs;
     // logs/, backup/, cache/, bin/, tests/, tmp/ are refused whole; system/ and vendor/
@@ -21598,6 +21629,10 @@ static void test_preset_copy() {
     rule_taken("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}],"entry_points":["/index.php"]})");
     // A .php there would still run: said with the pattern.
     rule_refused("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}]})", {"/user/data/**/*.php"});
+    // An ending the rules, or the preset, refuse there: never served, so the list says what is not so.
+    rule_refused("static", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf",".csv"]}],"refuse":["*.csv"]})", {"rules.only_endings: /user/data/ is to serve .csv files", "rules.refuse '*.csv'"});
+    rule_refused("php", R"({"only_endings":[{"path":"/user/data/","endings":[".sql"]}],"entry_points":["/index.php"]})", {".sql files", "the php preset's refuse '*.sql'"});
+    rule_taken("static", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf",".csv"]}],"refuse":["/user/data/*.csv","/user/data/drafts/","0.pdf"]})");
     rule_refused("php", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}],"entry_points":["/user/data/a.php"]})", {"rules.only_endings", "/user/data/a.php"});
     rule_refused("node", R"({"only_endings":[{"path":"/user/data/","endings":[".pdf"]}]})", {"rules.only_endings"});
     rule_refused("static", R"({"only_endings":[{"path":"/user/data","endings":[".pdf"]}]})", {"'/user/data/'"});
