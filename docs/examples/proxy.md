@@ -693,7 +693,7 @@ with the configured value (before 0.1.0-alpha.71 it got both lines).
 **Check it.**
 
 ```sh
-agensio -t --explain -c /etc/agensio/agensio.toml | grep '^proxy\.'   # host, forwarded, the merged headers, hide
+agensio -t --explain -c /etc/agensio/agensio.toml | grep '^proxy = '   # host, forwarded, the merged headers, hide: every key in effect
 curl -sI https://portal.example.com/ | grep -i -E 'x-powered-by|x-aspnet'   # nothing
 ```
 

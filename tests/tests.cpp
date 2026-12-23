@@ -17651,6 +17651,209 @@ static void test_config_reference_defaults() {
     CHECK(fwd);
 }
 
+// What -t --explain prints is a configuration (the alpha.167 report's F4): it loads, and gives the site it was
+// printed for. Before 0.1.0-alpha.168 the text of a proxied or a CGI location did not load at all (its table was
+// followed by proxy.host = ... lines, which TOML refuses, and held the FastCGI keys socket, keep_conn and
+// path_info), and keys were left out in silence: a proxy's pool and max_idle, a site's max_body_size and hsts, a
+// generated pool's children. Two halves here: every key of the reference table is in the printed text, so none
+// is left out, and what the printed text loads to prints the same text again.
+static void test_explain_loads_back() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-explain-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "app" / "public");
+    fs::create_directories(dir / "sites.d");
+    std::ofstream(dir / "app" / "public" / "index.php") << "<?php\n";
+    std::ofstream(dir / "app" / "index.php") << "<?php\n";
+    for (const char* f : {"ca.pem", "perl", "cert.pem", "key.pem"}) std::ofstream(dir / f) << "read by nothing here\n";
+    auto printed = [](const Config& c) {
+        std::ostringstream out;
+        explain_config(c, out);
+        return out.str();
+    };
+    // The settings alone: no comment (whose a line is; in a copy it is the site's own) and no layout.
+    auto settings = [](const std::string& text) {
+        std::string out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) {
+            line = " " + line;
+            line.resize(std::min(line.size(), line.find(" #")));
+            std::erase(line, ' ');
+            if (!line.empty()) out += out.ends_with('[') || out.ends_with(',') ? line : "\n" + line;
+            if (line == "]") out.replace(out.size() - 2, 2, "]");  // a block's ",\n]"
+        }
+        return out;
+    };
+    // Loads `main` + `site`, prints it, and loads the printed text in its place: whole, or with `main` given only
+    // its [[site]], since that is where a copy goes (a main file with the CA account, the address sets, ...).
+    auto round = [&](const std::string& what, const std::string& main, const std::string& site) -> std::pair<Config, Config> {
+        const auto load = [&](const std::string& text) {
+            std::ofstream(dir / "e.toml") << text;
+            return load_config(dir / "e.toml");
+        };
+        std::pair<Config, Config> out;
+        try {
+            out.first = load(main + site);
+            const std::string first = printed(out.first);
+            out.second = load(main.empty() ? first : main + first.substr(first.find("\n[[site]]")));
+            const std::string a = settings(first.substr(first.find("\n[[site]]"))), second = printed(out.second),
+                              b = settings(second.substr(second.find("\n[[site]]")));
+            const std::size_t at = static_cast<std::size_t>(std::mismatch(a.begin(), a.end(), b.begin(), b.end()).first - a.begin());
+            if (a != b) std::printf("  explain %s: printed %s\n  and again %s\n", what.c_str(), a.substr(at, 160).c_str(), b.substr(std::min(at, b.size()), 160).c_str());
+            CHECK(a == b);
+            return out;
+        } catch (const std::exception& e) {
+            std::printf("  explain %s: %s\n", what.c_str(), e.what());
+        }
+        CHECK(!"the printed configuration loads");
+        return {};
+    };
+    const std::string head = "[[site]]\nserver_name = [\"e.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"app\"\n";
+
+    auto same_upstream = [](const UpstreamConfig& a, const UpstreamConfig& b) {
+        const UpstreamOptions &x = a.options, &y = b.options;
+        return a.address.key == b.address.key && a.addresses.size() == b.addresses.size() && a.rewrite == b.rewrite && a.remote_root == b.remote_root &&
+               a.host == b.host && a.forwarded == b.forwarded && a.set_headers == b.set_headers && a.hide == b.hide && a.rewrite_redirects == b.rewrite_redirects &&
+               a.upgrade == b.upgrade && a.tunnel_timeout_s == b.tunnel_timeout_s && (!a.address.tls || (a.tls.key() == b.tls.key() && a.tls.server_name == b.tls.server_name)) &&
+               a.interpreter == b.interpreter && a.env == b.env && a.params_prefix == b.params_prefix && x.connect_timeout == y.connect_timeout &&
+               x.send_timeout == y.send_timeout && x.read_timeout == y.read_timeout && x.keep_conn == y.keep_conn && x.max_idle == y.max_idle &&
+               x.shared_pool == y.shared_pool && x.idle_timeout == y.idle_timeout && x.max_connections == y.max_connections && x.queue_depth == y.queue_depth &&
+               x.queue_wait == y.queue_wait && x.priority_reserve == y.priority_reserve && x.buffering == y.buffering && x.buffer_max == y.buffer_max &&
+               x.buffer_file_max == y.buffer_file_max && x.head_max == y.head_max && x.path_info == y.path_info && x.request_buffering == y.request_buffering &&
+               x.request_buffer_max == y.request_buffer_max && x.max_fails == y.max_fails && x.fail_timeout == y.fail_timeout;
+    };
+
+    // Every preset: its expansion is a site without app, a proxied one's on app = "proxy".
+    for (const std::string& app : app_presets()) {
+        const std::string a = "app = \"" + app + "\"\n", socket = "php = { socket = \"unix:/run/php/fpm.sock\" }\n",
+                          upstream = "upstream = \"http://127.0.0.1:3000\"\n", project = "project = \"mysite\"\n";
+        const bool php = app == "laravel" || app == "drupal" || app == "wordpress" || app == "grav" || app == "php";
+        const auto [given, copy] = round(app, "", head + a + (php ? socket : app == "static" ? "" : upstream) + (app == "django" || app == "wagtail" ? project : ""));
+        if (copy.sites.empty()) continue;
+        CHECK(given.sites[0].app == app && copy.sites[0].app == (proxy_app(app) ? "proxy" : "") && given.sites[0].locations.size() == copy.sites[0].locations.size());
+        // The security baseline, which comes with app, stays by its key.
+        const auto baseline = [](const Config& c) {
+            const auto& r = c.sites[0].response_headers.rules;
+            return std::count_if(r.begin(), r.end(), [](const HeaderRule& h) { return h.baseline; });
+        };
+        CHECK(baseline(given) >= 3 && baseline(copy) >= baseline(given));
+    }
+
+    {
+        // A location without try_files on a site whose preset sets one: the file or a 404, where a copy that did
+        // not say so fell back to /index.php.
+        const auto [a, b] = round("a location with a plain lookup", "", head + "app = \"wordpress\"\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n[[site.location]]\npath = \"/docs/\"\nalias = \"sites.d\"\n");
+        CHECK(!b.sites.empty() && Router::location(a.sites[0], "/docs/x").try_files.empty() && Router::location(b.sites[0], "/docs/x").try_files.empty());
+        // A site that only redirects or only proxies has no root: none is printed, where root = "" named the
+        // configuration's directory.
+        const auto [e, f] = round("a proxied site without a root", "", "[[site]]\nserver_name = [\"p.test\"]\nlisten = [\"127.0.0.1:18080\"]\napp = \"proxy\"\nupstream = [\"http://127.0.0.1:1/v2/\", \"http://127.0.0.1:2/v2/\"]\nproxy = { hide = [\"X-A\"], max_fails = 1 }\n");
+        CHECK(!f.sites.empty() && f.sites[0].root.empty() && same_upstream(Router::location(e.sites[0], "/x").proxy, Router::location(f.sites[0], "/x").proxy));
+        const auto [c, d] = round("a site that moved", "", "[[site]]\nserver_name = [\"old.test\"]\nlisten = [\"127.0.0.1:18080\"]\n[[site.redirect]]\nfrom = \"/\"\nto = \"https://new.test/\"\nstatus = 308\n");
+        CHECK(!d.sites.empty() && c.sites[0].root.empty() && d.sites[0].root.empty());
+    }
+
+    // Every key of a table, each at a value of its own: printed in the one line that starts with `line`.
+    auto every_key = [](const std::string& text, const std::string& line, const char* table, std::initializer_list<std::string_view> but) {
+        const std::size_t at = text.find("\n" + line + " = {");
+        const std::string l = at == std::string::npos ? "" : text.substr(at + 1, text.find('\n', at + 1) - at - 1);
+        for (const auto& d : control::key_defs()) {
+            if (std::string_view(d.table) != table || std::find(but.begin(), but.end(), std::string_view(d.key)) != but.end()) continue;
+            const bool there = l.find(std::string("{ ") + d.key + " = ") != std::string::npos || l.find(std::string(", ") + d.key + " = ") != std::string::npos;
+            if (!there) std::printf("  explain: %s is not printed in %s\n", d.key, line.c_str());
+            CHECK(there);
+        }
+    };
+    const std::string exchange = "buffering = false, buffer_max = 2000, buffer_file_max = 3000, request_buffering = false, request_buffer_max = 4000, head_max = 5000, "
+                                 "send_timeout = 6, read_timeout = 7.5, max_connections = 9, queue_depth = 10, queue_wait = 11, priority_reserve = 0.25",
+                      connections = ", connect_timeout = 12, max_idle = 13, idle_timeout = 14, max_fails = 15, fail_timeout = 16";
+    {
+#ifdef AGENSIO_HAS_TLS
+        const std::string scheme = "https://";
+        const std::initializer_list<std::string_view> but;
+#else
+        const std::string scheme = "http://";  // tls is printed for an origin asked over it
+        const std::initializer_list<std::string_view> but = {"tls"};
+#endif
+        const auto [a, b] = round("a proxied location", "", head + "[[site.location]]\npath = \"/api/\"\nupstream = [\"" + scheme + "127.0.0.1:3000/v2/\", \"" + scheme + "127.0.0.1:3001/v2/\"]\npriority = true\n"
+                                  "proxy = { host = \"app.internal\", forwarded = \"both\", redirects = \"pass\", upgrade = false, tunnel_timeout = 17, pool = \"shared\", hide = [\"X-A\", \"X-B\"], "
+                                  "request_headers = { \"X-Quoted\" = 'say \"hi\" \\ $host', \"X-None\" = \"\" }, tls = { verify = false, server_name = \"app.internal\", ca = \"ca.pem\" }, " + exchange + connections + " }\n");
+        if (!b.sites.empty()) {
+            every_key(printed(a), "proxy", "proxy = {}", but);
+            CHECK(same_upstream(Router::location(a.sites[0], "/api/x").proxy, Router::location(b.sites[0], "/api/x").proxy));
+            CHECK(Router::location(b.sites[0], "/api/x").proxy.options.shared_pool && Router::location(b.sites[0], "/api/x").priority);
+        }
+    }
+    {
+        const auto [a, b] = round("a CGI location", "", head + "[[site.location]]\npath = \"/cgi-bin/\"\ncgi = { interpreter = \"perl\", env = { A = \"1\", \"B.C\" = 'x\"y' }, " + exchange + " }\n");
+        if (!b.sites.empty()) {
+            every_key(printed(a), "cgi", "cgi = {}", {});
+            CHECK(same_upstream(Router::location(a.sites[0], "/cgi-bin/x").cgi, Router::location(b.sites[0], "/cgi-bin/x").cgi));
+        }
+    }
+    const std::string php_keys = exchange + connections + ", keep_conn = true, path_info = false", pool_keys = "children = 3, pm = \"dynamic\", max_requests = 20, memory_limit = \"64M\", "
+                      "max_execution_time = 21, max_input_time = 22, version = \"8.4\", open_basedir = [\"/srv/a\", \"/srv/b\"], extra = { \"date.timezone\" = \"Europe/Athens\" }";
+    {
+        const auto [a, b] = round("a php-fpm pool of its own", "", head + "app = \"php\"\nphp = { socket = \"127.0.0.1:9000\", remote_root = \"/var/www\", " + php_keys + " }\n");
+        if (!b.sites.empty()) {
+            const auto pool = {std::string_view("children"), std::string_view("pm"), std::string_view("max_requests"), std::string_view("memory_limit"), std::string_view("max_execution_time"),
+                               std::string_view("max_input_time"), std::string_view("version"), std::string_view("open_basedir"), std::string_view("extra")};
+            every_key(printed(a), "php", "php = {}", pool);
+            every_key(printed(a), "fastcgi", "php = {}", pool);
+            CHECK(same_upstream(a.sites[0].php, b.sites[0].php));
+            CHECK(same_upstream(Router::location(a.sites[0], "/x.php").fastcgi, Router::location(b.sites[0], "/x.php").fastcgi));
+        }
+    }
+    {
+        // A pool agensio generates stays one: with its socket printed the copy named an existing pool, whose file
+        // no site asked for any more.
+        const auto [a, b] = round("a generated pool", "", head + "app = \"laravel\"\nuser = \"web1\"\ngroup = \"web1\"\nmax_body_size = \"20MB\"\nphp = { " + pool_keys + ", " + php_keys + " }\n");
+        if (!b.sites.empty()) {
+            every_key(printed(a), "php", "php = {}", {"socket", "remote_root"});
+            every_key(printed(a), "fastcgi", "php = {}", {"socket", "remote_root", "children", "pm", "max_requests", "memory_limit", "max_execution_time", "max_input_time", "version", "open_basedir", "extra"});
+            const SiteConfig &x = a.sites[0], &y = b.sites[0];
+            CHECK(y.pool.generated && y.pool.socket == x.pool.socket && y.pool.version_from == "site" && same_upstream(x.php, y.php));
+            CHECK_EQ(render_pool(b, y, "agensio"), render_pool(a, x, "agensio"));
+            CHECK(same_upstream(Router::location(x, "/index.php").fastcgi, Router::location(y, "/index.php").fastcgi));
+        }
+        // Nothing of the pool written: its version is the server's to choose, so none is printed.
+        const auto [c, d] = round("a generated pool by default", "", head + "app = \"wordpress\"\nuser = \"web1\"\n");
+        if (!d.sites.empty())
+            CHECK(d.sites[0].pool.generated && d.sites[0].pool.version_from == c.sites[0].pool.version_from && d.sites[0].pool.open_basedir == c.sites[0].pool.open_basedir);
+    }
+#ifdef AGENSIO_HAS_TLS
+    {
+        // Every key of a site but the preset's inputs, whose expansion is what is printed.
+        const std::string main = "[server]\nacme = { email = \"a@e.test\" }\ntrusted_proxies = [\"192.0.2.0/24\"]\n[addresses]\noffice = [\"198.51.100.0/24\"]\n[log]\naccess = \"logs/access.log\"\n",
+                          quoted = "[[site.response_headers]]\npath = \"/out\"\nmatch = \"exact\"\nset = { \"Permissions-Policy\" = 'geolocation=(self \"https://maps.e.test\")' }\n";
+        const auto [a, b] = round("a site's keys", main,
+                                  "[[site]]\nserver_name = [\"e.test\", \"www.e.test\"]\nlisten = [\"127.0.0.1:18443\"]\nroot = \"app\"\nprotocols = [\"h1\"]\ndefault = true\n"
+                                  "tls = { cert = \"cert.pem\", key = \"key.pem\" }\nhttp = { listen = [\"127.0.0.1:18080\"], mode = \"redirect\" }\ncanonical = \"e.test\"\n"
+                                  "hsts = { max_age = \"2y\", subdomains = true }\nmax_body_size = \"3MB\"\ntrusted_proxies = [\"192.0.2.7\"]\nuser = \"web1\"\ngroup = \"web1\"\n"
+                                  "hidden_files = true\nsymlinks = \"deny\"\nencoded_slashes = \"allow\"\nlogin_paths = [\"/login\"]\npublic_archives = [\"/dl/\"]\n"
+                                  "mime_types = { \".foo\" = \"text/plain\" }\naccess_log = \"logs/sites/e.log\"\naccess_log_exclude_paths = [\"/health\"]\naccess_log_keep_days = 7\nrefuse = [\"*.bak\"]\n"
+                                  "try_files = [\"$uri\", \"=404\"]\nindex = [\"index.htm\"]\nresponse_compression = { exclude_paths = [\"/pay/\"] }\nresponse_headers_baseline = true\n"
+                                  "response_headers_offer_declined = [\"X-Frame-Options\"]\nphp = { socket = \"unix:/run/php/fpm.sock\" }\n"
+                                  "[[site.access]]\npath = \"/admin/\"\nallow = [\"@office\"]\n[[site.redirect]]\nfrom = \"/old/\"\nto = \"/new/\"\nstatus = 301\n" + quoted);
+        if (!b.sites.empty()) {
+            const std::string text = printed(a);
+            for (const auto& d : control::key_defs()) {
+                const std::string_view key = d.key;
+                const auto is = [&](std::initializer_list<std::string_view> l) { return std::find(l.begin(), l.end(), key) != l.end(); };
+                if (std::string_view(d.table) != "[[site]]" || is({"app", "entry", "queue_worker", "scheduler", "env_file", "served_dir", "project", "proxy", "upstream", "location", "response_headers"})) continue;
+                if (text.find("\n" + std::string(key) + " = ", text.find("\n[[site]]")) == std::string::npos) std::printf("  explain: a site's %s is not printed\n", d.key);
+                CHECK(text.find("\n" + std::string(key) + " = ", text.find("\n[[site]]")) != std::string::npos);
+            }
+            const SiteConfig &x = a.sites[0], &y = b.sites[0];
+            CHECK(y.is_default && y.max_body_size == 3 * 1024 * 1024 && y.protocols == x.protocols && y.trusted_proxies_text == x.trusted_proxies_text);
+            CHECK(y.hsts == SiteConfig::Hsts::on && y.hsts_max_age == x.hsts_max_age && y.hsts_subdomains);
+        }
+        for (const char* hsts : {"hsts = \"application\"", "hsts = \"none\"", "hsts = 0", "hsts = \"90d\""})
+            (void)round(hsts, main, "[[site]]\nserver_name = [\"e.test\"]\nlisten = [\"127.0.0.1:18443\"]\nroot = \"app\"\ntls = \"auto\"\n" + std::string(hsts) + "\n");
+    }
+#endif
+    fs::remove_all(dir);
+}
+
 // X-Forwarded-For over several field lines (2026-10-07, the access-control research): the
 // lines are one list (RFC 9110 5.3), walked from the end of the last line, so the hop a
 // trusted proxy added decides. Reading the first line alone let a client behind a proxy
@@ -24306,6 +24509,7 @@ int main() {
     test_php_runtimes();
     test_config_reference();
     test_config_reference_defaults();
+    test_explain_loads_back();
     test_forwarded_lines();
     test_address_forms();
     test_private_cache();

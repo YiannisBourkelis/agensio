@@ -18,6 +18,26 @@ agensio -t --explain -c agensio.toml  # print the effective configuration after 
 site and location as agensio sees it, marking the blocks a preset generated with
 `# from preset:<name>`. The hand-written equivalents below were taken from that output.
 
+What it prints is a configuration itself. Its `[[site]]` tables load as they stand and give the same
+site: copy one, take out the comments you do not need, and change what you want. The keys that an
+application's preset reads (`app`, `project`, `served_dir`, ...) are not in it: what a request gets from
+them is. (An application behind the proxy is printed on `app = "proxy"`, which adds nothing to the lines
+and needs no `root`.) What agensio knows about an application's files, that is its credential files, the
+PHP it needs and where its login form posts, goes with `app` alone. A copy lists the preset's `refuse`
+patterns as the site's own, of which there are at most 128 (section 6b): with more than that together, keep
+`app`. Of the main file it prints a part, so the CA account, the address sets (`[addresses]`) and the like
+come from yours. A proxied location is one table with every key of `proxy` at the value in effect:
+
+```toml
+[[site.location]]
+path = "/api/"
+handler = "proxy"
+upstream = ["127.0.0.1:3000"]
+proxy = { host = "pass", forwarded = "x-forwarded", redirects = "rewrite", pool = "shared", read_timeout = 120, max_idle = 8 }   # and the rest
+```
+
+Before 0.1.0-alpha.168 a proxied and a CGI location were printed as text that did not load.
+
 Every key, with its type, default, whether a change needs a reload or a restart, and who
 may change it, is listed in `docs/keys.md`, generated from the same table that the MCP
 tool `config_reference` and `agensio keys` serve; the sections below explain them. A key that
@@ -2539,7 +2559,8 @@ keeps a file's group (2026-09-20: every upload was `0640 user:user` and answered
 -R <server group>` on the application's upload directory, and `health` reports them
 as `files_unreadable` until then, with `php_tmp_missing` when the directory is gone), `memory_limit`, `max_execution_time`, upload limits from
 `max_body_size`, `clear_env`, `expose_php = off`. `agensio -t --explain` prints the
-whole file. agensio's own FastCGI options for a generated pool default to
+whole file as a comment, and the pool's keys in the site's `php` table (without `socket`: a site that
+names one has an existing pool). agensio's own FastCGI options for a generated pool default to
 `max_connections = children / workers` (at least 1), and to `keep_conn = true` for a
 `static` or `dynamic` pool with at least as many children as workers, so kept connections can
 never pin every child (section 7). With fewer children than workers each worker still holds a
@@ -3754,7 +3775,8 @@ out (a frame field, a Content-Security-Policy, `Permissions-Policy`, `nosniff` o
 answers) can break a working page and is the owner's decision, one at a time (headers.md 4.1). A site
 without `app` (a hand-written minimal site, the benchmark templates) gets no baseline; a managed
 static site names `app = "static"` in its file since 0.1.0-alpha.94, written at its next change.
-`-t --explain` says the baseline in a comment, `path_check` names it as the source of each field
+`-t --explain` says the baseline in a comment and prints the key (a copy of the site without `app` keeps
+the baseline by it, the static site's), `path_check` names it as the source of each field
 (`referrer-policy: strict-origin-when-cross-origin unless the answer has its own (baseline
 wordpress)`). Together with a site's rules it may name at most 64 fields. Cost: the site's answers take
 its fields as rules at `/` do, one prebuilt block on a cached file over HTTP/1.

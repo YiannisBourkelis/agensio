@@ -119,8 +119,10 @@ plugin's filters, with a README mapping each to `src/control/protection.*` and
   a key added, renamed or changed in `config.cpp` gets its row (type, default, meaning,
   reload or restart, who changes it, the section of `docs/configuration.md`) in the same
   change, and `docs/keys.md` is regenerated with `build/agensio keys --markdown >
-  docs/keys.md`. The unit test holds the table to the parser and to the section
-  headings; the integration suite holds `docs/keys.md` to the binary.
+  docs/keys.md`. A key of a site or of its `php`, `proxy` or `cgi` table is printed by `-t --explain`
+  (`explain_config`), whose text loads and gives the same site: `test_explain_loads_back` fails for one
+  that is not. The unit test holds the table to the parser and to the section headings; the integration
+  suite holds `docs/keys.md` to the binary.
 - **Every feature an administrator configures has a recipe in the cookbook**
   (`docs/examples.md`, one file per category in `docs/examples/`): a change that adds or
   changes a configuration key, a preset or a control-plane field adds or updates the recipe

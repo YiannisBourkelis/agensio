@@ -4020,11 +4020,19 @@ std::vector<TryStep> parse_try_files(const std::vector<std::string>& items) {
 }
 
 namespace {
-void print_list(std::ostream& out, const char* key, const std::vector<std::string>& v) {
-    out << key << " = [";
-    for (std::size_t i = 0; i < v.size(); ++i) out << (i ? ", " : "") << '"' << v[i] << '"';
-    out << "]\n";
+std::string list_text(const std::vector<std::string>& v) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? ", " : "") + toml_text(v[i]);
+    return s + "]";
 }
+// Names with their values (request_headers, set, env, extra), in the order the loader reads a table: by name.
+std::string pairs_text(std::vector<std::pair<std::string, std::string>> v) {
+    std::sort(v.begin(), v.end());
+    std::string s = "{";
+    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? ", " : " ") + toml_text(v[i].first) + " = " + toml_text(v[i].second);
+    return s + " }";
+}
+void print_list(std::ostream& out, const char* key, const std::vector<std::string>& v) { out << key << " = " << list_text(v) << "\n"; }
 void print_try_files(std::ostream& out, const std::vector<TryStep>& v) {
     if (v.empty()) return;
     out << "try_files = [";
@@ -4040,20 +4048,73 @@ void print_try_files(std::ostream& out, const std::vector<TryStep>& v) {
     }
     out << "]\n";
 }
-void print_fcgi(std::ostream& out, const char* key, const FcgiConfig& f) {
-    const FcgiOptions& o = f.options;
-    out << key << " = { socket = \"" << f.address.key << "\"";
-    if (!f.remote_root.empty()) out << ", remote_root = \"" << f.remote_root << "\"";
-    out << ", buffering = " << (o.buffering ? "true" : "false")
-        << ", request_buffering = " << (o.request_buffering ? "true" : "false")
-        << ", keep_conn = " << (o.keep_conn ? "true" : "false") << ", max_connections = " << o.max_connections
-        << ", queue_depth = " << o.queue_depth << ", queue_wait = " << o.queue_wait.count() / 1000.0
-        << ", priority_reserve = " << o.priority_reserve << ", connect_timeout = " << o.connect_timeout.count() / 1000.0
-        << ", send_timeout = " << o.send_timeout.count() / 1000.0
-        << ", read_timeout = " << o.read_timeout.count() / 1000.0
-        << ", buffer_max = " << o.buffer_max << ", buffer_file_max = " << o.buffer_file_max
-        << ", request_buffer_max = " << o.request_buffer_max << ", head_max = " << o.head_max
-        << ", path_info = " << (o.path_info ? "true" : "false") << " }\n";
+// `php` (the site's), `fastcgi`, `proxy` or `cgi` = { ... } as one table: every key that table takes, at the
+// value in effect, and no other, so the line loads as it stands (test_explain_loads_back holds the keys to the
+// reference table). A pool agensio generates is printed by its own keys: its socket follows from them, and a
+// site that names the socket has an existing pool, whose file is written for nobody.
+void print_upstream(std::ostream& out, std::string_view table, const UpstreamConfig& u, const SiteConfig& site) {
+    const UpstreamOptions& o = u.options;
+    const char* before = " = { ";
+    out << table;
+    const auto put = [&](const char* key, const auto& value) {
+        out << before << key << " = " << value;
+        before = ", ";
+    };
+    const auto flag = [](bool v) { return v ? "true" : "false"; };
+    const auto seconds = [](std::chrono::milliseconds v) { return static_cast<double>(v.count()) / 1000.0; };
+    if (table == "proxy") {
+        put("host", toml_text(u.host));
+        put("forwarded", toml_text(u.forwarded));
+        put("redirects", u.rewrite_redirects ? "\"rewrite\"" : "\"pass\"");
+        if (!u.set_headers.empty()) put("request_headers", pairs_text(u.set_headers));
+        if (!u.hide.empty()) put("hide", list_text(u.hide));
+        if (std::any_of(u.addresses.begin(), u.addresses.end(), [](const UpstreamAddress& a) { return a.tls; }))
+            put("tls", std::string("{ verify = ") + flag(u.tls.verify) + (u.tls.server_name.empty() ? "" : ", server_name = " + toml_text(u.tls.server_name)) +
+                           (u.tls.ca_file.empty() ? "" : ", ca = " + toml_text(u.tls.ca_file)) + " }");
+        put("upgrade", flag(u.upgrade));
+        put("tunnel_timeout", u.tunnel_timeout_s);
+        put("pool", o.shared_pool ? "\"shared\"" : "\"worker\"");
+    } else if (table == "cgi") {
+        if (!u.interpreter.empty()) put("interpreter", toml_text(u.interpreter));
+        if (!u.env.empty()) put("env", pairs_text(u.env));
+    } else {
+        const PhpPool& pool = site.pool;
+        if (!pool.generated || u.address.key != site.php.address.key) put("socket", toml_text(u.address.key));
+        if (!u.remote_root.empty()) put("remote_root", toml_text(u.remote_root));
+        if (pool.generated && table == "php") {
+            put("children", pool.children);
+            put("pm", toml_text(pool.pm));
+            put("max_requests", pool.max_requests);
+            put("memory_limit", toml_text(pool.memory_limit));
+            put("max_execution_time", pool.max_execution_time);
+            put("max_input_time", pool.max_input_time);
+            if (pool.version_from == "site") put("version", toml_text(pool.version));
+            put("open_basedir", list_text(pool.open_basedir));
+            if (!pool.extra.empty()) put("extra", pairs_text(pool.extra));
+        }
+        put("keep_conn", flag(o.keep_conn));
+        put("path_info", flag(o.path_info));
+    }
+    put("buffering", flag(o.buffering));
+    put("buffer_max", o.buffer_max);
+    put("buffer_file_max", o.buffer_file_max);
+    put("request_buffering", flag(o.request_buffering));
+    put("request_buffer_max", o.request_buffer_max);
+    put("head_max", o.head_max);
+    put("send_timeout", seconds(o.send_timeout));
+    put("read_timeout", seconds(o.read_timeout));
+    put("max_connections", o.max_connections);
+    put("queue_depth", o.queue_depth);
+    put("queue_wait", seconds(o.queue_wait));
+    put("priority_reserve", o.priority_reserve);
+    if (table != "cgi") {  // a CGI process is started for one request and kept for none
+        put("connect_timeout", seconds(o.connect_timeout));
+        put("max_idle", o.max_idle);
+        put("idle_timeout", seconds(o.idle_timeout));
+        put("max_fails", o.max_fails);
+        put("fail_timeout", seconds(o.fail_timeout));
+    }
+    out << " }\n";
 }
 }  // namespace
 
@@ -4080,18 +4141,13 @@ json::Value mime_types_json(const MimeTypes& t) {
 // A response_compression table as TOML, every field (docs/configuration.md 20); a site's adds its
 // exclude_paths.
 static std::string compression_toml(const CompressionConfig& c, bool site) {
-    const auto list = [](const std::vector<std::string>& v) {
-        std::string s = "[";
-        for (std::size_t i = 0; i < v.size(); ++i) s += (i ? ", \"" : "\"") + v[i] + "\"";
-        return s + "]";
-    };
     const auto b = [](bool v) { return v ? "true" : "false"; };
     std::string s = std::string("enabled = ") + b(c.enabled);
-    if (site) s += ", exclude_paths = " + list(c.exclude_paths);
+    if (site) s += ", exclude_paths = " + list_text(c.exclude_paths);
     s += std::string(", compress_signed_in = ") + b(c.compress_signed_in) + ", compress_event_streams = " + b(c.compress_event_streams) +
-         ", offload = " + b(c.offload) + ", codings = " + list(c.codings) + ", levels = { zstd = " + std::to_string(c.level_zstd) +
+         ", offload = " + b(c.offload) + ", codings = " + list_text(c.codings) + ", levels = { zstd = " + std::to_string(c.level_zstd) +
          ", br = " + std::to_string(c.level_br) + ", gzip = " + std::to_string(c.level_gzip) + " }, min_size = " + std::to_string(c.min_size) +
-         ", extra_types = " + list(c.extra_types);
+         ", extra_types = " + list_text(c.extra_types);
     return s;
 }
 
@@ -4140,14 +4196,25 @@ void explain_config(const Config& cfg, std::ostream& out) {
         if (!site.app.empty()) out << "  # app = \"" << site.app << "\"";
         out << "\n";
         print_list(out, "server_name", site.server_names);
+        // Every other preset's expansion stands without app. A proxied one's stands on "proxy", which adds nothing
+        // to what is printed and lets a site have no root.
+        const auto origins = [](const UpstreamConfig& u) {
+            std::vector<std::string> v;
+            for (const UpstreamAddress& a : u.addresses) v.push_back(a.key + u.rewrite);
+            return v;
+        };
+        if (proxy_app(site.app)) {
+            out << "app = \"proxy\"\n";
+            print_list(out, "upstream", origins(site.proxy));
+        }
         if (site.listen_default) {
-            out << "listen = [";
-            for (std::size_t i = 0; i < site.listen.size(); ++i) out << (i ? ", " : "") << '"' << site.listen[i] << '"';
-            out << "]   # the server's " << (site.tls ? "listen_tls" : "listen_plain") << ", the site names none\n";
+            out << "listen = " << list_text(site.listen) << "   # the server's " << (site.tls ? "listen_tls" : "listen_plain") << ", the site names none\n";
         } else {
             print_list(out, "listen", site.listen);
         }
-        out << "root = \"" << site.root << "\"\n";
+        if (site.protocols != cfg.protocols) print_list(out, "protocols", site.protocols);
+        if (site.is_default) out << "default = true\n";
+        if (!site.root.empty()) out << "root = " << toml_text(site.root) << "\n";  // none on a site that only redirects
         print_list(out, "index", site.index);
         print_try_files(out, site.try_files);
         if (site.tls && site.tls->automatic)
@@ -4163,11 +4230,19 @@ void explain_config(const Config& cfg, std::ostream& out) {
             out << "http = \"" << http_mode(site) << "\"" << (site.http_given ? "" : "  # the default") << "\n";
         }
         if (!site.canonical.empty()) out << "canonical = \"" << site.canonical << "\"\n";
-        if (site.response_headers_baseline) out << "response_headers_baseline = " << (*site.response_headers_baseline ? "true" : "false") << "\n";
+        if (site.hsts == SiteConfig::Hsts::application) out << "hsts = \"application\"\n";
+        else if (site.hsts == SiteConfig::Hsts::none) out << "hsts = \"none\"\n";
+        else if (site.hsts == SiteConfig::Hsts::on)
+            out << "hsts = { max_age = " << site.hsts_max_age << ", subdomains = " << (site.hsts_subdomains ? "true" : "false") << " }\n";
+        if (site.own_trusted_proxies) print_list(out, "trusted_proxies", site.trusted_proxies_text);
+        if (site.max_body_size) out << "max_body_size = " << site.max_body_size << "\n";
+        if (const bool on = site.response_headers_baseline.value_or(!site.app.empty()); on || site.response_headers_baseline)
+            out << "response_headers_baseline = " << (on ? "true" : "false")
+                << (on && php_preset(site.app) ? "   # in a copy without app it is a static site's: the HTML files it serves get Cache-Control: no-cache too" : "") << "\n";
         if (!site.response_headers_offer_declined.empty()) print_list(out, "response_headers_offer_declined", site.response_headers_offer_declined);
         if (!site.user.empty()) out << "user = \"" << site.user << "\"\n";
         if (!site.group.empty()) out << "group = \"" << site.group << "\"\n";
-        if (site.php.configured) print_fcgi(out, "php", site.php);
+        if (site.php.configured) print_upstream(out, "php", site.php, site);
         if (site.pool.generated) {
             out << "# php-fpm pool " << site.pool.name << (site.pool.version.empty() ? std::string() : " for PHP " + site.pool.version)
                 << " (generated by `agensio pools`):\n";
@@ -4207,9 +4282,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
         }
         if (site.encoded_slashes_allow) out << "encoded_slashes = \"allow\"\n";
         for (const auto& r : site.redirects.rules) {  // docs/configuration.md 14b
-            out << "\n[[site.redirect]]\nfrom = \"" << r.text << "\"\n";
+            out << "\n[[site.redirect]]\nfrom = " << toml_text(r.text) << "\n";
             if (r.exact) out << "match = \"exact\"\n";
-            if (r.status != 410) out << "to = \"" << r.to << "\"\n";
+            if (r.status != 410) out << "to = " << toml_text(r.to) << "\n";
             out << "status = " << r.status << "\n";
             if (!r.exact && r.status != 410 && !r.keep_remainder) out << "remainder = \"drop\"\n";
             if (r.status != 410 && r.keep_query != r.params.empty()) out << "query = \"" << (r.keep_query ? "keep" : "drop") << "\"\n";
@@ -4228,11 +4303,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
             out << "\n[[site.access]]";
             if (r.origin == "preset:wordpress") out << "   # from preset:wordpress: " << r.path << " stays open for the public front end";
             else if (!r.origin.empty()) out << "   # from " << r.origin;
-            out << "\npath = \"" << r.path << "\"\n";
+            out << "\npath = " << toml_text(r.path) << "\n";
             if (r.exact) out << "match = \"exact\"\n";
-            out << "allow = [";
-            for (std::size_t i = 0; i < r.allow_text.size(); ++i) out << (i ? ", " : "") << "\"" << r.allow_text[i] << "\"";
-            out << "]\n";
+            print_list(out, "allow", r.allow_text);
             if (r.report) out << "mode = \"report\"\n";
         }
         const auto& hr = site.response_headers.rules;
@@ -4252,22 +4325,10 @@ void explain_config(const Config& cfg, std::ostream& out) {
             if (r.exact) out << "match = \"exact\"\n";
             if (r.regex) out << "match = \"regex\"\n";
             if (r.success_only) out << "when = \"success\"\n";
-            if (!r.endings.empty()) {
-                out << "endings = [";
-                for (std::size_t i = 0; i < r.endings.size(); ++i) out << (i ? ", " : "") << "\"" << r.endings[i] << "\"";
-                out << "]\n";
-            }
-            for (const auto& [verb, list] : {std::pair{"set", &r.set}, std::pair{"default", &r.fallback}}) {
-                if (list->empty()) continue;
-                out << verb << " = {";
-                for (std::size_t i = 0; i < list->size(); ++i) out << (i ? ", " : " ") << "\"" << (*list)[i].first << "\" = \"" << (*list)[i].second << "\"";
-                out << " }\n";
-            }
-            if (!r.remove.empty()) {
-                out << "remove = [";
-                for (std::size_t i = 0; i < r.remove.size(); ++i) out << (i ? ", " : "") << "\"" << r.remove[i] << "\"";
-                out << "]\n";
-            }
+            if (!r.endings.empty()) print_list(out, "endings", r.endings);
+            if (!r.set.empty()) out << "set = " << pairs_text(r.set) << "\n";
+            if (!r.fallback.empty()) out << "default = " << pairs_text(r.fallback) << "\n";
+            if (!r.remove.empty()) print_list(out, "remove", r.remove);
         }
         for (const auto& r : site.auth) {
             out << "\n[[site.auth]]";
@@ -4292,13 +4353,13 @@ void explain_config(const Config& cfg, std::ostream& out) {
                     }
                 }
             }
-            out << "\npath = \"" << r.path << "\"\n";
+            out << "\npath = " << toml_text(r.path) << "\n";
             if (r.exact) out << "match = \"exact\"\n";
             if (r.open) {
                 out << "open = true\n";
                 continue;
             }
-            out << "users = \"" << r.users_path << "\"\nrealm = \"" << r.realm << "\"\n";
+            out << "users = " << toml_text(r.users_path) << "\nrealm = " << toml_text(r.realm) << "\n";
             if (!r.skip_text.empty()) print_list(out, "skip_for", r.skip_text);
             if (r.plain_http) out << "plain_http = \"allow\"   # passwords are asked over plain HTTP too\n";
             out << "credentials = \"" << (r.credentials == AuthRule::Credentials::pass ? "pass" : "strip") << "\"\n";
@@ -4311,43 +4372,20 @@ void explain_config(const Config& cfg, std::ostream& out) {
             else if (loc.path == "/" && !loc.exact && !loc.suffix) out << "  # implicit";
             out << "\n";
             const char* match = loc.exact ? "exact" : loc.suffix ? "suffix" : "prefix";
-            out << "path = \"" << loc.path << "\"\nmatch = \"" << match << "\"\n";
+            out << "path = " << toml_text(loc.path) << "\nmatch = \"" << match << "\"\n";
             if (!loc.script_dir.empty()) out << "scripts_only_directly_in = \"" << loc.script_dir << "\"\n";
             if (!loc.allow_suffixes.empty()) print_list(out, "allow_suffixes", loc.allow_suffixes);
-            if (!loc.alias.empty()) out << "alias = \"" << loc.alias << "\"\n";
-            else out << "root = \"" << loc.root << "\"\n";
+            if (!loc.alias.empty()) out << "alias = " << toml_text(loc.alias) << "\n";
+            else if (!loc.root.empty()) out << "root = " << toml_text(loc.root) << "\n";
             print_list(out, "index", loc.index);
+            if (loc.try_files.empty() && !site.try_files.empty()) out << "try_files = []\n";  // the file or a 404, not the site's list
             print_try_files(out, loc.try_files);
             out << "handler = \"" << loc.handler << "\"\n";
-            if (loc.kind == HandlerKind::fastcgi) print_fcgi(out, "fastcgi", loc.fastcgi);
-            if (loc.kind == HandlerKind::cgi) {
-                print_fcgi(out, "cgi", loc.cgi);
-                if (!loc.cgi.interpreter.empty()) out << "cgi.interpreter = \"" << loc.cgi.interpreter << "\"\n";
-            }
+            if (loc.kind == HandlerKind::fastcgi) print_upstream(out, "fastcgi", loc.fastcgi, site);
+            if (loc.kind == HandlerKind::cgi) print_upstream(out, "cgi", loc.cgi, site);
             if (loc.kind == HandlerKind::proxy) {
-                out << "upstream = [";
-                for (std::size_t i = 0; i < loc.proxy.addresses.size(); ++i)
-                    out << (i ? ", " : "") << '"' << loc.proxy.addresses[i].key << loc.proxy.rewrite << '"';
-                out << "]\n";
-                print_fcgi(out, "proxy", loc.proxy);
-                out << "proxy.host = \"" << loc.proxy.host << "\"\nproxy.forwarded = \"" << loc.proxy.forwarded
-                    << "\"\nproxy.redirects = \"" << (loc.proxy.rewrite_redirects ? "rewrite" : "pass")
-                    << "\"\nproxy.upgrade = " << (loc.proxy.upgrade ? "true" : "false")
-                    << "\nproxy.tunnel_timeout = " << loc.proxy.tunnel_timeout_s << "\n";
-                for (const auto& a : loc.proxy.addresses)
-                    if (a.tls) {
-                        out << "proxy.tls = { verify = " << (loc.proxy.tls.verify ? "true" : "false") << ", server_name = \""
-                            << loc.proxy.tls.server_name << "\", ca = \"" << loc.proxy.tls.ca_file << "\" }\n";
-                        break;
-                    }
-                if (!loc.proxy.set_headers.empty()) {
-                    out << "proxy.request_headers = {";
-                    for (std::size_t i = 0; i < loc.proxy.set_headers.size(); ++i)
-                        out << (i ? ", " : " ") << '"' << loc.proxy.set_headers[i].first << "\" = \""
-                            << loc.proxy.set_headers[i].second << '"';
-                    out << " }\n";
-                }
-                if (!loc.proxy.hide.empty()) print_list(out, "proxy.hide", loc.proxy.hide);
+                print_list(out, "upstream", origins(loc.proxy));
+                print_upstream(out, "proxy", loc.proxy, site);
             }
             if (loc.priority) out << "priority = true\n";
             out << "methods = [\"";  // the Allow value's names as the list the key takes

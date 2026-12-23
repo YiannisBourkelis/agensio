@@ -2,6 +2,17 @@
 
 ## 0.1.0-alpha.168 (unreleased)
 
+- **What `agensio -t --explain` prints loads, and gives the same site** (the test VPS's report on
+  alpha.167, F4). A proxied location was printed as a table with FastCGI keys in it (`socket`,
+  `keep_conn`, `path_info`) followed by lines such as `proxy.host = "pass"`, which TOML refuses, and `pool`,
+  `max_idle`, `idle_timeout`, `max_fails` and `fail_timeout` were missing. It is one `proxy = { ... }` now, with
+  every key of that table at the value in effect and no other; a CGI location likewise. The site lines that
+  were left out are printed too: `max_body_size`, `hsts`, `default`, `trusted_proxies`, a site's own
+  `protocols`, `response_headers_baseline` where `app` turns it on, and the keys of a php-fpm pool agensio
+  generates (`children`, `memory_limit`, ...) in place of its socket, so a copy of a site with `user` keeps
+  its pool. An application behind the proxy is printed on `app = "proxy"` with its `upstream`, so a site
+  without a `root` loads as well. Values that hold quotation marks are written so that they load. No answer
+  changes.
 - **A location's `path` is a folder** (from the test VPS's report on alpha.167, F3). `path = "/svc"` took
   every path beginning with those letters, `/svcx` and `/svc-old/` too, where every other path of the
   configuration (`refuse`, the access rules, redirects, response headers) covers whole names. It takes
