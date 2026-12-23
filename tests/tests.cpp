@@ -8563,6 +8563,20 @@ static void test_control_sites() {
     CHECK(needs[0].field == "https" && needs[1].field == "root" && needs[2].field == "app" && needs[3].field == "user" && needs[3].suggestion == "shop");
     CHECK(json::parse(R"({"https":"auto"})", body, err) && (apply_request(body, cfg, spec, err), err.find("acme") != std::string::npos));
     err.clear();
+    // A site keeps the name it was made with (2026-12-23): an update to another one was answered ok, wrote it into the
+    // old name's file, and neither name was a managed site after. Its own name in the request is no change.
+    {
+        SiteSpec named;
+        named.domain = "shop.test";
+        std::string why;
+        CHECK(json::parse(R"({"domain":"other.test"})", body, why));
+        (void)apply_request(body, cfg, named, why);
+        CHECK(why.find("a site keeps the name it was made with, shop.test") != std::string::npos && named.domain == "shop.test");
+        why.clear();
+        CHECK(json::parse(R"({"domain":"shop.test"})", body, why));
+        (void)apply_request(body, cfg, named, why);
+        CHECK_EQ(why, std::string());
+    }
     // listen_tls / listen_plain: one address, host:port with an IP host, refused before anything else
     // sees it (the alpha.123 report: a dry run said ok to "nonsense", and listen_unbound's run_as_root put
     // a list written as one value into the main file's line); "" is the server's, a good one is stored as

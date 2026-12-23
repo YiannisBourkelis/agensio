@@ -1115,6 +1115,13 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         for (std::size_t i = 0; i < fields.size(); ++i) error += (i ? ", " : " ") + std::string(fields[i]);
         return needs;
     }
+    // Its file, log and environment are named after it: an update that wrote another name into the file was answered ok,
+    // and the site could not be found by the tools again (2026-12-23).
+    if (has_key(body, "domain") && !spec.domain.empty() && body.get("domain") != spec.domain) {
+        error = "domain: a site keeps the name it was made with, " + spec.domain + ", which its file, its log and its environment have too; to answer for another name "
+                "give aliases, and canonical for the name visitors end on, or make a new site with site-create";
+        return needs;
+    }
     if (has_key(body, "domain")) spec.domain = body.get("domain");
     if (!valid_domain(spec.domain)) {
         error = "domain must be a host name such as example.com (lower-case letters, digits, hyphens, dots)";

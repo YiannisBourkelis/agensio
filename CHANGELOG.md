@@ -41,6 +41,10 @@
   copy of Drupal's preset with it, because the check asked about a file of that very name. It asks about
   a name no pattern can write now. The same probe took `/media/**/x.php` for a pattern that keeps every
   script out of a directory of `rules.only_endings`; such a site is asked for `/media/**/*.php` again.
+- **An update no longer renames a site.** `site_update` took `domain` with another name, answered ok and
+  wrote it into the file of the old one: the site then answered for the new name, and no command could
+  change it again under either ("not managed by agensio ctl"). It is refused with what to do instead,
+  `aliases` and `canonical` or a new site, and the tool no longer offers the field.
 
 ## 0.1.0-alpha.166 (2026-12-23)
 
