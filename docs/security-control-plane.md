@@ -223,6 +223,64 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-23, the release check of 0.1.0-alpha.165, on 77d4282c: the eleven suites and the release workflow's jobs
+before the tag, the rest after it, the owner having tagged first so that the test VPS could start (the series
+since alpha.164, steps 3 to 5 of `docs/design-refusals.md`: what a site never answers is `refuse`'s alone, a
+managed site's own copy of a preset, approval for a pattern taken out; a `.php` that no location runs is 404 on
+a site with PHP; notes and health findings from the test VPS's report on alpha.164). No finding. The release
+build: unit, integration (952 checks, the cookbook, the rewrite suite, isolation, `shared-pool.sh`,
+`proxy-streaming.sh`, `h3-attacks.py` and the rest inside it), reload (33), pools (29), provision (69), tasks
+(155), control (33), install (31), trash (27), files (30), site-user (30), protection (33), auth (59, in
+`agensio-devbox:php`), Kanboard's installation (10), isolation (53) and Pebble (21) pass; the builds without
+OpenSSL, without libxcrypt, without libbrotli and without libzstd link and pass their unit tests. The sanitizer
+build (`build-asan`, GCC 14): unit, integration, reload (33) and Pebble (21) clean, with `log_path` set and no
+report written; `scripts/asan-root-check.sh`, the nine root suites (pools 29, provision 69, tasks 155, control
+33, install 31, trash 28, files 30, site-user 30, protection 33), clean. `scripts/tsan-check.sh` was not run:
+nothing in the series touches what two threads share. The release workflow's jobs (`scripts/release-check.sh`):
+packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10,
+all passing, 101 compiler warnings on Arch. `scripts/fuzz-all.sh -t 300`, every target (twenty-eight,
+twenty-four at once, one process each): 0.65 G runs, no finding. The A/B against alpha.164 in the devbox:
+`bench/ab.sh v0.1.0-alpha.164 -2 -P -A -C -r 3` (`ab-20261222-234728.md`) 0.935 to 1.067; `-3 -r 3`
+(`ab-20261223-001401.md`) the HTTP/3 rows 0.994, 1.004, 1.039 and 1.001, the static rows 0.983 to 1.006 but for
+the plain 10 MB file. Three rows read above 1.03. The plain 10 MB file, 1.067 and 1.057: counted over eight
+rounds with the base a second time beside it (`big-file-20261223-002515.md`) 0.997 of the CPU and 0.999 of the
+kernel's instructions, the base against itself 0.992, so the row's own swing. HTTP/3 at sixty-four streams,
+1.039: 0.974 in the layout check. A Grav theme's file, 1.042: one round of three (3.17 us beside 2.85 and 2.88),
+not counted apart. The code-layout check (`bench/layout.sh`, eleven copies of each binary, the server pinned
+alone on a core, `layout-20261223-001927.md`): 0.956 and 0.974 of alpha.164's cycles on the HTTP/3 rows at ten
+and sixty-four streams, 1.009 on h2c, the same instructions.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 13.67 M | 694 | clean |
+| fuzz_auth_users | 13.52 M | 497 | clean |
+| fuzz_chunked | 110.11 M | 63 | clean |
+| fuzz_compressed_body | 0.56 M | 606 | clean |
+| fuzz_cron_lines | 9.57 M | 120 | clean |
+| fuzz_dotenv | 1.17 M | 2359 | clean |
+| fuzz_fcgi | 59.48 M | 96 | clean |
+| fuzz_fields | 3.15 M | 588 | clean |
+| fuzz_h2_bodies | 0.03 M | 9772 | clean |
+| fuzz_h2_conn | 0.64 M | 12614 | clean |
+| fuzz_hpack | 2.28 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.34 M | 466 | clean |
+| fuzz_http_head | 58.33 M | 152 | clean |
+| fuzz_json | 5.74 M | 553 | clean |
+| fuzz_linre | 0.08 M | 2625 | clean |
+| fuzz_log_line | 4.56 M | 767 | clean |
+| fuzz_parser | 39.46 M | 281 | clean |
+| fuzz_path | 8.23 M | 236 | clean |
+| fuzz_php_constraint | 11.63 M | 757 | clean |
+| fuzz_qpack | 7.20 M | 646 | clean |
+| fuzz_quic_conn | 0.38 M | 1885 | clean |
+| fuzz_quic_packet | 19.48 M | 217 | clean |
+| fuzz_redirect | 4.80 M | 1240 | clean |
+| fuzz_refuse | 1.97 M | 1174 | clean |
+| fuzz_response_headers | 0.24 M | 5225 | clean |
+| fuzz_rewrite | 0.11 M | 3620 | clean |
+| fuzz_sql_scan | 8.63 M | 158 | clean |
+| fuzz_transport_params | 264.36 M | 211 | clean |
+
 2026-12-22, the release check of 0.1.0-alpha.164, before the tag, on 42addda2 and the bench scripts' commit
 after it (the series since alpha.163, from the test VPS's report on it and the first two steps of
 `docs/design-refusals.md`: a suffix location takes its ending in any case and with trailing dots; a prefix

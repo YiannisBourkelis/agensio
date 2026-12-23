@@ -1,0 +1,7 @@
+# started on Wed Dec 23 00:25:32 2026
+
+1667.02,msec,task-clock,1667023916,100.00,0.823,CPUs utilized
+44352521,,instructions:u,1667023916,100.00,0.91,insn per cycle
+17878181037,,instructions:k,1667023916,100.00,2.08,insn per cycle
+48777676,,cycles:u,1667023916,100.00,,
+8606164200,,cycles:k,1667023916,100.00,,
