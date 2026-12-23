@@ -1481,7 +1481,7 @@ PYT
 # the trash; what does not: hsts, a redirect or canonical to the site's own domain, a new static site; a secret
 # handed out once, by id; an install the dry run refuses is never stored.
 mkdir -p bench/tmp/sites/g3.test/web bench/tmp/sites/g3php/web; echo '<?php echo 1;' > bench/tmp/sites/g3php/web/index.php
-check "approvals, step 3: what waits and what does not" "201 200 202-diff 202-redirect 200 202-alias 200 202-canonical 200 202-widen 200 200 202-refuse 202-env-names 202-reveal secret-by-id-once 202-user password-by-id-once 400-no-store 202-php-root 202-trash" \
+check "approvals, step 3: what waits and what does not" "201 200 202-diff 202-redirect 200 202-alias 200 202-canonical 202-taken 200 202-taken 202-widen 200 200 202-refuse 202-env-names 202-reveal secret-by-id-once 202-user password-by-id-once 400-no-store 202-php-root 202-trash" \
   "$(python3 - "$BIN" "$CS" "$ROOT" <<'PYT'
 import json, subprocess, sys
 binary, sock, root = sys.argv[1:4]
@@ -1509,11 +1509,19 @@ st, _ = api("POST", "/v1/sites/g3.test", {"redirects": [{"from": "/go", "to": "h
 st, d = api("POST", "/v1/sites/g3.test", {"aliases": ["elsewhere.example"], "redirects": [{"from": "/go", "to": "https://elsewhere.example/", "status": 302}], "confirm": True, "reason": "r"})
 out.append("202-alias" if st == 202 and "another host" in " ".join(d.get("needs_approval", [])) else str(st) + str(d)[:200])
 api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
-st, _ = api("POST", "/v1/sites/g3.test", {"aliases": ["elsewhere.example", "www.g3.test"], "confirm": True, "reason": "r"}); out.append(str(st))
+st, _ = api("POST", "/v1/sites/g3.test", {"redirects": [], "aliases": ["elsewhere.example", "www.g3.test"], "confirm": True, "reason": "r"}); out.append(str(st))
 st, d = api("POST", "/v1/sites/g3.test", {"canonical": "elsewhere.example", "confirm": True, "reason": "r"})
 out.append("202-canonical" if st == 202 and "another host: canonical elsewhere.example" in " ".join(d.get("needs_approval", [])) else str(st) + str(d)[:200])
 api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
-st, _ = api("POST", "/v1/sites/g3.test", {"canonical": "www.g3.test", "confirm": True, "reason": "r"}); out.append(str(st))
+# The other way round: a site that redirects to its own domain takes a name outside it, whichever comes last (alpha.167).
+gone = "sends the visitors of elsewhere.example, outside the site's domain g3.test, to www.g3.test"
+st, d = api("POST", "/v1/sites/g3.test", {"canonical": "www.g3.test", "confirm": True, "reason": "r"})
+out.append("202-taken" if st == 202 and d.get("needs_approval") == [gone] else str(st) + str(d)[:200])
+api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
+st, _ = api("POST", "/v1/sites/g3.test", {"aliases": ["www.g3.test"], "canonical": "www.g3.test", "confirm": True, "reason": "r"}); out.append(str(st))
+st, d = api("POST", "/v1/sites/g3.test", {"aliases": ["elsewhere.example", "www.g3.test"], "confirm": True, "reason": "r"})
+out.append("202-taken" if st == 202 and d.get("needs_approval") == [gone] else str(st) + str(d)[:200])
+api("POST", "/v1/approvals/" + d.get("id", "x") + "/reject", {})
 st, _ = api("POST", "/v1/sites/g3.test", {"canonical": "", "aliases": [], "confirm": True, "reason": "r"})
 st, d = api("POST", "/v1/sites/g3.test", {"rules": {"restricted": [{"path": "/admin/", "allow": ["10.0.0.1", "10.0.0.2"]}]}, "confirm": True, "reason": "w"})
 out.append("202-widen" if st == 202 and "widens the address rule on /admin to 10.0.0.2" in " ".join(d.get("needs_approval", [])) else str(st) + " ".join(d.get("needs_approval", [])))

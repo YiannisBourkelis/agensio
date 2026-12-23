@@ -4626,10 +4626,11 @@ the commands here: `site-install`, `site-copy`, `site-env-set`, `site-env --reve
 `site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` that
 changes `app`, `root`, `served_dir` or which scripts run (`entry_points`, `script_dirs`, the front
 controller), changes `upstream`, sets `canonical` or a redirect to a host other than the site's
-domain, that name with or without `www.` or a name below it (one in `aliases` too), removes or widens
+domain, that name with or without `www.` or a name below it (one in `aliases` too), gives a site that
+redirects to a host an alias outside that domain (or a redirect to one that has such an alias), removes or widens
 a password or address rule, takes a pattern out of `rules.refuse` or serves more endings in
 `rules.only_endings`; a `site-create` only when a static or PHP site's root is not empty, its upstream
-is off this host, or `canonical` or a redirect leaves. Typed at a terminal, such a command asks for
+is off this host, `canonical` or a redirect leaves, or one sends an alias of another domain here. Typed at a terminal, such a command asks for
 the code at once.
 
 **The site's environment.** An application reads settings and secrets from its

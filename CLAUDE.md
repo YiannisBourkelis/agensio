@@ -1088,7 +1088,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   password once by id), the trash's deletes, and a `site_update` judged against the managed spec
   (`ApprovalContext`: `app`/`root`/`served_dir`/entry points/front controller changed, `upstream`
   changed, a redirect or `canonical` to a host not the site's own (`own_host`: its domain, `www.` or not, names below
-  it; an alias is not since alpha.167), a protection removed or widened, since alpha.165 a pattern
+  it; an alias is not since alpha.167), an alias outside that domain on a site that redirects to a host, whichever
+  comes last (alpha.167), a protection removed or widened, since alpha.165 a pattern
   taken out of `rules.refuse` that nothing left covers, `refusals_removed`, or more endings in
   `rules.only_endings`, `endings_widened`, since alpha.166 any change of rules `check_rules` does not read,
   another version's; a copy of the same application's preset is free) or a `site_create`

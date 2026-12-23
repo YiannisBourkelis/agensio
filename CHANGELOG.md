@@ -57,8 +57,15 @@
   asked about at all. The site's own hosts are now the domain it was made with, that name with or
   without `www.`, and names below it; any other host waits, on `site-create` and `site-update`. A
   redirect to `shop.a.example` no longer waits, an exact redirect made one for everything below its path
-  does, and an alias alone, which sends nobody anywhere, is still made at once. What a site already has
-  is not asked about again.
+  does, and an alias alone, on a site that redirects nobody, is still made at once. What a site already
+  has is not asked about again.
+- **A name of another domain on a site that redirects waits for a code too** (security). The way round the
+  item above: once `a.example` was disabled, or had given an alias up, a new site `evil.example` with
+  `a.example` in its `aliases` and `canonical = "evil.example"` sent that name's visitors on, and both
+  were its own names. A site with a `canonical`, or a redirect to a host, now waits when it takes a name
+  outside its own domain, and one that has such a name when it starts to redirect, whichever comes last.
+  It also asks for one code where `example.com` honestly takes `example.org` and sends it home. Names of
+  the domain, a redirect to a path, and an alias on a site that does not redirect are made at once.
 - **A dry run says that the server cannot load the certificate.** `site-create` and `site-update` with
   your own certificate and `--dry-run` answered `ok` when the file was no certificate, the key another
   certificate's, or either one a file the server's account cannot read; the change itself was then

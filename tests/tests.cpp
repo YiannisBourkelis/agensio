@@ -13656,11 +13656,33 @@ static void test_pending_changes() {
         control::ApprovalContext nctx = ctx;
         nctx.current = &named;
         CHECK(!free(out, nctx) && !free(R"({"canonical":"evil.example"})", nctx));
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["Evil.example"],"canonical":"Evil.example"})", ctx) ==
+        control::SiteSpec plain = cur;  // a site that redirects nobody: a name to answer for sends nobody away
+        plain.aliases = {"www.a.test"};
+        plain.redirects = json::Value();
+        control::ApprovalContext pctx = ctx;
+        pctx.current = &plain;
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["Evil.example"],"canonical":"Evil.example"})", pctx) ==
               "redirects the visitors of the site's other names to another host: canonical evil.example | ");
-        CHECK(free(R"({"aliases":["evil.example"]})", ctx));  // a name to answer for sends nobody away
+        CHECK(free(R"({"aliases":["evil.example"]})", pctx));
+        // One that redirects does, once it takes a name outside its domain (2026-12-23): the visitors of a name another
+        // site gave up would end on this one. Whichever of the two comes last is asked about, once.
+        const std::string taken = "sends the visitors of other.example, outside the site's domain a.test, to www.a.test | ";
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","Other.example"],"canonical":"WWW.a.test"})", pctx) == taken);
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","other.example"],"redirects":[{"from":"/","to":"https://www.a.test/","status":301},{"from":"/x","to":"https://www.a.test/y","status":301}]})", pctx) == taken);
+        plain.aliases = {"www.a.test", "other.example"};
+        CHECK(reasons("/v1/sites/a.test", "", R"({"canonical":"www.a.test"})", pctx) == taken);
+        CHECK(free(R"({"redirects":[{"from":"/p","to":"/q","status":301}]})", pctx) && free(R"({"aliases":["www.a.test"],"canonical":"www.a.test"})", pctx));
+        plain.canonical = "www.a.test";  // as it is: free, and so is another change, a name taken away or no canonical
+        CHECK(free(R"({"canonical":"www.a.test","aliases":["other.example","www.a.test"]})", pctx) && free(R"({"hsts":true})", pctx) &&
+              free(R"({"aliases":["www.a.test","shop.a.test"]})", pctx) && free(R"({"canonical":""})", pctx));
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","other.example","*.third.example","fourth.example"]})", pctx) ==
+              "sends the visitors of *.third.example, fourth.example, outside the site's domain a.test, to www.a.test | ");
+        // A redirect elsewhere approved once is no approval for the visitors of a name that comes later.
+        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["other.example"]})", ctx) ==
+              "sends the visitors of other.example, outside the site's domain a.test, to b.example | ");
+        CHECK(free(R"({"aliases":["b.example"]})", ctx));  // the host it sends them to: where they asked to go
         for (const char* own : {"a.test", "www.a.test", "WWW.A.test", "shop.a.test", ""})
-            CHECK(free(("{\"canonical\":\"" + std::string(own) + "\"}").c_str(), nctx));
+            CHECK(free(("{\"canonical\":\"" + std::string(own) + "\"}").c_str(), ctx));
         CHECK(free(R"({"redirects":[{"from":"/new","to":"https://shop.a.test:8443/x","status":301}]})", ctx));
         for (const char* other : {"https://xa.test/", "https://a.test.evil.example/", "https://a.test@evil.example/", "https://test/", "https://a.test./"})
             CHECK(!free(("{\"redirects\":[{\"from\":\"/new\",\"to\":\"" + std::string(other) + "\",\"status\":301}]}").c_str(), ctx));
@@ -13668,6 +13690,7 @@ static void test_pending_changes() {
         CHECK(free(R"({"canonical":"evil.example"})", nctx) && !free(R"({"canonical":"other.example"})", nctx));
         control::SiteSpec www = cur;  // a site made with its www name: the bare one is its own, the bare one's other names are not
         www.domain = "www.b.test";
+        www.aliases.clear();
         nctx.current = &www;
         CHECK(free(R"({"canonical":"b.test"})", nctx) && !free(R"({"canonical":"shop.b.test"})", nctx) && !free(R"({"canonical":"a.test"})", nctx));
         // A rule for one path made one for everything below it is another redirect; the other way round is not.
@@ -13679,6 +13702,9 @@ static void test_pending_changes() {
         CHECK(free(R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301,"match":"exact"}]})", ctx));
         CHECK(!reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["evil.example"],"canonical":"evil.example","app":"static"})").empty());
         CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["www.n.test"],"canonical":"www.n.test","app":"static"})").empty());
+        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["a.test"],"canonical":"n.test","app":"static"})") ==
+              "sends the visitors of a.test, outside the site's domain n.test, to n.test | ");
+        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["a.test"],"app":"static"})").empty());
     }
     // Rewrite rules (docs/design-rewrite.md, decision 5): any change waits, the same list or none where there was none is free.
     const std::string rewrites_reason =

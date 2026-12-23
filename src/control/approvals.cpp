@@ -745,9 +745,10 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         // since it decides which file or script answers an address, and unlike a redirect the visitor sees
         // no sign of it. A list that means what the site has now (as given, or as site_show writes it), or
         // none on a new site, is free.
-        bool rewrites_given = false;
-        for (const auto& [k, v] : body.members()) rewrites_given = rewrites_given || k == "rewrites";
-        if (rewrites_given) {
+        const auto given = [&](std::string_view key) {
+            return std::any_of(body.members().begin(), body.members().end(), [&](const auto& m) { return m.first == key; });
+        };
+        if (given("rewrites")) {
             const json::Value& r = body["rewrites"];
             const bool none = r.is_null() || (r.is_array() && r.items().empty());
             const bool had = cur && !cur->rewrites.items().empty();
@@ -761,19 +762,35 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
                               "sees no sign of it");
         }
         const std::string_view domain = cur ? std::string_view(cur->domain) : create ? body.get("domain") : std::string_view();
-        for (const auto& rule : body["redirects"].items()) {
+        // Where the site sends its visitors: elsewhere is asked about, and to its own domain when it takes a name outside
+        // that, or has one and starts to redirect: the visitors of a name another site gave up would end here (2026-12-23).
+        std::vector<std::string> names_had, outside;
+        for (const auto& a : cur ? cur->aliases : std::vector<std::string>{}) names_had.push_back(lower(a));
+        for (const auto& a : given("aliases") ? strings_of(body["aliases"]) : names_had)
+            if (!own_host(domain, lower(a))) outside.push_back(lower(a));
+        const auto judge = [&](const std::string& host, bool had, const std::string& elsewhere) {
+            if (!had && !own_host(domain, host)) return out.push_back(elsewhere);
+            std::string names;
+            for (const std::string& a : outside)
+                if (a != host && !(had && contains(names_had, a))) names += (names.empty() ? "" : ", ") + a;
+            const std::string line = "sends the visitors of " + names + ", outside the site's domain " + std::string(domain) + ", to " + host;
+            if (!names.empty() && !contains(out, line)) out.push_back(line);
+        };
+        const json::Value none;
+        const json::Value& rules_had = cur ? cur->redirects : none;
+        for (const auto& rule : (given("redirects") ? body["redirects"] : rules_had).items()) {
             const std::string to(rule.get("to"));
             const std::string host = url_host(to);
-            if (host.empty() || own_host(domain, host)) continue;
-            bool had = false;
-            if (cur)  // the same rule, and not an exact path become everything below it
-                for (const auto& old : cur->redirects.items())
-                    had = had || (old.get("from") == rule.get("from") && old.get("to") == to && (old.get("match") != "exact" || rule.get("match") == "exact"));
-            if (!had) out.push_back("redirects " + std::string(rule.get("from")) + " to another host: " + to);
+            if (host.empty()) continue;  // a path: the visitor stays on the name asked for
+            bool had = false;  // the same rule, and not an exact path become everything below it
+            for (const auto& old : rules_had.items())
+                had = had || (old.get("from") == rule.get("from") && old.get("to") == to && (old.get("match") != "exact" || rule.get("match") == "exact"));
+            judge(host, had, "redirects " + std::string(rule.get("from")) + " to another host: " + to);
         }
         // canonical sends every other name of the site to that one (docs/redirects.md 3).
-        if (const std::string to = lower(body.get("canonical")); !to.empty() && !own_host(domain, to) && !(cur && cur->canonical == to))
-            out.push_back("redirects the visitors of the site's other names to another host: canonical " + to);
+        const std::string name_had = cur ? cur->canonical : std::string();
+        if (const std::string to = given("canonical") ? lower(body.get("canonical")) : name_had; !to.empty())
+            judge(to, to == name_had, "redirects the visitors of the site's other names to another host: canonical " + to);
     }
     // One line each, wherever shown: a reason carries names from the request and from the site's tree (F2).
     for (auto& line : out) line = escape_line(line);

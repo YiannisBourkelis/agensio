@@ -324,8 +324,10 @@ agensio ctl site-update example.com --canonical example.com --yes --reason "the 
 ```
 
 The domain, its `www.` form and names below it need no more than that. An alias of another domain
-(`example.org` on `example.com`) sends visitors there, so it waits for a person's code from an
-authenticator app ([approvals.md](../approvals.md)).
+(`example.org` on `example.com`) is different: whether `canonical` names it, or it is one of the names
+sent to `example.com`, visitors of one domain end on another, so the change waits for a person's code
+from an authenticator app ([approvals.md](../approvals.md)). An alias of another domain on a site with no
+`canonical` and no redirect to a host needs none.
 
 **MCP:** `site_create` or `site_update` with `canonical` = `"www.example.com"` (`""` clears it).
 
