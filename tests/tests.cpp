@@ -21683,6 +21683,8 @@ static void test_suffix_never_asked() {
     auto location = [](const char* path, const char* more) { return std::string("[[site.location]]\npath = \"") + path + "\"\n" + more; };
     const std::string proxied = location("/", "upstream = \"http://127.0.0.1:18529\"\n");
     const std::string deny_sql = location(".sql", "match = \"suffix\"\nhandler = \"deny\"\n"), deny_php = location(".php", "match = \"suffix\"\nhandler = \"deny\"\n");
+    const std::string css_files = location(".css", "match = \"suffix\"\nroot = \"w\"\n");
+    const std::string entry = location("/index.php", "match = \"exact\"\nhandler = \"fastcgi\"\n");
     auto notes = [&](const std::string& text, std::string* fix = nullptr) {
         std::ofstream(dir / "a.toml") << text;
         std::string out;
@@ -21709,9 +21711,18 @@ static void test_suffix_never_asked() {
     // The report's site, and the pattern that does what the deny did.
     says(head + deny_sql + proxied, {"warning: a.test: ", ".sql", "location /", "\"proxy\"", "refuse = [\"*.sql\"]"});
     CHECK_EQ(notes(head + "refuse = [\"*.sql\"]\n" + deny_sql + proxied), std::string());
-    // Asked as before where "/" is files, and where a longer prefix alone runs something.
+    // Asked everywhere where "/" is files. A longer prefix that runs something takes its own paths from a deny, which is
+    // told as information (the alpha.165 report, F4): to leave them to the application may be what was meant.
     CHECK_EQ(notes(head + deny_sql), std::string());
-    CHECK_EQ(notes(head + deny_sql + location("/api/", "upstream = \"http://127.0.0.1:18529\"\n")), std::string());
+    const std::string api = location("/api/", "upstream = \"http://127.0.0.1:18529\"\n"), live = location("/live/", "upstream = \"http://127.0.0.1:18530\"\n");
+    says(head + deny_sql + api, {"info: a.test: the location .sql (handler = \"deny\") answers 404 but not below /api/: what runs there takes every path below it, a .sql path too", "refuse = [\"*.sql\"]"});
+    says(head + deny_sql + api + live, {"info: ", "not below /live/, /api/: "});
+    says(head + php + entry + deny_php + api, {"info: ", "not below /api/", "/index.php", "/**/*.php"});  // "*.php" would refuse the script that runs
+    CHECK_EQ(notes(head + "refuse = [\"*.sql\"]\n" + deny_sql + api), std::string());
+    CHECK_EQ(notes(head + "refuse = [\"/api/**/*.sql\"]\n" + deny_sql + api), std::string());
+    CHECK_EQ(notes(head + css_files + api), std::string());  // files of an ending beside an application: how such a site is written
+    CHECK_EQ(notes(head + php + entry + api), std::string());  // agensio's own deny of every other .php
+    CHECK_EQ(notes(head + "app = \"wordpress\"\n" + php + api), std::string());
     // One directory of files left: the deny answers there and nowhere else, which its line does not say.
     says(head + deny_sql + location("/assets/", "root = \"w\"\n") + proxied, {"warning: ", "below /assets/ alone", "refuse = [\"*.sql\"]"});
     // app = "node" proxies "/": what its preset refuses stays refused, the site's own .php deny is not asked.
@@ -21721,11 +21732,9 @@ static void test_suffix_never_asked() {
     CHECK_EQ(notes(node + deny_sql), std::string());
     // One that answers with files or runs scripts is told as information, and only when no path is left to it:
     // a directory of files beside the application is how such a site is written.
-    const std::string css_files = location(".css", "match = \"suffix\"\nroot = \"w\"\n");
     says(node + css_files, {"info: ", "no path reaches", ".css", "location /", "path = \"/assets/\""});
     CHECK_EQ(notes(node + css_files + location("/assets/", "root = \"w\"\n")), std::string());
     // An entry point beside it: "*.php" would refuse the script the site runs, so another line is offered.
-    const std::string entry = location("/index.php", "match = \"exact\"\nhandler = \"fastcgi\"\n");
     says(head + php + entry + deny_php + proxied, {"warning: ", "*.php", "/index.php", "/**/*.php"});
     CHECK(notes(head + php + entry + deny_php + proxied).find("refuse = [\"*.php\"]") == std::string::npos);
     // A preset's own, named as the preset's: WordPress behind a "/" of the site's that is proxied runs no script but there.
@@ -21756,6 +21765,11 @@ static void test_suffix_never_asked() {
         bool said = false;
         for (const AccessNotice& n : access_notices(c)) said = said || (n.code == "suffix_location_not_asked" && n.severity == "warning" && n.site == "m.test" && n.text.find("m.test.root.toml") != std::string::npos);
         CHECK(said);
+        // Below /api/ alone it is agensio's own line, written for entry_points, and nothing is said of it.
+        std::ofstream(dir / "sites.d" / "m.test.root.toml") << "site = \"m.test\"\n[[location]]\npath = \"/api/\"\nupstream = \"http://127.0.0.1:18529\"\n";
+        const Config below = load_config(dir / "m.toml");
+        CHECK(below.held_back.empty() && below.sites[0].managed && Router::location(below.sites[0], "/api/x.php").kind == HandlerKind::proxy);
+        for (const AccessNotice& n : access_notices(below)) CHECK(n.code != "suffix_location_not_asked");
         // Health says it with the same words and its own fix; path_check names the location that was not asked.
         std::string perr;
         const json::Value v = control::path_check(c, c.sites[0], "/x.php", perr);

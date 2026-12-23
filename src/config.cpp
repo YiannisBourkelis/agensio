@@ -4429,34 +4429,53 @@ static bool kernel_routes_families(const Config& cfg) {
 // its scripts are in) runs something and takes its whole subtree (Router::location; the alpha.164 report,
 // F1). A deny is the one that matters: its line says 404 and the application answers. The others are told
 // only when no path is left to them: beside a directory of files they are how such a site is written.
-// Nothing is said of agensio's own (deny_other_php), whose line nobody wrote.
+// Where "/" is files and a longer prefix runs something (a proxied /api/), a deny the site wrote is not asked
+// below it (the alpha.165 report, F4): information, since to leave those paths to the application may be meant.
+// Nothing is said of agensio's own (deny_other_php, a managed file's beside its entry points), whose line nobody wrote.
 static void suffix_notices(const SiteConfig& site, std::vector<AccessNotice>& out) {
     std::string scratch;
+    // What refuses an ending everywhere, or, where the pattern would refuse a script the site runs, in the directories meant.
+    auto pattern_for = [&](const LocationConfig& s) {
+        RefusePattern p;
+        const LocationConfig* runs = nullptr;  // an entry point the pattern would refuse with the rest
+        if (refuse::compile("*" + s.path, p).empty())
+            for (const LocationConfig& e : site.locations)
+                if (!runs && e.exact && e.kind != HandlerKind::static_ && refuse::segment_matches(p.tail.front(), std::string_view(e.path).substr(e.path.rfind('/') + 1))) runs = &e;
+        return runs ? "refuse = [\"*" + s.path + "\"] would refuse " + runs->path + ", which the site runs: name the directories, refuse = [\"/DIR/**/*" + s.path +
+                          "\"] (managed: rules.refuse), or leave those paths to what answers them now"
+                    : "refuse = [\"*" + s.path + "\"] (managed: rules.refuse) answers 404 for them wherever they are, and the location can go";
+    };
     for (const LocationConfig& s : site.locations) {
         if (!s.suffix || s.origin == kAgensioOrigin) continue;
+        const bool deny = s.handler == "deny";
         const std::string path = (s.script_dir.empty() ? "/" : s.script_dir) + "x" + s.path;
         const LocationConfig& taker = Router::location(site, path);
+        // The directories for which `asked` says yes, given the directory and what takes a path of this ending below it.
+        auto directories = [&](auto asked) {
+            std::string all;
+            for (const LocationConfig& p : site.locations)
+                if (s.script_dir.empty() && !p.exact && !p.suffix && asked(p, Router::location(site, p.path + "x" + s.path)) && !refuse::decide(site, p.path + "x" + s.path, scratch))
+                    all += (all.empty() ? "" : ", ") + p.path;
+            return all;
+        };
+        if (&taker == &s && deny && !(site.managed && s.origin.empty())) {
+            const std::string apart = directories([](const LocationConfig& p, const LocationConfig& to) { return &to == &p && p.kind != HandlerKind::static_; });
+            if (!apart.empty())
+                out.push_back({"suffix_location_not_asked", "info", site.server_names.front(),
+                               site.server_names.front() + ": the location " + s.path + " (handler = \"deny\") answers 404 but not below " + apart +
+                                   ": what runs there takes every path below it, a " + s.path + " path too",
+                               "nothing to change if that is what is meant; if not, " + pattern_for(s)});
+        }
         if (taker.exact || taker.suffix || taker.kind == HandlerKind::static_ || refuse::decide(site, path, scratch)) continue;
-        std::string below;  // the directories of files, where it is asked
-        for (const LocationConfig& p : site.locations)
-            if (s.script_dir.empty() && !p.exact && !p.suffix && &Router::location(site, p.path + "x" + s.path) == &s && !refuse::decide(site, p.path + "x" + s.path, scratch))
-                below += (below.empty() ? "" : ", ") + p.path;
-        const bool deny = s.handler == "deny";
+        const std::string below = directories([&](const LocationConfig&, const LocationConfig& to) { return &to == &s; });  // of files, where it is asked
         if (!deny && !below.empty()) continue;
         const std::string preset = s.origin.starts_with("preset:") ? "the " + site.app + " preset's " : "the ";
         const std::string takes = "the location " + location_name(taker) + " runs something (handler = \"" + taker.handler + "\") and takes every path below it";
         AccessNotice n{"suffix_location_not_asked", deny ? "warning" : "info", site.server_names.front(), {}, {}};
         if (deny) {
-            RefusePattern p;
-            const LocationConfig* runs = nullptr;  // an entry point the pattern would refuse with the rest
-            if (refuse::compile("*" + s.path, p).empty())
-                for (const LocationConfig& e : site.locations)
-                    if (!runs && e.exact && e.kind != HandlerKind::static_ && refuse::segment_matches(p.tail.front(), std::string_view(e.path).substr(e.path.rfind('/') + 1))) runs = &e;
             n.text = n.site + ": " + preset + "location " + s.path + " (handler = \"deny\") answers 404 " + (below.empty() ? "for no path" : "below " + below + " alone") + ": " + takes +
                      ", so " + (below.empty() ? "a " : "any other ") + s.path + " path is answered there";
-            n.fix = runs ? "refuse = [\"*" + s.path + "\"] would refuse " + runs->path + ", which the site runs: name the directories, refuse = [\"/DIR/**/*" + s.path +
-                               "\"] (managed: rules.refuse), or leave those paths to what answers them now"
-                         : "refuse = [\"*" + s.path + "\"] (managed: rules.refuse) answers 404 for them wherever they are, and the location can go";
+            n.fix = pattern_for(s);
         } else {
             n.text = n.site + ": no path reaches " + preset + "location " + s.path + " (handler = \"" + s.handler + "\"): " + takes;
             n.fix = "for it to answer in a directory, write that directory as a location of files (path = \"/assets/\"); otherwise remove it";

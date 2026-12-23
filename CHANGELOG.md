@@ -32,6 +32,11 @@
   directory alone, or beside exact scripts, left `/` a 403 with nothing said: `-t`, the error log
   and health name the location that takes `/index.php` and the line that has PHP run it. The first
   name of the list is judged, and nothing of the answers changes.
+- **A deny that a proxied directory takes paths from is said** (the test VPS's report on alpha.165,
+  F4). `path = ".sql"`, `match = "suffix"`, `handler = "deny"` beside a proxied `/api/` answers 404
+  everywhere but below `/api/`, whose paths are the application's. Only a `/` that runs something was
+  told (`suffix_location_not_asked`); a longer prefix is now too, as information, with the `refuse`
+  pattern for a site that means every path. Not of the `.php` denies agensio writes itself.
 
 ## 0.1.0-alpha.165 (2026-12-23)
 
