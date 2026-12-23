@@ -13548,18 +13548,22 @@ static void test_pending_changes() {
         CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","to":"/index.php?id=$1"},)"
                                               R"({"from":"/x","to":"/y","remainder":"drop"}]})", rctx) == rewrites_reason);
     }
-    // The protections: narrowing or adding is free, removing or widening waits.
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", ctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]},{"path":"/x/","allow":["10.0.0.2"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]},{"path":"/more/"}]}})", ctx).empty());
-    const std::string widened = reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1","10.0.0.2"],"mode":"report"}],"admin":{"allow":["10.0.0.1"]},"auth":[{"path":"/private/","skip_for":["10.0.0.1","10.0.0.3"],"plain_http":"allow"},{"path":"/private/open/","open":true}]}})", ctx);
+    // The protections: narrowing or adding is free, removing or widening waits. On a preset with administration pages, as the control plane stores an admin rule.
+    control::SiteSpec wp = cur;
+    wp.app = "wordpress";
+    control::ApprovalContext pctx = ctx;
+    pctx.current = &wp;
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", pctx).empty());
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]},{"path":"/x/","allow":["10.0.0.2"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]},{"path":"/more/"}]}})", pctx).empty());
+    const std::string widened = reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1","10.0.0.2"],"mode":"report"}],"admin":{"allow":["10.0.0.1"]},"auth":[{"path":"/private/","skip_for":["10.0.0.1","10.0.0.3"],"plain_http":"allow"},{"path":"/private/open/","open":true}]}})", pctx);
     CHECK(widened.find("widens the address rule on /admin/ to 10.0.0.2") != std::string::npos && widened.find("report mode") != std::string::npos &&
           widened.find("opens the login page") != std::string::npos && widened.find("lets 10.0.0.3 in without a password on /private/") != std::string::npos &&
           widened.find("over plain HTTP") != std::string::npos && widened.find("opens /private/open/ inside") != std::string::npos);
-    const std::string removed = reasons("/v1/sites/a.test", "", R"({"rules":{}})", ctx);
+    const std::string removed = reasons("/v1/sites/a.test", "", R"({"rules":{}})", pctx);
     CHECK(removed.find("removes the address rule on /admin/") != std::string::npos && removed.find("removes the admin rule") != std::string::npos &&
           removed.find("removes the password on /private/") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"],"open":true}]}})", ctx).find("opens /private/") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ctx).find("which PHP files of the site run") != std::string::npos);
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"],"open":true}]}})", pctx).find("opens /private/") != std::string::npos);
+    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", pctx).find("which PHP files of the site run") != std::string::npos);
     {
         // A path the site refused, answered again (docs/design-refusals.md 8.4, the owner's decision of 2026-12-22):
         // taking a pattern out of rules.refuse waits, adding one is free, and so is dropping one that a pattern
@@ -13586,6 +13590,22 @@ static void test_pending_changes() {
         CHECK(json::parse("{\"refuse\":" + many + "]}", ref.rules, err));
         CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", fctx),
                  std::string("answers paths the site refused until now: /p0/, /p1/, /p2/, /p3/, /p4/, /p5/, /p6/, /p7/ and 12 more | "));
+    }
+    {
+        // The rules a site was written with, which this version does not read (the alpha.165 report, F1: `private`, gone
+        // since alpha.165): what they refused is in no comparison, so any change of the rules waits; a change of
+        // something else does not.
+        control::SiteSpec old = cur;
+        old.app = "php";
+        CHECK(json::parse(R"J({"private": ["/data/"], "refuse": ["/vendor/"]})J", old.rules, err));
+        control::ApprovalContext octx = ctx;
+        octx.current = &old;
+        const std::string unread = "replaces rules this version of agensio does not read (rules: unknown key 'private' (refuse, entry_points, script_dirs, "
+                                   "front_controller, only_endings, cache, restricted, admin, auth)): what they refused or protected is not compared with the new ones | ";
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"refuse":["/vendor/"]}})", octx), unread);
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"refuse":["/vendor/","/data/"]}})", octx), unread);  // the person sees that /data/ is there
+        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", octx), "answers paths the site refused until now: /vendor/ | " + unread);  // what is read is compared
+        CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":true})", octx).empty());
     }
     {
         // Entry points taken away altogether: every .php of the site runs again, which is a change of what runs.

@@ -1078,7 +1078,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`ApprovalContext`: `app`/`root`/`served_dir`/entry points/front controller changed, `upstream`
   changed, a redirect to a host not the site's, a protection removed or widened, since alpha.165 a pattern
   taken out of `rules.refuse` that nothing left covers, `refusals_removed`, or more endings in
-  `rules.only_endings`, `endings_widened`; a copy of the same application's preset is free) or a `site_create`
+  `rules.only_endings`, `endings_widened`, since alpha.166 any change of rules `check_rules` does not read,
+  another version's; a copy of the same application's preset is free) or a `site_create`
   whose root runs files, whose upstream is off the host or with a redirect elsewhere; the suites
   approve through `tests/approve-lib.sh` (`gated`, `cpost`) and `tests/approve-code.py`.
 - **The site's files** (F12, alpha.120, `services/files.*`, `services/history.*`, design section 3

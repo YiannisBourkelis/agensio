@@ -370,7 +370,10 @@ with 64 neither the printed form of `--explain` nor step 5's `from_preset` would
    that a pattern still there covers, the site's own or its preset's, may go at once, since the site
    answers nothing new; a pattern with a wildcard is compared by its text alone, because another may
    cover it in part. Found beside it: `rules` without the entry points a site had did not wait either,
-   though every `.php` of an `app = "php"` site runs again after it. It waits now.
+   though every `.php` of an `app = "php"` site runs again after it. It waits now. *Added in alpha.166 (the test
+   VPS's report on alpha.165, F1):* rules this version does not read, a site's `private` list from before step 4, are
+   in no comparison, so a `site_update` that dropped them was free. Whatever `check_rules` refuses of the rules
+   a site has makes any change of them wait, with what it did not read in the reason; no code knows the old key.
 
 ## 9. Load-time checks
 

@@ -18,6 +18,13 @@
   "404 for missing assets"` for each site with `rules.cache` (`ctl site NAME` shows it). A copy made
   by alpha.165 keeps its lifetimes in `response_headers`; `--cache` for the same directory, with that
   rule taken out, gives it the 404.
+- **A change of rules this version does not read waits for approval** (the test VPS's report on
+  alpha.165, F1). `site_update` compares a site's rules before and after to say which protections a
+  change removes. A site written with `rules.private`, gone since alpha.165, had them in no
+  comparison: replacing them with rules that no longer refuse those paths went through without a
+  person's code. Whatever the site's rules hold that this version refuses to read, a change of
+  `rules` waits now and the reason says what could not be read; a change of anything else on the
+  site is judged as before.
 
 ## 0.1.0-alpha.165 (2026-12-23)
 

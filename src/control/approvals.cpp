@@ -706,7 +706,13 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
             if (update && (r["entry_points"].dump() != before["entry_points"].dump() || r["script_dirs"].dump() != before["script_dirs"].dump() ||
                            r["front_controller"].dump() != before["front_controller"].dump()))
                 out.push_back("changes which PHP files of the site run (entry points, script directories, the front controller)");
-            if (update && cur) rules_widened(before, r, body["app"].is_string() ? std::string(body["app"].str()) : cur->app, out);
+            if (update && cur) {
+                rules_widened(before, r, body["app"].is_string() ? std::string(body["app"].str()) : cur->app, out);
+                // Rules this version does not read (a key another one wrote) hold protections no comparison above sees.
+                json::Value read;
+                if (const std::string why = before.is_object() ? check_rules(before, *cur, read) : ""; !why.empty())
+                    out.push_back("replaces rules this version of agensio does not read (" + why + "): what they refused or protected is not compared with the new ones");
+            }
         }
         if (body["upstream"].is_string()) {
             const std::string up(body["upstream"].str());
