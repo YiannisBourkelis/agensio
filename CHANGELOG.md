@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.169 (unreleased)
+## 0.1.0-alpha.169 (2026-12-24)
 
 - **The key reference in parts, for an agent.** `config_reference` answered an MCP client with the whole
   table, 113,000 characters, which Claude Code puts into a file and then searches: in a trial of ten
