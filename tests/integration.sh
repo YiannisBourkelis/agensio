@@ -2091,7 +2091,7 @@ print("flood", out.get("flood"), "sink", out.get("sink"), "quiet", out.get("quie
 PYT
 check "a tunnel write that does not finish within proxy.send_timeout (2 s) ends the tunnel, toward the client (origin bytes for a client that stopped reading: the origin sees its connection end) and toward the origin (a client's bytes for an origin that never reads), each said in the error log; a quiet tunnel, nothing waiting, still carries bytes after 5 s; tunnel_timeout (2 s) still ends a quiet one" \
   "flood 101 sink 101:closed quiet 101:sent idle 101:closed|flood closed after early|quiet got 4|yes yes" \
-  "$(cat bench/tmp/tunnel/clients.log)|$(grep -m1 '^flood closed' bench/tmp/tunnel/origin.log)|$(grep -m1 '^quiet got' bench/tmp/tunnel/origin.log)|$(grep -q 'a write of [0-9]* bytes to the client did not finish within 2 s' bench/tmp/tunnel/error.log && echo yes || echo no) $(grep -q 'a write of [0-9]* bytes to the origin did not finish within 2 s' bench/tmp/tunnel/error.log && echo yes || echo no)"
+  "$(cat bench/tmp/tunnel/clients.log)|$(grep -m1 '^flood closed' bench/tmp/tunnel/origin.log)|$(grep -m1 '^quiet got' bench/tmp/tunnel/origin.log)|$(grep -q 'the client took nothing for 2 s, a write of [0-9]* bytes waiting' bench/tmp/tunnel/error.log && echo yes || echo no) $(grep -q 'the origin took nothing for 2 s, a write of [0-9]* bytes waiting' bench/tmp/tunnel/error.log && echo yes || echo no)"
 kill -INT $TUP 2>/dev/null; kill $TUO 2>/dev/null; wait $TUP $TUO 2>/dev/null
 check "encoded_slashes = allow on a site (site_create, then --encoded-slashes deny through ctl): the escape is decoded and looked up, then 404 again; a bad value is refused; site_show says which" "201 200 404 allow 404 deny 400" "$(cpost /v1/sites "{\"domain\":\"es.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8096\",\"encoded_slashes\":\"allow\",\"confirm\":true,\"reason\":\"es\"}") $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fstyle.css') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fnothing.css') $(curl -sS --unix-socket $CS http://control/v1/sites/es.test | python3 -c 'import json,sys; print(json.load(sys.stdin)["encoded_slashes"])') $(ctl site-update es.test --encoded-slashes deny --yes --reason es --socket $CS > /dev/null; curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fstyle.css') $(curl -sS --unix-socket $CS http://control/v1/sites/es.test | python3 -c 'import json,sys; print(json.load(sys.stdin)["encoded_slashes"])') $(cpost /v1/sites/es.test '{"encoded_slashes":"maybe","confirm":true}')"
 cpost /v1/sites/es.test/delete '{"confirm":true,"reason":"es"}' > /dev/null
@@ -3961,6 +3961,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/timeout-regressions.py "$BIN" --rows fast-then-slow > bench/tmp/timeout-regressions-slow.log 2>&1 & timeout_slow=$!
   python3 tests/timeout-regressions.py "$BIN" --rows h2-window-held > bench/tmp/timeout-regressions-held.log 2>&1 & timeout_held=$!
   python3 tests/timeout-regressions.py "$BIN" --rows last-request > bench/tmp/timeout-regressions-last.log 2>&1 & timeout_last=$!
+  python3 tests/timeout-regressions.py "$BIN" --rows tunnel-slow,tunnel-stalled > bench/tmp/timeout-regressions-tunnel.log 2>&1 & timeout_tunnel=$!
   python3 tests/timeout-regressions.py "$BIN" --rows "$timeout_rows" > bench/tmp/timeout-regressions.log 2>&1
   timeout_result=$?
   cat bench/tmp/timeout-regressions.log
@@ -3971,9 +3972,11 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   wait "$timeout_slow"; timeout_slow_result=$?
   wait "$timeout_held"; timeout_held_result=$?
   wait "$timeout_last"; timeout_last_result=$?
-  cat bench/tmp/timeout-regressions-slow.log bench/tmp/timeout-regressions-held.log bench/tmp/timeout-regressions-last.log
+  wait "$timeout_tunnel"; timeout_tunnel_result=$?
+  cat bench/tmp/timeout-regressions-slow.log bench/tmp/timeout-regressions-held.log bench/tmp/timeout-regressions-last.log bench/tmp/timeout-regressions-tunnel.log
   check "a download that starts fast and goes on slowly is whole, over HTTP/1.1 and HTTP/2: its bytes arrive, whatever the server's own writes wait for" "0" "$timeout_slow_result"
   check "the last answer before max_requests_per_connection's GOAWAY reaches a client that takes it slowly and sends on meanwhile" "0" "$timeout_last_result"
+  check "a tunnel whose client or application takes its bytes slowly stays open past proxy.send_timeout, and one that takes nothing ends after it, tunnel_timeout set or not" "0" "$timeout_tunnel_result"
   check "an HTTP/2 stream whose window the client holds closed ends after idle_timeout, though the client goes on with another" "0" "$timeout_held_result"
   check "audit 2.1/2.2/2.3: stalled writers, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
   [ -z "$timeout_php" ] || check "a script silent past idle_timeout: its answer, streamed or whole, reaches a client that takes 2.5 s to read on, over HTTP/1.1 and HTTP/2" "0" "$timeout_php_result"

@@ -17,6 +17,9 @@ bytes were still arriving. h2-window-held: a stream whose client took all it was
 although another of the connection's goes on.
 last-request: a finished download still on its way when its HTTP/2 connection leaves after max_requests_per_connection;
 cut off a second after the GOAWAY on 0.1.0-alpha.168.
+tunnel-slow: a WebSocket's bytes, sent fast and then taken slowly by the client or by the application; closed there by
+proxy.send_timeout, or by tunnel_timeout, while they were still arriving. tunnel-stalled: an application that takes
+nothing is let go after send_timeout where tunnel_timeout is set too; there it had tunnel_timeout.
 Requires python3-h2, openssl and (for fastcgi, the two above and the body-health rows) php-fpm.
 Exit 1 on any failed row.
 """
@@ -32,6 +35,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 
 import h2.config
@@ -108,6 +112,14 @@ def server(binary, row):
         with (root / "server.log").open("w+") as log, (root / "php.log").open("w+") as php_log:
             try:
                 location = ""
+                if row.startswith("tunnel-"):
+                    origin = socket.create_server(("127.0.0.1", 0))
+                    small_window(origin)  # its connections have it from here
+                    threading.Thread(target=tunnel_origin, args=(origin,), daemon=True).start()
+                    location = "".join(
+                        f'[[site.location]]\npath = "/{path}/"\nupstream = "http://127.0.0.1:{origin.getsockname()[1]}"\nproxy = {{ {keys} }}\n'
+                        for path, keys in (("sent", "send_timeout = 4"), ("timed", "send_timeout = 4, tunnel_timeout = 5"),
+                                           ("long", "send_timeout = 2, tunnel_timeout = 25")))
                 health_row = row.startswith("health-")
                 if row in ("fastcgi", "quiet-then-burst", "slow-then-whole", "health-body-dribble", "health-h2-dribble"):
                     fpm = next((p for name in ("php-fpm8.4", "php-fpm8.3", "php-fpm")
@@ -145,14 +157,14 @@ def server(binary, row):
                 ceiling = 'max_connections = 3\n' if health_row else "max_requests_per_connection = 1\n" if row == "last-request" else ""
                 control = (f'[control]\nsocket = "{root}/control.sock"\naudit = "{root}/audit.log"\n'
                            'host_protection = "off"\n') if health_row else ""
-                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut", "fast-then-slow", "last-request", "h2-window-held") else "error"
+                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut", "fast-then-slow", "last-request", "h2-window-held", "tunnel-slow", "tunnel-stalled") else "error"
                 (root / "agensio.toml").write_text(
                     f'[server]\nworkers = 1\nidle_timeout = {idle}\nprotocols = [{protocols}]\n'
                     f'pid_file = "{root}/agensio.pid"\n' + ceiling + control +
                     '[cache]\nmax_file_size = "4MB"\nsendfile_min_size = "48KB"\n'
                     f'[log]\naccess = "off"\nlevel = "{level}"\n'
                     f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{plain}"]\n'
-                    f'root = "{root}"\n' + (location if health_row or row in ("quiet-then-burst", "slow-then-whole") else "") +
+                    f'root = "{root}"\n' + (location if health_row or row in ("quiet-then-burst", "slow-then-whole", "tunnel-slow", "tunnel-stalled") else "") +
                     f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{tls}"]\n'
                     f'root = "{root}"\ntls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
                     + location)
@@ -177,6 +189,54 @@ def server(binary, row):
                 assert "Sanitizer" not in output and "runtime error:" not in output, "sanitizer report"
                 if process is not None:
                     assert process.returncode in (0, -15, -9), f"server exited with {process.returncode}"
+
+
+UPGRADE = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n"
+
+
+def tunnel_origin(listener):
+    """An application behind a tunnel: /down sends SLOW bytes at once, /up takes as many the way a client does and
+    says when it has them, /held takes nothing."""
+    def answer(conn):
+        with conn:
+            path = conn.recv(65536).split(b" ")[1]
+            conn.sendall(UPGRADE)
+            try:
+                if path.endswith(b"/down"):
+                    conn.sendall(bytes(SLOW))
+                elif path.endswith(b"/up"):
+                    conn.sendall(b"%d" % taken_slowly(conn))
+                else:
+                    time.sleep(30)
+                conn.recv(1)
+            except OSError as error:
+                print(f"  the application, {path.decode()}: {error!r}", flush=True)
+
+    while True:
+        conn, _ = listener.accept()
+        threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+
+def small_window(sock):
+    """What a side on a slow network is like for the one that sends: the rest waits in the sender's socket."""
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1448)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+
+
+def taken_slowly(sock, fast=20_000_000, rate=100_000, slowly=11):
+    """SLOW bytes taken as fast-then-slow takes a download: 20 MB at full speed, 100 KB/s for 11 s, then the rest."""
+    got, began = 0, None
+    while got < SLOW:
+        slow = began is not None and time.monotonic() - began < slowly
+        data = sock.recv(8192 if slow else 65536)
+        if not data:
+            break
+        got += len(data)
+        if began is None and got >= fast:
+            began, at = time.monotonic(), got
+        if slow and (ahead := (got - at) / rate - (time.monotonic() - began)) > 0:
+            time.sleep(ahead)
+    return got
 
 
 def tls_client(sock, protocol):
@@ -713,6 +773,59 @@ def last_request(process, plain, tls):
     fast_then_slow(process, plain, tls, only="tail")
 
 
+def upgraded(port, tls, path):
+    raw = socket.socket()
+    raw.settimeout(20)
+    small_window(raw)
+    raw.connect(("127.0.0.1", port))
+    sock = tls_client(raw, "http/1.1") if port == tls else raw
+    sock.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+    head = b""
+    while not head.endswith(b"\r\n\r\n") and (data := sock.recv(1)):
+        head += data
+    assert head.startswith(b"HTTP/1.1 101 "), f"unexpected answer: {head!r}"
+    return sock
+
+
+def tunnel_slow(process, plain, tls):
+    # fast-then-slow through a tunnel, with send_timeout at 4: a write to the side that takes 100 KB/s waits some 7 s for
+    # room in the socket, and until 0.1.0-alpha.169 the tunnel was closed then, with bytes arriving all along. /timed/ has
+    # tunnel_timeout at 5 as well: a tunnel on which bytes arrive is not a quiet one.
+    def down(port, path):
+        with upgraded(port, tls, path) as sock:
+            got = taken_slowly(sock)
+            assert got == SLOW, f"closed after {got} of {SLOW} bytes"
+            return got
+
+    def up(port, path):
+        with upgraded(port, tls, path) as sock:
+            sock.sendall(bytes(SLOW))
+            said = sock.recv(64)
+            assert said == b"%d" % SLOW, f"the application said {said!r}"
+            return SLOW
+
+    in_parallel({"to the client": (down, plain, b"/sent/down"), "to the client over TLS": (down, tls, b"/sent/down"),
+                 "to the client, tunnel_timeout set": (down, plain, b"/timed/down"),
+                 "to the application": (up, plain, b"/sent/up"), "to the application, tunnel_timeout set": (up, plain, b"/timed/up")})
+
+
+def tunnel_stalled(process, plain, tls):
+    # Bytes for an application that takes nothing, with send_timeout at 2 and tunnel_timeout at 25: the one timer of the
+    # tunnel waited for the second, and the first was looked at only then.
+    with upgraded(plain, tls, b"/long/held") as sock:
+        sock.settimeout(12)
+        began = time.monotonic()
+        try:
+            while True:
+                sock.sendall(bytes(65536))
+        except TimeoutError:
+            raise AssertionError("still open after 12 s, send_timeout is 2") from None
+        except OSError:
+            took = time.monotonic() - began
+        assert 2 <= took < 8, f"closed after {took:.1f} s, send_timeout is 2"
+        print(f"  closed after {took:.1f} s", flush=True)
+
+
 def h2_window_held(process, plain, tls):
     # Two streams of one connection: the client takes the 64 KB the first may send and grants it nothing more, and
     # reads the second slowly all the while. What the second takes says nothing of the first, which ends after
@@ -1119,6 +1232,7 @@ ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "quiet-then-burst": quiet_
         "h2-window-flood": h2_window_flood, "h2-stalled-silent": h2_stalled_silent,
         "h2-stalled-chatty": h2_stalled_chatty, "h2-goaway-stalled": h2_goaway_stalled,
         "h2-trailers-after-cut": h2_trailers_after_cut, "fast-then-slow": fast_then_slow, "last-request": last_request, "h2-window-held": h2_window_held,
+        "tunnel-slow": tunnel_slow, "tunnel-stalled": tunnel_stalled,
         "health-head-dribble": health_head_dribble, "health-body-dribble": health_body_dribble,
         "health-h2-dribble": health_h2_dribble, "health-idle": health_idle}
 OPT_IN = {"h2-window-flood", "health-head-dribble", "health-body-dribble",

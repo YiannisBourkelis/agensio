@@ -547,8 +547,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   response fields, origin-pointing Location rewritten; see `docs/configuration.md` 12.
   Upgrades (D3): the origin's 101 hands its connection to `Http1Connection`, which
   tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the connection's timer for
-  `tunnel_timeout`, none by default, and for `proxy.send_timeout`, which bounds each write to
-  either side, `tunnel_tick`; alpha.114). Groups (D4): `upstream = [...]`, round-robin and
+  `tunnel_timeout`, none by default, and for `proxy.send_timeout`, how long a side may take nothing
+  of a write that waits for it, `tunnel_tick`; alpha.114, and since alpha.169 by what the side
+  acknowledged, `TunnelWrite` over `net/acked_bytes.hpp`, looked at every 2 s only while a write waits). Groups (D4): `upstream = [...]`, round-robin and
   passive health per worker in `UpstreamPool` (`pick`, `mark_failure`, `mark_success`),
   next-member retry only when nothing binding was sent (`try_next_address`). TLS to the
   origin (D4b): `BasicTlsStream<Socket>` in client mode inside `UpstreamConnection` (closed in the

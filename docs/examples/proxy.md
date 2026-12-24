@@ -361,9 +361,10 @@ read timeout dropping idle WebSockets is the usual surprise there). An applicati
 its clients ends the tunnels of the ones that stopped answering by itself; `tunnel_timeout`
 is for one that does not, and closes a tunnel on which no byte moved in either direction for
 that long. A client that stops reading while Rocket.Chat sends to it (a phone that lost its
-signal) is let go when one write to it has waited `send_timeout` (30 s), and Rocket.Chat sees its
-connection end; a quiet chat has nothing waiting and is never cut that way. A reload leaves open tunnels alone: each finishes on the configuration it started
-with.
+signal) is let go when it has received nothing of what waits for it for `send_timeout` (30 s), and
+Rocket.Chat sees its connection end; one on a slow network is kept; a quiet chat has nothing waiting
+and is never cut that way. A reload leaves open tunnels alone: each finishes on the configuration it
+started with.
 
 An upload is read in full before Rocket.Chat is contacted (to a temporary file above 256 KB),
 so a slow client never holds the application. Above `max_body_size` it is a `413` Rocket.Chat

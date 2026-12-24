@@ -849,11 +849,36 @@ private:
     // own buffer and read in flight. Whatever either side had already sent past the head
     // goes first. A side's EOF half-closes the other; the second EOF or any error ends
     // both. Two limits on the connection's own timer: the idle one (tunnel_timeout, 0 =
-    // none) and the send limit (proxy.send_timeout): a write to either side not finished
-    // within it ends the tunnel. Before, a client that stopped reading held both connections
-    // until the kernel gave up, fifteen minutes (the follow-up of the 2026-10-04 incident).
-    // Each write notes when it began (the read before it just read the clock); the timer runs
-    // only while a limit applies, so a quiet tunnel without an idle limit has none at all.
+    // none) and the send limit (proxy.send_timeout): a side that takes nothing of what waits
+    // for it for that long ends the tunnel. Before, a client that stopped reading held both
+    // connections until the kernel gave up, fifteen minutes (the follow-up of the 2026-10-04
+    // incident). The timer runs only for the idle limit or while a write waits, so a tunnel whose
+    // sides keep up, or a quiet one, has none.
+
+    // The write to one side, while it is out.
+    struct TunnelWrite {
+        std::chrono::steady_clock::time_point since{};  // when it began, or when its side was last seen to take bytes; none out: zero
+        std::chrono::steady_clock::time_point noted{};  // `since` at the timer's last look
+        std::size_t bytes = 0;
+        AckedBytes acked;
+
+        bool out() const noexcept { return since != std::chrono::steady_clock::time_point{}; }
+        void begin(std::chrono::steady_clock::time_point now, std::size_t n) noexcept {
+            since = now;
+            bytes = n;
+        }
+        void end() noexcept { since = {}; }
+
+        // A look of the timer: whether the side has acknowledged bytes since the look before, which is taking
+        // them, though the socket has no room for more yet (client_took says why the write alone tells
+        // nothing). The first look at a write only notes how far the side is.
+        bool took(int fd, std::chrono::steady_clock::time_point now) noexcept {
+            const bool moved = acked.look(fd) && noted == since;
+            if (moved) since = now;
+            noted = since;
+            return moved;
+        }
+    };
 
     void start_tunnel(std::uint32_t idle_s, std::uint32_t send_ms) {
         tunnel_ = true;
@@ -864,7 +889,7 @@ private:
         last_activity_ = std::chrono::steady_clock::now();
         timer_.cancel();
         tunnel_timer_ = false;
-        if (idle_s != 0) arm_tunnel_timer(tunnel_idle_);
+        if (idle_s != 0) arm_tunnel_timer(last_activity_ + tunnel_idle_);
         peer_->sock().set_option(asio::ip::tcp::no_delay(true), tunnel_ec_);
         if (peer_->in.size() < 16 * 1024) peer_->in.resize(16 * 1024);
         // Client bytes after the request head (in_[0, in_len_)) and origin bytes after
@@ -891,16 +916,14 @@ private:
         if (n > in_len_ || n > in_.size()) return close();
         tunnel_peer_writing_ = true;
         tunnel_peer_sent_ = n;
-        tunnel_to_peer_since_ = last_activity_;  // the read of these bytes, or the tunnel's start
-        tunnel_to_peer_bytes_ = n;
-        if (!tunnel_timer_ && tunnel_send_limit_.count() > 0) arm_tunnel_timer(tunnel_send_limit_);
+        tunnel_to_peer_.begin(last_activity_, n);  // the read of these bytes, or the tunnel's start
         auto self = this->shared_from_this();
         peer_->async_write(asio::buffer(in_.data(), n),
                           immediate([self](const asio::error_code& ec, std::size_t) {
                               if (!self->tunnel_) return;
                               if (ec) return self->close();
                               self->tunnel_peer_writing_ = false;
-                              self->tunnel_to_peer_since_ = {};
+                              self->tunnel_to_peer_.end();
                               const std::size_t sent = self->tunnel_peer_sent_;
                               const std::size_t rest = self->in_len_ > sent ? self->in_len_ - sent : 0;
                               if (rest) {  // what a read brought meanwhile: down to the buffer's start, and out
@@ -912,6 +935,7 @@ private:
                               self->in_len_ = 0;
                               self->tunnel_read_client();
                           }));
+        watch_tunnel_write(tunnel_to_peer_);
     }
 
     void tunnel_read_peer() {
@@ -926,24 +950,37 @@ private:
     }
 
     void tunnel_write_client(std::size_t n) {
-        tunnel_to_client_since_ = last_activity_;
-        tunnel_to_client_bytes_ = n;
-        if (!tunnel_timer_ && tunnel_send_limit_.count() > 0) arm_tunnel_timer(tunnel_send_limit_);
+        tunnel_to_client_.begin(last_activity_, n);
         auto self = this->shared_from_this();
         asio::async_write(socket_, asio::buffer(peer_->in.data(), n),
                           immediate([self](const asio::error_code& ec, std::size_t) {
                               if (!self->tunnel_) return;
                               if (ec) return self->close();
-                              self->tunnel_to_client_since_ = {};
+                              self->tunnel_to_client_.end();
                               self->peer_->in_len = 0;
                               self->tunnel_read_peer();
                           }));
+        watch_tunnel_write(tunnel_to_client_);
     }
 
-    void arm_tunnel_timer(std::chrono::steady_clock::duration d) {
+    // The timer looks at a write that waits every kShedAfter, and at least twice within the send limit.
+    std::chrono::steady_clock::duration tunnel_look() const noexcept {
+        return std::min<std::chrono::steady_clock::duration>(kShedAfter, tunnel_send_limit_ / 2);
+    }
+
+    // After a write was started: one that did not complete at once is timed. A timer that waits for the
+    // idle limit is brought forward (until 0.1.0-alpha.169 it was not, and a tunnel with a tunnel_timeout
+    // let go of a side that took nothing only then).
+    void watch_tunnel_write(const TunnelWrite& w) {
+        if (!tunnel_ || !w.out() || tunnel_send_limit_.count() == 0) return;
+        const auto at = last_activity_ + tunnel_look();
+        if (!tunnel_timer_ || timer_.expiry() > at) arm_tunnel_timer(at);
+    }
+
+    void arm_tunnel_timer(std::chrono::steady_clock::time_point at) {
         tunnel_timer_ = true;
         auto self = this->shared_from_this();
-        timer_.expires_after(d);
+        timer_.expires_at(at);
         timer_.async_wait([self](const asio::error_code& ec) {
             if (ec) return;  // cancelled
             if (!self->lowest().is_open() || self->handed_over_) return;
@@ -951,37 +988,44 @@ private:
         });
     }
 
-    // A pending write past the send limit ends the tunnel, said at info with its direction; so does
-    // the idle limit. Otherwise the timer waits for the earliest deadline still ahead, or stops.
+    // A side that took nothing of a waiting write for the send limit ends the tunnel, said at info with its
+    // direction; so does the idle limit. Otherwise the timer waits for its next look, or stops.
     void tunnel_tick() {
         using clock = std::chrono::steady_clock;
         tunnel_timer_ = false;
         if (!tunnel_) return;
         const clock::time_point now = clock::now();
-        const bool limited = tunnel_send_limit_.count() > 0;
-        const bool to_client = limited && tunnel_to_client_since_ != clock::time_point{} && now - tunnel_to_client_since_ >= tunnel_send_limit_;
-        const bool to_peer = limited && tunnel_to_peer_since_ != clock::time_point{} && now - tunnel_to_peer_since_ >= tunnel_send_limit_;
-        if (to_client || to_peer) {
-            if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info)) {
-                fill_connection_info();
-                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(tunnel_send_limit_).count();
-                log->info("tunnel of " + (site_ && !site_->server_names.empty() ? site_->server_names.front() : std::string("-")) + " for " + (tunnel_unlogged_ ? std::string("-") : remote_) +
-                          " closed: a write of " + std::to_string(to_client ? tunnel_to_client_bytes_ : tunnel_to_peer_bytes_) + " bytes to the " +
-                          (to_client ? "client" : "origin") + " did not finish within " +
-                          (ms % 1000 == 0 ? std::to_string(ms / 1000) + " s" : std::to_string(ms) + " ms") + " (proxy.send_timeout)");
+        clock::time_point next = clock::time_point::max();
+        for (TunnelWrite* w : {&tunnel_to_client_, &tunnel_to_peer_}) {
+            if (!w->out() || tunnel_send_limit_.count() == 0) continue;
+            const bool client = w == &tunnel_to_client_;
+            if (w->took(static_cast<int>(client ? lowest().native_handle() : peer_->sock().native_handle()), now)) {
+                last_activity_ = now;  // bytes move: not idle either
+            } else if (now - w->since >= tunnel_send_limit_) {
+                log_tunnel_stalled(client ? "client" : "origin", w->bytes);
+                close();
+                return;
             }
-            close();
-            return;
+            next = std::min({next, w->since + tunnel_send_limit_, now + tunnel_look()});
         }
-        if (tunnel_idle_.count() > 0 && now - last_activity_ >= tunnel_idle_) {
-            close();
-            return;
+        if (tunnel_idle_.count() > 0) {
+            if (now - last_activity_ >= tunnel_idle_) {
+                close();
+                return;
+            }
+            next = std::min(next, last_activity_ + tunnel_idle_);
         }
-        clock::duration next = clock::duration::max();
-        if (limited && tunnel_to_client_since_ != clock::time_point{}) next = std::min(next, tunnel_to_client_since_ + tunnel_send_limit_ - now);
-        if (limited && tunnel_to_peer_since_ != clock::time_point{}) next = std::min(next, tunnel_to_peer_since_ + tunnel_send_limit_ - now);
-        if (tunnel_idle_.count() > 0) next = std::min(next, last_activity_ + tunnel_idle_ - now);
-        if (next != clock::duration::max()) arm_tunnel_timer(next);
+        if (next != clock::time_point::max()) arm_tunnel_timer(next);
+    }
+
+    void log_tunnel_stalled(const char* side, std::size_t bytes) {
+        ErrorLog* log = dispatcher_.error_log();
+        if (!log || !log->enabled(LogLevel::info)) return;
+        fill_connection_info();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(tunnel_send_limit_).count();
+        log->info("tunnel of " + (site_ && !site_->server_names.empty() ? site_->server_names.front() : std::string("-")) + " for " + (tunnel_unlogged_ ? std::string("-") : remote_) +
+                  " closed: the " + side + " took nothing for " + (ms % 1000 == 0 ? std::to_string(ms / 1000) + " s" : std::to_string(ms) + " ms") +
+                  ", a write of " + std::to_string(bytes) + " bytes waiting (proxy.send_timeout)");
     }
 
     void tunnel_client_eof() {
@@ -1393,12 +1437,11 @@ private:
     bool client_eof_ = false;
     bool peer_eof_ = false;
     asio::error_code tunnel_ec_;
-    // The tunnel's limits and its pending writes (start_tunnel): when each began, the epoch for none.
+    // The tunnel's limits and its pending writes (start_tunnel).
     std::chrono::steady_clock::duration tunnel_idle_{};
     std::chrono::steady_clock::duration tunnel_send_limit_{};
-    std::chrono::steady_clock::time_point tunnel_to_client_since_{}, tunnel_to_peer_since_{};
-    std::size_t tunnel_to_client_bytes_ = 0, tunnel_to_peer_bytes_ = 0;
-    bool tunnel_timer_ = false;  // the timer waits for one of the tunnel's limits
+    TunnelWrite tunnel_to_client_, tunnel_to_peer_;
+    bool tunnel_timer_ = false;  // the timer waits for a look at a write, or for the idle limit
     bool tunnel_unlogged_ = false;  // the upgrade's path is one the site keeps out of its logs
     std::unique_ptr<Stream> stream_;  // lent by the worker; none while idle and shed (docs/design-proxy-cost.md, step 4)
     ConnectionInfo conn_info_;        // the stream's conn while it is given back

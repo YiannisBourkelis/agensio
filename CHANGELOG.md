@@ -41,6 +41,12 @@
   one. And a client that sent nothing but TLS key updates held up every other visitor of its worker for as
   long as it went on. All of them go through one limit now: after 32 steps inside one another the next waits
   its turn. Every release that has WebSockets or HTTP/2 is affected: upgrade.
+- **A WebSocket on a slow network stays open.** The same as the download above, for `proxy = { send_timeout }`
+  (30 s): an application that sent megabytes at once to a visitor on a slow network saw the connection closed
+  while the bytes were still arriving. What counts now is that the visitor receives something, and the same for the
+  application's side; `tunnel_timeout` counts it as traffic too. And with a `tunnel_timeout` set, a side
+  that takes nothing is let go after `send_timeout`, as documented, and no longer only after `tunnel_timeout`.
+  The line in the error log says it so: `the client took nothing for 30 s, a write of 16384 bytes waiting`.
 
 ## 0.1.0-alpha.168 (2026-12-24)
 

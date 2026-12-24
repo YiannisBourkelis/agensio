@@ -2878,14 +2878,17 @@ and an `Upgrade` field is forwarded as one, and when the origin answers 101 the 
 becomes a tunnel that copies bytes both ways until a side closes. There is no idle limit on
 a tunnel by default (nginx's 60 s read timeout silently dropping idle WebSockets is the
 usual surprise); `tunnel_timeout = 3600` sets one, `upgrade = false` refuses upgrades
-on a location. What a tunnel does bound is a write: one to either side that does not finish
-within `send_timeout` (30 s) closes the tunnel, the way nginx applies `send_timeout` and
-`proxy_send_timeout` to an upgraded connection. A client that stops reading while the
-application sends to it (a phone that lost its signal) is let go after that, and the application
-sees its connection end; an application that stops reading is let go the same way. A quiet tunnel
-has no write waiting and is not affected. Each closed tunnel is an `info` line in the error log,
-with the direction and the bytes waiting. Until 0.1.0-alpha.114 such a write waited as long as
-the kernel retransmitted, about fifteen minutes, holding both connections.
+on a location. What a tunnel does bound is a side that takes nothing: bytes that have waited for
+it for `send_timeout` (30 s), with none of them received, close the tunnel. A client that stops
+reading while the application sends to it (a phone that lost its signal) is let go after that, and
+the application sees its connection end; an application that stops reading is let go the same way.
+A side on a slow network is kept as long as bytes arrive there, at any speed (on Linux, where the
+kernel is asked; on other systems, and until 0.1.0-alpha.169 everywhere, one write has to finish
+within `send_timeout`, the way nginx applies `send_timeout` and `proxy_send_timeout`; section 8 says
+why that cuts a slow client). A quiet tunnel has nothing waiting and is not affected. Each closed
+tunnel is an `info` line in the error log, with the side and the bytes waiting. Until
+0.1.0-alpha.114 such a write waited as long as the kernel retransmitted, about fifteen minutes,
+holding both connections.
 
 **Options** of `proxy = { ... }`, on a site (defaults for its locations) or a location:
 
