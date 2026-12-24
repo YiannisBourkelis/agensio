@@ -9,6 +9,14 @@
   such a link the missing one, sent again, waits behind everything already on its way. Every confirmed
   byte counts now, as the manual says. A client that takes nothing is ended as before. HTTP/1.1 and HTTP/2
   are not concerned.
+- **An application's redirect to its own front page reaches it without the last slash too** (the test VPS's
+  report on alpha.168). With `path = "/app/"` and `upstream = "http://127.0.0.1:9100/v2/"`, a redirect to
+  `http://127.0.0.1:9100/v2/` goes to the visitor as the site's `/app/`, but one to `http://127.0.0.1:9100/v2`
+  or `/v2?x=1` went out unchanged, and the visitor's browser looked for the application on the visitor's own
+  computer. These become `/app/` and `/app/?x=1` now, and so does the origin's address with a query and no
+  path (`http://127.0.0.1:9100?x=1`) where that is the front page. What follows the folder is kept as the
+  application wrote it: with `path = "/app"`, `/v2` becomes `/app` and `/v2/` becomes `/app/` (`/app` before).
+  Another folder of the application (`/v2x`, `/other`) is left alone, as before. No configuration changes.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

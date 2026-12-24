@@ -2871,7 +2871,11 @@ streaming. A `Location` that points at the origin's own address is rewritten to 
 prefix (`path = "/api/"`, `upstream = "http://127.0.0.1:3000/v1/"`: `http://127.0.0.1:3000/v1/x`
 becomes `https://example.com/api/x`); without one the origin was asked the path untouched, so
 its root is the site's root and only the scheme and host change (`http://127.0.0.1:3000/app/x`
-becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. Before
+becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. The URI part is a
+folder by whole segments, as a location's path is: `http://127.0.0.1:3000/v1` and `/v1?x=1` are its
+front page and become `https://example.com/api/` and `/api/?x=1` (until 0.1.0-alpha.169 they went out as
+the origin wrote them, an address only the server reaches), while `/v1x`, or any other path of the origin
+outside it, is not this location's and is left alone. Before
 0.1.0-alpha.62 a location without a URI part added its prefix again (`/app/app/x`); a location
 at `/` was not affected. Response fields of the site's own (CORS, a cache policy) are
 `[[site.response_headers]]` rules (section 14c), for proxied, PHP and static answers alike.

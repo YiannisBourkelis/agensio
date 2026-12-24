@@ -24353,6 +24353,61 @@ static void test_stream_spares() {
     CHECK_EQ(spares.kept(), StreamSpares::kKept);
 }
 
+// An origin's redirect to its own address goes to this site (docs/configuration.md 12): the upstream's path
+// is a folder by whole segments, with its last slash or without, as a location's is (Router::covers). Until
+// 0.1.0-alpha.169 "/v2" and "/v2?x=1" did not match the upstream "/v2/" and the visitor was sent to the
+// origin's address, which only this machine reaches.
+static void test_proxy_redirects() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-proxy-redirects-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "www");
+    std::ofstream(dir / "r.toml") << "[[site]]\nlisten = [\"127.0.0.1:18097\"]\nroot = \"www\"\n"
+                                     "[[site.location]]\npath = \"/app/\"\nupstream = \"http://127.0.0.1:9100/v2/\"\n"
+                                     "[[site.location]]\npath = \"/bare\"\nupstream = \"http://127.0.0.1:9100/v2\"\n"
+                                     "[[site.location]]\npath = \"/top/\"\nupstream = \"http://127.0.0.1:9100/\"\n"
+                                     "[[site.location]]\npath = \"/whole/\"\nupstream = \"http://127.0.0.1:9100\"\n"
+                                     "[[site.location]]\npath = \"/\"\nupstream = \"http://127.0.0.1:9100/v2/\"\n";
+    const Config cfg = load_config(dir / "r.toml");
+    // What the visitor is sent when the origin behind `path` redirects to its own address followed by `to`.
+    auto sent = [&](std::string_view path, std::string_view to) {
+        Stream s;
+        s.request.host = "a.test";
+        UpstreamResult res;
+        res.status = 302;
+        const std::string location = "http://127.0.0.1:9100" + std::string(to);
+        res.headers.add("Location", location);
+        apply_upstream_result(s, res, nullptr, "proxy", Router::location(cfg.sites[0], path), nullptr);
+        std::string_view line = s.response.prebuilt_headers;
+        CHECK(line.starts_with("Location: "));
+        line = line.substr(10, line.find("\r\n") - 10);
+        if (line == location) return std::string("kept");
+        CHECK(line.starts_with("http://a.test/"));
+        return std::string(line.substr(13));
+    };
+    struct Row {
+        std::string_view path, to, sent;
+    };
+    const Row rows[] = {
+        {"/app/", "/v2/login?x=1", "/app/login?x=1"}, {"/app/", "/v2/", "/app/"}, {"/app/", "/v2/?x=1", "/app/?x=1"},
+        {"/app/", "/v2", "/app/"}, {"/app/", "/v2?x=1", "/app/?x=1"}, {"/app/", "/v2#top", "/app/#top"},
+        {"/app/", "/", "/app/"}, {"/app/", "", "/app/"},
+        {"/app/", "/v2x", "kept"}, {"/app/", "/v2x/y", "kept"}, {"/app/", "/other", "kept"}, {"/app/", "0/v2", "kept"},
+        // both written without the last slash: what the origin wrote after its folder is what goes out
+        {"/bare", "/v2/login", "/bare/login"}, {"/bare", "/v2", "/bare"}, {"/bare", "/v2?x=1", "/bare?x=1"},
+        {"/bare", "/v2/", "/bare/"}, {"/bare", "/v2/?x=1", "/bare/?x=1"}, {"/bare", "/", "/bare"}, {"/bare", "/v2x", "kept"},
+        // the upstream's path is its root, or it has none
+        {"/top/", "/login", "/top/login"}, {"/top/", "", "/top/"}, {"/top/", "?x=1", "/top/?x=1"},
+        {"/whole/", "/whole/x", "/whole/x"}, {"/whole/", "", "/"}, {"/whole/", "?x=1", "/?x=1"},
+        {"/", "/v2/login", "/login"}, {"/", "/v2", "/"}, {"/", "/v2?x=1", "/?x=1"},
+    };
+    std::string wrong;  // "path, what the origin names -> what the visitor is sent", for each row that differs
+    for (const Row& r : rows)
+        if (const std::string got = sent(r.path, r.to); got != r.sent) wrong.append("\n  ").append(r.path).append(", ").append(r.to).append(" -> ").append(got);
+    if (!wrong.empty()) std::printf("a redirect the origin names -> what the visitor is sent:%s\n", wrong.c_str());
+    CHECK(wrong.empty());
+    fs::remove_all(dir);
+}
+
 static void test_upstream_answer_paths() {
     // Every exchange here runs on a worker's own loop configuration (core/worker_context.hpp): the
     // origin's answers come in pieces with pauses between them, so a read that waits for epoll after
@@ -24799,6 +24854,7 @@ int main() {
     test_worker_context();
     test_inline_steps();
     test_stream_spares();
+    test_proxy_redirects();
     test_upstream_answer_paths();
     test_upstream_split_heads();
     test_spare_buffers();
