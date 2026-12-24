@@ -416,7 +416,7 @@ CertificateState certificate_state(const TlsConfig& tls, std::time_t now) {
     st.names = info.names;
     st.not_before = std::chrono::system_clock::to_time_t(info.not_before);
     st.not_after = std::chrono::system_clock::to_time_t(info.not_after);
-    st.days_left = static_cast<long>((st.not_after - now) / 86400);
+    st.days_left = days_until(st.not_after, now);
     st.fingerprint = info.fingerprint;
 #else
     (void)tls;

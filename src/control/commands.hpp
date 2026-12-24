@@ -67,10 +67,15 @@ struct CertificateState {
     std::vector<std::string> names;
     std::time_t not_before = 0;
     std::time_t not_after = 0;
-    long days_left = 0;
+    long days_left = 0;  // days_until: below 0 once it has expired
     std::string fingerprint;  // SHA-256 of the DER: tells the file on disk from what is served
     std::string error;        // why it could not be read
 };
+// Whole days until `end`, below 0 from the second it has passed: divided toward zero, a certificate three hours past its
+// end had "0 days" left, and health said it expires where every visitor already got an error (until 0.1.0-alpha.168).
+constexpr long days_until(std::time_t end, std::time_t now) noexcept {
+    return static_cast<long>((end - now) / 86400) - (end < now && (end - now) % 86400 != 0 ? 1 : 0);
+}
 CertificateState certificate_state(const TlsConfig& tls, std::time_t now);  // the file on disk
 
 // What health knows of the running server beyond its configuration (the certificate work, step

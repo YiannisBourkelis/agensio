@@ -549,7 +549,7 @@ control::TlsFacts Server::tls_facts() {
         st.names = info.names;
         st.not_before = std::chrono::system_clock::to_time_t(info.not_before);
         st.not_after = std::chrono::system_clock::to_time_t(info.not_after);
-        st.days_left = static_cast<long>((st.not_after - now) / 86400);
+        st.days_left = control::days_until(st.not_after, now);
         st.fingerprint = info.fingerprint;
         facts.served.emplace(pair, std::move(st));
     }

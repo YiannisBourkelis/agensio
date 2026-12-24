@@ -16951,6 +16951,18 @@ static void test_served_certificates() {
         const Finding* e = find(f, "certificate_expiring");
         CHECK(e && e->message.find("the certificate served expires in 3 days") != npos && !find(f, "certificate_unreadable") && !find(f, "acme_renewal_failed"));
     }
+    // Expired three hours ago: it has expired, not "expires in 0 days", as it read for its first day until 2026-12-24.
+    CHECK(control::days_until(now + 3 * 3600, now) == 0 && control::days_until(now + day, now) == 1 && control::days_until(now - 3 * 3600, now) == -1 &&
+          control::days_until(now - day, now) == -1 && control::days_until(now - day - 1, now) == -2);
+    facts.served[pair].not_after = now - 3 * 3600;
+    facts.served[pair].days_left = control::days_until(now - 3 * 3600, now);
+    {
+        const auto f = control::health_findings(cfg, cfg, false, now, &facts);
+        const Finding* e = find(f, "certificate_expired");
+        CHECK(e && e->severity == "error" && !find(f, "certificate_expiring"));
+    }
+    facts.served[pair].days_left = 3;
+    facts.served[pair].not_after = now + 3 * day + 3600;
     // Without the running server's facts the file stands in: here it is missing.
     CHECK(find(control::health_findings(cfg, cfg, false, now), "certificate_unreadable"));
     // With hsts on a visitor cannot click past a certificate error (docs/redirects.md 4.2, alpha.84):

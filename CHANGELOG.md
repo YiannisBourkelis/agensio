@@ -10,6 +10,9 @@
   what is missing and what the certificate names. It is a warning: the site is served as before. Those two
   answers also say when the certificate has expired. Sites with `tls = "auto"` are not concerned: agensio
   orders a certificate for all their names.
+- **A certificate that expired today is said to have expired.** For its first day health called it
+  `certificate_expiring`, "expires in 0 days", while every visitor already got an error; it is
+  `certificate_expired`, an error, from the moment its date has passed, and `days_left` in the listings is -1.
 - **What `agensio -t --explain` prints loads, and gives the same site** (the test VPS's report on
   alpha.167, F4). A proxied location was printed as a table with FastCGI keys in it (`socket`,
   `keep_conn`, `path_info`) followed by lines such as `proxy.host = "pass"`, which TOML refuses, and `pool`,
