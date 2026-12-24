@@ -26,6 +26,11 @@
   counts. A client that takes nothing is cut as before, and over HTTP/2 so is one of several streams that
   the client holds back. `idle_timeout` keeps its value and its meaning. Over HTTP/2 the last megabytes of a
   finished download could be lost the same way, when the browser sent anything else on the connection.
+- **The last answer of an HTTP/2 connection arrives whole on a slow network.** After
+  `max_requests_per_connection` requests (1000), or when a reload removed its listener, the server says goodbye
+  (`GOAWAY`) and closed one second later. A client still receiving the last megabytes does not know of it yet, and
+  whatever it sent then cost it the rest of the answer. The close waits now for as long as the client goes on
+  receiving, `idle_timeout` at most without a byte.
 
 ## 0.1.0-alpha.168 (2026-12-24)
 

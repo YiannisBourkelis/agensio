@@ -20,6 +20,7 @@ public:
 
     std::uint64_t before() const noexcept { return before_; }  // acknowledged at the look before this one
     std::uint64_t given() const noexcept { return given_; }    // all the socket had been given, at this look
+    bool waiting() const noexcept { return given_ > acked_; }  // some of it not acknowledged yet, at this look
 
 private:
     std::uint64_t before_ = 0;

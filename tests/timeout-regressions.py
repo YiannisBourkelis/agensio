@@ -15,6 +15,8 @@ slow-then-whole: the same from a buffered script; cut there over HTTP/1.1.
 fast-then-slow: a download that starts fast and goes on slowly, over each protocol; cut on 0.1.0-alpha.168 while its
 bytes were still arriving. h2-window-held: a stream whose client took all it was given and grants nothing more ends
 although another of the connection's goes on.
+last-request: a finished download still on its way when its HTTP/2 connection leaves after max_requests_per_connection;
+cut off a second after the GOAWAY on 0.1.0-alpha.168.
 Requires python3-h2, openssl and (for fastcgi, the two above and the body-health rows) php-fpm.
 Exit 1 on any failed row.
 """
@@ -90,7 +92,7 @@ def server(binary, row):
             path.write_bytes((BLOCK * (size // len(BLOCK) + 1))[:size])
             # Current builds deliberately do not cache a file still being written.
             os.utime(path, (time.time() - 10, time.time() - 10))
-        if row == "fast-then-slow":
+        if row in ("fast-then-slow", "last-request"):
             for name, size in (("slow.bin", SLOW), ("tail.bin", TAIL)):
                 with (root / name).open("wb") as file:
                     file.truncate(size)
@@ -136,14 +138,14 @@ def server(binary, row):
                         f'fastcgi = {{ socket = "unix:{root}/fpm.sock", buffering = {"true" if row == "slow-then-whole" else "false"}, '
                         'read_timeout = 20 }\n')
                 idle = (30 if row == "h2-window-flood" else 15 if health_row or row in ("cached-tls", "h2-idle", "h2-header-block")
-                        else 6 if row == "h2-trailers-after-cut" else 4 if row == "fast-then-slow" else 3)
+                        else 6 if row == "h2-trailers-after-cut" else 4 if row in ("fast-then-slow", "last-request") else 3)
                 protocols = ('"h1", "h2", "h2c"' if row in ("h2-idle", "h2-header-block", "h2-window-flood", "health-h2-dribble",
                                                            "h2-trailers-after-cut", "quiet-then-burst", "slow-then-whole",
-                                                           "fast-then-slow", "h2-window-held") else '"h1", "h2"')
-                ceiling = 'max_connections = 3\n' if health_row else ""
+                                                           "fast-then-slow", "last-request", "h2-window-held") else '"h1", "h2"')
+                ceiling = 'max_connections = 3\n' if health_row else "max_requests_per_connection = 1\n" if row == "last-request" else ""
                 control = (f'[control]\nsocket = "{root}/control.sock"\naudit = "{root}/audit.log"\n'
                            'host_protection = "off"\n') if health_row else ""
-                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut", "fast-then-slow", "h2-window-held") else "error"
+                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut", "fast-then-slow", "last-request", "h2-window-held") else "error"
                 (root / "agensio.toml").write_text(
                     f'[server]\nworkers = 1\nidle_timeout = {idle}\nprotocols = [{protocols}]\n'
                     f'pid_file = "{root}/agensio.pid"\n' + ceiling + control +
@@ -635,7 +637,7 @@ def slow_then_whole(process, plain, tls):
     quiet_then_burst(process, plain, tls, first=0, then=PAGE)
 
 
-def fast_then_slow(process, plain, tls):
+def fast_then_slow(process, plain, tls, only=""):
     # A phone that leaves the wifi: 20 MB at full speed, which grow the server's send buffer to megabytes, then 100 KB/s
     # for 11 s with idle_timeout at 4. The socket takes more only once about a third of that buffer has been
     # acknowledged, some 7 s at this speed, and until 0.1.0-alpha.169 the server counted its own writes: "the client
@@ -679,7 +681,7 @@ def fast_then_slow(process, plain, tls):
                             owed += event.flow_controlled_length
                         elif isinstance(event, h2.events.StreamEnded):
                             ended = True
-                        elif isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)):
+                        elif isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)) and not ended:
                             raise AssertionError(f"cut after {got} of {whole[path]} bytes: {event}")
                     if window and owed >= window // 2:
                         conn.increment_flow_control_window(owed)
@@ -701,7 +703,14 @@ def fast_then_slow(process, plain, tls):
     clients = {"h1": (plain, "http/1.1"), "h1 over TLS": (tls, "http/1.1"), "h2c": (plain, "h2"), "h2": (tls, "h2"),
                "h2c, a 3 MB window": (plain, "h2", "/slow.bin", 3_000_000),
                "h2c, the tail": (plain, "h2", "/tail.bin", None, True), "h2, the tail": (tls, "h2", "/tail.bin", None, True)}
-    in_parallel({name: (client, *args) for name, args in clients.items()})
+    in_parallel({name: (client, *args) for name, args in clients.items() if only in name})
+
+
+def last_request(process, plain, tls):
+    # The tail again, of the last answer its connection gives (max_requests_per_connection = 1 here): the GOAWAY is
+    # behind it, so the client does not know yet and goes on sending. Closed a second later, the socket answered that
+    # with a TCP reset and the tail was lost.
+    fast_then_slow(process, plain, tls, only="tail")
 
 
 def h2_window_held(process, plain, tls):
@@ -1109,7 +1118,7 @@ ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "quiet-then-burst": quiet_
         "cached-tls": cached_tls, "h2-idle": h2_idle, "h2-header-block": h2_header_block,
         "h2-window-flood": h2_window_flood, "h2-stalled-silent": h2_stalled_silent,
         "h2-stalled-chatty": h2_stalled_chatty, "h2-goaway-stalled": h2_goaway_stalled,
-        "h2-trailers-after-cut": h2_trailers_after_cut, "fast-then-slow": fast_then_slow, "h2-window-held": h2_window_held,
+        "h2-trailers-after-cut": h2_trailers_after_cut, "fast-then-slow": fast_then_slow, "last-request": last_request, "h2-window-held": h2_window_held,
         "health-head-dribble": health_head_dribble, "health-body-dribble": health_body_dribble,
         "health-h2-dribble": health_h2_dribble, "health-idle": health_idle}
 OPT_IN = {"h2-window-flood", "health-head-dribble", "health-body-dribble",

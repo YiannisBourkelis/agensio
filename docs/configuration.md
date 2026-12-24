@@ -4893,7 +4893,7 @@ What derives from the other keys, so that HTTP/2 needs no tuning of its own:
 | HTTP/2 limit | comes from | value at the defaults |
 |---|---|---|
 | `SETTINGS_MAX_HEADER_LIST_SIZE`, the decoded size of a request's fields, and the size of a compressed header block | `max_header_size` | 16 KB each; a block over either closes the connection (`ENHANCE_YOUR_CALM`), a peer doing that is not a browser |
-| streams on one connection before `GOAWAY` | `max_requests_per_connection` | 1000, like a keep-alive connection's requests; the `GOAWAY` goes once the streams in flight have ended, or at once when the client opens another, and a stream the client opens after it is ignored and retried by the client on a new connection (RFC 9113 6.8) |
+| streams on one connection before `GOAWAY` | `max_requests_per_connection` | 1000, like a keep-alive connection's requests; the `GOAWAY` goes once the streams in flight have ended, or at once when the client opens another, and a stream the client opens after it is ignored and retried by the client on a new connection (RFC 9113 6.8); the connection closes once the last answers have reached the client |
 | a connection with no stream open, or a stream whose head or response makes no progress | `idle_timeout` | 15 s; a byte the client acknowledged is progress (section 8) |
 | a write the client takes nothing of (it stopped reading), whatever it sends meanwhile | four `idle_timeout`s | 60 s without an acknowledged byte, then the connection is closed |
 | a body announced but not arriving | `body_timeout` | 60 s |

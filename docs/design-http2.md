@@ -685,8 +685,14 @@ DATA counts toward the connection's window and the credit goes back, and its oth
 dropped; a stream opened after the client's own GOAWAY draws ours, naming the last stream
 before it. Until 0.1.0-alpha.158 every stream opened while the connection was leaving was
 refused with `RST_STREAM(REFUSED_STREAM)` and the cap's GOAWAY kept waiting (section 8.1, the
-row on streams after the cap). Streams in flight finish and
-the connection closes after `idle_timeout`. Every `GOAWAY` and `RST_STREAM` the server
+row on streams after the cap). The GOAWAY is the last frame: the server closes its side and reads
+on, dropping what comes, for a second, and for as long as the client goes on acknowledging the last
+answers (0.1.0-alpha.169; `idle_timeout` at most without a byte). The GOAWAY is behind those answers,
+so a client on a slow network does not know of it yet and goes on sending, and a socket closed by then
+answers with a TCP reset, which drops what the kernel still held: until then a finished download could
+lose its last megabytes a second after the GOAWAY (`tests/timeout-regressions.py` row `last-request`;
+RFC 9112 9.6 describes the same reset for HTTP/1.1, and nginx lingers up to 30 s). A connection closed
+for the client's own misbehaviour gets the second alone, and no more than 2 MB is read and dropped. Every `GOAWAY` and `RST_STREAM` the server
 sends produces an error-log line at level info with the remote address, the stream id,
 the error code and the reason in words (complaint 5). The generation pointer is refreshed
 per stream, one compare, as HTTP/1 does per request.

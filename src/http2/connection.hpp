@@ -57,6 +57,7 @@ public:
     static constexpr unsigned kRecentClosed = 8;                     // ids of streams we reset, tolerated for a while
     static constexpr unsigned kResetSent = 32;                       // ids of streams we sent RST_STREAM on: their frames in flight are discarded
     static constexpr std::uint64_t kDrainAfterResponse = 65536;      // body bytes still taken after a response; more is cut short
+    static constexpr std::uint64_t kLingerMax = 2 * kConnectionWindow;  // read and dropped after the last frame: all a client may have on its way, twice
     static constexpr unsigned kInlineBudget = 8;                     // reads completed inline before yielding to the loop
     static constexpr std::chrono::seconds kShedAfter{2};             // idle this long: buffers go, readiness brings them back
 
@@ -315,7 +316,7 @@ private:
         }
         if (linger_) {  // waiting for the peer to take the GOAWAY and hang up
             in_len_ = 0;
-            do_read();
+            if ((lingered_ += n) <= kLingerMax) do_read();  // past it the socket's own buffer fills, and the timer closes
             return;
         }
         in_len_ += n;
@@ -1339,7 +1340,7 @@ private:
         std::string f;
         append_goaway(f, goaway_last(), code, reason.substr(0, 64));
         goaway_sent_ = true;
-        closing_after_write_ = true;
+        failed_ = closing_after_write_ = true;
         for (auto& s : streams_.all()) {  // nothing more is served; the GOAWAY is the last write
             if (s->upstream) {
                 s->upstream->reader_gone();
@@ -1360,13 +1361,28 @@ private:
         asio::error_code ec;
         lowest().shutdown(asio::ip::tcp::socket::shutdown_send, ec);
         timer_.cancel();
+        last_progress_ = std::chrono::steady_clock::now();
+        linger_wait();
+        in_len_ = 0;
+        do_read();
+    }
+
+    // The GOAWAY goes behind the last answers, and those may still be on their way from the kernel: a client on
+    // a slow network does not know of it yet and goes on sending. A graceful close therefore waits while the
+    // client acknowledges them, idle_timeout at most without a byte; one for the client's own misbehaviour
+    // does not. Until 0.1.0-alpha.169 every one closed after the second, and what the kernel still held was
+    // lost with the client's next frame.
+    void linger_wait() {
         auto self = this->shared_from_this();
         timer_.expires_after(std::chrono::seconds(1));
         timer_.async_wait([self](const asio::error_code& e) {
-            if (!e) self->close();
+            if (e || self->closed_) return;
+            const auto now = std::chrono::steady_clock::now();
+            self->looked_ = false;
+            if (self->client_took()) self->last_progress_ = now;
+            if (!self->failed_ && self->acked_.waiting() && now - self->last_progress_ < self->idle_timeout_) return self->linger_wait();
+            self->close();
         });
-        in_len_ = 0;
-        do_read();
     }
 
     // Graceful, the frame deferred: the open streams finish, then the GOAWAY and the close; a
@@ -1718,6 +1734,8 @@ private:
     std::string goaway_reason_;
     bool closing_after_write_ = false;
     bool linger_ = false;
+    bool failed_ = false;  // connection_error: the client is not waited for (linger_wait)
+    std::uint64_t lingered_ = 0;  // bytes read and dropped since
     bool closed_ = false;
     unsigned config_seq_ = 0;  // counts the configurations this connection has taken
     std::vector<std::pair<unsigned, std::shared_ptr<const Generation>>> old_configs_;  // those open streams were routed in
