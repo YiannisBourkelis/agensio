@@ -2260,6 +2260,10 @@ writes an info line naming the client, `no progress for 15 s, the client took no
 back. The number in the line is the time measured, not the setting: HTTP/1.1 ends the connection at
 `idle_timeout` to the second, HTTP/2 and HTTP/3 look at their streams every 2 s, so a stream is
 ended between `idle_timeout` and 2 s after it and the line of a 6 s timeout may say 6 or 7.
+That clock starts when there is something to take: with the answer, and in a streamed one again with
+each piece the application gives. Until 0.1.0-alpha.168 it held the time from before the application's
+silence (over HTTP/1.1 the request's arrival), so a page that took long to make, or a stream that went on after
+a pause longer than `idle_timeout`, could be cut in the middle for a client that was still reading it.
 What counts is what the client's side took, whatever it then does with it: an answer whose last
 byte the client's kernel has acknowledged is finished and in the access log, and a client that
 stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its connection, to a client that sends

@@ -1,0 +1,3 @@
+agensio 0.1.0-alpha.167 starting with 1 worker(s), SO_REUSEPORT per worker
+  listening on http://127.0.0.1:8093 (h2c, h1)  sites: *
+agensio stopped

@@ -1056,7 +1056,14 @@ private:
 
     // The response is filled in: apply connection policy and hand it to the writer.
     void respond() {
-        handler_busy_ = false;
+        if (handler_busy_) {
+            // The application is done and it is the client's turn, so its clock starts, as HTTP/2 does it: it
+            // held the request's arrival, and a page of up to about 80 KB, one write, was cut by an idle check that
+            // came while a slow client was taking it (0.1.0-alpha.167 and before). An answer made at once, a
+            // file, has read the clock already.
+            handler_busy_ = false;
+            touch();
+        }
         Response& r = stream_->response;
         if (live_->max_requests_per_connection != 0 && ++requests_served_ >= live_->max_requests_per_connection)
             r.keep_alive = false;  // cap reached: this is the last response

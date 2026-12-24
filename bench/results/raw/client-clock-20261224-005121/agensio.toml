@@ -1,0 +1,18 @@
+[server]
+workers = 1
+protocols = ["h2c", "h1"]
+max_requests_per_connection = 1000000
+[log]
+access = "off"
+error = "/home/yiannis/projects/agensio/bench/results/raw/client-clock-20261224-005121/error.log"
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8093"]
+root = "www"
+[[site.location]]
+path = "/json"
+upstream = "http://127.0.0.1:9100"
+[[site.location]]
+path = "/big"
+upstream = "http://127.0.0.1:9100"
+proxy = { buffering = false }

@@ -10,10 +10,13 @@ h2-goaway-stalled. Item 9: opt-in health-{head,body,h2}-dribble and health-idle.
 The memory-safety review of 2026-11-19, M23: h2-trailers-after-cut, a trailers block whose stream the
 idle check cuts between its HEADERS and its CONTINUATION while the stream's bytes are still in flight.
 On 0.1.0-alpha.157 the server sends frames on the stream after its RST_STREAM.
-Requires python3-h2, openssl and (for fastcgi and the body-health rows) php-fpm.
+quiet-then-burst: a script silent past idle_timeout, then 4 MB; cut on 0.1.0-alpha.167 over HTTP/1.1 and HTTP/2.
+slow-then-whole: the same from a buffered script; cut there over HTTP/1.1.
+Requires python3-h2, openssl and (for fastcgi, the two above and the body-health rows) php-fpm.
 Exit 1 on any failed row.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 import json
 import os
@@ -38,6 +41,8 @@ from hyperframe.frame import (ContinuationFrame, DataFrame, Frame, GoAwayFrame, 
 MIB = 1024 * 1024
 RATE = 100 * 1024
 BLOCK = bytes(range(256)) * 256
+PAGE = 78 * 1024  # slow-then-whole's page: one write on a plain socket, more than its send buffer takes at first
+QUIET = 5  # seconds quiet-then-burst's script says nothing
 
 
 def stop(process):
@@ -94,20 +99,24 @@ def server(binary, row):
             try:
                 location = ""
                 health_row = row.startswith("health-")
-                if row in ("fastcgi", "health-body-dribble", "health-h2-dribble"):
+                if row in ("fastcgi", "quiet-then-burst", "slow-then-whole", "health-body-dribble", "health-h2-dribble"):
                     fpm = next((p for name in ("php-fpm8.4", "php-fpm8.3", "php-fpm")
                                 if (p := shutil.which(name))), None)
                     assert fpm, "FastCGI regression requires php-fpm"
-                    script = "body.php" if health_row else "pause.php"
+                    script = "body.php" if health_row else "burst.php" if row in ("quiet-then-burst", "slow-then-whole") else "pause.php"
                     (root / script).write_text(
                         '<?php $n = strlen(file_get_contents("php://input")); '
                         'header("Content-Length: " . strlen((string)$n)); echo $n;\n' if health_row else
+                        '<?php header("Content-Type: application/octet-stream");'
+                        f'echo str_repeat("a", 65536); flush(); sleep({QUIET});'
+                        f'echo str_repeat("b", {4 * MIB}); flush();\n' if row == "quiet-then-burst" else
+                        f'<?php sleep({QUIET}); echo str_repeat("b", {PAGE});\n' if row == "slow-then-whole" else
                         '<?php header("Content-Type: application/octet-stream");'
                         'echo str_repeat("a", 65536); flush(); sleep(8);'
                         'echo str_repeat("b", 65536); flush();\n')
                     (root / "fpm.conf").write_text(
                         f"[global]\nerror_log = {root}/php-error.log\ndaemonize = no\n"
-                        f"[test]\nlisten = {root}/fpm.sock\npm = static\npm.max_children = 1\n"
+                        f"[test]\nlisten = {root}/fpm.sock\npm = static\npm.max_children = {4 if script == 'burst.php' else 1}\n"
                         "php_admin_value[output_buffering] = 0\n"
                         "php_admin_flag[zlib.output_compression] = off\n")
                     php = subprocess.Popen([fpm, "-F", "-y", str(root / "fpm.conf")],
@@ -116,12 +125,12 @@ def server(binary, row):
                     location = (
                         f'\n[[site.location]]\npath = "/{script}"\nmatch = "exact"\n'
                         'handler = "fastcgi"\n'
-                        f'fastcgi = {{ socket = "unix:{root}/fpm.sock", buffering = false, '
+                        f'fastcgi = {{ socket = "unix:{root}/fpm.sock", buffering = {"true" if row == "slow-then-whole" else "false"}, '
                         'read_timeout = 20 }\n')
                 idle = (30 if row == "h2-window-flood" else 15 if health_row or row in ("cached-tls", "h2-idle", "h2-header-block")
                         else 6 if row == "h2-trailers-after-cut" else 3)
                 protocols = ('"h1", "h2", "h2c"' if row in ("h2-idle", "h2-header-block", "h2-window-flood", "health-h2-dribble",
-                                                           "h2-trailers-after-cut") else '"h1", "h2"')
+                                                           "h2-trailers-after-cut", "quiet-then-burst", "slow-then-whole") else '"h1", "h2"')
                 ceiling = 'max_connections = 3\n' if health_row else ""
                 control = (f'[control]\nsocket = "{root}/control.sock"\naudit = "{root}/audit.log"\n'
                            'host_protection = "off"\n') if health_row else ""
@@ -132,7 +141,7 @@ def server(binary, row):
                     '[cache]\nmax_file_size = "4MB"\nsendfile_min_size = "48KB"\n'
                     f'[log]\naccess = "off"\nlevel = "{level}"\n'
                     f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{plain}"]\n'
-                    f'root = "{root}"\n' + (location if health_row else "") +
+                    f'root = "{root}"\n' + (location if health_row or row in ("quiet-then-burst", "slow-then-whole") else "") +
                     f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{tls}"]\n'
                     f'root = "{root}"\ntls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
                     + location)
@@ -182,10 +191,10 @@ def connect(port, protocol=None):
         raise
 
 
-def h1_head(sock, path):
+def h1_head(sock, path, within=3):
     sock.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
     head = bytearray()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + within
     while not head.endswith(b"\r\n\r\n"):
         assert len(head) < 16384 and time.monotonic() < deadline, "response head exceeded bounds"
         data = sock.recv(1)
@@ -545,6 +554,64 @@ def fastcgi(process, plain, tls):
         elapsed = time.monotonic() - started
         assert elapsed >= 8, f"FastCGI pause missing: {elapsed:.3f} s"
         print(f"  FastCGI complete: {len(body)} bytes in {elapsed:.3f} s", flush=True)
+
+
+def quiet_then_burst(process, plain, tls, first=65536, then=4 * MIB):
+    # A script silent for longer than idle_timeout (3 s here) and then with 4 MB at once: the client's clock starts
+    # with those bytes. Until 0.1.0-alpha.168 it still held the last write from before the silence, so the check
+    # that came while they were being written (every 2 s over HTTP/2, every idle_timeout over HTTP/1.1) cut the
+    # answer of a client that had done nothing wrong: here one that reads on 2.5 s later.
+    want = first + then
+
+    def h2_client(port, protocol):
+        with connect(port, protocol) as sock:
+            conn, body = h2_start(sock, "/burst.php"), bytearray()
+            while len(body) < first:
+                assert not h2_read(sock, conn, body), "ended before its silence"
+            time.sleep(QUIET + 2.5)
+            while not h2_read(sock, conn, body):
+                pass
+            return len(body)
+
+    def h1_client(port, protocol):
+        with connect(port, protocol) as sock:
+            sock.settimeout(QUIET + 3)
+            began = time.monotonic()
+            chunked = b"transfer-encoding" in h1_head(sock, "/burst.php", QUIET + 3)
+            assert chunked == (first > 0), "a buffered answer has its length, a streamed one is chunked"
+            raw, body = bytearray(), bytearray()
+            while len(raw) < first:
+                raw.extend(sock.recv(16384))
+            time.sleep(QUIET + 2.5 - (time.monotonic() - began))
+            while data := sock.recv(65536):  # to the close (h1_head asks for it)
+                raw.extend(data)
+            if not chunked:
+                return len(raw)
+            while raw and (size := int(raw[:(at := raw.index(b"\r\n"))], 16)):  # RFC 9112 7.1
+                body.extend(raw[at + 2:at + 2 + size])
+                del raw[:at + 2 + size + 2]
+            return len(body)
+
+    clients = {"h2": (h2_client, tls, "h2"), "h2c": (h2_client, plain, None),
+               "h1 over TLS": (h1_client, tls, "http/1.1"), "h1": (h1_client, plain, None)}
+    with ThreadPoolExecutor(len(clients)) as pool:
+        runs = {name: pool.submit(run, port, protocol) for name, (run, port, protocol) in clients.items()}
+        wrong = []
+        for name, run in runs.items():
+            try:
+                got = run.result()
+                print(f"  {name}: {got} bytes", flush=True)
+                if got != want:
+                    wrong.append(f"{name}: {got} of {want} bytes")
+            except (AssertionError, OSError) as error:
+                wrong.append(f"{name}: {error or type(error).__name__}")
+    assert not wrong, "; ".join(wrong)
+
+
+def slow_then_whole(process, plain, tls):
+    # The same clock for an answer made whole first (buffering, the default): it starts with the answer, not with the
+    # request, or a page that took almost idle_timeout left its client the rest of it (HTTP/1.1 only).
+    quiet_then_burst(process, plain, tls, first=0, then=PAGE)
 
 
 def h1_sendfile(process, plain, tls):
@@ -918,7 +985,7 @@ def h2_window_flood(process, plain, tls):
     worker_available(process, plain)
 
 
-ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "h1-sendfile": h1_sendfile,
+ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "quiet-then-burst": quiet_then_burst, "slow-then-whole": slow_then_whole, "h1-sendfile": h1_sendfile,
         "cached-tls": cached_tls, "h2-idle": h2_idle, "h2-header-block": h2_header_block,
         "h2-window-flood": h2_window_flood, "h2-stalled-silent": h2_stalled_silent,
         "h2-stalled-chatty": h2_stalled_chatty, "h2-goaway-stalled": h2_goaway_stalled,

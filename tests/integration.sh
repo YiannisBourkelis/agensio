@@ -3890,15 +3890,22 @@ check "idle over TLS: a 100 KB answer after the spell is whole; half a record be
 # memory-safety review's M23 (trailers on a stream the idle check cut while its bytes were in flight).
 if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   timeout_rows=h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled,h2-trailers-after-cut
+  # The rows with php-fpm run beside the others: each row has a server of its own.
+  timeout_php='' timeout_php_result=0
   if [ -n "$PHPFPM" ]; then
-    timeout_rows+=,fastcgi
+    python3 tests/timeout-regressions.py "$BIN" --rows fastcgi,quiet-then-burst,slow-then-whole > bench/tmp/timeout-regressions-php.log 2>&1 & timeout_php=$!
   else
-    echo "skip timeout regression fastcgi (php-fpm not installed)"
+    echo "skip timeout regressions fastcgi, quiet-then-burst, slow-then-whole (php-fpm not installed)"
   fi
   python3 tests/timeout-regressions.py "$BIN" --rows "$timeout_rows" > bench/tmp/timeout-regressions.log 2>&1
   timeout_result=$?
   cat bench/tmp/timeout-regressions.log
-  check "audit 2.1/2.2/2.3: stalled writers, paused FastCGI, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
+  if [ -n "$timeout_php" ]; then
+    wait "$timeout_php"; timeout_php_result=$?
+    cat bench/tmp/timeout-regressions-php.log
+  fi
+  check "audit 2.1/2.2/2.3: stalled writers, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
+  [ -z "$timeout_php" ] || check "a script silent past idle_timeout: its answer, streamed or whole, reaches a client that takes 2.5 s to read on, over HTTP/1.1 and HTTP/2" "0" "$timeout_php_result"
 else
   echo "skip timeout regressions (Linux and python3-h2 required; run in the devbox)"
 fi

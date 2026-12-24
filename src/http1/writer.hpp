@@ -400,6 +400,10 @@ private:
             owner_.close();
             return;
         }
+        // From here it is the client's turn, and its clock starts: it held the last write from before a
+        // silence of the application, so an idle check that came while these bytes were being written cut
+        // the answer of a client that was reading (0.1.0-alpha.167 and before).
+        owner_.touch();
         if (n == 0) {
             if (source_sized_ && source_remaining_ > 0) {  // declared more than it delivered
                 owner_.close();

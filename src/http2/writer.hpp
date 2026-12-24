@@ -569,6 +569,9 @@ private:
                                   owner_.on_stream_failed(st, ec);  // the source failed or ended short
                                   return;
                               }
+                              // From here it is the client's turn, and its clock starts, as over HTTP/1.1
+                              // (Http1Writer::on_pulled says what an older mark did).
+                              st.since = owner_.clock_now();
                               if (n == 0) {
                                   st.source_done = true;
                               } else {

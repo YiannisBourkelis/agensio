@@ -1,0 +1,9 @@
+Running 5s test @ http://127.0.0.1:8086/missing.html
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   224.37us   87.40us   7.37ms   86.10%
+    Req/Sec    71.84k     4.81k   76.71k    83.33%
+  1457690 requests in 5.10s, 404.54MB read
+  Non-2xx or 3xx responses: 1457690
+Requests/sec: 285832.95
+Transfer/sec:     79.32MB

@@ -13,6 +13,14 @@
   its pool. An application behind the proxy is printed on `app = "proxy"` with its `upstream`, so a site
   without a `root` loads as well. Values that hold quotation marks are written so that they load. No answer
   changes.
+- **An answer that comes after a long silence of the application is no longer cut.** The clock that ends a
+  client which takes nothing (`idle_timeout`, 15 s) held the time from before the silence, so a check that came
+  while the next bytes were being written saw a client that had "taken nothing" for all that time, and cut the
+  answer in the middle. Two cases: a streamed answer (`buffering = false`) that goes on after a pause longer
+  than `idle_timeout`, over HTTP/1.1 and HTTP/2; and over HTTP/1.1 a page of up to about 80 KB from a slow
+  script, buffered as by default, on its way to a slow client. The clock starts with the answer now, and
+  again with each piece the application gives. HTTP/3 was right. Clients that stop reading are ended as before. Found
+  by the integration suite: its FastCGI row had failed three times in two months, each time 36 bytes short.
 - **Two texts an AI agent reads told it something untrue** (the test VPS's report on alpha.167, F5 and F6).
   `health_check` said that a failed certificate order is "retried hourly"; the wait grows since alpha.167
   (1, 2, 4, 8, 16, then 24 hours), so it gives that now, says that the finding names the next try, and that
