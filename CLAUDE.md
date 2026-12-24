@@ -200,6 +200,7 @@ bench/rewrite/reload.sh                    # a reload of 2,000 sites with rules 
 bench/rewrite/calls.sh -B BASE_BINARY      # system calls and allocations a request with rules and without, beside a binary of the commit before
 bench/rewrite/instructions.sh BASE_BINARY  # instructions, cycles and L1i misses a request for both binaries (perf stat; root in agensio-devbox-perf, after bench/ab.sh <base> -A -P)
 bench/layout.sh BASE_BINARY [-n NEW]       # the code-layout check before a tag: HTTP/3 and h2c, cycles, L1i misses and front-end stalls, server pinned (root in agensio-devbox-perf, after bench/ab.sh <base> -3)
+bench/mcp/ask.py N...                      # ten questions asked of an agent that has the MCP tools alone (bench/mcp/questions.md): before and after a change meant to help agents; Claude Code, the caller's account, about $0.40 a question
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \
   -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && cmake --build build-fuzz
 build-fuzz/fuzz_parser corpus -max_len=4096 -max_total_time=60   # and fuzz_path
