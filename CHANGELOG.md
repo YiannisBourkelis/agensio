@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.169 (unreleased)
+
+- **The reference says what a location with `alias` needs**: a prefix `path` that ends in `/` (`/static/`,
+  never `/static`), else the site does not load. The loader and `docs/configuration.md` said so, the key's
+  row did not.
+
 ## 0.1.0-alpha.168 (2026-12-24)
 
 - **A certificate that leaves out one of the site's names is said** (the test VPS's report on alpha.167,

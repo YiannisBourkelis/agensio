@@ -17673,6 +17673,9 @@ static void test_config_reference() {
             listed[std::string(k.get("key"))] = std::string(k["running"].items()[0].str());
     CHECK(listed.size() == 3 && listed["listen_tls"].ends_with(":443") && listed["listen_plain"].ends_with(":80") && listed["protocols"] == "h2");
     CHECK(reference_markdown().find("| `workers` |") != std::string::npos);
+    // What the loader asks of a location with an alias (bad7.toml and bad16.toml hold it) stands in the key's row.
+    for (const auto& d : key_defs())
+        if (std::string_view(d.key) == "alias") CHECK(std::string_view(d.meaning).find("must be a prefix ending with '/'") != std::string_view::npos);
     fs::remove_all(dir);
 }
 
