@@ -18,6 +18,11 @@ public:
 
     bool empty() const noexcept { return r_.empty(); }
     std::size_t count() const noexcept { return r_.size(); }
+    std::uint64_t covered() const noexcept {  // how many values are in the set
+        std::uint64_t n = 0;
+        for (const Range& x : r_) n += x.second - x.first;
+        return n;
+    }
     const std::vector<Range>& ranges() const noexcept { return r_; }
     void clear() noexcept { r_.clear(); }
     std::uint64_t max() const noexcept { return r_.empty() ? 0 : r_.back().second - 1; }  // the largest value held

@@ -592,9 +592,11 @@ public:
     // bytes (a read out) is the application's to bound, by its read_timeout, and one waiting for a file
     // window (the connection's sixteen are held, design 6.10) waits on the answers ahead of it, which
     // this check bounds, not on the client; its time counts from when it gets one. Progress is sampled here,
-    // never per packet: the bytes put into packets plus the bytes acknowledged. Until 0.1.0-alpha.143
-    // nothing bounded such an answer over HTTP/3 but its application's read_timeout, which then cut it
-    // while the application had bytes waiting (the alpha.142 report, F3).
+    // never per packet: the bytes put into packets plus the bytes acknowledged, those behind a lost packet
+    // too. Until 0.1.0-alpha.170 only the ones before it counted: on a slow link its bytes, sent again, wait
+    // behind all that is on its way, and an answer whose packets arrived all the while was cancelled. Until
+    // 0.1.0-alpha.143 nothing bounded such an answer over HTTP/3 but its application's read_timeout, which
+    // then cut it while the application had bytes waiting (the alpha.142 report, F3).
     void on_check(TimePoint now) {
         if (closed_) return;
         const auto limit = std::chrono::seconds(live_->idle_timeout_s);
@@ -607,7 +609,7 @@ public:
                 continue;
             }
             watching = true;
-            const std::uint64_t mark = q.next + q.acked.contiguous_from(0);
+            const std::uint64_t mark = q.next + q.acked.covered();
             if (s.pulling || q.window_wait || s.since == TimePoint{} || mark != s.progress) {
                 s.progress = mark;
                 s.since = now;

@@ -2271,6 +2271,9 @@ kept as long as bytes arrive there, at any speed. HTTP/1.1 and HTTP/2 counted th
 send buffer, the kernel takes more only once about a third of that has gone out, and a visitor who walked out
 of the wifi was cut after `idle_timeout` with the bytes still arriving (seen at 20, 50 and 100 KB/s). They
 ask the kernel now, where an answer waits, on Linux; on other systems it is still the completed write.
+HTTP/3 has always counted acknowledged bytes, but until 0.1.0-alpha.170 only those with no gap before them: on
+a very slow link that also loses packets (5 KB/s and one in twenty lost), a download could be cancelled
+with its packets still arriving.
 What the client then does with the bytes does not matter: an answer whose last
 byte the client's kernel has acknowledged is finished and in the access log, and a client that
 stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its connection, to a client that sends

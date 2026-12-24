@@ -26,6 +26,7 @@ unread there when TLS moves on). flow-control-reset (RFC 9000 4.1, 4.5, 0.1.0-al
 whose final size goes past the connection's window is FLOW_CONTROL_ERROR at that frame, as STREAM data
 is; before, only at the next STREAM frame."""
 import argparse
+import collections
 from contextlib import contextmanager, ExitStack
 import json
 import os
@@ -1130,6 +1131,54 @@ def row_file_windows(args):
     return True, "16 windows, the 4 waiting streams served once the stalled holders were cancelled"
 
 
+def row_slow_lossy_link(args):
+    """A link that turned slow and lost a packet (a phone that left the wifi): the 64 KB the client's
+    window lets go of a 120 KB answer come out a packet every 0.2 s, 9 s in all, without the first,
+    whose bytes, sent again, wait behind the others. Packets arrive and are acknowledged all the
+    while, so the answer must come whole, idle_timeout being 3 s here. Until 0.1.0-alpha.170 only
+    bytes acknowledged without a gap before them counted: "the client took nothing of the answer"."""
+    with open(os.path.join(ROOT, "bench", "www", "big.bin"), "rb") as f:
+        data = f.read(120000)
+    c = Client(max_stream_data=65536)
+    if not c.connect():
+        return False, "handshake did not complete"
+    _, first = c.wait_response(c.request("/big.bin", headers=[(b"range", b"bytes=0-2999999")]), 10.0)
+    if len(first) != 3000000:  # it opens the congestion window, so that the 64 KB leave at once
+        c.close()
+        return False, "%d bytes of the first download" % len(first)
+    c.quic._write_stream_limits = lambda *a, **k: None  # more credit comes with bytes read in order: none yet
+    sid = c.request("/big.bin", headers=[(b"range", b"bytes=0-%d" % (len(data) - 1))])
+    c.send_all()
+    link, lost, arrived = collections.deque(), False, 0
+    out = began = c.now()
+    body = lambda: b"".join(e.data for e in c.h3_events if isinstance(e, DataReceived) and e.stream_id == sid)
+    while len(body()) < len(data) and not reset_arrived(c, sid) and not c.terminated and c.now() < began + 15:
+        if readable(c.sock, max(0.0, out - c.now())):
+            packet = c.sock.recvfrom(65536)[0]
+            if not lost and len(packet) > 1000:
+                lost = True
+            else:
+                link.append(packet)
+        elif c.now() >= out:
+            out = c.now() + (0.2 if arrived < 45 else 0.01)
+            if link:
+                c.quic.receive_datagram(link.popleft(), SERVER, c.now())
+                arrived += 1
+            c.drain_events()
+            if body() and "_write_stream_limits" in vars(c.quic):
+                del c.quic._write_stream_limits
+            c.send_all()
+    got, took, t = body(), c.now() - began, c.terminated
+    c.close()
+    if t is not None:
+        return False, "the connection closed with 0x%x (%s)" % (t.error_code, t.reason_phrase)
+    if got != data:
+        return False, "%d of %d bytes after %.1f s and %d packets" % (len(got), len(data), took, arrived)
+    if took < 8:
+        return False, "whole after %.1f s already: the row tests nothing" % took
+    return True, "whole after %.1f s and %d packets" % (took, arrived)
+
+
 def row_file_windows_queue(args):
     """Twenty range requests on one connection, 100 KB each at different places of a file above
     cache.max_file_size: sixteen take a window, four wait, and each starts as one finishes; all twenty
@@ -1598,6 +1647,7 @@ ROWS = [
     ("reset-then-credit", row_reset_then_credit),
     ("file-windows", row_file_windows),
     ("file-windows-queue", row_file_windows_queue),
+    ("slow-lossy-link", row_slow_lossy_link),
     ("oversized-headers", row_oversized_headers),
     ("crypto-after-handshake", row_crypto_after_handshake),
     ("crypto-old-level", row_crypto_old_level),
@@ -1673,7 +1723,7 @@ def main():
                          control=name in ("handshake-deadline", "handshake-authenticated",
                                           "handshake-budget", "connection-ceiling"),
                          ceiling=name == "connection-ceiling",
-                         idle=3 if name == "file-windows" else None)
+                         idle=3 if name in ("file-windows", "slow-lossy-link") else None)
         args.server = p
         try:
             try:

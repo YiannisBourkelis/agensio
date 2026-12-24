@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-alpha.170 (unreleased)
+
+- **A visitor on a slow network that loses packets keeps the download over HTTP/3 too** (found while checking
+  the test VPS's report on alpha.169). At 5 KB/s with one packet in twenty lost, a download was cancelled after
+  `idle_timeout` (15 s) with its packets still arriving, and the line `the client took nothing of the
+  answer`. The server did not count a byte the client had confirmed as long as an earlier one was missing, and on
+  such a link the missing one, sent again, waits behind everything already on its way. Every confirmed
+  byte counts now, as the manual says. A client that takes nothing is ended as before. HTTP/1.1 and HTTP/2
+  are not concerned.
+
 ## 0.1.0-alpha.169 (2026-12-24)
 
 - **The key reference in parts, for an agent.** `config_reference` answered an MCP client with the whole

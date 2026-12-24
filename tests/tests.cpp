@@ -21366,7 +21366,7 @@ static void test_quic() {
         r.add(20, 30);
         CHECK(r.count() == 1 && r.contains(10, 40) && !r.contains(9, 11) && r.contiguous_from(10) == 40 && r.contiguous_from(5) == 5);
         r.add_point(50);
-        CHECK(r.count() == 2 && r.max() == 50 && r.min() == 10);
+        CHECK(r.count() == 2 && r.max() == 50 && r.min() == 10 && r.covered() == 31);
         std::uint64_t gb = 0, ge = 0;
         CHECK(r.first_gap(10, 100, gb, ge) && gb == 40 && ge == 50);
         r.remove(15, 17);
@@ -21374,7 +21374,7 @@ static void test_quic() {
         r.remove_below(18);
         CHECK(r.count() == 2 && r.min() == 18);
         r.keep_highest(1);
-        CHECK(r.count() == 1 && r.min() == 50);
+        CHECK(r.count() == 1 && r.min() == 50 && r.covered() == 1);
     }
     // A streamed body's send blocks (quic/send_blocks.hpp): pieces never split, offsets unbroken,
     // the acknowledged blocks freed but never the last, the connection's budget kept. The budget
