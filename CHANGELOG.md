@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.168 (unreleased)
+## 0.1.0-alpha.168 (2026-12-24)
 
 - **A certificate that leaves out one of the site's names is said** (the test VPS's report on alpha.167,
   S1). With `server_name = ["shop.example.com", "www.shop.example.com"]` and a certificate of your own that
