@@ -350,7 +350,11 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
     } else if (path == "/v1/settings") {
         reply(s, 200, control::settings_catalog(backend_->running(), nullptr));
     } else if (path == "/v1/config/reference") {
-        reply(s, 200, control::config_reference(&backend_->running()));
+        json::Value v = !control::query_value(req.target, "names").empty()
+                            ? control::config_reference_names()
+                            : control::config_reference(&backend_->running(), control::query_value(req.target, "key"), control::query_value(req.target, "table"));
+        const int status = v["error"].is_null() ? 200 : 404;
+        reply(s, status, std::move(v));
     } else if (path.starts_with("/v1/sites/") && path.ends_with("/access") && path.size() > 17) {
         // Access by client address (docs/configuration.md 19): what the site's rules decide for
         // one path and one address, before a rule is enforced or when a user is refused.

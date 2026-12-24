@@ -30,7 +30,14 @@ const std::vector<KeyDef>& key_defs();
 
 // The reference as JSON: {"keys": [...], "note": ...}. With a running configuration the
 // server-level rows carry their current value ("running") and the file it comes from.
-json::Value config_reference(const Config* running);
+// `key` and `table` leave the rows of that name and of that table alone ("[[site.location]]", or its
+// name without the signs around it, "site.location"); where none is left, {"error"} says which of the
+// two does not exist, with the nearest name.
+json::Value config_reference(const Config* running, std::string_view key = {}, std::string_view table = {});
+
+// The names alone, {"tables": {"[server]": ["workers", ...], ...}, "note"}: what to ask config_reference
+// for. The whole reference is 113,000 characters, which a host of the MCP tool cuts or puts into a file.
+json::Value config_reference_names();
 
 // The same as Markdown, what docs/keys.md holds (generated: `agensio keys --markdown`).
 std::string reference_markdown();

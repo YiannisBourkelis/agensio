@@ -1701,6 +1701,23 @@ check "rewrite rules: what each handler is told, the protections on both paths, 
 check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
   "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
 check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 268 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
+# The key table in parts: whole it is 113,000 characters, which an MCP host cuts or puts into a file (bench/mcp/questions.md).
+refq() { curl -sS --unix-socket $CS -w '\n%{http_code}' "http://control/v1/config/reference?$1" | python3 -c '
+import json,sys
+*body, code = sys.stdin.read().split("\n"); d = json.loads("\n".join(body)); keys = d.get("keys", [])
+print(code, len(keys), "/".join(sorted({k["table"] for k in keys})), len(d.get("tables", {})), d.get("error", "-")[:70], sep="|")'; }
+check "reference: the names alone in a few KB, one key in every table that has it, one table, both" \
+  "200|0||31|- yes | 200|3|[server]/php = {}/proxy = {}|0|- | 200|18|[[site.location]]|0|- | 200|1|[server]|0|-" \
+  "$(refq names=1) $([ "$(curl -sS --unix-socket $CS 'http://control/v1/config/reference?names=1' | wc -c)" -lt 6000 ] && echo yes) | $(refq key=idle_timeout) | $(refq table=site.location) | $(refq 'key=idle_timeout&table=%5Bserver%5D')"
+check "reference: what does not exist is said, with the nearest name" \
+  "404|0||0|agensio has no key 'idle_timeuot' (did you mean 'idle_timeout'?); a ke | 404|0||0|the table cache has no key 'idle_timeout'; it is a key of [server], ph | 404|0||0|agensio has no table 'location'; the tables are [server], [[site.locat" \
+  "$(refq key=idle_timeuot) | $(refq 'key=idle_timeout&table=cache') | $(refq table=location)"
+mcpref() { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config_reference","arguments":'"$1"'}}' | "$BIN" mcp --socket $CS | python3 -c '
+import json,sys
+r = json.loads(sys.stdin.readline())["result"]; d = json.loads(r["content"][0]["text"])
+print(len(d.get("tables", {})), len(d.get("keys", [])), r["isError"])'; }
+check "reference: the MCP tool gives the names first, then the key or the table asked for; ctl one key" "31 0 False | 0 1 False | 0 8 False | 0 0 True | 31 0 False | max_size" \
+  "$(mcpref '{}') | $(mcpref '{"key":"exclude_paths"}') | $(mcpref '{"table":"[cache]"}') | $(mcpref '{"key":"autoindex"}') | $(mcpref '{"key":""}') | $("$BIN" ctl --socket $CS reference max_size | python3 -c 'import json,sys; print(" ".join(k["key"] for k in json.load(sys.stdin)["keys"]))')"
 check "secrets: the presets catalogue lists each preset's credential files" "/wp-config.php /sites/default/settings.php" "$(curl -sS --unix-socket $CS http://control/v1/presets | python3 -c 'import json,sys; p={x["app"]:x for x in json.load(sys.stdin)["presets"]}; print(p["wordpress"]["secrets"][0], p["drupal"]["secrets"][0])')"
 check "install: uploads-delete removes the file; the list is empty" "0 no 0" "$(ctl uploads-delete wp.tgz --yes --reason done --socket $CS > /dev/null; echo -n "$? "; [ -e bench/tmp/state/uploads/wp.tgz ] && echo -n yes || echo -n no; echo -n " "; ctl uploads --socket $CS | grep -o '"file":' | wc -l | tr -d ' ')"
 check "install: every step is in the audit log" "yes yes yes" "$(grep -q 'uploads/wp.tgz: stored' bench/tmp/audit.log && echo yes) $(grep -q 'sites/inst.test/install (t): installed' bench/tmp/audit.log && echo yes) $(grep -q 'uploads/wp.tgz/delete (done): deleted' bench/tmp/audit.log && echo yes)"

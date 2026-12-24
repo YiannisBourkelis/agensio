@@ -435,11 +435,11 @@ lists them under `restart_needed`.
 
 ```sh
 agensio -t -c /etc/agensio/agensio.toml && systemctl restart agensio
-agensio ctl reference                    # [cache] with the running values ("running")
+agensio ctl reference max_size           # the key with its running value ("running")
 ps -o rss= -C agensio                    # resident memory in KB, growing toward max_size as files are cached
 ```
 
-**MCP:** `config_reference` for the running values; the table is root's.
+**MCP:** `config_reference` with `table` `[cache]` for the running values; the table is root's.
 
 **Reference:** [Static site](../configuration.md#1-static-site) (what is cached), [Reload without restart](../configuration.md#12b-reload-without-restart), [keys](../keys.md) (`[cache]`).
 

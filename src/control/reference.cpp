@@ -398,9 +398,54 @@ json::Value running_value(const Config& c, const std::string& table, const std::
 
 }  // namespace
 
-json::Value config_reference(const Config* running) {
+namespace {
+
+// A table's name without the signs around it: "[[site.location]]" is site.location, "php = {}" is php.
+std::string_view bare_table(std::string_view t) {
+    constexpr std::string_view kSigns = " =[]{}";
+    const std::size_t first = t.find_first_not_of(kSigns);
+    return first == std::string_view::npos ? std::string_view() : t.substr(first, t.find_last_not_of(kSigns) - first + 1);
+}
+
+// Why no row is left: the table is none, the key is another table's, or the key is none.
+std::string no_such_row(std::string_view key, std::string_view table) {
+    std::string tables, others;
+    bool known = table.empty();
+    std::vector<std::string_view> every;
+    const json::Value all = config_reference_names();
+    for (const auto& [name, names] : all["tables"].members()) {
+        tables += (tables.empty() ? "" : ", ") + name;
+        known = known || bare_table(name) == bare_table(table);
+        for (const auto& n : names.items()) {
+            every.push_back(n.str());
+            if (n.str() == key) others += (others.empty() ? "" : ", ") + name;
+        }
+    }
+    if (!known) return "agensio has no table '" + std::string(table) + "'; the tables are " + tables;
+    if (!others.empty()) return "the table " + std::string(table) + " has no key '" + std::string(key) + "'; it is a key of " + others;
+    const std::string nearest = nearest_name(key, every);
+    return "agensio has no key '" + std::string(key) + "'" + (nearest.empty() ? "" : " (did you mean '" + nearest + "'?)") +
+           "; a key that is not in the reference does not exist, and the loader refuses it";
+}
+
+}  // namespace
+
+json::Value config_reference_names() {
+    json::Value tables = json::Value::object();
+    for (const auto& d : key_defs()) {
+        json::Value names = tables[d.table].is_array() ? tables[d.table] : json::Value::array();
+        names.push(d.key);
+        tables.set(d.table, std::move(names));
+    }
+    return json::Value::object().set("tables", std::move(tables))
+        .set("note", "The name of every key agensio reads, by table; one that is not here does not exist. Ask again with key (one name: its row in every table "
+                     "that has it) or table (all its rows) for the type, default, meaning, reload or restart, who changes it and the running value.");
+}
+
+json::Value config_reference(const Config* running, std::string_view key, std::string_view table) {
     json::Value keys = json::Value::array();
     for (const auto& d : key_defs()) {
+        if ((!key.empty() && key != d.key) || (!table.empty() && bare_table(table) != bare_table(d.table))) continue;
         json::Value v = json::Value::object().set("table", d.table).set("key", d.key).set("type", d.type).set("default", d.def)
                             .set("meaning", d.meaning).set("applies", d.applies).set("via", d.via).set("doc", std::string("docs/configuration.md section ") + d.doc);
         if (running) {
@@ -409,6 +454,7 @@ json::Value config_reference(const Config* running) {
         }
         keys.push(std::move(v));
     }
+    if (keys.items().empty()) return json::Value::object().set("error", no_such_row(key, table));
     return json::Value::object().set("keys", std::move(keys))
         .set("how_to_change", json::Value::object()
                                   .set("file", "root edits the main configuration file (running rows say which) and runs `agensio reload`, or `systemctl restart agensio` when applies says restart; the control plane never writes that file")

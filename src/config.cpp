@@ -7547,14 +7547,18 @@ std::string load_response_header_rules(const json::Value& rules, SiteConfig& sit
 }
 
 std::string nearest_name(std::string_view key, const std::vector<std::string_view>& known) {
+    const std::size_t limit = std::max<std::size_t>(2, key.size() / 3);
     std::string_view nearest;
     std::size_t best = key.size();
-    for (const auto k : known)
+    for (const auto k : known) {
+        // Two names differ by at least their lengths' difference; and a name out of a request may be long.
+        if (key.size() > k.size() + limit) continue;
         if (const std::size_t d = edit_distance(key, k); d < best) {
             best = d;
             nearest = k;
         }
-    return !nearest.empty() && best <= std::max<std::size_t>(2, key.size() / 3) ? std::string(nearest) : std::string();
+    }
+    return !nearest.empty() && best <= limit ? std::string(nearest) : std::string();
 }
 
 }  // namespace agensio

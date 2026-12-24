@@ -1081,7 +1081,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   updates that section. `tests/provision.sh` runs it as root in the devbox.
   `agensio mcp` (F5, `control/mcp.*`): stdio JSON-RPC MCP server, 51 tools with
   annotations gated by the caller's role, prompts, meant to be spawned over SSH by the
-  agent host (`docs/mcp.md`). `agensio ctl` (F6) is the same client for shells.
+  agent host (`docs/mcp.md`). `agensio ctl` (F6) is the same client for shells. A tool's answer stays
+  under 50,000 characters, above which Claude Code puts it into a file the agent then searches: hence
+  `config_reference` gives the keys' names first and rows by `key` or `table`
+  (`bench/results/mcp-questions-20261224.md`).
 - **Approvals** (alpha.120, design `docs/design-site-operations.md` 27, `docs/approvals.md`): a
   change that can run code, move a secret or data off the host, grant access or destroy beyond undo
   waits for a person's code from an authenticator app (TOTP, `services/totp.*`). The gate at the top

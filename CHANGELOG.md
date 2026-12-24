@@ -2,6 +2,13 @@
 
 ## 0.1.0-alpha.169 (unreleased)
 
+- **The key reference in parts, for an agent.** `config_reference` answered an MCP client with the whole
+  table, 113,000 characters, which Claude Code puts into a file and then searches: in a trial of ten
+  questions, the six that needed a key spent 32 of their 67 tool calls on that search. Without arguments it
+  now lists the names of every key by table, 4,000 characters; with `key` it gives that key's row in every
+  table that has it, with `table` a table's rows. A name that does not exist is an error with the nearest
+  one, or with the tables that do have it. `agensio ctl reference KEY` shows one key; without a name it
+  prints the whole table, as before.
 - **The reference says what a location with `alias` needs**: a prefix `path` that ends in `/` (`/static/`,
   never `/static`), else the site does not load. The loader and `docs/configuration.md` said so, the key's
   row did not.

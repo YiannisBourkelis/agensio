@@ -27,3 +27,21 @@ No key was invented. Question 9's file did not load: `path = "/static"` with an 
 (`'alias' needs a prefix path ending with '/'`) and the key's row did not say. `config_reference` answered with the
 whole table, 113,739 characters; Claude Code puts an answer over 50,000 into a file, and the six questions that
 asked for the table spent 32 of their 67 calls searching it.
+
+## Second round: with the reference in parts and the `alias` row completed
+
+`bench/mcp/ask.py 2 3 9 --agensio BIN`, BIN built from the working tree of the change. `config_reference` lists the
+names of all keys when asked for nothing (4,163 characters) and gives rows by `key` or `table`.
+
+| question | right | calls | in the table | tokens read | time | list price |
+|---|---|---|---|---|---|---|
+| 2. two server keys | yes | 13 to 6 | 9 to 0 | 125,615 to 48,180 | 41 to 13 s | $0.24 to $0.11 |
+| 3. behind a load balancer | yes | 15 to 6 | 7 to 0 | 227,184 to 62,472 | 40 to 15 s | $0.48 to $0.15 |
+| 9. a whole site file | **no** to yes | 11 to 11 | 6 to 0 | 166,622 to 142,111 | 42 to 22 s | $0.42 to $0.44 |
+
+Question 9's file was loaded as written, with the folder moved to one that exists here, and asked: the stylesheet
+with `Cache-Control: public, max-age=2592000`, a missing one 404 without it, `/` from the application, plain HTTP
+redirected, a body of 40 MB passed on and one of 60 MB refused with 413.
+
+The other tools' answers on a server with one site are 24,548 characters at most (`protection_show`), below the
+50,000 at which Claude Code moves an answer into a file.

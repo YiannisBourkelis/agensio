@@ -17676,6 +17676,25 @@ static void test_config_reference() {
     // What the loader asks of a location with an alias (bad7.toml and bad16.toml hold it) stands in the key's row.
     for (const auto& d : key_defs())
         if (std::string_view(d.key) == "alias") CHECK(std::string_view(d.meaning).find("must be a prefix ending with '/'") != std::string_view::npos);
+    // In parts: the names alone (what an agent asks first), one key wherever it is, one table by either
+    // spelling, and the reason when nothing is left. A key and its running value come as in the whole.
+    const json::Value names = config_reference_names();
+    std::size_t listed_names = 0;
+    for (const auto& [table, keys] : names["tables"].members()) listed_names += keys.items().size();
+    CHECK(listed_names == key_defs().size() && names.dump().size() < 6000);
+    if (names.dump().size() >= 6000) std::printf("config_reference's names: %zu characters\n", names.dump().size());
+    CHECK_EQ(names["tables"].members().front().first, "[server]");
+    CHECK_EQ(config_reference(&cfg, "idle_timeout")["keys"].items().size(), 3u);
+    CHECK(config_reference(&cfg, "workers")["keys"].items().at(0)["running"].num() == 3);
+    const std::size_t location = config_reference(nullptr, {}, "[[site.location]]")["keys"].items().size();
+    CHECK(location == names["tables"]["[[site.location]]"].items().size() && location == config_reference(nullptr, {}, "site.location")["keys"].items().size());
+    CHECK_EQ(config_reference(nullptr, "idle_timeout", "php = {}")["keys"].items().size(), 1u);
+    CHECK(config_reference(nullptr, "idle_timeuot").get("error").find("did you mean 'idle_timeout'?") != std::string_view::npos);
+    CHECK(config_reference(nullptr, "autoindex").get("error").starts_with("agensio has no key 'autoindex'"));
+    CHECK(config_reference(nullptr, "max_size", "[server]").get("error").ends_with("it is a key of [cache]"));
+    CHECK(config_reference(nullptr, {}, "nginx").get("error").starts_with("agensio has no table 'nginx'; the tables are [server], "));
+    CHECK(config_reference(nullptr, {}, "[]").get("error").starts_with("agensio has no table '[]'"));
+    CHECK(config_reference(nullptr, std::string(12000, 'x')).get("error").find("did you mean") == std::string_view::npos);
     fs::remove_all(dir);
 }
 
@@ -19875,6 +19894,16 @@ static void test_mcp_path_arguments() {
     {
         const auto [refused, got] = call("site_show", R"J({"name":"www.example.com"})J");
         CHECK(!refused && request_line(got) == "GET /v1/sites/www.example.com HTTP/1.1");
+    }
+    // The key reference: the names when nothing is asked for, since the whole is more than a host shows.
+    for (const auto& [arguments, line] : std::map<std::string, std::string>{{"{}", "?names=1"},
+                                                                            {R"J({"key":""})J", "?names=1"},
+                                                                            {R"J({"key":"exclude_paths"})J", "?key=exclude_paths"},
+                                                                            {R"J({"table":"[[site.location]]"})J", "?table=%5B%5Bsite.location%5D%5D"},
+                                                                            {R"J({"key":"a b&names=1","table":"php = {}"})J", "?key=a%20b%26names%3D1&table=php%20%3D%20%7B%7D"}}) {
+        const auto [refused, got] = call("config_reference", arguments);
+        CHECK(!refused);
+        CHECK_EQ(request_line(got), "GET /v1/config/reference" + line + " HTTP/1.1");
     }
     // And the client itself sends no request line holding a space or a control character, whoever builds it.
     {

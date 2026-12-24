@@ -40,7 +40,8 @@ Before 0.1.0-alpha.168 a proxied and a CGI location were printed as text that di
 
 Every key, with its type, default, whether a change needs a reload or a restart, and who
 may change it, is listed in `docs/keys.md`, generated from the same table that the MCP
-tool `config_reference` and `agensio keys` serve; the sections below explain them. A key that
+tool `config_reference` and `agensio keys` serve; the sections below explain them. `agensio ctl
+reference max_size` shows one key with its running value, without a name the whole table. A key that
 table does not list for its table is refused when the configuration loads, naming the nearest
 one: `unknown key 'refsue' (did you mean 'refuse'?)`. A key belongs to the TOML table above it,
 so a top-level key (`include`, `[addresses]`) goes above the first `[table]` header, and an

@@ -581,7 +581,7 @@ int main(int argc, char** argv) {
         else if (a == "ctl" && i == 1) {
             auto ctl_usage = [] {
                 std::cout << "usage: agensio ctl <command> [options] [--socket PATH] [-c config.toml]\n"
-                             "read:   status | sites | site NAME | validate | health | presets | uploads | settings [NAME] | reference | trash |\n"
+                             "read:   status | sites | site NAME | validate | health | presets | uploads | settings [NAME] | reference [KEY] | trash |\n"
                              "        site-files NAME [PATH] | site-file-read NAME PATH [--offset N] [--tail N] [--base64] |\n"
                              "        site-file-history NAME PATH (a site's files as its own account, admin; a credential or database\n"
                              "                    file's read waits for approval, docs/approvals.md) |\n"
@@ -1354,7 +1354,7 @@ int main(int argc, char** argv) {
                 // site-service NAME install|start|stop|restart (F14, docs/design-site-operations.md 28.9); without a verb, its state.
                 else if (command == "site-service" && body["action"].is_null() && (b == "install" || b == "start" || b == "stop" || b == "restart")) body.set("action", b);
                 else if ((command == "site-auth-user-set" || command == "site-auth-user-delete") && body["user"].is_null()) body.set("user", b);
-                else if (site_name.empty() && (command == "cert-renew" || command == "upload" || command == "uploads-delete" || command == "settings" || command == "trash-delete")) site_name = b;
+                else if (site_name.empty() && (command == "cert-renew" || command == "upload" || command == "uploads-delete" || command == "settings" || command == "reference" || command == "trash-delete")) site_name = b;
                 else if (command == "access-check" && site_name.empty()) site_name = b;
                 else if (command == "access-check" && check_path.empty()) check_path = b;
                 else if (command == "access-check" && check_address.empty()) check_address = b;
@@ -1387,7 +1387,13 @@ int main(int argc, char** argv) {
             else if (command == "trash-delete" && !site_name.empty()) path = "/v1/trash/" + site_name + "/delete";
             else if (command == "trash-expire") path = "/v1/trash/expire";
             else if (command == "settings") path = site_name.empty() ? "/v1/settings" : "/v1/sites/" + site_name + "/settings";
-            else if (command == "reference") path = "/v1/config/reference";
+            else if (command == "reference") {
+                if (site_name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
+                    std::cerr << "ctl: reference [KEY]: KEY is a key's name, idle_timeout (without one, the whole table)\n";
+                    return 2;
+                }
+                path = "/v1/config/reference" + (site_name.empty() ? "" : "?key=" + site_name);
+            }
             else if (command == "site" && !site_name.empty()) path = "/v1/sites/" + site_name;
             else if (command == "access-check") {
                 if (site_name.empty() || check_path.empty() || check_address.empty()) {

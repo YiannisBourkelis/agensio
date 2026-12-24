@@ -66,7 +66,8 @@ agensio ctl health          # what to look at first, each finding with its fix
 ```
 
 **MCP:** `server_status` and `health_check` first on a server the agent does not know;
-`config_reference` for a key's running value and whether a change needs a reload or a restart.
+`config_reference` with a `key` for its running value and whether a change needs a reload or a
+restart; without arguments it lists every key's name.
 
 **Reference:** [Control socket](../configuration.md#15-control-socket),
 [Hosting: one user per site](../configuration.md#11-hosting-one-user-per-site),
