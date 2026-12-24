@@ -33,6 +33,7 @@
 #include "control/php.hpp"
 #include "services/php_requirements.hpp"
 #include "services/php_runtimes.hpp"
+#include "services/certificates.hpp"
 #include "services/pools.hpp"
 #include "services/accounts.hpp"
 #include "services/tree.hpp"
@@ -16296,6 +16297,7 @@ static void test_hsts_clearing_health() {
     control::CertificateState served;
     served.present = true;
     served.issuer = "R11";
+    served.names = {"c.test"};
     served.fingerprint = "aa";
     served.not_before = now - 40 * day;
     served.not_after = now + 3 * day + 3600;
@@ -16810,6 +16812,83 @@ static void test_php_runtimes() {
     }
 }
 
+// A site's own certificate that leaves out one of the site's names (the test VPS's report on alpha.167, S1): that name's
+// visitors got a certificate error and then 421 with nothing said by -t, the error log, health or the site's commands.
+static void test_certificate_leaves_a_name_out() {
+    using V = std::vector<std::string>;
+    // The 421 rule's own reading (CertNames::covers): any case, a wildcard for one label, an address; "*" is no name.
+    CHECK(certificate_gap({"shop.example.com"}, {"SHOP.example.com"}).empty() && certificate_gap({"a.example.com", "*"}, {"*.example.com"}).empty() &&
+          certificate_gap({"127.0.0.1", "::1"}, {"127.0.0.1", "::1"}).empty() && certificate_gap({"*"}, {}).empty());
+    CHECK(certificate_gap({"shop.example.com", "www.shop.example.com"}, {"shop.example.com"}) ==
+          "does not name www.shop.example.com, so its visitors get a certificate error and then 421; it names shop.example.com");
+    CHECK(certificate_gap({"example.com", "a.b.example.com"}, {"*.example.com"}) ==
+          "does not name example.com, a.b.example.com, so their visitors get a certificate error and then 421; it names *.example.com");
+    CHECK(certificate_gap({"a.test"}, V{}).ends_with("; it names no host"));
+    // A long list is cut, and a name in no form of a host name is not printed: the text goes to a log and a terminal.
+    CHECK(certificate_gap({"x.test"}, {"1.test", "2.test", "3.test", "4.test", "5.test", "6.test", "7.test"}).ends_with("; it names 1.test, 2.test, 3.test, 4.test, 5.test and 2 more"));
+    CHECK(certificate_gap({"x.test"}, {"a\x1b[2J.test\n", "b.test"}).ends_with("; it names b.test"));
+#ifdef AGENSIO_HAS_TLS
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-certnames-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "www");
+    Config made;
+    made.acme.storage = (dir / "made").string();
+    const std::string cert = (dir / "made/shop/fullchain.pem").string(), key = (dir / "made/shop/key.pem").string();
+    acme::prepare_storage(made, {{{"shop.test"}, dir / "made/shop", key, cert}}, -1, -1);
+    const auto notices = [&](const std::string& names, const std::string& tls) {
+        std::ofstream(dir / "s.toml") << "[server]\nstate_dir = \"" + (dir / "state").string() + "\"\nacme = { email = \"a@example.com\" }\n[[site]]\nserver_name = [" + names +
+                                             "]\nlisten = [\"127.0.0.1:18763\"]\nroot = \"www\"\ntls = " + tls + "\n";
+        Config cfg = load_config(dir / "s.toml");
+        std::string out;
+        for (const auto& n : check_certificates(cfg)) out += n.severity + " " + n.code + " " + n.site + ": " + n.text + " | " + n.fix + "\n";
+        return out;
+    };
+    const std::string own = "{ cert = \"" + cert + "\", key = \"" + key + "\" }";
+    CHECK(notices("\"shop.test\"", own).empty());
+    CHECK(notices("\"shop.test\", \"www.shop.test\"", own) ==
+          "warning certificate_names_missing shop.test: site shop.test: the certificate does not name www.shop.test, so its visitors get a certificate error and "
+          "then 421; it names shop.test | use a certificate with every name of the site, or tls = \"auto\"\n");
+    CHECK(notices("\"shop.test\", \"www.shop.test\"", "\"auto\"").empty());  // ordered for every name
+    // Health, of the certificate served; and what site_create and site_update answer, a date past with it.
+    const std::time_t now = std::time(nullptr);
+    Config cfg;
+    cfg.config_path = dir / "none.toml";
+    SiteConfig site;
+    site.server_names = {"shop.test", "www.shop.test"};
+    site.listen = {"127.0.0.1:443"};
+    site.tls = TlsConfig{cert, key};
+    cfg.sites.push_back(site);
+    const auto finding = [&](const control::TlsFacts* facts) {
+        for (const auto& f : control::health_findings(cfg, cfg, false, now, facts))
+            if (f.code == "certificate_names_missing") return f.severity + " " + f.site + ": " + f.message + " | " + f.fix;
+        return std::string();
+    };
+    control::TlsFacts facts;
+    control::CertificateState served = control::certificate_state(*cfg.sites[0].tls, now);
+    facts.served[cert + '\n' + key] = served;
+    CHECK(finding(&facts) == "warn shop.test: the certificate served does not name www.shop.test, so its visitors get a certificate error and then 421; it names shop.test | " +
+                                 std::string(kCertificateNamesFix));
+    facts.served[cert + '\n' + key].names.push_back("*.shop.test");
+    CHECK(finding(&facts).empty() && !finding(nullptr).empty());  // served is judged, not the file
+    control::SiteSpec spec;
+    spec.domain = "shop.test";
+    spec.https = "manual";
+    spec.cert = cert;
+    spec.key = key;
+    CHECK(control::certificate_warnings(spec, now).empty());
+    spec.aliases = {"www.shop.test"};
+    CHECK(control::certificate_warnings(spec, now) == V{"the certificate does not name www.shop.test, so its visitors get a certificate error and then 421; it names shop.test; "
+                                                        "fix: use a certificate with every name of the site, or https: \"auto\""});
+    const auto late = control::certificate_warnings(spec, served.not_after + 60);
+    CHECK(late.size() == 2 && late[1] == "the certificate expired on " + control::utc_minute(served.not_after) +
+                                             ", so visitors get a certificate error; fix: put the renewed one in its place, or https: \"auto\"");
+    spec.https = "auto";
+    CHECK(control::certificate_warnings(spec, now).empty());
+    fs::remove_all(dir);
+#endif
+}
+
 static void test_served_certificates() {
     using control::Finding;
     constexpr auto npos = std::string::npos;
@@ -16831,6 +16910,7 @@ static void test_served_certificates() {
     control::CertificateState served;
     served.present = true;
     served.issuer = "R11";
+    served.names = {"a.test"};
     served.fingerprint = "aa";
     served.not_before = now - 70 * day;
     served.not_after = now + 20 * day;  // 90 days, due at 30 days left: ten days ago
@@ -19837,10 +19917,13 @@ static void test_mcp_texts() {
     // after the wait had begun to grow (test_acme holds retry_delay), so an agent promised a try within the hour
     // that was a day away.
     CHECK(health.find("retried hourly") == std::string::npos && health.find("1, 2, 4, 8, 16, then 24 hours after") != std::string::npos);
+    // A certificate that leaves out a name of the site is found (the same report's S1), and `https` asks for one that does not.
+    CHECK(health.find("certificate_names_missing (warn)") != std::string::npos);
     // A catch-all is root's own site file (the same report's F6): the text of `aliases` offered "*", which the
     // command refuses (test_mcp_arguments), and the key reference named site-create for it.
     int told = 0;
     for (const auto& [name, description] : texts.arguments) {
+        if (name.ends_with(".https")) CHECK(description.find("name every name of the site") != std::string::npos);
         if (name != "site_create.aliases" && name != "site_update.aliases") continue;
         ++told;
         CHECK(description.find("makes it the catch-all") == std::string::npos && description.find("\"*\" is refused") != std::string::npos &&
@@ -24525,6 +24608,7 @@ int main() {
     test_hosting_isolation();
     test_tls_read();
     test_served_certificates();
+    test_certificate_leaves_a_name_out();
     test_hsts_clearing_health();
     test_preset_mismatch();
     test_rotated_logs();

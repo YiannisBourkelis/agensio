@@ -249,6 +249,7 @@ private:
     // load is set aside with its file, a carried one keeps `previous`'s material. Throws for the
     // main file's sites. Returns the lines to log for material kept.
     std::vector<std::string> load_certificates(Generation& gen, const Generation* previous);
+    void log_notices(const std::vector<AccessNotice>& notices);
     control::TlsFacts tls_facts();  // the certificates as served and the ACME failures, for health (T2)
     bool switch_to(const std::shared_ptr<Generation>& gen, std::string& error, std::size_t& bound, std::size_t& closed, bool logs);
     // A reload's halves: the configuration loaded and its certificates (null with `error` when refused),

@@ -1,5 +1,7 @@
 #include "services/certificates.hpp"
 
+#include "core/host.hpp"
+#include "services/acme.hpp"
 #include "services/pools.hpp"
 
 #ifndef _WIN32
@@ -17,6 +19,32 @@
 #endif
 
 namespace agensio {
+
+// The first five and how many more: a certificate may name a hundred.
+static std::string first_names(const std::vector<std::string>& names) {
+    std::string out;
+    for (std::size_t i = 0; i < names.size() && i < 5; ++i) out += (i ? ", " : "") + names[i];
+    return names.size() > 5 ? out + " and " + std::to_string(names.size() - 5) + " more" : out;
+}
+
+std::string certificate_gap(const std::vector<std::string>& server_names, const std::vector<std::string>& certificate) {
+    CertNames covered;
+    std::vector<std::string> named, missing;
+    for (const auto& n : certificate) {
+        covered.add(n);
+        // Said only in the form of a host name or an address: the text goes to a log and a terminal.
+        asio::error_code ec;
+        asio::ip::make_address(n, ec);
+        if (!ec || valid_host_name(n.starts_with("*.") ? std::string_view(n).substr(2) : std::string_view(n))) named.push_back(n);
+    }
+    for (const auto& n : server_names) {
+        const bool bare_v6 = n.find(':') != std::string::npos && n.front() != '[';  // a Host writes it in brackets
+        if (n != "*" && !covered.covers(bare_v6 ? "[" + n + "]" : n)) missing.push_back(n);
+    }
+    if (missing.empty()) return "";
+    return "does not name " + first_names(missing) + ", so " + (missing.size() == 1 ? "its" : "their") +
+           " visitors get a certificate error and then 421; it names " + (named.empty() ? "no host" : first_names(named));
+}
 
 #ifdef AGENSIO_HAS_TLS
 // One certificate and key pair from its files: nullptr and why when it does not load, with what
@@ -77,10 +105,23 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
         throw std::runtime_error(cfg.config_path.string() + ": no site could be loaded; every site file was set aside:" + why);
     }
 }
+
+std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded) {
+    std::vector<AccessNotice> out;
+    for (const auto& s : cfg.sites) {
+        if (!s.tls || s.tls->automatic) continue;
+        const auto at = loaded.find(s.tls->cert.string() + '\n' + s.tls->key.string());
+        const X509* cert = at == loaded.end() || !at->second ? nullptr : SSL_CTX_get0_certificate(at->second->native_handle());
+        if (!cert) continue;  // not loaded here, or not read (check_certificates)
+        if (const std::string gap = certificate_gap(s.server_names, acme::certificate_names(cert)); !gap.empty())
+            out.push_back({"certificate_names_missing", "warning", s.server_names.front(), "site " + s.server_names.front() + ": the certificate " + gap, kCertificateNamesFix});
+    }
+    return out;
+}
 #endif
 
-std::vector<std::string> check_certificates(Config& cfg, const Config* running) {
-    std::vector<std::string> notes;
+std::vector<AccessNotice> check_certificates(Config& cfg, const Config* running) {
+    std::vector<AccessNotice> notes;
 #ifdef AGENSIO_HAS_TLS
     // The start reads the files as root when server.user names another account; a -t that is not
     // root cannot tell a key it may not read from one the start may not read.
@@ -109,8 +150,9 @@ std::vector<std::string> check_certificates(Config& cfg, const Config* running) 
                                      const int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC);
                                      if (fd >= 0) ::close(fd);
                                      else if (errno == EACCES) {
-                                         notes.push_back(f.string() + ": not checked, this account cannot read it and the start reads it as root before it runs as " +
-                                                         cfg.user + "; agensio -t as root loads the pair as the start does");
+                                         notes.push_back({"certificate_not_checked", "info", {},
+                                                          f.string() + ": not checked, this account cannot read it and the start reads it as root before it runs as " +
+                                                              cfg.user + "; agensio -t as root loads the pair as the start does", {}});
                                          return std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
                                      }
                                  }
@@ -118,6 +160,7 @@ std::vector<std::string> check_certificates(Config& cfg, const Config* running) 
                              return load_certificate_pair(cfg, t, error);
                          },
                          kept);
+    for (auto& n : certificate_notices(cfg, loaded)) notes.push_back(std::move(n));
 #else
     (void)cfg;
     (void)running;

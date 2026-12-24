@@ -2349,6 +2349,49 @@ print(" ".join(out))
 PYT
 )"
 cpost /v1/sites/cm.wild.test/delete '{"confirm":true,"reason":"canon"}' > /dev/null
+# A certificate of the site's own that leaves out one of its names (the alpha.167 report, S1): that name's visitors got a
+# certificate error, then 421, and nothing said so. A warning; the site is served.
+mkdir -p bench/tmp/certs-gap; cp bench/tmp/certs-wild/cert.pem bench/tmp/certs-wild/key.pem bench/tmp/certs-gap/
+cat > bench/tmp/sites.d/gap.toml <<GAP
+[[site]]
+server_name = ["gap.wild.test", "gap.other.test"]
+listen = ["127.0.0.1:8473"]
+root = "$ROOT/bench/www"
+tls = { cert = "$ROOT/bench/tmp/certs-gap/cert.pem", key = "$ROOT/bench/tmp/certs-gap/key.pem" }
+GAP
+cpost /v1/reload '{"confirm":true,"reason":"gap"}' > /dev/null
+GAP="the certificate does not name gap.other.test, so its visitors get a certificate error and then 421; it names \*.wild.test; fix: use a certificate with every name"
+gap_health() { ctl health --socket $CS 2>/dev/null | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="certificate_names_missing" and x["site"]=="gap.wild.test"]; print(f[0]["severity"] if f else "none")'; }
+check "a certificate that leaves out one of the site's names: that name is 421, the other served; -t, the error log and health say which" \
+  "200 421 yes yes warn" \
+  "$(code -k --resolve gap.wild.test:8473:127.0.0.1 https://gap.wild.test:8473/) $(code -k --resolve gap.other.test:8473:127.0.0.1 https://gap.other.test:8473/) $(said=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1); grep -q "^warning: site gap.wild.test: $GAP" <<< "$said" && echo yes) $(grep -q "site gap.wild.test: $GAP" bench/tmp/error.log && echo yes) $(gap_health)"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout bench/tmp/certs-gap/key.pem -out bench/tmp/certs-gap/cert.pem -days 30 -subj "/CN=gap" -addext "subjectAltName=DNS:*.wild.test,DNS:gap.other.test" >/dev/null 2>&1
+ctl cert-renew gap.wild.test --yes --reason gap --socket $CS > /dev/null 2>&1
+check "the certificate replaced by one with both names: both served, health is quiet; one with fewer names again: the log names it when it is loaded" \
+  "200 200 none | 421 yes warn" \
+  "$(code -k --resolve gap.wild.test:8473:127.0.0.1 https://gap.wild.test:8473/) $(code -k --resolve gap.other.test:8473:127.0.0.1 https://gap.other.test:8473/) $(gap_health) | $(cp bench/tmp/certs-wild/cert.pem bench/tmp/certs-wild/key.pem bench/tmp/certs-gap/; N=$(grep -c "site gap.wild.test: $GAP" bench/tmp/error.log); ctl cert-renew gap.wild.test --yes --reason gap --socket $CS > /dev/null 2>&1; code -k --resolve gap.other.test:8473:127.0.0.1 https://gap.other.test:8473/; echo " $([ "$(grep -c "site gap.wild.test: $GAP" bench/tmp/error.log)" -gt "$N" ] && echo yes) $(gap_health)")"
+rm -f bench/tmp/sites.d/gap.toml
+cpost /v1/reload '{"confirm":true,"reason":"gap"}' > /dev/null
+# The site's commands say it before anything is written, and after; an expired certificate too, which loads.
+# (`openssl ca` for the dates, as with certs-old below: `x509 -not_before` is not in the CI runner's OpenSSL 3.0.)
+mkdir -p bench/tmp/certs-gap/ca; : > bench/tmp/certs-gap/ca/index.txt
+printf '[ca]\ndefault_ca = c\n[c]\ndatabase = %s/index.txt\nnew_certs_dir = %s\nrand_serial = yes\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[p]\ncommonName = supplied\n' \
+  bench/tmp/certs-gap/ca bench/tmp/certs-gap/ca > bench/tmp/certs-gap/ca.cnf
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout bench/tmp/certs-gap/old.key -out bench/tmp/certs-gap/old.csr -subj "/CN=wg.wild.test" >/dev/null 2>&1
+openssl ca -batch -config bench/tmp/certs-gap/ca.cnf -selfsign -keyfile bench/tmp/certs-gap/old.key -in bench/tmp/certs-gap/old.csr -out bench/tmp/certs-gap/old.pem -notext \
+  -startdate 20260101000000Z -enddate 20260201000000Z >/dev/null 2>&1
+wsays() {  # PATH FIELDS: what the change's answer says of the certificate (cpost approves the creation, whose root is not empty)
+  cpost "$1" "{$2,\"reason\":\"gap\",\"confirm\":true}" > /dev/null
+  python3 -c '
+import json
+w = [x for x in json.load(open("bench/tmp/ctl-reply.json")).get("warnings", []) if x.startswith("the certificate ")]
+print(" ".join("expired" if x.startswith("the certificate expired on 2026-02-01") else x.split("does not name ")[1].split(",")[0] for x in w) or "none")'
+}
+WG="\"domain\":\"wg.wild.test\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8472\",\"listen_tls\":\"127.0.0.1:8473\",\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-wild/cert.pem\",\"key\":\"$ROOT/bench/tmp/certs-wild/key.pem\"}"
+check "site-create and site-update warn of a name the certificate leaves out and of an expired one, in a dry run too; a certificate that names them all draws none" \
+  "none | wg.other.test | wg.other.test written | none | expired | wg.other.test" \
+  "$(wsays /v1/sites "$WG,\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"],\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"]") $([ -f bench/tmp/sites.d/wg.wild.test.toml ] && echo written) | $(wsays /v1/sites/wg.wild.test '"aliases":[]') | $(wsays /v1/sites/wg.wild.test "\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-gap/old.pem\",\"key\":\"$ROOT/bench/tmp/certs-gap/old.key\"},\"dry_run\":true") | $(wsays /v1/sites/wg.wild.test '"aliases":["wg.other.test"]')"
+cpost /v1/sites/wg.wild.test/delete '{"confirm":true,"reason":"gap"}' > /dev/null
 # Path redirects on a managed site (alpha.83, docs/redirects.md 5, 8): site_create's redirects
 # rendered as the file's tables, the ctl flags replacing the list, path-check naming the rule, a
 # preview of proposed rules through ctl and MCP that changes nothing, site_show listing the rules.

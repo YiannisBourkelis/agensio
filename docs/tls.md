@@ -183,6 +183,28 @@ the pair before anything is written, in a dry run too: `certificate_missing` for
 there, `certificate_not_loaded` for one that does not load, with root's lines where the server's
 account cannot read it (3.2).
 
+The certificate must name **every** name of the site. A visitor of a name it leaves out gets a
+certificate error in the browser, and `421` from the server when they go past it (section 6). Such
+a site is served all the same, with a warning, since its other names work. With
+
+```toml
+[[site]]
+server_name = ["shop.example.com", "www.shop.example.com"]
+tls = { cert = "/etc/ssl/shop/fullchain.pem", key = "/etc/ssl/shop/privkey.pem" }   # names shop.example.com alone
+```
+
+`agensio -t`, the error log at a start, a reload and a certificate refresh, health
+(`certificate_names_missing`) and the answers of `site-create` and `site-update` (`warnings`, in a
+dry run too) say:
+
+```
+site shop.example.com: the certificate does not name www.shop.example.com, so its visitors get a certificate error and then 421; it names shop.example.com; fix: use a certificate with every name of the site, or tls = "auto"
+```
+
+`*.example.com` names `shop.example.com`, but neither `example.com` nor `www.shop.example.com`: a
+wildcard stands for one label (RFC 6125 6.4.3). `site-create` and `site-update` also say when the
+certificate has expired, as health does.
+
 ### 3.2 Who must be able to read them
 
 With `server.user` (the normal setup: started as root, then running as `agensio`), the start
@@ -288,6 +310,7 @@ mistaken for one in service.
 |---|---|---|---|
 | `certificate_expired` | error | the certificate served has expired | automatic: see `acme_renewal_*`; your own: install a renewed one, `cert-renew` |
 | `certificate_expiring` | warn, error with `hsts` | your own certificate served expires within 14 days | renew it; the hourly check or `cert-renew` loads it |
+| `certificate_names_missing` | warn | your own certificate served does not name one of the site's names: that name's visitors get a certificate error, then `421` (3.1) | a certificate with every name of the site, or `tls = "auto"` |
 | `certificate_not_issued` | error | an automatic site still serves its placeholder | names resolving here, port 80 reachable; the acme lines of the error log |
 | `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected |
 | `certificate_watch_stalled` | warn | the hourly watch of the certificate files (3.3) has not run for two of its intervals, so a file renewed by another tool waits; for the server, not a site | `cert-renew NAME` loads a site's files now; a restart starts the watch again. A watch that stops is a bug: report it with the error log around its last run |
@@ -327,7 +350,7 @@ lines of the error log (`agensio ctl logs --level info`), DNS and port 80. While
 use the staging directory (2.4) so as not to reach the CA's limits.
 
 **A name answers 421.** It is not in the site's `server_name`, or the certificate does not cover
-it. `openssl s_client -connect HOST:443 -servername NAME </dev/null | openssl x509 -noout
+it (health's `certificate_names_missing`, 3.1). `openssl s_client -connect HOST:443 -servername NAME </dev/null | openssl x509 -noout
 -subject -ext subjectAltName` shows the names of the certificate served.
 
 **After changing a site's certificate paths, the site is not served (or serves the old one).**

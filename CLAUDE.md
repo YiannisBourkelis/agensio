@@ -463,7 +463,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   loads each pair as the start does, and `validate` and health's view of the disk as the next reload
   does (`services/certificates.*`: `check_certificates` over the shared `isolate_certificates`,
   alpha.65 and .66; `HeldBack::certificate`), and `site_create` and `site_update` load the site's own pair in
-  `preflight`, dry run or not (`certificate_problem`, the problem `certificate_not_loaded`, alpha.167); `-t`, the start and health (`tls_key_unreadable`, `server_read_problem` in `services/pools.*`, T1)
+  `preflight`, dry run or not (`certificate_problem`, the problem `certificate_not_loaded`, alpha.167); a site's own
+  certificate that leaves out one of its names is a warning, never a refusal (`certificate_names_missing`, alpha.168:
+  `certificate_gap`, judged by the 421 rule's own `CertNames::covers`; `certificate_notices` for `-t`, the start, a
+  reload and a refresh, health's of the one served, `control::certificate_warnings` for the two commands, which say an
+  expired one too); `-t`, the start and health (`tls_key_unreadable`, `server_read_problem` in `services/pools.*`, T1)
   say ahead of time which certificate or key the server's account cannot read after the drop;
   health judges the certificates as served (`Server::tls_facts`, `control::TlsFacts`, T2):
   `certificate_not_loaded`, `acme_renewal_overdue` and `acme_renewal_failed` with the manager's

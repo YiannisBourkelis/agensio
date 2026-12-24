@@ -104,6 +104,21 @@ DIR_KEYS = {"root", "alias", "sites_root", "state_dir", "pools", "pools_run", "s
 CERT_KEYS = {"cert", "ca", "install_ca"}
 
 
+def make_certificate():
+    """One certificate for the cookbook, naming every site of it: a recipe's reader has one with their names, and `-t`
+    warns of a name a certificate leaves out (certificate_names_missing), as bench/certs' localhost one would."""
+    names = set()
+    for path in CATEGORIES:
+        for lists in re.findall(r"server_name\s*=\s*\[([^\]]*)\]", open(path).read()):
+            names.update(n for n in re.findall(r'"([^"]+)"', lists) if n != "*")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+                    "-subj", "/CN=cookbook", "-addext", "subjectAltName=" + ",".join("DNS:" + n for n in sorted(names)),
+                    "-keyout", os.path.join(T, "key.pem"), "-out", os.path.join(T, "cert.pem")], check=True, capture_output=True)
+
+
+make_certificate()
+
+
 def users_line(name):
     r = subprocess.run([BIN, "passwd", name], input="example-password\n", capture_output=True, text=True)
     return r.stdout.strip()
@@ -153,7 +168,7 @@ def prepare(text, base):
                 os.makedirs(os.path.join(path, "public"), exist_ok=True)  # the preset requires the served public/
         elif key in CERT_KEYS or key == "key":
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            shutil.copy(os.path.join(ROOT, "bench/certs", "key.pem" if key == "key" else "cert.pem"), path)
+            shutil.copy(os.path.join(T, "key.pem" if key == "key" else "cert.pem"), path)
         elif key == "users":
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:

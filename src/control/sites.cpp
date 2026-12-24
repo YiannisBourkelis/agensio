@@ -941,6 +941,20 @@ std::vector<std::string> spec_listen(const SiteSpec& spec, const Config& cfg, st
     return own;
 }
 
+std::vector<std::string> certificate_warnings(const SiteSpec& spec, std::time_t now) {
+    std::vector<std::string> out;
+    if (spec.https != "manual") return out;
+    const CertificateState st = certificate_state(TlsConfig{spec.cert, spec.key}, now);
+    if (!st.present) return out;  // preflight says why
+    std::vector<std::string> names = spec.aliases;
+    names.insert(names.begin(), spec.domain);
+    if (const std::string gap = certificate_gap(names, st.names); !gap.empty())
+        out.push_back("the certificate " + gap + "; fix: use a certificate with every name of the site, or https: \"auto\"");
+    if (st.not_after < now)
+        out.push_back("the certificate expired on " + utc_minute(st.not_after) + ", so visitors get a certificate error; fix: put the renewed one in its place, or https: \"auto\"");
+    return out;
+}
+
 std::vector<AccessNotice> ending_notices_for(const SiteSpec& spec) {
     SiteConfig site;  // what the judging reads of the file this request writes
     site.server_names = {spec.domain};

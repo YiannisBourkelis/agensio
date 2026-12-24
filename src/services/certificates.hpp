@@ -17,6 +17,12 @@
 
 namespace agensio {
 
+// What a certificate naming `certificate` leaves out of a site's names, in words that follow "the certificate"; "" when
+// it names them all ("*" is no name). The test is the 421 rule's own (CertNames::covers, RFC 9110 7.4, RFC 6125 6.4.3),
+// so what is said and what is answered agree.
+std::string certificate_gap(const std::vector<std::string>& server_names, const std::vector<std::string>& certificate);
+inline constexpr const char* kCertificateNamesFix = "use a certificate with every name of the site, or tls = \"auto\"";
+
 #ifdef AGENSIO_HAS_TLS
 using CertificateSet = std::map<std::string, std::shared_ptr<asio::ssl::context>>;  // by "cert\nkey"
 // One certificate and key pair from its files, as the start, a reload, the refresh and agensio -t
@@ -30,14 +36,17 @@ std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, con
 void isolate_certificates(Config& cfg, const Config* running, CertificateSet& out, const CertificateSet* previous,
                           const std::function<std::shared_ptr<asio::ssl::context>(const TlsConfig&, std::string&)>& load,
                           std::vector<std::string>& kept);
+// The sites whose own certificate, as loaded in `loaded`, does not name every name of theirs (certificate_names_missing).
+// Not an automatic one, which is ordered for all of them, nor a site whose pair is not in `loaded`.
+std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded);
 #endif
 // The certificate step without a server: each pair loaded as the start loads it (the alpha.64 report,
 // finding 1), or with `running` as the next reload would (a served site whose pair no longer loads
 // keeps its running version, validate and health). Not an automatic certificate still to be issued
 // (the start or the reload writes a placeholder), and not a file this process may not read while the
-// start reads it as root (-t not root, server.user another account): the notes returned name those.
-// Throws as the start does.
-std::vector<std::string> check_certificates(Config& cfg, const Config* running = nullptr);
+// start reads it as root (-t not root, server.user another account): notes among what is returned name
+// those (certificate_not_checked), beside certificate_notices. Throws as the start does.
+std::vector<AccessNotice> check_certificates(Config& cfg, const Config* running = nullptr);
 // Why a pair does not load as this server's next reload would load it, "" when it does (and in a build without
 // TLS, which refuses the site itself); `fix` gets root's commands for what the server's account cannot read.
 std::string certificate_problem(const Config& cfg, const TlsConfig& t, std::string& fix);

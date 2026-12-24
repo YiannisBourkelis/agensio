@@ -262,6 +262,9 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
 // What rules.only_endings, rules.cache and stream_paths are to serve and the site's refuse answers 404 for (config.hpp
 // ending_notices): warnings of site_create and site_update, in the words -t and health have for them.
 std::vector<AccessNotice> ending_notices_for(const SiteSpec& spec);
+// What a visitor's browser holds against a certificate of the site's own that loads: a name of the site it does not name
+// (services/certificates.hpp, certificate_gap) and a date past. Warnings of site_create and site_update.
+std::vector<std::string> certificate_warnings(const SiteSpec& spec, std::time_t now);
 // The addresses a site of this spec listens on (docs/configuration.md 1c): its own, else the server's
 // listen_tls / listen_plain; a TLS site's plain ones into `plain`; `by_default` when they are the server's.
 std::vector<std::string> spec_listen(const SiteSpec& spec, const Config& cfg, std::vector<std::string>& plain, bool& by_default);

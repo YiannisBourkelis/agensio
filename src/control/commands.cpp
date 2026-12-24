@@ -2242,6 +2242,10 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             add(hsts ? "error" : "warn", "certificate_expiring", name, what + " expires in " + std::to_string(st.days_left) + " days (" + date(st.not_after) + ")" + hsts_why,
                 "renew it and reload, or switch to tls = \"auto\"");
         }
+        // A name of the site its own certificate leaves out; an automatic one is ordered for every name.
+        if (st.present && !s.tls->automatic)
+            if (const std::string gap = certificate_gap(s.server_names, st.names); !gap.empty())
+                add("warn", "certificate_names_missing", name, what + " " + gap, kCertificateNamesFix);
         // A newer certificate on disk than the one served: a reload not yet made, or one that
         // could not load it (the site's file set aside with the certificate's error, C3).
         if (served && disk.present && !disk.fingerprint.empty() && disk.fingerprint != served->fingerprint && disk.not_after > served->not_after) {

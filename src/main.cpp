@@ -1869,7 +1869,8 @@ int main(int argc, char** argv) {
     // Not for `agensio pools`: writing the pools is how a socket rule is fixed (but for server.user as a site's user).
     // The certificates the same way (C3): the start loads each pair in the server, which sets aside a
     // site whose pair does not load; -t, --explain and reload load them here as the start would.
-    std::vector<std::string> hosting_errors, certificate_notes;
+    std::vector<std::string> hosting_errors;
+    std::vector<agensio::AccessNotice> certificate_notes;
     try {
         cfg = agensio::load_config(config_path, nullptr, true);  // the record of the files served ranks conflicts as at the last reload
         if (!pools) hosting_errors = agensio::isolate_hosting(cfg, agensio::system_facts(), nullptr);
@@ -1901,7 +1902,8 @@ int main(int argc, char** argv) {
         std::cerr << "warning: " << (h.site.empty() ? h.file + " set aside, its sites not loaded: " : "site " + h.site + " of " + h.file + " set aside, not loaded (the file's other sites are): ")
                   << h.error
                   << (reload ? " (the running server keeps serving the version it loaded before, if any)" : "") << "\n";
-    for (const auto& n : certificate_notes) std::cerr << "note: " << n << "\n";
+    for (const auto& n : certificate_notes)
+        std::cerr << (n.severity == "warning" ? "warning: " : "note: ") << n.text << (n.fix.empty() ? "" : "; fix: " + n.fix) << "\n";
     // As the start would say it (a reload ranks by the running configuration, not by load order).
     if (!reload)
         for (const auto& d : cfg.order_decided) std::cerr << "warning: " << agensio::served_record_absence(cfg) << ": load order decided: " << d << "\n";

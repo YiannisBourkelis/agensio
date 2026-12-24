@@ -2,6 +2,14 @@
 
 ## 0.1.0-alpha.168 (unreleased)
 
+- **A certificate that leaves out one of the site's names is said** (the test VPS's report on alpha.167,
+  S1). With `server_name = ["shop.example.com", "www.shop.example.com"]` and a certificate of your own that
+  names only the first, visitors of `www` got a certificate error and then `421`, and nothing said why.
+  `agensio -t`, the error log (at a start, a reload and when a renewed certificate is loaded), health
+  (`certificate_names_missing`) and the answers of `site-create` and `site-update`, dry run included, name
+  what is missing and what the certificate names. It is a warning: the site is served as before. Those two
+  answers also say when the certificate has expired. Sites with `tls = "auto"` are not concerned: agensio
+  orders a certificate for all their names.
 - **What `agensio -t --explain` prints loads, and gives the same site** (the test VPS's report on
   alpha.167, F4). A proxied location was printed as a table with FastCGI keys in it (`socket`,
   `keep_conn`, `path_info`) followed by lines such as `proxy.host = "pass"`, which TOML refuses, and `pool`,

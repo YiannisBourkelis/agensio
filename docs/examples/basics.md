@@ -160,8 +160,9 @@ tls = { cert = "/etc/ssl/example.com/fullchain.pem", key = "/etc/ssl/example.com
 `fullchain.pem` is the certificate first, then the intermediates, in PEM. `agensio -t` loads the
 pair as the start does and names a site whose files do not load (missing, not PEM, a key that is
 not the certificate's): its file is set aside, or for a site of the main file the configuration is
-refused. The certificate must cover every name in
-`server_name`: a request for a name it does not cover is answered `421`. The server checks the
+refused. The certificate must name every name in
+`server_name`: visitors of one it leaves out get a certificate error, then `421`, and `agensio -t`, the
+error log and health (`certificate_names_missing`) name it. The server checks the
 files every hour and loads a renewed certificate by itself, without a reload; your ACME client's
 renewal hook can run `agensio ctl cert-renew example.com --yes` to load it at once. It reads the
 files as the account the server runs as, not as root, so a key only root can read works at start
@@ -177,7 +178,7 @@ certificates share one listener.
 ```sh
 agensio -t -c /etc/agensio/agensio.toml && agensio reload
 agensio ctl sites                                     # the site's certificate: issuer, names, days left
-agensio ctl health                                    # warns 14 days before a managed certificate expires
+agensio ctl health                                    # warns of a name the certificate leaves out, and 14 days before it expires
 openssl s_client -connect example.com:443 -servername www.example.com </dev/null 2>/dev/null | openssl x509 -noout -subject -enddate
 ```
 

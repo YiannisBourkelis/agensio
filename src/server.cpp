@@ -66,10 +66,10 @@ namespace agensio {
 
 namespace {
 
-// A notice as an error-log line: the log path ones with their fix, which they carry apart for health
+// A notice as an error-log line: the log path and certificate ones with their fix, which they carry apart for health
 // (the alpha.130 report, F3a: the refusal's fix was inside its text before, so the line keeps it).
 std::string notice_line(const AccessNotice& n) {
-    return n.code.starts_with("log_path_") && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
+    return (n.code.starts_with("log_path_") || n.code == "certificate_names_missing") && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
 }
 
 // Runs f off the workers; an exception it throws is logged, `what` stopped and `after` what happens
@@ -168,8 +168,10 @@ Server::Server(Config cfg)
             error_log_.info(served_record_absence(gen->cfg) + ": no conflict between site files at this start, so it was not needed");
         for (const auto& d : gen->cfg.order_decided) error_log_.warn(served_record_absence(gen->cfg) + ": load order decided: " + d);
     }
-    for (const auto& n : access_notices(gen->cfg))  // the notes at level info (alpha.61 report, finding 2)
-        n.severity == "warning" ? error_log_.warn(notice_line(n)) : error_log_.info(notice_line(n));
+    log_notices(access_notices(gen->cfg));
+#ifdef AGENSIO_HAS_TLS
+    log_notices(certificate_notices(gen->cfg, gen->certificates));
+#endif
     warm_response_tables();
     build_listeners(*gen);
     gen_ = std::move(gen);
@@ -2588,6 +2590,11 @@ bool Server::switch_to(const std::shared_ptr<Generation>& gen, std::string& erro
     return true;
 }
 
+// The notes at level info (the alpha.61 report, finding 2).
+void Server::log_notices(const std::vector<AccessNotice>& notices) {
+    for (const auto& n : notices) n.severity == "warning" ? error_log_.warn(notice_line(n)) : error_log_.info(notice_line(n));
+}
+
 // The certificate refresh (the certificate work, step T3): the running configuration's
 // certificates loaded again from their files, no configuration file read, so a broken main or
 // site file never keeps a renewed certificate waiting. `only`: those pairs, else every one. A
@@ -2599,7 +2606,8 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
     RefreshTally count;
     auto gen = std::make_shared<Generation>();
     gen->cfg = gen_->cfg;
-    bool changed = false, failed = false;
+    bool failed = false;
+    CertificateSet renewed;
     std::vector<std::string> loaded;
     auto site_of = [&](const std::string& pair) {
         for (const auto& s : gen->cfg.sites)
@@ -2647,14 +2655,14 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         }
         report.push_back("site " + name + ": loaded the certificate valid until " + until(fresh));
         loaded.push_back(report.back());
-        gen->certificates.emplace(pair, std::move(fresh));
-        changed = true;
+        gen->certificates.emplace(pair, fresh);
+        renewed.emplace(pair, std::move(fresh));
         ++count.loaded;
     }
     if (tally) *tally = count;
     for (const auto& line : report)
         if (line.find("could not be loaded") != std::string::npos) error_log_.warn("certificate refresh: " + line);
-    if (changed) {
+    if (!renewed.empty()) {
         std::size_t bound = 0, closed = 0;
         if (!switch_to(gen, error, bound, closed, false)) {
             error_log_.error("certificate refresh refused: " + error);
@@ -2664,6 +2672,7 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         std::string all;
         for (const auto& l : loaded) all += (all.empty() ? "" : "; ") + l;
         error_log_.warn("certificates refreshed: " + all);
+        log_notices(certificate_notices(gen->cfg, renewed));  // a renewal may leave a name out
     }
     if (failed && error.empty()) error = "a certificate could not be loaded";
     return !failed;
@@ -2791,8 +2800,10 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
     if (const std::string c = gen->cache_carry.words(); !c.empty()) error_log_.info(c);
     for (const auto& o : gen->cfg.orphan_additions)
         error_log_.warn(o.file + " holds root additions for site " + o.site + ", which is not in the configuration (disabled or deleted): ignored");
-    for (const auto& n : access_notices(gen->cfg))  // the notes at level info (alpha.61 report, finding 2)
-        n.severity == "warning" ? error_log_.warn(notice_line(n)) : error_log_.info(notice_line(n));
+    log_notices(access_notices(gen->cfg));
+#ifdef AGENSIO_HAS_TLS
+    log_notices(certificate_notices(gen->cfg, gen->certificates));
+#endif
     return true;
 }
 
