@@ -12,6 +12,11 @@
 - **The reference says what a location with `alias` needs**: a prefix `path` that ends in `/` (`/static/`,
   never `/static`), else the site does not load. The loader and `docs/configuration.md` said so, the key's
   row did not.
+- **The warning about a cache lifetime on an application site says what to do** (`header_cache_set`). A rule
+  with `path = "/static/"` and `set` of a `Cache-Control` lifetime also reaches the application's answers there,
+  in any capitals (`/STATIC/x`), even where a static location sends the folder. The warning now says so, and
+  names what keeps the lifetime to the files, `endings = ["css", "js"]`; before, it advised `default` alone, which
+  gives the lifetime to a page the application marks with nothing all the same. No answer changes.
 
 ## 0.1.0-alpha.168 (2026-12-24)
 

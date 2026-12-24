@@ -213,9 +213,23 @@ answer (PHP, a proxied application, CGI):
   three counts as one.
 
 What neither guard sees: a page the application marks with nothing that still shows a visitor's
-data (read from the request's cookie, without setting one). So a `set` of a lifetime over an
-application site is noted at load (`header_cache_set`, section 7): use `default`, so the
-application's own `Cache-Control` stands, on the paths of public pages only. agensio's own answers
+data (read from the request's cookie, without setting one). A folder agensio serves itself is no
+exception: with a static location and a rule both at `/static/`, the location takes that path as it is
+written, the rule in any capitals and without the last slash, so the application answers `/STATIC/x`
+and `/static`, with the rule's lifetime. So a `set` of a lifetime on an application site is noted at
+load (`header_cache_set`, section 7). For files, name their endings, which leaves every answer of the
+application alone:
+
+```toml
+[[site.response_headers]]
+path = "/static/"
+endings = ["css", "js", "png", "woff2"]   # only files agensio sends itself
+when = "success"
+set = { "Cache-Control" = "public, max-age=2592000" }
+```
+
+For the application's own pages use `default`, so its own `Cache-Control` stands, on the paths of
+public pages only: a page it marks with nothing gets the lifetime that way too. agensio's own answers
 (files, error pages, redirects) carry no visitor's data and get a rule's value as written; behind a
 password (`[[site.auth]]`) the guard decides every answer's cache fields (`docs/auth.md`).
 
@@ -555,7 +569,8 @@ application's value once per site and health reports `hsts_narrows_application`.
 - **Warned**: a `set` of `Content-Security-Policy` on a site with `app` other than `static` (the
   application may send its own: use `default`); a `set` of a `Cache-Control` lifetime on such a site
   (`header_cache_set`: the guards of 2.4 keep the application's restrictions and a cookie's answer,
-  not a page it marks with nothing; use `default`, on public pages' paths); `X-XSS-Protection` other
+  not a page it marks with nothing; name the files' `endings`, or use `default` on public pages'
+  paths); `X-XSS-Protection` other
   than `0`; a lifetime of a day or more (or `immutable`) on a path the site's single-page fallback
   can answer (`header_cache_over_fallback`, alpha.101: the shell would be kept under an asset's
   address for that long); a pattern that says `immutable` and also takes a name with no content hash in it

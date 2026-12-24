@@ -19186,16 +19186,23 @@ static void test_rule_cache_fields() {
                                      "\"Expires\" = \"Thu, 01 Jan 2099 00:00:00 GMT\" }\n"
                                      "[[site.response_headers]]\npath = \"/cdn\"\nwhen = \"success\"\ndefault = { \"CDN-Cache-Control\" = \"max-age=86400\" }\n"
                                      "[[site.response_headers]]\npath = \"/odd\"\nwhen = \"success\"\ndefault = { \"Expires\" = \"no-cache\" }\n"
-                                     "[[site.response_headers]]\npath = \"/odd/store\"\nwhen = \"success\"\nset = { \"Expires\" = \"no-store\" }\n";
+                                     "[[site.response_headers]]\npath = \"/odd/store\"\nwhen = \"success\"\nset = { \"Expires\" = \"no-store\" }\n"
+                                     "[[site.response_headers]]\npath = \"/files\"\nendings = [\"css\"]\nwhen = \"success\"\nset = { \"Cache-Control\" = \"public, max-age=60\" }\n"
+                                     "[[site.response_headers]]\npath = '^/hashed/.+$'\nmatch = \"regex\"\nwhen = \"success\"\n"
+                                     "set = { \"Cache-Control\" = \"public, max-age=60\" }\n";
     const Config c = load_config(dir / "h.toml");
     fs::remove_all(dir);
     const SiteConfig& site = c.sites[0];
-    // The load notes the set of a lifetime over the application (suggesting default); not the default,
-    // not a stricter value.
-    std::size_t noted = 0;
-    for (const auto& [code, text] : site.header_notes)
-        if (code == "header_cache_set") noted += text.find("the rule for /pub") != std::string::npos && text.find("use default") != std::string::npos;
-    CHECK(noted == 1 && site.header_notes.size() == 1);
+    // The load notes the set of a lifetime that reaches the application's answers; not the default, not a
+    // stricter value, not a rule with endings, which takes the files agensio sends alone and is the advice.
+    // A prefix takes any capitals, a pattern its own.
+    CHECK(site.header_notes.size() == 2);
+    for (const auto& [code, text] : site.header_notes) {
+        const bool pattern = text.starts_with("the rule for ^/hashed/.+$ sets Cache-Control: public, max-age=60 also on the php application's answers there: ");
+        CHECK(code == "header_cache_set");
+        CHECK(pattern || text.starts_with("the rule for /pub sets Cache-Control: public, max-age=3600, immutable also on the php application's answers there, in any capitals: "));
+        CHECK(text.find("endings = [\"css\", \"js\"]") != std::string::npos && text.find("use default") != std::string::npos);
+    }
     // The answer as the upstream loop writes it: the application's fields kept, then the rules' lines.
     auto answer = [&](std::string_view path, std::initializer_list<std::pair<const char*, const char*>> fields, bool credentials = false) {
         const HeaderNode* n = site.response_headers.lookup(path);

@@ -3727,9 +3727,12 @@ set = { "Cache-Control" = "public, max-age=31536000, immutable" }
   serves (a single-page application's `try_files = ["$uri", "$uri/", "/index.html"]`) is noted by
   `-t` (`header_cache_over_fallback`, alpha.101): a path there that is no file gets the shell, which
   browsers and CDNs would keep under that address; give the directory its own location with
-  `try_files = ["$uri", "=404"]`. A `set` of a lifetime over an
-  application site is noted by `-t`: `default` keeps the application's own value, and a page it marks
-  with nothing is kept by a CDN whatever it shows.
+  `try_files = ["$uri", "=404"]`. A `set` of a lifetime on an
+  application site is noted by `-t` (`header_cache_set`): the rule also takes the application's answers
+  under its path, in any capitals (`/STATIC/x`), even where a static location sends the folder, and a
+  page the application marks with nothing is kept by a CDN whatever it shows. `endings = ["css", "js"]`
+  keeps the lifetime to the files agensio sends; `default` keeps the application's own value where it
+  sends one.
 - **Refused at load, naming what to use instead:** the framing fields (`Connection`,
   `Transfer-Encoding`, `Content-Length`...), the representation's (`Content-Type`, `ETag`, `Vary`,
   `Date`...), `Location` and `Refresh` in any verb, `remove` included (a `[[site.redirect]]`: a 301

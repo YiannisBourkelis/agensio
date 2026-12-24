@@ -3359,11 +3359,12 @@ hsts = 604800') $(hq '' 'is OK' 'hsts = "application"') $(hq '' 'is OK' 'hsts = 
 check "response_headers at load: a year on a path a single-page fallback answers is noted (the shell kept under the asked address), not with the directory's own try_files" \
   "yes no yes" \
   "$(hq "$(printf '[[site.response_headers]]\npath = "/assets/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=31536000, immutable" }\n')" 'answered with /index.html (try_files)' 'try_files = ["$uri", "$uri/", "/index.html"]') $(hq "$(printf '[[site.response_headers]]\npath = "/assets/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=31536000, immutable" }\n\n[[site.location]]\npath = "/assets/"\ntry_files = ["$uri", "=404"]\n')" 'answered with /index.html' 'try_files = ["$uri", "$uri/", "/index.html"]') $(hq "$(printf '[[site.response_headers]]\npath = "/assets/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=31536000, immutable" }\n')" 'is OK' 'try_files = ["$uri", "$uri/", "/index.html"]')"
-check "response_headers at load: a CSP set on an application site, a lifetime set over one (not a default) and X-XSS-Protection other than 0 are noted, and the site loads" \
-  "yes yes no yes yes" \
-  "$(hq "$(printf '[[site.response_headers]]\npath = "/"\nset = { "Content-Security-Policy" = "default-src '"'"'self'"'"'" }\n')" 'use default' 'app = "php"
-php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=600" }\n')" 'replacing the lifetimes it gives' 'app = "php"
-php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nwhen = "success"\ndefault = { "Cache-Control" = "public, max-age=600" }\n')" 'replacing the lifetimes it gives' 'app = "php"
+check "response_headers at load: a CSP set on an application site, a lifetime set over one (not a default, not by endings) and X-XSS-Protection other than 0 are noted, and the site loads" \
+  "no yes yes no yes yes" \
+  "$(hq "$(printf '[[site.response_headers]]\npath = "/"\nendings = ["css"]\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=600" }\n')" 'also on the php application' 'app = "php"
+php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nset = { "Content-Security-Policy" = "default-src '"'"'self'"'"'" }\n')" 'use default' 'app = "php"
+php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nwhen = "success"\nset = { "Cache-Control" = "public, max-age=600" }\n')" 'also on the php application' 'app = "php"
+php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nwhen = "success"\ndefault = { "Cache-Control" = "public, max-age=600" }\n')" 'also on the php application' 'app = "php"
 php = { socket = "unix:/run/php/x.sock" }') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nset = { "X-XSS-Protection" = "1; mode=block" }\n')" 'X-XSS-Protection') $(hq "$(printf '[[site.response_headers]]\npath = "/"\nset = { "X-XSS-Protection" = "1; mode=block" }\n')" 'is OK')"
 # rules.refuse on a managed site (2026-10-08): rendered as the site's refuse; a bad pattern is
 # answered with what to write instead; one that would refuse the site's index is refused by

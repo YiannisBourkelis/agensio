@@ -2081,13 +2081,14 @@ void parse_response_headers(const toml::node_view<const toml::node>& n, SiteConf
             // The review of 2026-10-14, D4: nginx's add_header appends, so a translated configuration
             // meant the application's value to stay. Its private, no-store and no-cache do stay, and a
             // cookie's answer goes private (docs/headers.md 2.4); what remains is the page it marks with
-            // nothing, or with a shorter lifetime of its own.
+            // nothing, or with a shorter lifetime of its own. A static location over the same folder does
+            // not keep the rule off the application: a location takes its path as written, a prefix rule in
+            // any capitals and without the last slash too (/STATIC/x, /static). endings does.
             if (lower == "cache-control" && verb == "set" && !site.app.empty() && site.app != "static" && r.endings.empty() && private_cache::shared_lifetime(value))
-                site.header_notes.emplace_back("header_cache_set", "the rule for " + r.path + " sets Cache-Control: " + value + " over the " + site.app +
-                    " application's answers, replacing the lifetimes it gives: agensio keeps its private, no-store and no-cache and sends an answer that sets a "
-                    "cookie or answers a request with Authorization as private, but a CDN or proxy keeps any other page for the rule's lifetime, also one that "
-                    "shows a signed-in visitor's data without saying so; use default, so the application's own Cache-Control stands, on the paths of public "
-                    "pages only");
+                site.header_notes.emplace_back("header_cache_set", "the rule for " + r.path + " sets Cache-Control: " + value + " also on the " + site.app +
+                    " application's answers there" + (r.regex ? "" : ", in any capitals") + ": a page it marks with nothing may be kept by a CDN for that long, also one "
+                    "with a signed-in visitor's data; for the files agensio sends alone, name their endings in a prefix rule: endings = [\"css\", \"js\"]; for the "
+                    "application's public pages use default, so its own Cache-Control stands");
         };
         bool any = false;
         for (std::string_view verb : {"set", "default"}) {
