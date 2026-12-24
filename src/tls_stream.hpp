@@ -30,6 +30,7 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
+#include "core/inline_steps.hpp"
 #include "core/openssl_compat.hpp"
 
 namespace agensio {
@@ -182,17 +183,23 @@ private:
         return it == end ? Buffer() : Buffer(*it);
     }
 
-    // Completes inline. Recursion is bounded: a read that completes inline leads to a
-    // write that completes inline, then to a read that finds no data and returns.
+    // Completes inside the call that started the operation, or through the loop when too many already
+    // run inside one another (core/inline_steps.hpp). A socket closed before the loop comes to it ends the
+    // operation as a cancelled one (unless_closed).
     template <class Handler, class... Args>
-    void complete(Handler&& handler, Args... args) {
-        handler(args...);
+    void complete(Handler&& handler, std::error_code ec, Args... n) {
+        if (!InlineStep::room()) [[unlikely]] {
+            post_step(socket_.get_executor(), [this, h = std::forward<Handler>(handler), ec, n...]() mutable { h(unless_closed(ec), n...); });
+            return;
+        }
+        const InlineStep step;
+        handler(ec, n...);
     }
 
     // Lets asio run speculative completions inline instead of posting them.
     template <class F>
     auto immediate(F&& f) {
-        return asio::bind_immediate_executor(socket_.get_executor(), std::forward<F>(f));
+        return bind_inline(socket_.get_executor(), std::forward<F>(f));
     }
 
     // Maps an SSL_get_error result to an error_code (never called for WANT_*).

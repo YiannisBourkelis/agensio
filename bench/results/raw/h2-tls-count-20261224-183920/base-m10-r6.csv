@@ -1,0 +1,6 @@
+# started on Thu Dec 24 18:41:30 2026
+
+18887182919,,instructions:u,1924024982,100.00,3.13,insn per cycle
+6038112001,,cycles:u,1924024982,100.00,,
+131158652,,L1-icache-load-misses,1924024982,100.00,,
+4883493168,,instructions:k,1924024982,100.00,,

@@ -25,6 +25,7 @@
 #include "core/body.hpp"
 #include "core/fields.hpp"
 #include "core/forwarded.hpp"
+#include "core/inline_steps.hpp"
 #include "core/log_exclude.hpp"
 #include "core/stream.hpp"
 #include "core/worker_state.hpp"
@@ -274,7 +275,7 @@ private:
     auto& lowest() { return socket_.lowest_layer(); }
     template <class F>
     auto immediate(F&& f) {
-        return asio::bind_immediate_executor(worker_.ctx.get_executor(), std::forward<F>(f));
+        return bind_inline(worker_.ctx.get_executor(), std::forward<F>(f));
     }
 
     void do_read() {

@@ -211,7 +211,7 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   name/value views), `request.hpp`, `response.hpp` (status, prebuilt header block, extra
   fields, `Body`), `body.hpp` (`MemoryBody`, `FileBody`, `StreamBody` for later phases),
   `stream.hpp` (one request/response exchange; `StreamSpares`, the worker's Streams for HTTP/1), `worker_state.hpp`,
-  `worker_context.hpp` (what a worker's io_context is made from, and why Asio's `reset_edge_on_partial_read` stays off), `strings.hpp`, `spare_buffers.hpp` (a worker's buffers lent per answer, alpha.147),
+  `worker_context.hpp` (what a worker's io_context is made from, and why Asio's `reset_edge_on_partial_read` stays off), `strings.hpp`, `spare_buffers.hpp` (a worker's buffers lent per answer, alpha.147), `inline_steps.hpp` (`bind_inline`: an operation that completes at once runs where it was started, at most 32 inside one another, alpha.169),
   `openssl_compat.hpp` (the OpenSSL calls whose spelling differs between 3.0 and 4.1, each
   behind one function held to the old call by the unit tests, and `asn1_utf8`, an ASN.1 string as
   text as OpenSSL's name checks read one; nothing of it runs per request),
@@ -1810,10 +1810,18 @@ What got us there, in order of impact:
    whose client answers instantly can chain request after request inline and starve every
    other connection on the worker (seen on Linux loopback as 2 s timeouts on all 256
    connections). `Connection::finish_response` yields to the loop with `asio::post` every
-   `kInlineBudget` (8) responses; measured cost on macOS: none. Every loop that can chain needs
-   one: since alpha.151 also a request body's reads (`Http1Connection::read_body`), an answer's
-   written pieces (`Http1Writer::on_write`) and an origin's reads (`UpstreamRequest::read_more`),
-   after a body in one-byte TLS records nested a level per record and ran the worker's stack out
+   `kInlineBudget` (8) responses; measured cost on macOS: none. The stack is bounded for all of them in one
+   place since alpha.169 (`core/inline_steps.hpp`, found while the tunnel's timeout was being fixed): every
+   handler goes through `bind_inline` or `BasicTlsStream::complete`, at most 32 steps run inside one another
+   and the next is posted. Before, each loop had to remember a count, and the tunnel's pumps, the reads after an
+   HTTP/2 GOAWAY, an incomplete request head, a spilled body to a TLS origin and the TLS stream's own reads (a
+   flood of key updates) had none: a segmentation fault from a remote client, or from a WebSocket carrying
+   85 MB. A new operation takes its handler from `bind_inline`, never `asio::bind_immediate_executor`. The branch
+   that posts is a cold function of its own (`post_step`): inlined into every handler it cost the ten-stream
+   HTTP/2 rows 4 to 7 % of their cycles with the same instructions (L1i misses, 15 to 29 a request). The counts
+   stay for the turn of the worker's other connections: since alpha.151 also in a request body's reads
+   (`Http1Connection::read_body`), an answer's written pieces (`Http1Writer::on_write`) and an origin's
+   reads (`UpstreamRequest::read_more`), after a body in one-byte TLS records nested a level per record and ran the worker's stack out
    (the memory-safety review's M16; `tests/tls-small-records.py`).
 2. **Own TLS stream (`src/tls_stream.hpp`) instead of `asio::ssl::stream`.** Writes go
    through a socket BIO: one `SSL_write` pushes all records with back-to-back `send()`

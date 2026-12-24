@@ -31,6 +31,16 @@
   (`GOAWAY`) and closed one second later. A client still receiving the last megabytes does not know of it yet, and
   whatever it sent then cost it the rest of the answer. The close waits now for as long as the client goes on
   receiving, `idle_timeout` at most without a byte.
+- **Security: a client could end the server, and a busy WebSocket could too.** A read or a write that can be done
+  at once runs inside the one before it, and nothing bounded how deep that went in a tunnel: a WebSocket
+  that carried some 85 MB without either side ever making the server wait ended the process, and every site
+  with it, until systemd started it again. Over HTTPS a client could bring it about with a few megabytes in very
+  small TLS records: through a WebSocket, with the default configuration by what it sends after an HTTP/2
+  protocol error, or by a request head of 45 KB where `max_header_size` allows one (16 KB by default). An
+  upload of more than 1 GB to an `https://` application ended it the same way, where `max_body_size` allows
+  one. And a client that sent nothing but TLS key updates held up every other visitor of its worker for as
+  long as it went on. All of them go through one limit now: after 32 steps inside one another the next waits
+  its turn. Every release that has WebSockets or HTTP/2 is affected: upgrade.
 
 ## 0.1.0-alpha.168 (2026-12-24)
 

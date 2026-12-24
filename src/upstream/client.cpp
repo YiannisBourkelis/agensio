@@ -1,5 +1,6 @@
 #include "upstream/client.hpp"
 
+#include "core/inline_steps.hpp"
 #include "core/strings.hpp"
 
 #include "config.hpp"
@@ -606,7 +607,7 @@ private:
 // posted: the same rule as the connection's own I/O, one event-loop trip fewer per step.
 template <class F>
 static auto immediate(asio::io_context& ctx, F&& f) {
-    return asio::bind_immediate_executor(ctx.get_executor(), std::forward<F>(f));
+    return bind_inline(ctx.get_executor(), std::forward<F>(f));
 }
 
 UpstreamRequest::UpstreamRequest(UpstreamPool& pool, const std::vector<UpstreamAddress>& group,

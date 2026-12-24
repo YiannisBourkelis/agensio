@@ -42,6 +42,7 @@
 
 #include "config.hpp"
 #include "core/fields.hpp"
+#include "core/inline_steps.hpp"
 #include "core/response_fields.hpp"
 #include "core/strings.hpp"
 #include "core/worker_state.hpp"
@@ -238,7 +239,7 @@ private:
     std::shared_ptr<Owner> self() { return owner_.shared_from_this(); }
     template <class F>
     auto immediate(F&& f) {
-        return asio::bind_immediate_executor(ctx_.get_executor(), std::forward<F>(f));
+        return bind_inline(ctx_.get_executor(), std::forward<F>(f));
     }
 
     H2Stream* pop_ready() noexcept {

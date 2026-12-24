@@ -29,6 +29,7 @@
 
 #include "config.hpp"
 #include "core/body.hpp"
+#include "core/inline_steps.hpp"
 #include "core/stream.hpp"
 #include "core/worker_state.hpp"
 #include "handlers/dispatch.hpp"
@@ -474,7 +475,7 @@ private:
     // Speculative completions (data already readable) run inline instead of being posted.
     template <class F>
     auto immediate(F&& f) {
-        return asio::bind_immediate_executor(worker_.ctx.get_executor(), std::forward<F>(f));
+        return bind_inline(worker_.ctx.get_executor(), std::forward<F>(f));
     }
 
     // ---- timers ----

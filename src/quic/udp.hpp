@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/inline_steps.hpp"
 #include "quic/crypto.hpp"
 #include "quic/packet.hpp"
 #include "quic/stateless.hpp"
@@ -522,7 +523,7 @@ public:
 
 private:
     template <class H>
-    auto immediate(H&& h) { return asio::bind_immediate_executor(ctx_.get_executor(), std::forward<H>(h)); }
+    auto immediate(H&& h) { return bind_inline(ctx_.get_executor(), std::forward<H>(h)); }
 
     void wait_read() {
         socket_.async_wait(asio::socket_base::wait_read, immediate([this](const asio::error_code& ec) {

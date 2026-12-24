@@ -48,6 +48,7 @@
 #include "control/protection.hpp"
 #include "control/sql_scan.hpp"
 #include "core/strings.hpp"
+#include "core/inline_steps.hpp"
 #include "core/worker_context.hpp"
 #include "core/log_exclude.hpp"
 #include "net/acked_bytes.hpp"
@@ -24188,6 +24189,43 @@ static void test_grow_for_overwrite() {
 #endif
 }
 
+// Operations that complete at once (core/inline_steps.hpp): each may start the next inside itself, at most
+// kMaxInlineSteps deep; the next one goes through the loop, and none is lost or run twice. Unbounded before
+// 0.1.0-alpha.169: a tunnel between two sides that kept up ran the worker's stack out.
+static void test_inline_steps() {
+    asio::io_context ctx{worker_context_config()};
+    unsigned left = 100000, deep = 0, deepest = 0, ran = 0, turns = 0;
+    std::function<void()> step = [&] {
+        ++ran;
+        deepest = std::max(deepest, ++deep);
+        if (--left) InlineExecutor<asio::io_context::executor_type>(ctx.get_executor()).execute(step);
+        --deep;
+    };
+    asio::post(ctx, step);
+    while (ctx.run_one()) ++turns;
+    CHECK(ran == 100000 && deepest == kMaxInlineSteps + 1);  // the posted one, and those inside it
+    CHECK(turns == (100000 + kMaxInlineSteps) / (kMaxInlineSteps + 1));
+
+    // A real chain: a socket that always has room. Every write completes inside the one before.
+    asio::ip::tcp::acceptor acceptor(ctx, {asio::ip::make_address("127.0.0.1"), 0});
+    asio::ip::tcp::socket out(ctx), in(ctx);
+    out.connect(acceptor.local_endpoint());
+    acceptor.accept(in);
+    left = 1000, deepest = 0;
+    std::function<void()> write = [&] {
+        out.async_write_some(asio::buffer("x", 1), bind_inline(ctx.get_executor(), [&](const asio::error_code& ec, std::size_t) {
+                                 CHECK(!ec);
+                                 deepest = std::max(deepest, ++deep);
+                                 if (--left) write();
+                                 --deep;
+                             }));
+    };
+    asio::post(ctx, write);
+    ctx.restart();
+    ctx.run();
+    CHECK(left == 0 && deepest == kMaxInlineSteps + 1);
+}
+
 // A worker's event loop (core/worker_context.hpp, docs/design-proxy-cost.md step 1): a read that follows a
 // short read completes when the next bytes come, before or after it is armed, and a peer's end is seen
 // whether its FIN came in the same edge as its last bytes or after them, and whether a read was waiting
@@ -24759,6 +24797,7 @@ int main() {
     test_tls_stream_shed();
     test_tls_step_after_close();
     test_worker_context();
+    test_inline_steps();
     test_stream_spares();
     test_upstream_answer_paths();
     test_upstream_split_heads();

@@ -31,6 +31,7 @@
 #include <asio.hpp>
 
 #include "config.hpp"
+#include "core/inline_steps.hpp"
 #include "core/response_fields.hpp"
 #include "core/spare_buffers.hpp"
 #include "core/stream.hpp"
@@ -104,7 +105,7 @@ private:
     // which saves a scheduler hop and a kevent poll per request.
     template <class F>
     auto immediate(F&& f) {
-        return asio::bind_immediate_executor(ctx_.get_executor(), std::forward<F>(f));
+        return bind_inline(ctx_.get_executor(), std::forward<F>(f));
     }
     std::shared_ptr<Owner> self() { return owner_.shared_from_this(); }
     auto write_done() {
