@@ -19670,6 +19670,12 @@ static void test_mcp_arguments() {
     CHECK(json::parse(R"J({"login_paths": ["/login"], "confirm": true, "reason": "r", "dry_run": true})J", body, err));
     control::apply_request(body, cfg, spec, err);
     CHECK(err.find("unknown field") == std::string::npos);
+
+    // A catch-all is root's own site file: test_mcp_texts holds the texts to it.
+    err.clear();
+    CHECK(json::parse(R"J({"aliases": ["*"], "confirm": true, "reason": "r"})J", body, err));
+    control::apply_request(body, cfg, spec, err);
+    CHECK_EQ(err, "alias '*' is not a host name");
 }
 
 // A tool's path argument names one thing and reaches the tool's own command (the memory-safety review of
@@ -19813,7 +19819,7 @@ static void test_mcp_texts() {
     if (texts.instructions.size() > 2048) std::printf("MCP instructions: %zu characters, a host shows 2048\n", texts.instructions.size());
     CHECK(texts.instructions.size() <= 2048);
     std::set<std::string> names;
-    std::string update, php_versions, ask, approvals, env_set, uploads;
+    std::string update, php_versions, ask, approvals, env_set, uploads, health;
     for (const auto& [name, description] : texts.tools) {
         names.insert(name);
         if (name == "site_update") update = description;
@@ -19822,10 +19828,27 @@ static void test_mcp_texts() {
         if (name == "approvals_list") approvals = description;
         if (name == "site_env_set") env_set = description;
         if (name == "uploads_list") uploads = description;
+        if (name == "health_check") health = description;
         if (description.size() > 16384) std::printf("MCP tool %s: %zu characters, a host shows 16384\n", name.c_str(), description.size());
         CHECK(description.size() <= 16384 && description.find("server instructions") == std::string::npos);
         CHECK(description.find("(a redirect,") == std::string::npos);
     }
+    // When a failed certificate order goes out again (the alpha.167 report's F5): the text said "retried hourly"
+    // after the wait had begun to grow (test_acme holds retry_delay), so an agent promised a try within the hour
+    // that was a day away.
+    CHECK(health.find("retried hourly") == std::string::npos && health.find("1, 2, 4, 8, 16, then 24 hours after") != std::string::npos);
+    // A catch-all is root's own site file (the same report's F6): the text of `aliases` offered "*", which the
+    // command refuses (test_mcp_arguments), and the key reference named site-create for it.
+    int told = 0;
+    for (const auto& [name, description] : texts.arguments) {
+        if (name != "site_create.aliases" && name != "site_update.aliases") continue;
+        ++told;
+        CHECK(description.find("makes it the catch-all") == std::string::npos && description.find("\"*\" is refused") != std::string::npos &&
+              description.find("root writes by hand") != std::string::npos);
+    }
+    CHECK_EQ(told, 2);
+    for (const auto& d : control::key_defs())
+        if (std::string_view(d.table) == "[[site]]" && std::string_view(d.key) == "server_name") CHECK(std::string(d.meaning).find("site-create takes host names only") != std::string::npos);
     // A site's PHP version is a tool call (2026-10-21, the test host: an agent read php_versions' "installing
     // ... is root's" as covering the switch, and handed the user `agensio ctl site-update ... --php-version`
     // to run as root): the instructions name it under site_update, php_versions says the switch is never

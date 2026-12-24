@@ -576,10 +576,11 @@ curl -sI https://docs.example.com/ | head -1                 # 200 with docs.exa
 ```
 
 **On a managed site.** Each `site-create` writes one domain's file with both sites, and warns
-when it adds the first site to a listener without a catch-all. A catch-all that redirects stays
-a hand-written file: no field of `site-create` sets a redirect target.
+when it adds the first site to a listener without a catch-all. The catch-all itself stays a file
+root writes by hand: `--domain` and `--alias` take host names, and `*` is refused.
 
-**MCP:** `server_status` names each listener's catch-all site; `sites_list` marks it.
+**MCP:** `server_status` names each listener's catch-all site; `sites_list` marks it. An agent cannot
+make one: it gives you the file above.
 
 **Reference:** [Which site answers a request](../configuration.md#1b-which-site-answers-a-request).
 

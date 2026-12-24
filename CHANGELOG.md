@@ -13,6 +13,12 @@
   its pool. An application behind the proxy is printed on `app = "proxy"` with its `upstream`, so a site
   without a `root` loads as well. Values that hold quotation marks are written so that they load. No answer
   changes.
+- **Two texts an AI agent reads told it something untrue** (the test VPS's report on alpha.167, F5 and F6).
+  `health_check` said that a failed certificate order is "retried hourly"; the wait grows since alpha.167
+  (1, 2, 4, 8, 16, then 24 hours), so it gives that now, says that the finding names the next try, and that
+  `cert_renew` orders at once. The text of `aliases` (`site_create`, `site_update`) offered `"*"` for a
+  catch-all, which the server refuses: it says so, and that a catch-all is a site file root writes by hand,
+  as the `server_name` row of the key reference does too. The server behaves as before.
 - **A location's `path` is a folder** (from the test VPS's report on alpha.167, F3). `path = "/svc"` took
   every path beginning with those letters, `/svcx` and `/svc-old/` too, where every other path of the
   configuration (`refuse`, the access rules, redirects, response headers) covers whole names. It takes

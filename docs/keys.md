@@ -170,7 +170,7 @@ section of `docs/configuration.md` that explains the key.
 
 | key | type | default | meaning | applies | via | doc |
 |---|---|---|---|---|---|---|
-| `server_name` | list of host names | ["*"] | The names this site answers; "*" makes it the listener's catch-all. A name no site lists answers 421. | reload | site-create (domain, aliases) | 1b |
+| `server_name` | list of host names | ["*"] | The names this site answers; "*" makes it the listener's catch-all, in a site file root writes by hand (site-create takes host names only). A name no site lists answers 421. | reload | site-create (domain, aliases) | 1b |
 | `listen` | list of host:port | the server's listen_tls (a site with tls) or listen_plain | The addresses this site listens on when it has its own, replacing the server's whole (a specific address of a host with several, a loopback-only or odd-port site); one site per name per address. A site on 0.0.0.0:P beside sites on the server's [::]:P takes every IPv4 connection of the port (listen_family_split). An address below 1024 the server does not hold cannot be added by a reload once it dropped root: put it in [server] listen_tls or listen_plain and restart. | reload | site-create (listen_plain, listen_tls; omitted: the server's) | 1c |
 ## `[server]`
 
