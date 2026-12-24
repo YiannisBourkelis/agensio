@@ -3958,6 +3958,8 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   else
     echo "skip timeout regressions fastcgi, quiet-then-burst, slow-then-whole (php-fpm not installed)"
   fi
+  python3 tests/timeout-regressions.py "$BIN" --rows fast-then-slow > bench/tmp/timeout-regressions-slow.log 2>&1 & timeout_slow=$!
+  python3 tests/timeout-regressions.py "$BIN" --rows h2-window-held > bench/tmp/timeout-regressions-held.log 2>&1 & timeout_held=$!
   python3 tests/timeout-regressions.py "$BIN" --rows "$timeout_rows" > bench/tmp/timeout-regressions.log 2>&1
   timeout_result=$?
   cat bench/tmp/timeout-regressions.log
@@ -3965,6 +3967,11 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
     wait "$timeout_php"; timeout_php_result=$?
     cat bench/tmp/timeout-regressions-php.log
   fi
+  wait "$timeout_slow"; timeout_slow_result=$?
+  wait "$timeout_held"; timeout_held_result=$?
+  cat bench/tmp/timeout-regressions-slow.log bench/tmp/timeout-regressions-held.log
+  check "a download that starts fast and goes on slowly is whole, over HTTP/1.1 and HTTP/2: its bytes arrive, whatever the server's own writes wait for" "0" "$timeout_slow_result"
+  check "an HTTP/2 stream whose window the client holds closed ends after idle_timeout, though the client goes on with another" "0" "$timeout_held_result"
   check "audit 2.1/2.2/2.3: stalled writers, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
   [ -z "$timeout_php" ] || check "a script silent past idle_timeout: its answer, streamed or whole, reaches a client that takes 2.5 s to read on, over HTTP/1.1 and HTTP/2" "0" "$timeout_php_result"
 else

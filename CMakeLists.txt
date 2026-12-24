@@ -174,6 +174,7 @@ set(AGENSIO_CORE_SOURCES
   src/handlers/compressed_body.cpp
   src/services/copy_maker.cpp
   src/file.cpp
+  src/net/acked_bytes.cpp
   src/path.cpp
   src/http1/parser.cpp
   src/cache.cpp

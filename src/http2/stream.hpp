@@ -71,6 +71,10 @@ struct H2Stream {
     unsigned config_seq = 0;  // which of its connection's configurations the stream was opened in (refresh_generation)
     std::shared_ptr<UpstreamRequest> upstream;  // exchange in flight, cancelled on reset or close
     std::chrono::steady_clock::time_point since{};  // when the current phase started (timeouts)
+    // The timer's note of an answer that waits (Http2Connection::still_arriving): `since` as it was then, and
+    // how far the connection's bytes had come, this stream's last ones among them.
+    std::chrono::steady_clock::time_point noted{};
+    std::uint64_t given = 0;
 
     // Flow control (RFC 9113 6.9). Windows are signed: SETTINGS_INITIAL_WINDOW_SIZE can shrink one below zero.
     std::int32_t send_window = 0;    // what the peer lets us send on this stream

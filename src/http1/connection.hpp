@@ -32,6 +32,7 @@
 #include "core/stream.hpp"
 #include "core/worker_state.hpp"
 #include "handlers/dispatch.hpp"
+#include "net/acked_bytes.hpp"
 #include "net/cidr.hpp"
 #include "http1/chunked.hpp"
 #include "http1/parser.hpp"
@@ -479,10 +480,26 @@ private:
     // ---- timers ----
 
     // The next tick: the shed point while the connection still holds its buffers, else the
-    // idle timeout itself.
+    // idle timeout itself; while the client is taking an answer, every kShedAfter (client_took).
     std::chrono::steady_clock::duration next_tick(std::chrono::steady_clock::duration idle) const noexcept {
         if (!shed_ && timeout_ == idle_timeout_ && idle < kShedAfter) return kShedAfter - idle;
+        if (client_turn()) return std::min<std::chrono::steady_clock::duration>(timeout_ - idle, kShedAfter);
         return timeout_ - idle;
+    }
+
+    // An answer's next bytes are with the socket, which has no room for them yet.
+    bool client_turn() const noexcept { return responding_ && !writer_.pulling(); }
+
+    // Whether the client has acknowledged bytes since the last tick with no write completed in between, which
+    // alone says nothing of a client on a slow network: asked of the kernel (net/acked_bytes.hpp). The first look
+    // after a write only notes how far the client is. Until 0.1.0-alpha.169 completed writes were all that
+    // counted, and a download that started fast and went on slowly was cut after idle_timeout with its bytes
+    // still arriving.
+    bool client_took() noexcept {
+        const bool took = acked_.look(static_cast<int>(lowest().native_handle()));
+        if (noted_ == last_activity_) return took;
+        noted_ = last_activity_;
+        return false;
     }
 
     void arm_timer(std::chrono::steady_clock::duration d) {
@@ -492,7 +509,12 @@ private:
             if (ec) return;  // cancelled
             if (!self->lowest().is_open() || self->handed_over_) return;
             if (self->tunnel_) return self->tunnel_tick();  // a wait that fired as the tunnel started
-            auto idle = std::chrono::steady_clock::now() - self->last_activity_;
+            const auto now = std::chrono::steady_clock::now();
+            auto idle = now - self->last_activity_;
+            if (self->client_turn() && self->client_took()) {
+                self->last_activity_ = self->noted_ = now;
+                idle = {};
+            }
             if (idle >= self->timeout_) {
                 // A handler still working on the request (an upstream exchange, bounded by its
                 // own connect/send/read timeouts; a control command running a task or a
@@ -1339,6 +1361,8 @@ private:
     bool read_pending_ = false;  // one client read in flight (head, abort watch or tunnel)
     std::size_t read_at_ = 0;    // where that read delivers (in_len_ when it was armed; settle_read reconciles)
     bool responding_ = false;    // the writer is sending the response
+    AckedBytes acked_;           // what the client has acknowledged of it, asked by the timer (client_took)
+    std::chrono::steady_clock::time_point noted_{};  // last_activity_ at the timer's last look
     bool body_chunked_ = false;
     bool expect_continue_ = false;
     bool continue_sent_ = false;

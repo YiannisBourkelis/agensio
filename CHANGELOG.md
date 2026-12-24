@@ -17,6 +17,15 @@
   in any capitals (`/STATIC/x`), even where a static location sends the folder. The warning now says so, and
   names what keeps the lifetime to the files, `endings = ["css", "js"]`; before, it advised `default` alone, which
   gives the lifetime to a page the application marks with nothing all the same. No answer changes.
+- **A visitor on a slow network keeps the download** (the test VPS's report on alpha.168). A download that
+  started fast and then slowed down, a phone that leaves the wifi, was cut after `idle_timeout` (15 s) over
+  HTTP/1.1 and HTTP/2 while its bytes were still arriving, with the line `the client took nothing of the
+  answer`. The server counted its own writes, and after a fast start the kernel, which holds up to 4 MB by
+  then, takes no more for longer than that: at 20, 50 and 100 KB/s every download was cut, 15 to 29 s
+  after the network slowed. It now asks the kernel what the client has received (on Linux), and any byte
+  counts. A client that takes nothing is cut as before, and over HTTP/2 so is one of several streams that
+  the client holds back. `idle_timeout` keeps its value and its meaning. Over HTTP/2 the last megabytes of a
+  finished download could be lost the same way, when the browser sent anything else on the connection.
 
 ## 0.1.0-alpha.168 (2026-12-24)
 

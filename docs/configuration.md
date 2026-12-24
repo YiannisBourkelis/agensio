@@ -2258,14 +2258,20 @@ cancels an HTTP/2 stream (`RST_STREAM` `CANCEL`) or an HTTP/3 one (`H3_REQUEST_C
 every 2 s, since 0.1.0-alpha.143; before, nothing but the application's `read_timeout` did). Each
 writes an info line naming the client, `no progress for 15 s, the client took nothing of the answer`
 (HTTP/1.1's since 0.1.0-alpha.143), and the application's exchange ends at once, so its slot comes
-back. The number in the line is the time measured, not the setting: HTTP/1.1 ends the connection at
-`idle_timeout` to the second, HTTP/2 and HTTP/3 look at their streams every 2 s, so a stream is
-ended between `idle_timeout` and 2 s after it and the line of a 6 s timeout may say 6 or 7.
+back. The number in the line is the time measured, not the setting: all three look at a waiting answer
+every 2 s, so it is ended between `idle_timeout` and 2 s after it and the line of a 6 s timeout may say
+6 or 7.
 That clock starts when there is something to take: with the answer, and in a streamed one again with
 each piece the application gives. Until 0.1.0-alpha.168 it held the time from before the application's
 silence (over HTTP/1.1 the request's arrival), so a page that took long to make, or a stream that went on after
 a pause longer than `idle_timeout`, could be cut in the middle for a client that was still reading it.
-What counts is what the client's side took, whatever it then does with it: an answer whose last
+What counts as progress is a byte the client's side has acknowledged, so a client on a slow network is
+kept as long as bytes arrive there, at any speed. HTTP/1.1 and HTTP/2 counted the server's own writes until
+0.1.0-alpha.169, which says something else: a download that starts fast leaves up to 4 MB in the kernel's
+send buffer, the kernel takes more only once about a third of that has gone out, and a visitor who walked out
+of the wifi was cut after `idle_timeout` with the bytes still arriving (seen at 20, 50 and 100 KB/s). They
+ask the kernel now, where an answer waits, on Linux; on other systems it is still the completed write.
+What the client then does with the bytes does not matter: an answer whose last
 byte the client's kernel has acknowledged is finished and in the access log, and a client that
 stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its connection, to a client that sends
 nothing more. Nothing moves in either direction then, so the connection's own idle timeout (the same
@@ -4888,8 +4894,8 @@ What derives from the other keys, so that HTTP/2 needs no tuning of its own:
 |---|---|---|
 | `SETTINGS_MAX_HEADER_LIST_SIZE`, the decoded size of a request's fields, and the size of a compressed header block | `max_header_size` | 16 KB each; a block over either closes the connection (`ENHANCE_YOUR_CALM`), a peer doing that is not a browser |
 | streams on one connection before `GOAWAY` | `max_requests_per_connection` | 1000, like a keep-alive connection's requests; the `GOAWAY` goes once the streams in flight have ended, or at once when the client opens another, and a stream the client opens after it is ignored and retried by the client on a new connection (RFC 9113 6.8) |
-| a connection with no stream open, or a stream whose head or response makes no progress | `idle_timeout` | 15 s |
-| a write the client does not take (it stopped reading), whatever it sends meanwhile | four `idle_timeout`s | 60 s, then the connection is closed (nginx's `send_timeout`); a cycle is at most 64 KB over TLS, so 1.1 KB/s keeps it |
+| a connection with no stream open, or a stream whose head or response makes no progress | `idle_timeout` | 15 s; a byte the client acknowledged is progress (section 8) |
+| a write the client takes nothing of (it stopped reading), whatever it sends meanwhile | four `idle_timeout`s | 60 s without an acknowledged byte, then the connection is closed |
 | a body announced but not arriving | `body_timeout` | 60 s |
 | the request-body limit and the size of the receive windows | `max_body_size`, or the site's own | 1 MB per stream and per connection at most, so an upload runs at the pace of the disk or the origin rather than 64 KB per round trip |
 | control frames (window updates, acknowledgements, resets) waiting behind a write the client does not take | fixed | 64 KB, then the connection is closed at once with an info line: a client that reads nothing while it sends frames that each draw one |

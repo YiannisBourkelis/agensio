@@ -50,6 +50,7 @@
 #include "core/strings.hpp"
 #include "core/worker_context.hpp"
 #include "core/log_exclude.hpp"
+#include "net/acked_bytes.hpp"
 #include "control/reference.hpp"
 #include "control/client.hpp"
 #include "control/mcp.hpp"
@@ -80,6 +81,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -10291,6 +10293,51 @@ static void test_file_cut_text() {
              std::string("the answer was cut at byte 4096 of 10485760: reading the file failed: ") + std::strerror(EIO));
     CHECK_EQ(file_cut_text(4096, 10485760, 1200, -1),
              "the answer was cut at byte 4096 of 10485760: the stream no longer held those bytes");
+}
+
+// What the peer of a TCP connection has acknowledged, asked of the kernel: the timers of HTTP/1.1 and HTTP/2
+// tell a client on a slow network from one that takes nothing by it (tests/timeout-regressions.py asks them).
+static void test_acked_bytes() {
+#ifdef __linux__
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof at;
+    auto* addr = reinterpret_cast<sockaddr*>(&at);
+    CHECK(::bind(listener, addr, len) == 0 && ::listen(listener, 1) == 0 && ::getsockname(listener, addr, &len) == 0);
+    const int client = ::socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(::connect(client, addr, len) == 0);
+    const int server = ::accept(listener, nullptr, nullptr);
+    AckedBytes acked;
+    const auto within_a_second = [&] {
+        for (int i = 0; i < 100; ++i) {
+            if (acked.look(server)) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    CHECK(!acked.look(server) && acked.given() == 0);  // nothing sent yet
+    CHECK(::send(server, "hello", 5, 0) == 5 && within_a_second() && acked.before() == 0 && acked.given() == 5);
+    CHECK(!acked.look(server) && acked.before() == 5 && acked.given() == 5);  // nothing new since
+    // A client that stops reading: what the socket takes and holds counts as given, never as acknowledged.
+    const std::vector<char> data(1 << 20);
+    std::uint64_t sent = 5;
+    for (ssize_t n = 0; (n = ::send(server, data.data(), data.size(), MSG_DONTWAIT)) > 0;) sent += static_cast<std::uint64_t>(n);
+    for (int quiet = 0; quiet < 5; std::this_thread::sleep_for(std::chrono::milliseconds(10))) quiet = acked.look(server) ? 0 : quiet + 1;
+    CHECK(acked.given() == sent && acked.before() < sent);
+    // It reads on, and that is progress, with nothing written meanwhile.
+    std::vector<char> in(4 << 20);
+    CHECK(::recv(client, in.data(), in.size(), 0) > 0 && within_a_second() && acked.given() == sent);
+    for (const int fd : {client, server, listener}) ::close(fd);
+#endif
+    // Where the kernel does not say, never: the limits then count completed writes, as they always did.
+    int pair[2];
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    AckedBytes local;
+    CHECK(::send(pair[0], "hello", 5, 0) == 5 && !local.look(pair[0]) && !local.look(pair[0]) && local.given() == 0);
+    for (const int fd : pair) ::close(fd);
+    CHECK(!local.look(-1));
 }
 
 static void test_files_never_wait() {
@@ -24696,6 +24743,7 @@ int main() {
     test_protection();
     test_access_log_privacy();
     test_log_placement();
+    test_acked_bytes();
     test_files_never_wait();
     test_file_cut_text();
     test_odd_input_never_throws();

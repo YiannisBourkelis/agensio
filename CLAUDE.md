@@ -331,7 +331,14 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   control command running a task or a download) is not idle, nor a streamed answer waiting on
   its origin (alpha.141: an HTTP/1 event stream quiet for idle_timeout was cut), only a body
   the client does not send ends it (before 2026-09-26 any HTTP/1 request slower than the idle
-  timeout was closed with an empty reply; HTTP/2 always did it this way).
+  timeout was closed with an empty reply; HTTP/2 always did it this way). What a client takes of an
+  answer is what it acknowledged, not what the server wrote (alpha.169, `net/acked_bytes.*`: `TCP_INFO`
+  and `SIOCOUTQ` on Linux, asked by the two connections' timers at most every 2 s and only while an answer
+  waits; the first look after a write only notes): after a fast start the kernel holds up to 4 MB and takes no
+  more for 13 s at 100 KB/s, so a phone that left the wifi was cut at 15 s with bytes still arriving. Over HTTP/2
+  a stream counts what the socket had been given by the first check after its own last write, never another
+  stream's progress (`H2Stream::given`, `Http2Connection::still_arriving`), and a connection with no stream
+  open stays while the tail of its answers is acknowledged.
   Idle memory (G2, 2026-09-23): a connection idle for 2 s sheds what it does not need
   (both protocols: body and writer buffers, pooled HTTP/2 streams, and the receive buffer,
   whose pending read is cancelled and replaced by `async_wait(wait_read)`; the buffer

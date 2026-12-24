@@ -36,6 +36,7 @@
 #include "http2/settings.hpp"
 #include "http2/stream.hpp"
 #include "http2/writer.hpp"
+#include "net/acked_bytes.hpp"
 #include "server.hpp"
 #include "services/log.hpp"
 
@@ -226,12 +227,16 @@ public:
         if (closed_) return;
         last_activity_ -= d;
         last_progress_ -= d;
+        noted_ -= d;
         stall_since_ -= d;
         block_since_ -= d;
         reset_window_ -= d;
         ping_rate_.first -= d;
         settings_rate_.first -= d;
-        for (auto& s : streams_.all()) s->since -= d;
+        for (auto& s : streams_.all()) {
+            s->since -= d;
+            s->noted -= d;
+        }
         check_timeouts();
     }
 #endif
@@ -1471,20 +1476,22 @@ private:
 
     void check_timeouts() {
         const auto now = std::chrono::steady_clock::now();
+        looked_ = false;
         // A header block opens its stream only once complete (finish_block), so its deadline holds
         // whether or not another stream is open; before, it was checked only while one was (audit 2.3).
         if (block_stream_ != 0 && now - block_since_ >= idle_timeout_) {
             connection_error(ErrorCode::enhance_your_calm, "header block not completed in time");
             return;
         }
-        // A write the socket does not take: one in flight with no write completed for four idle
-        // timeouts closes the connection, whatever the client sends meanwhile (nginx's send_timeout).
+        // A write the socket does not take: one in flight with no write completed and no byte
+        // acknowledged for four idle timeouts closes the connection, whatever the client sends
+        // meanwhile (nginx's send_timeout, which counts the writes alone).
         // The check read last_activity_ before, which every read moves, so a client that stopped
         // reading and sent a PING now and then held the connection, its streams and the bytes in its
         // socket indefinitely (security audit 2026-10-07, section 5 item 12). Counted by the ticks:
         // the first one that sees a write in flight starts the count, no clock read per write.
         if (writer_.writing()) {
-            if (writer_.writes() != stall_writes_) {
+            if (const bool took = client_took(); took || writer_.writes() != stall_writes_) {
                 stall_writes_ = writer_.writes();
                 stall_since_ = now;
             } else if (now - stall_since_ >= idle_timeout_ * 4) {
@@ -1500,6 +1507,12 @@ private:
             // sending one byte of a frame every few seconds no longer holds the connection past the
             // idle timeout, as any read refreshing the clock let it (audit 2.3). The shed still
             // follows the bytes: a connection receiving some is not shedding its buffer.
+            // The last answers may still be on their way from the kernel to the client, which is progress
+            // too (the first check only notes how far they are): the socket of a connection closed
+            // meanwhile answers the next thing the client sends, a request or a WINDOW_UPDATE, with a TCP
+            // reset, and what the kernel still held was lost (until 0.1.0-alpha.169).
+            if (client_took() && noted_ == last_progress_) last_progress_ = now;
+            noted_ = last_progress_;
             const auto idle = now - last_progress_;
             if (idle >= idle_timeout_) {
                 close();
@@ -1525,6 +1538,7 @@ private:
                     ++i;
                     continue;
                 }
+                if (s.responded && !s.finished && !s.pulling && still_arriving(s)) s.since = s.noted = now;
                 const auto age = now - s.since;
                 bool cut = false;
                 const char* why = "";  // for the info line: what made no progress
@@ -1566,6 +1580,33 @@ private:
             }
         }
         arm_timer();
+    }
+
+    // Whether the client has acknowledged bytes since the last check that had something waiting, asked of
+    // the kernel once a check at most (net/acked_bytes.hpp).
+    bool client_took() noexcept {
+        if (!looked_) {
+            looked_ = true;
+            took_ = acked_.look(static_cast<int>(lowest().native_handle()));
+        }
+        return took_;
+    }
+
+    // An answer that waits, for room in the socket or for the client's window, while the client is still
+    // receiving bytes that were sent before: it does not count as standing still. Until 0.1.0-alpha.169 only
+    // a completed write counted, and a download that started fast and went on slowly was cut after
+    // idle_timeout with its bytes still arriving. The first check after this stream's last write only notes
+    // how far the client is and what the socket had been given by then, this stream's bytes among it: once
+    // the client has those, what it takes of another stream says nothing of this one, whose window it holds
+    // closed.
+    bool still_arriving(H2Stream& s) noexcept {
+        const bool took = client_took();
+        if (s.noted != s.since) {
+            s.noted = s.since;
+            s.given = acked_.given();
+            return false;
+        }
+        return took && acked_.before() < s.given;
     }
 
     // ---- access log ----
@@ -1658,6 +1699,10 @@ private:
     // The write in flight the timer last saw: the completed-write count then and that tick's time.
     std::uint64_t stall_writes_ = ~std::uint64_t{0};
     std::chrono::steady_clock::time_point stall_since_;
+    AckedBytes acked_;     // what the client has acknowledged, asked by the timer (client_took)
+    std::chrono::steady_clock::time_point noted_{};  // last_progress_ at the last check with no stream open
+    bool looked_ = false;  // in this check
+    bool took_ = false;    // and what it said
     std::vector<char> in_;
     std::size_t in_len_ = 0;
     bool read_pending_ = false;

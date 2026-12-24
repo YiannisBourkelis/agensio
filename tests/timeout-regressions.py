@@ -12,6 +12,9 @@ idle check cuts between its HEADERS and its CONTINUATION while the stream's byte
 On 0.1.0-alpha.157 the server sends frames on the stream after its RST_STREAM.
 quiet-then-burst: a script silent past idle_timeout, then 4 MB; cut on 0.1.0-alpha.167 over HTTP/1.1 and HTTP/2.
 slow-then-whole: the same from a buffered script; cut there over HTTP/1.1.
+fast-then-slow: a download that starts fast and goes on slowly, over each protocol; cut on 0.1.0-alpha.168 while its
+bytes were still arriving. h2-window-held: a stream whose client took all it was given and grants nothing more ends
+although another of the connection's goes on.
 Requires python3-h2, openssl and (for fastcgi, the two above and the body-health rows) php-fpm.
 Exit 1 on any failed row.
 """
@@ -42,6 +45,7 @@ MIB = 1024 * 1024
 RATE = 100 * 1024
 BLOCK = bytes(range(256)) * 256
 PAGE = 78 * 1024  # slow-then-whole's page: one write on a plain socket, more than its send buffer takes at first
+SLOW, TAIL = 40_000_000, 21_300_000  # fast-then-slow's files: more than the send buffer holds behind 20 MB, and less
 QUIET = 5  # seconds quiet-then-burst's script says nothing
 
 
@@ -86,6 +90,10 @@ def server(binary, row):
             path.write_bytes((BLOCK * (size // len(BLOCK) + 1))[:size])
             # Current builds deliberately do not cache a file still being written.
             os.utime(path, (time.time() - 10, time.time() - 10))
+        if row == "fast-then-slow":
+            for name, size in (("slow.bin", SLOW), ("tail.bin", TAIL)):
+                with (root / name).open("wb") as file:
+                    file.truncate(size)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
                         "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
                         "-subj", "/CN=localhost", "-keyout", str(root / "key.pem"),
@@ -128,13 +136,14 @@ def server(binary, row):
                         f'fastcgi = {{ socket = "unix:{root}/fpm.sock", buffering = {"true" if row == "slow-then-whole" else "false"}, '
                         'read_timeout = 20 }\n')
                 idle = (30 if row == "h2-window-flood" else 15 if health_row or row in ("cached-tls", "h2-idle", "h2-header-block")
-                        else 6 if row == "h2-trailers-after-cut" else 3)
+                        else 6 if row == "h2-trailers-after-cut" else 4 if row == "fast-then-slow" else 3)
                 protocols = ('"h1", "h2", "h2c"' if row in ("h2-idle", "h2-header-block", "h2-window-flood", "health-h2-dribble",
-                                                           "h2-trailers-after-cut", "quiet-then-burst", "slow-then-whole") else '"h1", "h2"')
+                                                           "h2-trailers-after-cut", "quiet-then-burst", "slow-then-whole",
+                                                           "fast-then-slow", "h2-window-held") else '"h1", "h2"')
                 ceiling = 'max_connections = 3\n' if health_row else ""
                 control = (f'[control]\nsocket = "{root}/control.sock"\naudit = "{root}/audit.log"\n'
                            'host_protection = "off"\n') if health_row else ""
-                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut") else "error"
+                level = "info" if row in ("h2-goaway-stalled", "h2-trailers-after-cut", "fast-then-slow", "h2-window-held") else "error"
                 (root / "agensio.toml").write_text(
                     f'[server]\nworkers = 1\nidle_timeout = {idle}\nprotocols = [{protocols}]\n'
                     f'pid_file = "{root}/agensio.pid"\n' + ceiling + control +
@@ -168,6 +177,29 @@ def server(binary, row):
                     assert process.returncode in (0, -15, -9), f"server exited with {process.returncode}"
 
 
+def tls_client(sock, protocol):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.set_alpn_protocols([protocol])
+    sock = ctx.wrap_socket(sock, server_hostname="localhost")
+    assert sock.selected_alpn_protocol() == protocol, "wrong ALPN"
+    return sock
+
+
+def in_parallel(clients):
+    """Each name's function with its arguments, at once; what they took printed, every failure named."""
+    with ThreadPoolExecutor(len(clients)) as pool:
+        runs = {name: pool.submit(*call) for name, call in clients.items()}
+        wrong = []
+        for name, run in runs.items():
+            try:
+                print(f"  {name}: {run.result()} bytes", flush=True)
+            except (AssertionError, OSError) as error:
+                wrong.append(f"{name}: {error or type(error).__name__}")
+    assert not wrong, "; ".join(wrong)
+
+
 def connect(port, protocol=None):
     sock = socket.socket()
     sock.settimeout(3)
@@ -178,14 +210,7 @@ def connect(port, protocol=None):
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1024)
     try:
         sock.connect(("127.0.0.1", port))
-        if protocol:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            ctx.set_alpn_protocols([protocol])
-            sock = ctx.wrap_socket(sock, server_hostname="localhost")
-            assert sock.selected_alpn_protocol() == protocol, "wrong ALPN"
-        return sock
+        return tls_client(sock, protocol) if protocol else sock
     except (OSError, AssertionError):
         sock.close()
         raise
@@ -229,13 +254,16 @@ def worker_available(process, port):
     print(f"  plain probe: {elapsed:.3f} s", flush=True)
 
 
+def h2_get(path):
+    return [(":method", "GET"), (":scheme", "https"), (":authority", "localhost"), (":path", path)]
+
+
 def h2_start(sock, path):
     conn = h2.connection.H2Connection(config=h2.config.H2Configuration(header_encoding="utf-8"))
     conn.initiate_connection()
     conn.update_settings({h2.settings.SettingCodes.INITIAL_WINDOW_SIZE: 2**31 - 1})
     conn.increment_flow_control_window(2**31 - 1 - 65535)
-    conn.send_headers(1, [(":method", "GET"), (":scheme", "https"),
-                          (":authority", "localhost"), (":path", path)], end_stream=True)
+    conn.send_headers(1, h2_get(path), end_stream=True)
     sock.sendall(conn.data_to_send())
     return conn
 
@@ -592,26 +620,118 @@ def quiet_then_burst(process, plain, tls, first=65536, then=4 * MIB):
                 del raw[:at + 2 + size + 2]
             return len(body)
 
-    clients = {"h2": (h2_client, tls, "h2"), "h2c": (h2_client, plain, None),
-               "h1 over TLS": (h1_client, tls, "http/1.1"), "h1": (h1_client, plain, None)}
-    with ThreadPoolExecutor(len(clients)) as pool:
-        runs = {name: pool.submit(run, port, protocol) for name, (run, port, protocol) in clients.items()}
-        wrong = []
-        for name, run in runs.items():
-            try:
-                got = run.result()
-                print(f"  {name}: {got} bytes", flush=True)
-                if got != want:
-                    wrong.append(f"{name}: {got} of {want} bytes")
-            except (AssertionError, OSError) as error:
-                wrong.append(f"{name}: {error or type(error).__name__}")
-    assert not wrong, "; ".join(wrong)
+    def whole(client, port, protocol):
+        got = client(port, protocol)
+        assert got == want, f"{got} of {want} bytes"
+        return got
+
+    in_parallel({"h2": (whole, h2_client, tls, "h2"), "h2c": (whole, h2_client, plain, None),
+                 "h1 over TLS": (whole, h1_client, tls, "http/1.1"), "h1": (whole, h1_client, plain, None)})
 
 
 def slow_then_whole(process, plain, tls):
     # The same clock for an answer made whole first (buffering, the default): it starts with the answer, not with the
     # request, or a page that took almost idle_timeout left its client the rest of it (HTTP/1.1 only).
     quiet_then_burst(process, plain, tls, first=0, then=PAGE)
+
+
+def fast_then_slow(process, plain, tls):
+    # A phone that leaves the wifi: 20 MB at full speed, which grow the server's send buffer to megabytes, then 100 KB/s
+    # for 11 s with idle_timeout at 4. The socket takes more only once about a third of that buffer has been
+    # acknowledged, some 7 s at this speed, and until 0.1.0-alpha.169 the server counted its own writes: "the client
+    # took nothing of the answer", with bytes arriving all along. The rest is read at full speed and must be whole.
+    # window: what the client grants a stream, given back by halves. At 3 MB the stream waits for its window and not for
+    # the socket, all its bytes in the kernel. The tail: the kernel has the whole rest and no stream is open any more; a
+    # connection closed as idle then answers whatever the client sends next, here a PING after 7 s, with a TCP reset,
+    # which drops the rest.
+    fast, rate, slowly = 20_000_000, 100_000, 11
+    whole = {"/slow.bin": SLOW, "/tail.bin": TAIL}
+
+    def client(port, protocol, path="/slow.bin", window=None, ping=False):
+        raw = socket.socket()
+        raw.settimeout(10)
+        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1448)
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)  # an acknowledgement a second or so; the rest waits in the server's socket
+        raw.connect(("127.0.0.1", port))
+        with tls_client(raw, protocol) if port == tls else raw as sock:
+            got, owed, ended, conn = 0, 0, False, None
+            if protocol == "http/1.1":
+                assert int(h1_head(sock, path)[b"content-length"]) == whole[path], "wrong Content-Length"
+            else:
+                conn = h2.connection.H2Connection(config=h2.config.H2Configuration(header_encoding="utf-8"))
+                conn.initiate_connection()
+                conn.update_settings({h2.settings.SettingCodes.INITIAL_WINDOW_SIZE: window or 2**31 - 1})
+                conn.increment_flow_control_window((window or 2**31 - 1) - 65535)
+                conn.send_headers(1, h2_get(path), end_stream=True)
+                sock.sendall(conn.data_to_send())
+            began = None
+            while not ended:
+                slow = began is not None and time.monotonic() - began < slowly
+                data = sock.recv(8192 if slow else 65536)
+                assert data, f"closed after {got} of {whole[path]} bytes"
+                if conn is None:
+                    got += len(data)
+                    ended = got >= whole[path]
+                else:
+                    for event in conn.receive_data(data):
+                        if isinstance(event, h2.events.DataReceived):
+                            got += len(event.data)
+                            owed += event.flow_controlled_length
+                        elif isinstance(event, h2.events.StreamEnded):
+                            ended = True
+                        elif isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)):
+                            raise AssertionError(f"cut after {got} of {whole[path]} bytes: {event}")
+                    if window and owed >= window // 2:
+                        conn.increment_flow_control_window(owed)
+                        if not ended:
+                            conn.increment_flow_control_window(owed, 1)
+                        owed = 0
+                    if ping and began is not None and time.monotonic() - began > 7:
+                        conn.ping(b"stillon!")
+                        ping = False
+                    if pending := conn.data_to_send():
+                        sock.sendall(pending)
+                if began is None and got >= fast:
+                    began, at = time.monotonic(), got
+                if slow and (ahead := (got - at) / rate - (time.monotonic() - began)) > 0:
+                    time.sleep(ahead)
+            assert got == whole[path], f"{got} of {whole[path]} bytes"
+            return got
+
+    clients = {"h1": (plain, "http/1.1"), "h1 over TLS": (tls, "http/1.1"), "h2c": (plain, "h2"), "h2": (tls, "h2"),
+               "h2c, a 3 MB window": (plain, "h2", "/slow.bin", 3_000_000),
+               "h2c, the tail": (plain, "h2", "/tail.bin", None, True), "h2, the tail": (tls, "h2", "/tail.bin", None, True)}
+    in_parallel({name: (client, *args) for name, args in clients.items()})
+
+
+def h2_window_held(process, plain, tls):
+    # Two streams of one connection: the client takes the 64 KB the first may send and grants it nothing more, and
+    # reads the second slowly all the while. What the second takes says nothing of the first, which ends after
+    # idle_timeout (3 s), its last bytes taken: counted for the connection as a whole, one slow download would hold
+    # every other stream of it, and what each holds of the server, for as long as it goes on.
+    with connect(plain) as sock:
+        conn = h2.connection.H2Connection(config=h2.config.H2Configuration(header_encoding="utf-8"))
+        conn.initiate_connection()
+        conn.increment_flow_control_window(2**31 - 1 - 65535)
+        for stream in (1, 3):
+            conn.send_headers(stream, h2_get("/large.bin"), end_stream=True)
+        conn.increment_flow_control_window(2**31 - 1 - 65535, 3)
+        sock.sendall(conn.data_to_send())
+        began, held, other, reset = time.monotonic(), 0, 0, None
+        while reset is None:
+            assert time.monotonic() - began < 12, f"the held stream was kept past 12 s ({held} bytes, the other {other})"
+            data = sock.recv(8192)
+            assert data, "the connection closed"
+            for event in conn.receive_data(data):
+                if isinstance(event, h2.events.DataReceived):
+                    held += event.stream_id == 1 and len(event.data)
+                    other += event.stream_id == 3 and len(event.data)
+                elif isinstance(event, h2.events.StreamReset):
+                    assert event.stream_id == 1, "the stream that goes on was cut"
+                    reset = time.monotonic() - began
+            time.sleep(0.04)
+        assert held == 65535 and reset >= 3, f"held {held} bytes, reset after {reset:.1f} s"
+        print(f"  the held stream reset after {reset:.1f} s, the other at {other} bytes and going on", flush=True)
 
 
 def h1_sendfile(process, plain, tls):
@@ -989,7 +1109,7 @@ ROWS = {"h2-stalled": h2_stalled, "fastcgi": fastcgi, "quiet-then-burst": quiet_
         "cached-tls": cached_tls, "h2-idle": h2_idle, "h2-header-block": h2_header_block,
         "h2-window-flood": h2_window_flood, "h2-stalled-silent": h2_stalled_silent,
         "h2-stalled-chatty": h2_stalled_chatty, "h2-goaway-stalled": h2_goaway_stalled,
-        "h2-trailers-after-cut": h2_trailers_after_cut,
+        "h2-trailers-after-cut": h2_trailers_after_cut, "fast-then-slow": fast_then_slow, "h2-window-held": h2_window_held,
         "health-head-dribble": health_head_dribble, "health-body-dribble": health_body_dribble,
         "health-h2-dribble": health_h2_dribble, "health-idle": health_idle}
 OPT_IN = {"h2-window-flood", "health-head-dribble", "health-body-dribble",
