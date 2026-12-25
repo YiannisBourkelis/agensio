@@ -135,6 +135,10 @@ struct Stream {
     // the answer is one the client's network position unlocks, so the compression guard counts the
     // visitor as signed in (docs/design-compression.md 7). Set on any hop, never cleared within a request.
     bool access_admitted = false;
+    // The path asked for, or the one a rewrite rule made of it, is one of the site's
+    // response_compression.exclude_paths (core/compress_exclude.hpp): nothing compressed is sent, a
+    // file's twin or copy no more than an application's answer. Set at routing, never cleared within a request.
+    bool compress_excluded = false;
 
     void reset() {
         request.reset();
@@ -147,6 +151,7 @@ struct Stream {
         coding = 0;
         site_compression = nullptr;
         access_admitted = false;
+        compress_excluded = false;
     }
 };
 

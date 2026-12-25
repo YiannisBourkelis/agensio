@@ -127,7 +127,7 @@ exclude_paths = ["/my-account/", "/checkout/"]
 | field | where | meaning |
 |---|---|---|
 | `enabled` | both | the switch; `true` covers static files and PHP, proxied and CGI answers; a site's `response_compression = true` or `false` sets it alone |
-| `exclude_paths` | site | where the site never compresses, whoever asks: account and checkout pages, an odd client's API; up to 32 prefixes |
+| `exclude_paths` | site | where the site never compresses, whoever asks: account and checkout pages, an odd client's API; up to 32 prefixes, judged as `refuse` judges a path (decision 15) |
 | `compress_signed_in` | both | whether an answer behind agensio's own `[[site.auth]]` password, an `[[site.access]]` admission or a browser-replayed `Authorization` is compressed (section 7); an application's own login is invisible, its pages are compressed and padded |
 | `compress_event_streams` | both | `text/event-stream` answers compressed, flushed per event; accepted, acting from step 6 |
 | `offload` | both | stops the browser's `Accept-Encoding` reaching the application, so agensio compresses and the guard applies; accepted, acting from step 6 (before it, an application's large answers would lose the compression it gave them) |
@@ -624,6 +624,21 @@ All taken by the owner on 2026-10-30:
    visitor sent; no per-event padding, which costs ratio and works cleanly for brotli alone.
 14. Same day: a streamed answer is measured against `min_size` by its declared length alone, nginx's
    rule; waiting for its first piece would hold the head back.
+15. 2026-12-25 (the owner, on the recommendation), two defects of `exclude_paths` found while reading the
+   code for a report: it was asked for an application's answers alone, so a cached file under it went out
+   as its copy, and it compared the target as sent, case and all, so `/%63heckout/`, `//checkout/` and
+   `/CHECKOUT/` were compressed, spellings many applications read as the page. BREACH's attacker chooses
+   the address, so the list is a protection and is judged as the others are (`refuse`, `[[site.access]]`,
+   `[[site.auth]]`): the cleaned path, in any capitalisation, in the other readings of
+   `access::other_readings`, and what a rewrite rule makes of it. A match too many costs a few bytes.
+   Judged once at routing (`core/compress_exclude.*`, `Stream::compress_excluded`), read by the file's
+   answer and by the application's. The administrator's own `.br` and `.gz` twins stay unused there too:
+   the line says "never compressed" (nginx has a second switch for them, `gzip_static`). A file whose own
+   path is excluded gets no copy, so the list joins what starts a location's cache over at a reload.
+   Unchanged: an answer the application compressed itself passes, as on nginx and Caddy, and
+   `offload = true` is the key that stops it; `"/checkout/"` leaves `/checkout` out, as a location does.
+   Measured beside nginx 1.26 and Caddy with the same path excluded: nginx's `gzip off` in a prefix
+   location holds for the cleaned path in the case written, Caddy's `not path` for any case.
 
 ## 13. Sources
 

@@ -5,6 +5,7 @@
 #include "control/reference.hpp"
 
 #include "core/access.hpp"
+#include "core/compress_exclude.hpp"
 #include "core/log_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
@@ -3259,9 +3260,10 @@ void parse_compression_fields(const toml::table& tt, CompressionConfig& c, const
         if (!site)
             fail(w + ".exclude_paths: paths belong to one site; write exclude_paths in that site's response_compression (docs/configuration.md 20)");
         c.exclude_paths = string_list(tt["exclude_paths"], (w + ".exclude_paths").c_str());
-        if (c.exclude_paths.size() > 32) fail(w + ".exclude_paths: at most 32 paths");
+        if (c.exclude_paths.size() > compress_exclude::kMaxPaths)
+            fail(w + ".exclude_paths: at most " + std::to_string(compress_exclude::kMaxPaths) + " paths");
         for (const std::string& p : c.exclude_paths)
-            if (const std::string why = check_login_path(p); !why.empty()) fail(w + ".exclude_paths: " + why);
+            if (const std::string why = check_exclude_path(p, "enabled = false compresses none of it"); !why.empty()) fail(w + ".exclude_paths: " + why);
         mine(CompressionConfig::f_exclude_paths);
     }
 }
@@ -5406,10 +5408,10 @@ bool serving_same(const LocationConfig& a, const SiteConfig& sa, const LocationC
             return what = "mime_types", false;
     }
     // The copies and the Vary line follow the site's compression (copies_wanted, offered): on, the
-    // size floor, the types added, and the codings it offers.
+    // size floor, the types added, the paths left out and the codings it offers.
     const CompressionConfig& ca = sa.compression;
     const CompressionConfig& cb = sb.compression;
-    if (ca.enabled != cb.enabled || ca.min_size != cb.min_size || ca.extra_types != cb.extra_types || ca.codings_written != cb.codings_written ||
+    if (ca.enabled != cb.enabled || ca.min_size != cb.min_size || ca.extra_types != cb.extra_types || ca.exclude_paths != cb.exclude_paths || ca.codings_written != cb.codings_written ||
         sa.codings.mask != sb.codings.mask || sa.codings.order != sb.codings.order)
         return what = "response_compression", false;
     return true;
@@ -6951,11 +6953,13 @@ std::string check_login_path(const std::string& p) {
     return "";
 }
 
-std::string check_log_exclude_path(const std::string& p) {
+std::string check_exclude_path(const std::string& p, std::string_view whole_site) {
     if (p.find('?') != std::string::npos) return "'" + p.substr(0, 80) + "' holds a query: a path is matched without its query";
-    if (p == "/") return "'/' would exclude the whole site; access_log = \"off\" writes no access log for it";
+    if (p == "/") return "'/' would exclude the whole site; " + std::string(whole_site);
     return check_login_path(p);
 }
+
+std::string check_log_exclude_path(const std::string& p) { return check_exclude_path(p, "access_log = \"off\" writes no access log for it"); }
 
 bool preset_front_controller(const std::string& app) {
     const PhpPreset* p = php_preset(app);

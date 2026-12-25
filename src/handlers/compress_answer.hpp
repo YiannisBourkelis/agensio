@@ -121,17 +121,6 @@ inline bool has_no_transform(std::string_view cc) noexcept {
     return false;
 }
 
-// The request's path (the target before its query) lies under one of the site's exclude_paths.
-inline bool under_off_path(std::string_view target, const std::vector<std::string>& off) noexcept {
-    const std::size_t q = target.find('?');
-    const std::string_view path = q == std::string_view::npos ? target : target.substr(0, q);
-    for (const std::string& p : off) {
-        if (path.size() < p.size() || path.compare(0, p.size(), p) != 0) continue;
-        if (path.size() == p.size() || p.back() == '/' || path[p.size()] == '/') return true;
-    }
-    return false;
-}
-
 // An Authorization field whose scheme a browser replays on its own on a request another site's page
 // made it send (RFC 9110 11.6.2's HTTP authentication, cached per realm: Basic, Digest, Negotiate,
 // NTLM), the credential BREACH needs (docs/design-compression.md 7). A Bearer token is a script's,
@@ -194,7 +183,7 @@ inline Reason decide(const Stream& s, const Answer& a) noexcept {
         return Reason::type;
     }
     if (has_no_transform(a.cache_control) || has_no_transform(s.request.headers.get("cache-control"))) return Reason::no_transform;
-    if (!site->exclude_paths.empty() && under_off_path(s.request.target, site->exclude_paths)) return Reason::path_off;
+    if (s.compress_excluded) return Reason::path_off;
     if (!site->compress_signed_in && signed_in_visitor(s)) return Reason::signed_in;
     if (a.head) return Reason::head;  // before the size: a HEAD answer has no body to measure
     if (!a.streamed) {

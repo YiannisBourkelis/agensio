@@ -1096,7 +1096,9 @@ std::vector<AdminPath> preset_admin_paths(const std::string& app);
 std::string nearest_name(std::string_view key, const std::vector<std::string_view>& known);
 // A `login_paths` entry: "/"-rooted, plain characters, no "..", no "//", at most 255; "" or why not.
 std::string check_login_path(const std::string& path);
-// An `access_log_exclude_paths` entry: a login path's alphabet without a query, not "/" alone; "" or why not.
+// A path left out of something (`access_log_exclude_paths`, `response_compression.exclude_paths`): a login
+// path's alphabet without a query, not "/" alone, where `whole_site` says what to write; "" or why not.
+std::string check_exclude_path(const std::string& path, std::string_view whole_site);
 std::string check_log_exclude_path(const std::string& path);
 // What keeps the site's exclusions out of the paths the fail2ban jails count (core/log_exclude.hpp):
 // a login path (the preset's and the site's), also reached through the site's front controller

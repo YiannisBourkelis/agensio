@@ -122,6 +122,7 @@
 #include "net/cidr.hpp"
 #include "core/forwarded.hpp"
 #include "core/access.hpp"
+#include "core/compress_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
 #include "core/rewrite.hpp"
@@ -660,11 +661,27 @@ static void test_encoding() {
 // The decision an application's answer takes (handlers/compress_answer.hpp): every rule of
 // docs/design-compression.md 4 and 6 as a pure function over the fields, and the per-thread gzip
 // context round-tripped and reset between answers.
+// exclude_paths of a site's response_compression (core/compress_exclude.hpp): the cleaned path in every
+// reading and any capitalisation, whole segments, as refuse and the address and password rules judge.
+static void test_compress_exclude() {
+    std::string scratch;
+    const std::vector<std::string> paths = {"/my-account/", "/Checkout"};
+    const auto covered = [&](std::string_view p) { return compress_exclude::covered(paths, p, scratch); };
+    // Without the last slash the path itself and what is below it, with it only what is below.
+    CHECK(covered("/checkout") && covered("/checkout/") && covered("/checkout/pay") && !covered("/checkouts") && !covered("/checkout.html"));
+    CHECK(covered("/my-account/") && covered("/my-account/orders") && !covered("/my-account") && !covered("/my-accounts/"));
+    CHECK(!covered("/") && !covered("/shop/checkout") && !covered("") && !compress_exclude::covered({}, "/checkout", scratch));
+    // Any capitalisation, on either side.
+    CHECK(covered("/CHECKOUT/pay") && covered("/cHECKOUT") && covered("/My-Account/x"));
+    // The other readings an application may have: a segment parameter, a second decoding, a script's path info.
+    CHECK(covered("/checkout;v=1/pay") && covered("/a/..;/checkout") && covered("/%63heckout/") && covered("/index.php/checkout/"));
+    CHECK(!covered("/index.php/checkouts") && !covered("/%63heckouts") && !covered("/page;x=/checkout"));
+}
+
 static void test_compress_answer() {
     using namespace compress_answer;
     CompressionConfig site;
     site.enabled = true;
-    site.exclude_paths = {"/my-account/", "/checkout"};
     site.extra_types = {"application/x-ndjson"};
     Stream s;
     s.site_compression = &site;
@@ -734,13 +751,9 @@ static void test_compress_answer() {
     s.request.headers.add("cache-control", "no-transform");
     CHECK(decide(s, a) == Reason::no_transform);
     s.request.headers.clear();
-    s.request.target = "/my-account/orders";
+    s.compress_excluded = true;  // what routing found (test_compress_exclude)
     CHECK(decide(s, a) == Reason::path_off);
-    s.request.target = "/checkout?step=2";
-    CHECK(decide(s, a) == Reason::path_off);
-    s.request.target = "/checkouts";
-    CHECK(decide(s, a) == Reason::compress);  // a prefix must end at a segment
-    s.request.target = "/page";
+    s.compress_excluded = false;
     // The guard (docs/design-compression.md 7): the three credentials agensio itself sees mark the
     // visitor signed in and leave the answer uncompressed with compress_signed_in = false: a path its own
     // [[site.auth]] protects, admission by an address rule of [[site.access]], an Authorization the
@@ -821,7 +834,6 @@ static void test_compress_answer() {
     s.site_compression = nullptr;
     CHECK(decide(s, a) == Reason::mode_off);
     CHECK(has_no_transform("no-transform") && has_no_transform("public, no-transform, max-age=1") && !has_no_transform("") && !has_no_transform("no-store"));
-    CHECK(under_off_path("/a/b", {"/a/"}) && under_off_path("/a", {"/a"}) && !under_off_path("/ab", {"/a"}) && under_off_path("/a/b?x", {"/a"}));
     // The gzip context: two bodies through one context decode back; a reset between them.
     if (coding_built(Encoding::gzip)) {
         GzipContext& g = gzip_context();
@@ -1805,6 +1817,10 @@ static void test_compression_config() {
     CHECK(refused(site + "response_compression = { mode = \"on\" }\n", "mode"));
     CHECK(refused("[response_compression]\ntypes_add = [\"a/b\"]\n" + site, "types_add"));
     CHECK(refused("[response_compression]\nexclude_paths = [\"/x/\"]\n" + site, "paths belong to one site"));
+    // An entry that could never match, and one that is the whole site (until 0.1.0-alpha.170 the first
+    // loaded and did nothing, the second was refused as "not a login path").
+    CHECK(refused(site + "response_compression = { exclude_paths = [\"/search?q=1\"] }\n", "'/search?q=1' holds a query: a path is matched without its query"));
+    CHECK(refused(site + "response_compression = { exclude_paths = [\"/\"] }\n", "'/' would exclude the whole site; enabled = false compresses none of it"));
     CHECK(refused(site + "response_compression = { extra_types = [\"json\"] }\n", "is not a media type"));
     CHECK(refused(site + "response_compression = { enabled = \"yes\" }\n", "enabled must be true or false"));
     std::ofstream(dir / "sites.d" / "x.toml") << "[response_compression]\nenabled = true\n" << other;
@@ -2596,6 +2612,16 @@ static void test_cache_carry() {
         // Every fresh id is unique, and the live set holds the carried and the fresh ones alike.
         std::vector<std::uint64_t> ids = cache_scopes(fresh);
         CHECK_EQ(ids.size(), 8u);  // a: five locations (the deny one has an id too), b, c, d
+    }
+    // The paths left out of compression: a file that got no copy there gets one once its path is taken out.
+    {
+        const std::string s1 = "[[site]]\nserver_name = [\"e.test\"]\nlisten = [\"127.0.0.1:18772\"]\nroot = \"www1\"\n";
+        const std::string with = "response_compression = { enabled = true, exclude_paths = [\"/x/\"] }\n", without = "response_compression = { enabled = true }\n";
+        const Config was = load("e1.toml", s1 + with);
+        Config now = load("e2.toml", s1 + without), same = load("e3.toml", s1 + with);
+        carry_cache_scopes(now, was);
+        carry_cache_scopes(same, was);
+        CHECK(loc(now, "e.test", "/").id != loc(was, "e.test", "/").id && loc(same, "e.test", "/").id == loc(was, "e.test", "/").id);
     }
     // A renamed site is a new site. Two running sites with the same names: the listen addresses
     // decide, and a running site lends its ids once.
@@ -25001,6 +25027,7 @@ int main() {
     test_encoding();
     test_compressible_type();
     test_compress_whole();
+    test_compress_exclude();
     test_compress_answer();
     test_stream_encoder();
     test_compressed_body();

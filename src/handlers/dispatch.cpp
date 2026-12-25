@@ -7,6 +7,7 @@
 #include "response.hpp"
 
 #include "core/access.hpp"
+#include "core/compress_exclude.hpp"
 #include "core/log_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
@@ -491,6 +492,13 @@ bool cors_preflight(const Request& req) noexcept {
     return req.method == Method::options && !req.headers.get("origin").empty() && !req.headers.get("access-control-request-method").empty();
 }
 
+// response_compression.exclude_paths on ws.path: the path asked for, and what a rewrite rule made of it.
+// One test of an empty list for a site without one.
+inline void note_compress_excluded(Stream& s, const SiteConfig& site, WorkerState& ws) {
+    const std::vector<std::string>& paths = site.compression.exclude_paths;
+    if (!paths.empty() && !s.compress_excluded) [[unlikely]] s.compress_excluded = compress_exclude::covered(paths, ws.path, ws.access_scratch);
+}
+
 }  // namespace
 
 // A path rule for this request (docs/redirects.md 5), or null: none on a path `refuse` answers (a
@@ -673,6 +681,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
         if (!s.request.accept_encoding.empty()) s.coding = static_cast<std::uint8_t>(choose_encoding(s.request.accept_encoding, site->codings));
         s.site_compression = &site->compression;
     }
+    note_compress_excluded(s, *site, ws);  // with compression off too: a file's own twins stay unused there
     // http = "redirect" (docs/redirects.md 2): plain HTTP, or a request a trusted proxy did not mark
     // https, goes to HTTPS; certificate validation gets the site's files there and nothing else
     // (its validation location, below). canonical (3): another of the site's names goes to the
@@ -848,6 +857,7 @@ Dispatcher::AuthOutcome Dispatcher::rewrite(Stream& s, const SiteConfig& site, W
             return AuthOutcome::answered;
         case rewrite::Outcome::rewritten: break;
     }
+    note_compress_excluded(s, site, ws);
     return judge(s, site, ws, true);
 }
 
@@ -861,6 +871,7 @@ const LocationConfig* Dispatcher::rule_hop(Stream& s, WorkerState& ws, int& hops
         return nullptr;
     }
     const auto& site = *static_cast<const SiteConfig*>(ws.site);
+    note_compress_excluded(s, site, ws);
     switch (judge(s, site, ws, true)) {
         case AuthOutcome::allowed: break;
         case AuthOutcome::answered: return nullptr;

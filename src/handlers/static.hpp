@@ -136,7 +136,7 @@ private:
     // the type is compressible, the size within [min_size, the maker's cap], no twin on disk, no
     // stored coding, settled.
     // The copies of a cached file to make for the site (its brotli and gzip), none when it gets none.
-    Codings copies_wanted(const CacheEntry& e, const WorkerState& ws, const ServedType& mi, bool settled) const noexcept;
+    Codings copies_wanted(const CacheEntry& e, WorkerState& ws, const ServedType& mi, bool settled) const;
     CopyMaker* copies_ = nullptr;
     void serve_file(Stream& s, File&& f, const FileInfo& fi, const ServedType& type);
     void redirect_slash(Stream& s, WorkerState& ws);

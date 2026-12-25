@@ -76,7 +76,8 @@ viewers) answered with 206 from the cache and from disk alike.
 `Content-Encoding` and `Vary: Accept-Encoding`, to a client whose `Accept-Encoding` takes it
 (`br` wins a tie, `q=0` refuses one, `*` covers the rest), and the file itself to any other
 client. Vite, webpack and the `brotli` and `gzip` tools write these twins at build time;
-nothing is compressed at request time (nginx: `gzip_static`, `brotli_static`). A twin is
+nothing is compressed at request time (nginx: `gzip_static`, `brotli_static`). Under one of the
+site's `response_compression.exclude_paths` (section 20) the file itself is sent. A twin is
 used only when it is at least as new as the file, since an older one is a build that was
 not redone, and it is cached beside the file with an ETag and Last-Modified of its own and
 revalidated with it, so a twin added, replaced or removed shows within
@@ -4127,6 +4128,7 @@ What each handler is told after a rewrite:
 | a proxied application | the new path and the new query; an `upstream` with a path replaces its location's prefix |
 | the access log, `access_log_exclude_paths`, the fail2ban jails | the request line as sent |
 | `[[site.response_headers]]` | the rules of the path asked for; `endings` by the file served |
+| `response_compression.exclude_paths` | the path asked for and the new path: one of the two is enough |
 
 `REQUEST_URI` as sent beside the new `QUERY_STRING` is what nginx's `fastcgi_params` and Apache
 give, and what applications are written for: WordPress finds a sub-site in `REQUEST_URI`,
@@ -5776,7 +5778,7 @@ site's defaults.
 | field | main file | site | default | what it does |
 |---|---|---|---|---|
 | `enabled` | yes | yes | `false` | compression on or off; a site's `response_compression = true` or `false` says this alone |
-| `exclude_paths` | no | yes | `[]` | path prefixes never compressed (at most 32, `/`-rooted) |
+| `exclude_paths` | no | yes | `[]` | path prefixes never compressed, files and applications' pages alike (at most 32, `/`-rooted; what one covers is below) |
 | `compress_signed_in` | yes | yes | `false` | compress the answers agensio knows to be a signed-in visitor's too (BREACH below) |
 | `compress_event_streams` | yes | yes | `false` | compress `text/event-stream` too, each event sent as it comes where the location streams (`buffering = false`) |
 | `offload` | yes | yes | `false` | keep `Accept-Encoding` from the application, so agensio compresses |
@@ -5829,6 +5831,31 @@ switched compression off for most of those sites, silently). `exclude_paths` nam
 stay uncompressed whatever the visitor: on a Laravel or plain PHP site, the pages where a form
 token sits beside what a visitor typed (an account page, a checkout, a search with its form). The
 application can always opt an answer out with `Cache-Control: no-transform`.
+
+**What a path of `exclude_paths` covers.** Whole segments: `"/checkout"` covers `/checkout` and
+everything below it, never `/checkouts`; `"/checkout/"` only what is below it, so write a page's own
+address without the last slash when the application answers there too (Laravel does).
+
+```toml
+[site.response_compression]
+enabled = true
+exclude_paths = ["/checkout", "/account/"]
+```
+
+| request | sent compressed |
+|---|---|
+| `/checkout`, `/checkout/`, `/checkout/pay?step=2` | no |
+| `/CHECKOUT/`, `/%63heckout/`, `//checkout/`, `/index.php/checkout/` | no: the same page to many applications |
+| `/account/app.css`, also with an `app.css.gz` beside it | no: files stay as they are too |
+| a path a `[[site.rewrite]]` rule leads to `/checkout` | no |
+| `/checkouts`, `/account` | yes |
+
+The path is judged as `refuse`, `[[site.access]]` and `[[site.auth]]` judge it, cleaned and in any
+capitalisation, because whoever attacks a page chooses how to spell its address (until
+0.1.0-alpha.170 it was compared as sent, and files ignored the list). A path is written without a
+query: an entry with a `?` is refused at load, and so is `"/"`, for which `enabled = false` is the
+line. Two things pass as they come: an answer the application compressed itself, unless `offload = true`
+keeps it from compressing, and a file stored compressed (`.svgz`), which has no other form.
 
 `offload = true` keeps the browser's `Accept-Encoding` from the application (the proxied field,
 and `HTTP_ACCEPT_ENCODING` for FastCGI and CGI), so an application that would compress itself

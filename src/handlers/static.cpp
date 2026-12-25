@@ -12,6 +12,7 @@
 #include <ctime>
 
 #include "core/access.hpp"
+#include "core/compress_exclude.hpp"
 #include "core/private_cache.hpp"
 #include "core/redirect.hpp"
 #include "core/script_split.hpp"
@@ -138,8 +139,8 @@ void StaticHandler::serve_entry(Stream& s, EntryPtr e) {
     // the reference moves to it and eviction of the file cannot free bytes in flight. A file
     // without twins pays one byte's load. The variants are read through the entry's published bits
     // alone (CacheEntry::variants): a copy may be attached by the copy maker's thread at any moment,
-    // and what was there at the load is what this answer chooses from.
-    if (const std::uint8_t have = e->variants(); have != 0 && !s.request.accept_encoding.empty()) {
+    // and what was there at the load is what this answer chooses from. None under the site's exclude_paths.
+    if (const std::uint8_t have = e->variants(); have != 0 && !s.request.accept_encoding.empty() && !s.compress_excluded) {
         switch (choose_encoding(s.request.accept_encoding, (have & CacheEntry::kBr) != 0, (have & CacheEntry::kGzip) != 0)) {
             case Encoding::br: {
                 EntryPtr twin = e->share_variant(CacheEntry::kBr);
@@ -312,7 +313,7 @@ bool StaticHandler::twins_unchanged(const CacheEntry& e, WorkerState& ws) {
     return true;
 }
 
-Codings StaticHandler::copies_wanted(const CacheEntry& e, const WorkerState& ws, const ServedType& mi, bool settled) const noexcept {
+Codings StaticHandler::copies_wanted(const CacheEntry& e, WorkerState& ws, const ServedType& mi, bool settled) const {
     // ws.site is the SiteConfig the dispatcher routed to, kept untyped for the access log. The copies
     // are the site's brotli and gzip, the codings it offers: an entry is keyed by its location, which a
     // reload replaces, so an entry never outlives the codings it was made for and the hit path tests
@@ -325,6 +326,9 @@ Codings StaticHandler::copies_wanted(const CacheEntry& e, const WorkerState& ws,
     const CompressionConfig& c = site->compression;
     if (e.data.size() < c.min_size || e.data.size() > (8u << 20)) return make;
     if (!compressible_type(mi.type) && !compress_answer::added_type(mi.type, c.extra_types)) return make;
+    // A file under exclude_paths is never sent compressed: no copy. Judged on the entry's own path, not on
+    // the request's (Stream::compress_excluded), which a rewrite rule may have led here from an excluded one.
+    if (!c.exclude_paths.empty() && compress_exclude::covered(c.exclude_paths, ws.path, ws.access_scratch)) return make;
     if (site->codings.has(Encoding::br)) make.add(Encoding::br);
     if (site->codings.has(Encoding::gzip)) make.add(Encoding::gzip);
     return make;

@@ -415,6 +415,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the read, one `fstat` of the open descriptor on a miss) is served once uncached with `no-store`
   (`Response::unsettled_file`, which the rules' cache fields give way to), and a
   twin still being written is passed over.
+  Nothing compressed is sent under a site's `response_compression.exclude_paths` (alpha.170,
+  `core/compress_exclude.*`, `docs/design-compression.md` decision 15): `Dispatcher::route` judges the path
+  asked for, and what a rewrite rule makes of it, as `refuse` does (cleaned, any capitalisation,
+  `access::other_readings`) into `Stream::compress_excluded`, which `serve_entry` (twins and copies unused)
+  and `compress_answer::decide` read; no copy is made for a file whose own path is excluded. Before, files
+  ignored the list and the target was compared as sent.
 - **Response**: prebuilt header fragments; `Date:` refreshed once per second per worker;
   one `async_write` with a `std::array<const_buffer, N>` of header + body; a memory body beyond
   that write and one 64 KB piece goes on in 64 KB pieces, each refreshing the idle clock

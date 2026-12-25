@@ -72,6 +72,19 @@
   them as seen even when it was then refused, for example a site change on a port another program holds. The hourly
   check found nothing new after that, so a certificate certbot had just renewed was not served until the next reload
   that went through, a `cert-renew` or a restart, and health said it would be loaded at the next hourly check.
+- **`exclude_paths` of `response_compression` keeps its word: never compressed.** With `exclude_paths =
+  ["/checkout/"]` two things still went out compressed. A file under the path (`/checkout/app.css`) was sent from
+  its compressed copy, because the list was asked for an application's pages alone. And the address was compared as
+  the visitor sent it, so `/CHECKOUT/`, `//checkout/` and `/%63heckout/` were compressed, although many
+  applications show the same page there; the list is there against an attack (BREACH) in which the attacker
+  chooses the address. Files are sent as they are now, also when a `.br` or `.gz` lies beside them, and the path is
+  judged cleaned and in any capitalisation, as `refuse`, `[[site.access]]` and `[[site.auth]]` do, together with
+  what a `[[site.rewrite]]` rule makes of it. `"/checkout/"` covers what is below it and `"/checkout"` that
+  page too, as before. An answer the application compressed itself still passes; `offload = true` stops it.
+- **An entry of `exclude_paths` that can never match is refused at load.** `"/search?q=1"` loaded and did nothing,
+  since a path is compared without its query. A site file with such an entry is set aside until it is taken out
+  (`agensio -t` names it). `"/"` was refused with a sentence about login pages; it now says to write
+  `enabled = false`.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

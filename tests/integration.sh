@@ -4829,7 +4829,10 @@ check "body timeout: response served, then the server closes" "HTTP/1.1 200 OK c
 # enabled reaches the sites that say nothing, a site's own false keeps it off, a site's codings of
 # gzip alone get a gzip copy and no brotli (before 2026-10-31 the copies were brotli and gzip whatever
 # the codings, and a server that booted with no site compressing never made a copy until a restart).
-mkdir -p bench/tmp/comp/www bench/tmp/comp/off bench/tmp/comp/gz
+# Files under one of the site's exclude_paths (written in capitals here: the list ignores case) get no
+# copy and their twins are left unused; before 0.1.0-alpha.170 the list was asked for an application's
+# answers alone.
+mkdir -p bench/tmp/comp/www/plain bench/tmp/comp/off bench/tmp/comp/gz
 python3 - <<'PY'
 import os, random
 random.seed(7)
@@ -4841,11 +4844,14 @@ open("bench/tmp/comp/www/small.css", "w").write("a{color:red}\n")
 open("bench/tmp/comp/www/photo.jpg", "wb").write(bytes(random.getrandbits(8) for _ in range(40000)))
 open("bench/tmp/comp/www/built.js", "w").write("console.log('built');\n" * 2000)
 open("bench/tmp/comp/www/built.js.gz", "wb").write(b"GZ-TWIN-" * 60)
+open("bench/tmp/comp/www/plain/style.css", "w").write("i{margin:2px}\n" * 400)
+open("bench/tmp/comp/www/plain/built.js", "w").write("console.log('plain');\n" * 2000)
+open("bench/tmp/comp/www/plain/built.js.gz", "wb").write(b"GZ-TWIN-" * 60)
 open("bench/tmp/comp/off/page.html", "w").write("<html><body>" + text + "</body></html>")
 open("bench/tmp/comp/gz/style.css", "w").write("p{margin:1px}\n" * 400)
 open("bench/tmp/comp/gz/style.css.br", "wb").write(b"BR-TWIN-" * 30)
 PY
-touch -d '-1 minute' bench/tmp/comp/www/* bench/tmp/comp/off/* bench/tmp/comp/gz/*
+touch -d '-1 minute' bench/tmp/comp/www/* bench/tmp/comp/www/plain/* bench/tmp/comp/off/* bench/tmp/comp/gz/*
 # The cache holds every file with room to spare: the page cached before the reload keeps its share
 # of the budget under its old location until evicted, and an eviction among entries touched in the
 # same second would drop a copy at random.
@@ -4853,6 +4859,8 @@ comp_conf() {  # $1: the main file's [response_compression] and the sites' keys,
   printf '[server]\nworkers = 1\n[cache]\nmax_size = "1MB"\n[log]\naccess = "off"\nerror = "%s/bench/tmp/comp/error.log"\n[control]\nsocket = "%s/bench/tmp/comp/control.sock"\naudit = "%s/bench/tmp/comp/audit.log"\n' "$ROOT" "$ROOT" "$ROOT"
   [ "${1:-}" = on ] && printf '[response_compression]\nenabled = true\n'
   printf '[[site]]\nserver_name = ["on.test"]\nlisten = ["127.0.0.1:8064"]\nroot = "%s/bench/tmp/comp/www"\n' "$ROOT"
+  printf '[[site.rewrite]]\nfrom = "/moved.css"\nto = "/plain/style.css"\nmatch = "exact"\n[[site.rewrite]]\nfrom = "/plain/shared.css"\nto = "/style.css"\nmatch = "exact"\n'
+  [ "${1:-}" = on ] && printf '[site.response_compression]\nexclude_paths = ["/PLAIN/"]\n'
   printf '[[site]]\nserver_name = ["off.test"]\nlisten = ["127.0.0.1:8064"]\nroot = "%s/bench/tmp/comp/off"\n' "$ROOT"
   [ "${1:-}" = on ] && printf 'response_compression = false\n'
   printf '[[site]]\nserver_name = ["gz.test"]\nlisten = ["127.0.0.1:8064"]\nroot = "%s/bench/tmp/comp/gz"\n' "$ROOT"
@@ -4875,6 +4883,7 @@ for _ in $(seq 1 50); do grep -qE 'reloaded|reload refused' bench/tmp/comp/error
 curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/page.html; curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/style.css
 curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/small.css; curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/photo.jpg
 curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/built.js; curl -sS -o /dev/null -H 'Host: off.test' http://127.0.0.1:8064/page.html
+curl -sS -o /dev/null -H 'Host: on.test' http://127.0.0.1:8064/plain/style.css
 curl -sS -o /dev/null -H 'Host: gz.test' http://127.0.0.1:8064/style.css
 for _ in $(seq 1 50); do [ "$(curl -sS --unix-socket bench/tmp/comp/control.sock http://control/v1/status | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["compression"]["copies_made"]))')" -ge 5 ] && break; sleep 0.1; done
 IDTAG=$(ch on.test /page.html | awk '{print $4}')
@@ -4893,6 +4902,10 @@ check "compression copies: a twin the build left on disk is kept over a copy; an
 check "compression copies: a site whose codings are gzip alone gets a gzip copy and no brotli, its brotli twin on disk passed over, so a browser taking both gets gzip and one taking brotli alone the file" \
   "gzip - -" \
   "$(ch gz.test /style.css -H 'Accept-Encoding: br, gzip' | awk '{print $2}') $(ch gz.test /style.css -H 'Accept-Encoding: br' | awk '{print $2}') $(curl -sS -H 'Host: gz.test' -H 'Accept-Encoding: br' http://127.0.0.1:8064/style.css | grep -c BR-TWIN | sed 's/^0$/-/')"
+coding() { ch on.test "$1" -H 'Accept-Encoding: br, gzip' | awk '{print $2}'; }
+check "compression copies: a file under one of the site's exclude_paths is sent as it is, in any capitalisation of the list, and so is one with a gzip twin on disk and one a rewrite rule leads there or away from there; the same file at its own address gets its copy" \
+  "- - - - br" \
+  "$(coding /plain/style.css) $(coding /plain/built.js) $(coding /moved.css) $(coding /plain/shared.css) $(coding /style.css)"
 check "compression copies: status counts the copies and their bytes, which fit the cache's budget, and names the codings this build has" "5 yes br,gzip,zstd" \
   "$(curl -sS --unix-socket bench/tmp/comp/control.sock http://control/v1/status | python3 -c 'import json,sys; d=json.load(sys.stdin)["compression"]; print(int(d["copies_made"]), "yes" if 0 < d["copies_bytes"] < 1024*1024 else d["copies_bytes"], ",".join(sorted(d["codings_built"])))')"
 kill $CPID; wait $CPID 2>/dev/null
@@ -4929,7 +4942,7 @@ FPMCONF
     printf 'secret\n' | "$BIN" passwd anna > bench/tmp/comp3/users; chmod 640 bench/tmp/comp3/users
     C3AUTH=$(printf '[[site.auth]]\npath = "/priv/"\nusers = "%s/bench/tmp/comp3/users"\nskip_for = ["127.0.0.1"]\n' "$ROOT")
   fi
-  printf '[server]\nworkers = 1\nprotocols = ["h1", "h2c"]\n[log]\naccess = "off"\nerror = "%s/bench/tmp/comp3/error.log"\n[control]\nsocket = "%s/bench/tmp/comp3/control.sock"\naudit = "%s/bench/tmp/comp3/audit.log"\n[[site]]\nserver_name = ["c3.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock" }\nresponse_compression = { enabled = true, exclude_paths = ["/off/"] }\n[[site.access]]\npath = "/adm/"\nallow = ["127.0.0.1"]\n[[site.access]]\npath = "/adm/open/"\nallow = ["any"]\n[[site.access]]\npath = "/rep/"\nallow = ["127.0.0.1"]\nmode = "report"\n%s\n[[site]]\nserver_name = ["c4.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock" }\nresponse_compression = { enabled = true, compress_signed_in = true }\n[[site]]\nserver_name = ["c5.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock", buffering = false }\nresponse_compression = { enabled = true, compress_event_streams = true, offload = true }\n' "$ROOT" "$ROOT" "$ROOT" "$ROOT" "$ROOT" "$C3AUTH" "$ROOT" "$ROOT" "$ROOT" "$ROOT" > bench/tmp/comp3/agensio.toml
+  printf '[server]\nworkers = 1\nprotocols = ["h1", "h2c"]\n[log]\naccess = "off"\nerror = "%s/bench/tmp/comp3/error.log"\n[control]\nsocket = "%s/bench/tmp/comp3/control.sock"\naudit = "%s/bench/tmp/comp3/audit.log"\n[[site]]\nserver_name = ["c3.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock" }\nresponse_compression = { enabled = true, exclude_paths = ["/off/"] }\n[[site.access]]\npath = "/adm/"\nallow = ["127.0.0.1"]\n[[site.access]]\npath = "/adm/open/"\nallow = ["any"]\n[[site.access]]\npath = "/rep/"\nallow = ["127.0.0.1"]\nmode = "report"\n[[site.rewrite]]\nfrom = "/kasse"\nto = "/off/page.php"\nmatch = "exact"\n[[site.rewrite]]\nfrom = "/kasse-nf"\nto = "/off/page.php"\nmatch = "exact"\nwhen = "no_file"\n%s\n[[site]]\nserver_name = ["c4.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock" }\nresponse_compression = { enabled = true, compress_signed_in = true }\n[[site]]\nserver_name = ["c5.test"]\nlisten = ["127.0.0.1:8065"]\nroot = "%s/tests/compress"\napp = "php"\nphp = { socket = "unix:%s/bench/tmp/comp3/fpm.sock", buffering = false }\nresponse_compression = { enabled = true, compress_event_streams = true, offload = true }\n[[site]]\nserver_name = ["c6.test"]\nlisten = ["127.0.0.1:8065"]\napp = "proxy"\nupstream = "http://127.0.0.1:8065"\nproxy = { host = "c4.test" }\nresponse_compression = { enabled = true, offload = true, exclude_paths = ["/Off"] }\n' "$ROOT" "$ROOT" "$ROOT" "$ROOT" "$ROOT" "$C3AUTH" "$ROOT" "$ROOT" "$ROOT" "$ROOT" > bench/tmp/comp3/agensio.toml
   mkdir -p tests/compress/off tests/compress/adm/open tests/compress/priv tests/compress/rep
   for d in off adm adm/open priv rep; do cp tests/compress/page.php tests/compress/$d/page.php; done
   rm -f bench/tmp/comp3/error.log
@@ -4983,6 +4996,17 @@ FPMCONF
     "$(c3 /nt.php -H 'Accept-Encoding: gzip' | f 1,2) ; $(c3 /page.php -H 'Accept-Encoding: gzip' -H 'Cache-Control: no-transform' | f 1,2) ; $(c3 /gz.php -H 'Accept-Encoding: gzip' | f 1-3) ; $(c3 /ident.php -H 'Accept-Encoding: gzip' | f 1-3)"
   check "compression: an excluded path, a 206, an image and a body under min_size are left alone" "- - - -" \
     "$(c3 /off/page.php -H 'Accept-Encoding: gzip' | f 2) $(c3 /range.php -H 'Accept-Encoding: gzip' | f 2) $(c3 /img.php -H 'Accept-Encoding: gzip' | f 2) $(c3 /small.php -H 'Accept-Encoding: gzip' | f 2)"
+  # exclude_paths judges the path as refuse and the address and password rules do, the cleaned one in
+  # every reading and any capitalisation, and what a rewrite rule makes of it. Until 0.1.0-alpha.170
+  # the address as sent was compared: an application reads /%6fff/ and //off/ as /off/, and an attacker
+  # chooses the spelling. c6.test proxies to c4.test, which gets the address as sent.
+  c6() { curl -sS --path-as-is -D - -o /dev/null -H 'Host: c6.test' -H 'Accept-Encoding: zstd' "http://127.0.0.1:8065$1" | c3fmt | f 1,2; }
+  check "compression: an excluded path stays excluded percent-encoded, with a doubled slash, through a '..' segment, as a script's path info and behind a rewrite rule of either kind (PHP); a path beside it is compressed" \
+    "200|- 200|- 200|- 200|- 200|- 200|- 200|zstd" \
+    "$(for p in /%6fff/page.php //off/page.php /x/../off/page.php /page.php/off/x /kasse /kasse-nf /page.php/offer; do c3 $p --path-as-is -H 'Accept-Encoding: zstd' | f 1,2; done | paste -sd' ')"
+  check "compression: the same for a proxied application, whose origin gets the address as sent; the rest of the site is compressed" \
+    "200|- 200|- 200|- 200|- 200|zstd" \
+    "$(for p in /off/page.php /%6fff/page.php //off/page.php /x/../off/page.php /page.php; do c6 $p; done | paste -sd' ')"
   # The whole-answer limit is 256 KB (compress_answer::kWholeMax; 64 KB until the measurement of
   # bench/results/compression-levels-20261030.md): a page of a CMS home page's size is compressed whole.
   LGLEN=$(curl -sS -H 'Host: c3.test' http://127.0.0.1:8065/large.php | wc -c)

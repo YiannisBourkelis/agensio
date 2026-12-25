@@ -533,6 +533,7 @@ bound; they are let in then, with a figure, or the 414 stays. No key.
 | a proxied application | the new path, escaped as a `Location`'s path is (`redirect::append_path`: what a path may hold as it is, anything else as an escape), then the new query; an `upstream` with a path replaces its location's prefix on that |
 | the access log, `access_log_exclude_paths`, the fail2ban jails | the request line as sent |
 | `[[site.response_headers]]` | the node of the path asked for; endings by the file served |
+| `response_compression.exclude_paths` (0.1.0-alpha.170) | the path asked for and the new path: one of the two is enough, for either names the page |
 
 **`REQUEST_URI` as sent beside the new `QUERY_STRING`** is what nginx's `fastcgi_params` and
 Apache give, and what the applications of section 1 are written for: WordPress finds the sub-site

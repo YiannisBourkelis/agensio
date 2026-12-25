@@ -133,7 +133,9 @@ exclude_paths = ["/my-account/", "/checkout/", "/cart/"]   # never compressed, w
 
 **What it does.** Everything else of the site is compressed; a path under one of the prefixes
 never is, for any visitor, so an attacker who gets input reflected there learns nothing from the
-answer's length. A prefix covers whole segments (`/checkout` does not cover `/checkouts`). The
+answer's length. A prefix covers whole segments (`/checkout` does not cover `/checkouts`), in any
+capitalisation or other spelling of the address, and the files below it too. `"/checkout/"` is what is
+below it; where the application also answers at `/checkout`, write it without the last slash. The
 other pages of a shop carry no secret of that kind, and every compressed answer is padded besides.
 On a Laravel site the same table names `/login`, `/register`, `/password/` and the account pages:
 Laravel does not mask its CSRF token, while Django and Rails do. The site's other keys go above
@@ -144,6 +146,7 @@ Laravel does not mask its CSRF token, while Django and Rails do. The site's othe
 ```sh
 curl -sS -o /dev/null -D - -H 'Accept-Encoding: zstd' https://store.example.com/ | grep -i '^content-encoding'             # zstd
 curl -sS -o /dev/null -D - -H 'Accept-Encoding: zstd' https://store.example.com/my-account/ | grep -i '^content-encoding'   # nothing
+curl -sS -o /dev/null -D - -H 'Accept-Encoding: zstd' https://store.example.com//my-account/ | grep -i '^content-encoding'  # nothing
 ```
 
 **Reference:** [Response compression](../configuration.md#20-response-compression-response_compression), BREACH in the same section.
