@@ -110,6 +110,9 @@ struct UpstreamConfig {
     // Proxy: `upstream = "http://host:port/prefix/"` replaces the location's prefix of the
     // target with "/prefix/" (nginx proxy_pass with a URI); "" forwards the target as sent.
     std::string rewrite;
+    // Proxy: a location's upstream is the site's (handler = "proxy" without an `upstream`), so `rewrite` stands
+    // for the site's "/" and not for the location's path (LocationConfig::proxied_folder).
+    bool of_site = false;
     // Proxy header policy (D2). `host`: "pass" (the client's Host, default), "upstream" (the
     // origin's address) or a literal name. `forwarded`: which client-address convention
     // goes to the origin: "x-forwarded" (X-Forwarded-For/Proto/Host, default),

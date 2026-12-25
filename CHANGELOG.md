@@ -17,6 +17,19 @@
   path (`http://127.0.0.1:9100?x=1`) where that is the front page. What follows the folder is kept as the
   application wrote it: with `path = "/app"`, `/v2` becomes `/app` and `/v2/` becomes `/app/` (`/app` before).
   Another folder of the application (`/v2x`, `/other`) is left alone, as before. No configuration changes.
+- **A location that uses the site's `upstream` asks the application for the same page as the site.** On a site
+  with `upstream = "http://127.0.0.1:9100/v2/"`, a location with `path = "/events/"` and `handler = "proxy"`,
+  there to turn buffering off, sent `/events/stream` to the application as `/v2/stream`; it is
+  `/v2/events/stream` now, and a redirect to `/v2/login` becomes `/login`. An exact location (`/one`) asked for
+  the application's front page, and a suffix one's redirect named another host. A location with an `upstream`
+  of its own is as before: its path takes the place of the location's. Only sites whose `upstream` has a path
+  are concerned.
+- **`stream_paths` on a managed site whose `upstream` has a path**: `/events` was refused when the site was
+  saved, and `/events/` asked for the wrong page, as above. The locations are written with `handler = "proxy"`
+  now. A site saved by an older version is written anew at its next change (`agensio ctl site-update`,
+  `site_update`).
+- **`agensio -t --explain` prints such a location so that it loads**: `handler = "proxy"` alone, with the
+  `upstream` on the site. Before, the copy asked for other pages or, with an exact location, did not load.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

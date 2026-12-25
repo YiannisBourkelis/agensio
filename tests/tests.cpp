@@ -160,6 +160,8 @@ static int failures = 0;
         }                                                                      \
     } while (0)
 
+static std::string origin_asked(const SiteConfig& site, std::string_view target, std::string_view path);  // a proxied location's request (test_proxy_site_upstream)
+
 static std::string norm(std::string_view t) {
     std::string out;
     return normalize_target(t, out) ? out : std::string("<invalid>");
@@ -9450,8 +9452,8 @@ static void test_control_sites() {
                 app.stream_paths = {"/events", "/api/chat/"};
                 const std::string text = render_site(app, "x");
                 CHECK(text.find("proxy = { pool = \"shared\", read_timeout = 300, tunnel_timeout = 120, max_connections = 32 }") != std::string::npos);
-                CHECK(text.find("path = \"/events\"\nmatch = \"exact\"\nupstream = \"http://127.0.0.1:9100\"\nproxy = { buffering = false }") != std::string::npos);
-                CHECK(text.find("path = \"/events/\"\nupstream = \"http://127.0.0.1:9100\"\nproxy = { buffering = false }") != std::string::npos);
+                CHECK(text.find("path = \"/events\"\nmatch = \"exact\"\nhandler = \"proxy\"\nproxy = { buffering = false }") != std::string::npos);
+                CHECK(text.find("path = \"/events/\"\nhandler = \"proxy\"\nproxy = { buffering = false }") != std::string::npos);
                 CHECK(text.find("path = \"/api/chat/\"") != std::string::npos && text.find("path = \"/api/chat\"") == std::string::npos);
                 // Both spellings of one path give its two locations once each (a location twice is refused at load).
                 {
@@ -9496,6 +9498,24 @@ static void test_control_sites() {
                     CHECK(eff["proxy_buffering"].get("value") == "on" && eff["proxy_buffering"].get("source") == "default");
                     CHECK(eff["proxy_read_timeout"]["value"].num() == 300 && eff["proxy_read_timeout"].get("source") == "site" &&
                           eff["proxy_max_connections"]["value"].num() == 32 && eff["proxy_tunnel_timeout"]["value"].num() == 120);
+                }
+                // An upstream with a path: a streamed path keeps its place below it, as every other page does. Until
+                // 0.1.0-alpha.169 "/api/chat/room" asked for "/v2/room", and "/events" did not load (an exact location
+                // whose own upstream has a path).
+                {
+                    SiteSpec below = app;
+                    below.upstream = "http://127.0.0.1:9100/v2/";
+                    std::ofstream(dir / "sites.d" / "stream.toml") << render_site(below, "x");
+                    try {
+                        const Config bcfg = load_config(dir / "agensio.toml");
+                        const auto st = std::find_if(bcfg.sites.begin(), bcfg.sites.end(), [](const SiteConfig& x) { return !x.server_names.empty() && x.server_names.front() == "stream.test"; });
+                        CHECK(st != bcfg.sites.end());
+                        if (st != bcfg.sites.end())
+                            for (const char* path : {"/page", "/events", "/events/7", "/api/chat/room"}) CHECK_EQ(origin_asked(*st, path, path), std::string("/v2") + path);
+                    } catch (const std::exception& ex) {
+                        std::printf("stream below a path: %s\n", ex.what());
+                        CHECK(!"stream_paths load with an upstream that has a path");
+                    }
                 }
                 // The whole site streaming: the setting, no location.
                 app.stream_paths.clear();
@@ -17885,6 +17905,15 @@ static void test_explain_loads_back() {
                x.request_buffer_max == y.request_buffer_max && x.max_fails == y.max_fails && x.fail_timeout == y.fail_timeout;
     };
 
+    // Locations that use the site's upstream, which has a path: the copy asks the origin for the same pages.
+    for (const char* app : {"app = \"proxy\"\n", ""}) {
+        const auto [given, copy] = round(std::string("the site's upstream, ") + (*app ? "app" : "no app"), "",
+                                         head + app + "upstream = \"http://127.0.0.1:3000/v2/\"\n[[site.location]]\npath = \"/events/\"\nhandler = \"proxy\"\nproxy = { buffering = false }\n"
+                                                      "[[site.location]]\npath = \"/one\"\nmatch = \"exact\"\nhandler = \"proxy\"\n[[site.location]]\npath = \"/api/\"\nupstream = \"http://127.0.0.1:3000/v3/\"\n");
+        if (copy.sites.empty()) continue;
+        for (const char* path : {"/events/a", "/one", "/api/a", "/page"}) CHECK_EQ(origin_asked(copy.sites[0], path, path), origin_asked(given.sites[0], path, path));
+    }
+
     // Every preset: its expansion is a site without app, a proxied one's on app = "proxy".
     for (const std::string& app : app_presets()) {
         const std::string a = "app = \"" + app + "\"\n", socket = "php = { socket = \"unix:/run/php/fpm.sock\" }\n",
@@ -24353,6 +24382,90 @@ static void test_stream_spares() {
     CHECK_EQ(spares.kept(), StreamSpares::kKept);
 }
 
+// What the visitor is sent when the origin behind `path` redirects to its own address (127.0.0.1:9100)
+// followed by `to`: the path on this site, or "kept" for the origin's address as it was.
+static std::string redirect_sent(const SiteConfig& site, std::string_view path, std::string_view to) {
+    Stream s;
+    s.request.host = "a.test";
+    UpstreamResult res;
+    res.status = 302;
+    const std::string location = "http://127.0.0.1:9100" + std::string(to);
+    res.headers.add("Location", location);
+    apply_upstream_result(s, res, nullptr, "proxy", Router::location(site, path), nullptr);
+    std::string_view line = s.response.prebuilt_headers;
+    CHECK(line.starts_with("Location: "));
+    line = line.substr(10, line.find("\r\n") - 10);
+    if (line == location) return "kept";
+    CHECK(line.starts_with("http://a.test/"));
+    return std::string(line.substr(13));
+}
+
+// What the origin is asked for when a client asks for `target`, whose normalised path is `path`; "" for a path
+// no origin answers.
+static std::string origin_asked(const SiteConfig& site, std::string_view target, std::string_view path) {
+    const LocationConfig& loc = Router::location(site, path);
+    if (loc.kind != HandlerKind::proxy) return "";
+    std::string out(target);
+    if (!loc.proxy.rewrite.empty()) ProxyHandler::upstream_target(out, loc, target, path);
+    return out;
+}
+
+// A location with handler = "proxy" and no `upstream` uses the site's, whose path stands for the site's "/": the
+// origin is asked for the page the site's own "/" would ask for, whatever the location's path or match, and its
+// redirects come back the same way. Until 0.1.0-alpha.169 the location's path was taken out as for an `upstream`
+// of its own ("/events/x" asked for "/v2/x"), and an ending's redirect named another host ("a.test.x").
+static void test_proxy_site_upstream() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-proxy-site-upstream-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "www");
+    const std::string locations = "[[site.location]]\npath = \"/events/\"\nhandler = \"proxy\"\nproxy = { buffering = false }\n"
+                                  "[[site.location]]\npath = \"/feed\"\nhandler = \"proxy\"\n"
+                                  "[[site.location]]\npath = \"/one\"\nmatch = \"exact\"\nhandler = \"proxy\"\n"
+                                  "[[site.location]]\npath = \".x\"\nmatch = \"suffix\"\nhandler = \"proxy\"\n"
+                                  "[[site.location]]\npath = \"/api/\"\nupstream = \"http://127.0.0.1:9100/v3/\"\n";
+    auto load = [&](const std::string& text) {
+        std::ofstream(dir / "s.toml") << text;
+        return load_config(dir / "s.toml");
+    };
+    const std::string site = "[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18097\"]\n";
+    const Config cfg = load(site + "app = \"proxy\"\nupstream = \"http://127.0.0.1:9100/v2/\"\n" + locations);
+    // The same without app: the site's upstream is then only what its locations use.
+    const Config plain = load(site + "root = \"www\"\nupstream = \"http://127.0.0.1:9100/v2/\"\n" + locations);
+    const Config whole = load(site + "app = \"proxy\"\nupstream = \"http://127.0.0.1:9100\"\n" + locations);
+    std::string wrong;
+    auto expect = [&](std::string_view what, const std::string& got, std::string_view want) {
+        if (got != want) wrong.append("\n  ").append(what).append(" -> ").append(got);
+    };
+    for (const Config* c : {&cfg, &plain}) {
+        const SiteConfig& s = c->sites[0];
+        CHECK(!Router::location(s, "/events/a").proxy.options.buffering && Router::location(s, "/feed").proxy.options.buffering);
+        expect("/events/a?q=1", origin_asked(s, "/events/a?q=1", "/events/a"), "/v2/events/a?q=1");
+        expect("/events/", origin_asked(s, "/events/", "/events/"), "/v2/events/");
+        expect("/%65vents/a%20b", origin_asked(s, "/%65vents/a%20b", "/events/a b"), "/v2/%65vents/a%20b");  // the client's own spelling
+        expect("/feed", origin_asked(s, "/feed", "/feed"), "/v2/feed");
+        expect("/feed/1", origin_asked(s, "/feed/1", "/feed/1"), "/v2/feed/1");
+        expect("/one?q", origin_asked(s, "/one?q", "/one"), "/v2/one?q");
+        expect("/a/b.x", origin_asked(s, "/a/b.x", "/a/b.x"), "/v2/a/b.x");
+        expect("/api/a", origin_asked(s, "/api/a", "/api/a"), "/v3/a");  // an upstream of its own: its path for the location's
+        std::string ruled;
+        ProxyHandler::rewritten_target(ruled, Router::location(s, "/events/new"), "/events/new", "q=1");
+        expect("a rewrite to /events/new", ruled, "/v2/events/new?q=1");
+        expect("redirect from /events/ to /v2/events/b", redirect_sent(s, "/events/a", "/v2/events/b"), "/events/b");
+        expect("redirect from /events/ to /v2/login", redirect_sent(s, "/events/a", "/v2/login?x=1"), "/login?x=1");
+        expect("redirect from /events/ to /v2", redirect_sent(s, "/events/a", "/v2"), "/");
+        expect("redirect from /events/ to the root", redirect_sent(s, "/events/a", "/"), "/");
+        expect("redirect from /events/ to /other", redirect_sent(s, "/events/a", "/other"), "kept");
+        expect("redirect from /one to /v2/login", redirect_sent(s, "/one", "/v2/login"), "/login");
+        expect("redirect from .x to /v2/login", redirect_sent(s, "/a/b.x", "/v2/login"), "/login");
+        expect("redirect from /api/ to /v3/login", redirect_sent(s, "/api/a", "/v3/login"), "/api/login");
+    }
+    expect("without a path /events/a", origin_asked(whole.sites[0], "/events/a", "/events/a"), "/events/a");
+    expect("without a path, redirect from /events/", redirect_sent(whole.sites[0], "/events/a", "/events/b"), "/events/b");
+    if (!wrong.empty()) std::printf("a location that uses the site's upstream:%s\n", wrong.c_str());
+    CHECK(wrong.empty());
+    fs::remove_all(dir);
+}
+
 // An origin's redirect to its own address goes to this site (docs/configuration.md 12): the upstream's path
 // is a folder by whole segments, with its last slash or without, as a location's is (Router::covers). Until
 // 0.1.0-alpha.169 "/v2" and "/v2?x=1" did not match the upstream "/v2/" and the visitor was sent to the
@@ -24368,22 +24481,7 @@ static void test_proxy_redirects() {
                                      "[[site.location]]\npath = \"/whole/\"\nupstream = \"http://127.0.0.1:9100\"\n"
                                      "[[site.location]]\npath = \"/\"\nupstream = \"http://127.0.0.1:9100/v2/\"\n";
     const Config cfg = load_config(dir / "r.toml");
-    // What the visitor is sent when the origin behind `path` redirects to its own address followed by `to`.
-    auto sent = [&](std::string_view path, std::string_view to) {
-        Stream s;
-        s.request.host = "a.test";
-        UpstreamResult res;
-        res.status = 302;
-        const std::string location = "http://127.0.0.1:9100" + std::string(to);
-        res.headers.add("Location", location);
-        apply_upstream_result(s, res, nullptr, "proxy", Router::location(cfg.sites[0], path), nullptr);
-        std::string_view line = s.response.prebuilt_headers;
-        CHECK(line.starts_with("Location: "));
-        line = line.substr(10, line.find("\r\n") - 10);
-        if (line == location) return std::string("kept");
-        CHECK(line.starts_with("http://a.test/"));
-        return std::string(line.substr(13));
-    };
+    auto sent = [&](std::string_view path, std::string_view to) { return redirect_sent(cfg.sites[0], path, to); };
     struct Row {
         std::string_view path, to, sent;
     };
@@ -24855,6 +24953,7 @@ int main() {
     test_inline_steps();
     test_stream_spares();
     test_proxy_redirects();
+    test_proxy_site_upstream();
     test_upstream_answer_paths();
     test_upstream_split_heads();
     test_spare_buffers();

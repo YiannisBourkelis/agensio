@@ -36,6 +36,9 @@ upstream = ["127.0.0.1:3000"]
 proxy = { host = "pass", forwarded = "x-forwarded", redirects = "rewrite", pool = "shared", read_timeout = 120, max_idle = 8 }   # and the rest
 ```
 
+Where the site's `upstream` has a path and the location uses it, the location says `handler = "proxy"` alone
+and the site's line holds the `upstream` (section 12).
+
 Before 0.1.0-alpha.168 a proxied and a CGI location were printed as text that did not load.
 
 Every key, with its type, default, whether a change needs a reload or a restart, and who
@@ -1538,7 +1541,7 @@ never answered, and what is added to or asked of every answer, are keys of the s
 | keep scripts from running in a directory of uploads | `refuse = ["/uploads/**/*.php"]` | a location for the directory does not: a script runs by its ending, wherever it lies |
 | let visitors download a script's source | `handler = "static"` on that script's location, and a `Content-Disposition` response header (below) | `"static"` sends the file as it is; the header only tells the browser to save it |
 | send only some endings of a directory | `allow_suffixes = [".png", ".jpg"]` in its location | the opposite list to `refuse`: everything not in it is 404 |
-| hand paths to an application (Node, Rails, Go) | `upstream = "http://127.0.0.1:3000"` in the location (section 12) | it makes the location a proxy; `handler = "proxy"` alone uses the site's `upstream` |
+| hand paths to an application (Node, Rails, Go) | `upstream = "http://127.0.0.1:3000"` in the location (section 12) | it makes the location a proxy; `handler = "proxy"` alone uses the site's `upstream` for the same page the site would ask for |
 | run a Perl or shell script | `cgi = { interpreter = "/usr/bin/perl" }` in its location (section 13) | it starts one process for each request; nothing has to be running before |
 | choose what a missing file gets | `try_files` | `"/index.php"` hands it to a front controller, `"=404"` ends it |
 | accept only some methods | `methods = ["GET", "HEAD"]` in the location | the others get 405 |
@@ -2801,16 +2804,39 @@ origin to its own address was never rewritten, and `host = "upstream"` sent the 
 
 **Target.** The client's request line is forwarded as sent. With a URI part on `upstream`
 (`http://host:port/` or `.../v1/`) the location's prefix is replaced by it, the way
-nginx's `proxy_pass` with a URI works; without one the path is untouched. Exact and
-suffix locations cannot rewrite. The two paths are joined with one slash, whichever of them is
-written with it: with `path = "/svc"` or `"/svc/"` and `upstream = "http://127.0.0.1:3000/v2"`,
+nginx's `proxy_pass` with a URI works; without one the path is untouched. An exact or a
+suffix location cannot have an `upstream` with a path. The two paths are joined with one slash,
+whichever of them is written with it: with `path = "/svc"` or `"/svc/"` and `upstream = "http://127.0.0.1:3000/v2"`,
 `/svc/x` asks the application for `/v2/x`, and with `path = "/svc"` the bare `/svc` asks for `/v2/`
-(until 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes on as the client spelled it when
-the request carries the prefix as the location writes it. A request that spells the prefix
+(until 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes
+on as the client spelled it when the request carries the prefix as the location writes it. A request that spells the prefix
 another way (`/%61pi/` for `/api/`, a `./` segment, a doubled slash) has the rest taken from
 the normalised path, which is decoded, and percent-encoded again: an escaped `?`, `#`, `%`
 or space stays part of the path, and the query goes on as sent. (Until 0.1.0-alpha.159 the
 decoded bytes were sent as they were, so `%3F` became the `?` of the origin's request line.)
+
+A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
+the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it
+writes, a `proxy` key for example:
+
+```toml
+[[site]]
+app = "proxy"
+upstream = "http://127.0.0.1:3000/v2/"
+
+[[site.location]]
+path = "/events/"
+handler = "proxy"                        # the site's upstream
+proxy = { buffering = false }
+
+[[site.location]]
+path = "/api/"
+upstream = "http://127.0.0.1:4000/v3/"   # its own: /v3/ takes the place of /api/
+```
+
+`/page` asks for `/v2/page`, `/events/stream` for `/v2/events/stream` and `/api/users` for
+`/v3/users`. A location of this kind may be exact or a suffix too. (Until 0.1.0-alpha.169 its own path was
+taken out, so `/events/stream` asked for `/v2/stream`.)
 
 **What the origin sees**, with no configuration:
 

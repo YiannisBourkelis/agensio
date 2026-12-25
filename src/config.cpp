@@ -762,6 +762,7 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
     // The site's `proxy = { ... }` is the default; the location's table refines it. A
     // location without its own `upstream` inherits the site's (the proxy preset's origin).
     loc.proxy = site.proxy;
+    loc.proxy.of_site = !t.contains("upstream");
     if (t.contains("upstream")) {
         loc.proxy.addresses.clear();
         loc.proxy.configured = false;
@@ -4204,10 +4205,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
             for (const UpstreamAddress& a : u.addresses) v.push_back(a.key + u.rewrite);
             return v;
         };
-        if (proxy_app(site.app)) {
-            out << "app = \"proxy\"\n";
-            print_list(out, "upstream", origins(site.proxy));
-        }
+        if (proxy_app(site.app)) out << "app = \"proxy\"\n";
+        // Without app, only for the locations that use it with its path (below).
+        if (proxy_app(site.app) || !site.proxy.rewrite.empty()) print_list(out, "upstream", origins(site.proxy));
         if (site.listen_default) {
             out << "listen = " << list_text(site.listen) << "   # the server's " << (site.tls ? "listen_tls" : "listen_plain") << ", the site names none\n";
         } else {
@@ -4381,11 +4381,14 @@ void explain_config(const Config& cfg, std::ostream& out) {
             print_list(out, "index", loc.index);
             if (loc.try_files.empty() && !site.try_files.empty()) out << "try_files = []\n";  // the file or a 404, not the site's list
             print_try_files(out, loc.try_files);
-            out << "handler = \"" << loc.handler << "\"\n";
+            // The site's upstream with a path in it is the location's by handler = "proxy" alone: on a line of the
+            // location's own that path would stand for the location's, and not for the site's "/".
+            const bool of_site = loc.kind == HandlerKind::proxy && loc.proxy.of_site && !loc.proxy.rewrite.empty();
+            out << "handler = \"" << loc.handler << "\"" << (of_site ? "   # the site's upstream" : "") << "\n";
             if (loc.kind == HandlerKind::fastcgi) print_upstream(out, "fastcgi", loc.fastcgi, site);
             if (loc.kind == HandlerKind::cgi) print_upstream(out, "cgi", loc.cgi, site);
             if (loc.kind == HandlerKind::proxy) {
-                print_list(out, "upstream", origins(loc.proxy));
+                if (!of_site) print_list(out, "upstream", origins(loc.proxy));
                 print_upstream(out, "proxy", loc.proxy, site);
             }
             if (loc.priority) out << "priority = true\n";

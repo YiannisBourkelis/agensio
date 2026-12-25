@@ -2175,11 +2175,11 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
         out += "   # this site's own; every other field from the main file's [response_compression] (docs/configuration.md 20)\n";
     }
     rules_locations(out);
-    // The paths answered as they arrive (stream_paths): the locations stream_locations gives, with the
-    // site's upstream and buffering off; the site's own proxy table gives them their other keys.
+    // The paths answered as they arrive (stream_paths): the locations stream_locations gives, on the
+    // site's upstream with buffering off; the site's own proxy table gives them their other keys.
     for (const StreamLocation& l : stream_locations(spec))
         out += "\n[[site.location]]   # stream_paths: answered as it arrives\npath = " + toml_string(l.path) + (l.exact ? "\nmatch = \"exact\"" : "") +
-               "\nupstream = " + toml_string(spec.upstream) + "\nproxy = { buffering = false }\n";
+               "\nhandler = \"proxy\"\nproxy = { buffering = false }\n";
     // Path redirects as the site file's own tables; their keys are the reference's (load_redirect_rules
     // refused any other), their values strings or numbers.
     for (const auto& r : spec.redirects.items()) {

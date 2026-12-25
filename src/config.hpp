@@ -112,6 +112,8 @@ struct LocationConfig {
     std::string origin;  // "" when configured by hand, else what generated it: "preset:wordpress", "root:FILE", "agensio" (explain)
     FcgiConfig fastcgi;                        // handler = "fastcgi": upstream and options
     UpstreamConfig proxy;                      // handler = "proxy": the origin (`upstream = "http://..."`) and options
+    // The folder of the site that the path in the proxy's upstream stands for ("http://host:port/v2/").
+    std::string_view proxied_folder() const noexcept { return proxy.of_site ? std::string_view("/") : std::string_view(path); }
     UpstreamConfig cgi;                        // handler = "cgi": a process per request (`cgi = { ... }`)
     std::shared_ptr<const HttparenaDataset> httparena;  // handler = "httparena" (AGENSIO_HTTPARENA builds only): `httparena = { dataset }`
     bool priority = false;                     // may use the pool slots reserved by priority_reserve

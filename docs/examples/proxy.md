@@ -742,7 +742,8 @@ field from the application (nginx's per-answer switch): the location decides.
 `max_body_size` still applies.
 
 A location with a `proxy` table needs `upstream` or `handler = "proxy"` (with no `upstream` it
-uses the site's): without either it is refused, as a `fastcgi` table without `handler =
+uses the site's, and the application is asked for the same page as without the location, also
+when the site's `upstream` has a path): without either it is refused, as a `fastcgi` table without `handler =
 "fastcgi"` is (before 0.1.0-alpha.71 it loaded as a static location serving the site's files,
 and `agensio -t` said nothing).
 

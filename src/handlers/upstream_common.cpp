@@ -81,7 +81,7 @@ namespace {
 // Whether a host or a folder's name ends where `rest` begins (RFC 3986 3.2, 3.3).
 bool name_ends(std::string_view rest) { return rest.empty() || rest.front() == '/' || rest.front() == '?' || rest.front() == '#'; }
 
-// "http(s)://<origin address><rewrite prefix>rest" -> "<scheme>://<host><location prefix>rest".
+// "http(s)://<origin address><rewrite prefix>rest" -> "<scheme>://<host><proxied_folder>rest".
 // The scheme is the origin's: an https origin's redirects name https (before 2026-10-09 they were
 // never rewritten, its key carrying the scheme). Without a URI part the origin was asked the path
 // untouched, so its root is the site's root and the path stays as it is, nginx's proxy_redirect
@@ -113,13 +113,14 @@ bool rewrite_location(std::string& out, std::string_view value, const Stream& s,
         out.append(rest);
         return true;
     }
+    const std::string_view here = loc.proxied_folder();
     std::string_view folder = loc.proxy.rewrite;
     folder.remove_suffix(1);  // the loader ends it with a '/'
     if (rest.starts_with(folder) && name_ends(rest.substr(folder.size()))) rest.remove_prefix(folder.size());
-    else if (rest.empty() || rest == "/") rest = {};  // the origin's root is the location's
+    else if (rest.empty() || rest == "/") rest = {};  // the origin's root is this folder's
     else return false;  // outside the mapped folder: leave it
-    if (loc.path.back() == '/' && rest.starts_with('/')) rest.remove_prefix(1);
-    out.append(scheme).append(s.request.host).append(loc.path).append(rest);
+    if (here.back() == '/' && rest.starts_with('/')) rest.remove_prefix(1);
+    out.append(scheme).append(s.request.host).append(here).append(rest);
     return true;
 }
 
