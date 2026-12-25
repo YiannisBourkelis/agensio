@@ -1468,7 +1468,12 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
 
 json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error) {
     // An address copied from a browser may have a fragment, which the browser does not send (RFC 9110 7.1).
-    return path_check_at(cfg, site, raw_path.substr(0, raw_path.find('#')), error, 0);
+    raw_path = raw_path.substr(0, raw_path.find('#'));
+    if (raw_path.substr(0, raw_path.find('?')).find('\\') != std::string_view::npos) {
+        error = "a request with a backslash in its path is answered 400 (browsers send a / in its place): give the path with /, or %5C for a backslash that belongs to a name";
+        return {};
+    }
+    return path_check_at(cfg, site, raw_path, error, 0);
 }
 
 // HSTS as a site holds it (docs/redirects.md 4, the alpha.101 and .102 reports): the field it sends

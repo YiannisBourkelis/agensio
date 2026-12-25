@@ -393,9 +393,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   site judges that path, so whatever opens, runs, compares or forwards an address uses it too, and never reads
   `req.target` a second way: two readings of one address are how a protected path is reached by another
   spelling (alpha.170: an application behind the proxy took `/a%2Fb/../x` for `/x` where the rules had
-  judged `/a/x`). What a target may not hold at all (a space, a control character, since alpha.170 a `#`: RFC 9112
-  3.2) never reaches it: 400 in the parser, a malformed request over HTTP/2 and HTTP/3
-  (`fields::valid_target`). Written into a request line or a `Location` again it goes through
+  judged `/a/x`). What a target may not hold at all (a space, a control character, since alpha.170 a `#`, RFC 9112
+  3.2, and a backslash before the query, RFC 3986 3.3) never reaches it: `fields::valid_target`, asked by the
+  HTTP/1 parser (400) and over HTTP/2 and HTTP/3 (a malformed request). A valid address goes on as the client
+  sent it, `//x` included (the owner, 2026-12-25: rewrite only where an RFC asks for it). Written into a request line or a `Location` again it goes through
   `redirect::append_path`, which escapes it. Tests: `test_path`, `fuzz_path`.
 - **Cache**: two layers. `FileCache` is the shared store (mutex taken only on miss, insert,
   evict) owning the bytes as `shared_ptr<CacheEntry>`. `LocalIndex` is a per-worker map of

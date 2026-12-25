@@ -48,7 +48,7 @@ inline bool sink_field(RequestSeen& seen, Request& req, std::string& cookie, std
         // per dynamic-table entry like any field's; a static pair is clean by construction.
         if (!o.static_table && !(o.checked && *o.checked)) {
             if (slot == &seen.path) {
-                if (!fields::valid_target(v)) { seen.bad = true; seen.reason = ":path with whitespace, a control character or a '#'"; return true; }
+                if (!fields::valid_target(v)) { seen.bad = true; seen.reason = ":path with whitespace, a control character, a '#' or a backslash before its query"; return true; }
             } else if (slot == &seen.authority) {
                 if (!fields::valid_host(v)) { seen.bad = true; seen.reason = ":authority with whitespace, a control character or a delimiter"; return true; }
             } else if (slot == &seen.method) {

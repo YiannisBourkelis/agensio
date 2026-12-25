@@ -2635,6 +2635,7 @@ cat > bench/tmp/sites.d/slash.toml <<SLASH
 server_name = ["slash.test"]
 listen = ["127.0.0.1:8106"]
 root = "$ROOT/$SL"
+encoded_slashes = "allow"
 
 [[site.location]]
 path = "/tf/"
@@ -2648,9 +2649,9 @@ dl() {  # status, Location and Cache-Control of a raw target on slash.test
 check "directory redirect: the path encoded again, the query kept, a day's lifetime" \
   "301 /docs/ max-age=86400 ; 301 /docs/?a=1&b=%20 max-age=86400 ; 301 /My%20Files/?page=2 max-age=86400 ; 301 /a%23b/ max-age=86400 ; 301 /x%3Fy/?q=1 max-age=86400 ; 301 /%CE%A6%CF%89%CF%84%CE%BF%CE%B3%CF%81%CE%B1%CF%86%CE%AF%CE%B5%CF%82/ max-age=86400" \
   "$(dl /docs) ; $(dl '/docs?a=1&b=%20') ; $(dl '/My%20Files?page=2') ; $(dl /a%23b) ; $(dl '/x%3Fy?q=1') ; $(dl /%CE%A6%CF%89%CF%84%CE%BF%CE%B3%CF%81%CE%B1%CF%86%CE%AF%CE%B5%CF%82)"
-check "directory redirect: a directory named with a leading backslash never gives a Location another host's (/\\ is // to a browser); try_files \$uri/ the same" \
-  "301 /%5Cevil.example/ max-age=86400 ; 301 /tf/My%20Files/?x=1 max-age=86400" \
-  "$(printf 'GET /\\evil.example HTTP/1.1\r\nHost: slash.test\r\nConnection: close\r\n\r\n' | ncq 127.0.0.1 8106 | tr -d '\r' | awk 'NR==1{c=$2} tolower($1)=="location:"{l=$2} tolower($1)=="cache-control:"{h=$2} END{print c, l, h}') ; $(dl '/tf/My%20Files?x=1')"
+check "directory redirect: a directory named with a leading backslash never gives a Location another host's (/\\ is // to a browser): asked for as %5C, where the site takes that, the escape stays, and the byte itself is 400; try_files \$uri/ the same" \
+  "301 /%5Cevil.example/ max-age=86400 ; 400 ; 301 /tf/My%20Files/?x=1 max-age=86400" \
+  "$(dl /%5Cevil.example) ; $(printf 'GET /\\evil.example HTTP/1.1\r\nHost: slash.test\r\nConnection: close\r\n\r\n' | ncq 127.0.0.1 8106 | tr -d '\r' | awk 'NR==1{c=$2} tolower($1)=="location:"{l=$2} END{print c (l ? " " l : "")}') ; $(dl '/tf/My%20Files?x=1')"
 rm -f bench/tmp/sites.d/slash.toml
 cpost /v1/reload '{"confirm":true,"reason":"slash"}' > /dev/null
 # Content types (0.1.0-alpha.100, docs/configuration.md 6c): the site's mime_types over root's
@@ -4071,7 +4072,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/pseudo-header-bytes.py "$BIN" > bench/tmp/pseudo-header-bytes.log 2>&1
   pseudo_result=$?
   cat bench/tmp/pseudo-header-bytes.log
-  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
+  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
 else
   echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
 fi
@@ -4581,8 +4582,10 @@ except OSError:
     "$(for p in '/x/../headers?q=/../b' /a%2Fb/../../headers /x/%2e%2E/headers; do curl -sS --path-as-is "http://127.0.0.1:18089$p" | tr -d '\r' | head -1 | tr '\n' '|'; done; for p in /%68eaders //headers; do code --path-as-is "http://127.0.0.1:18089$p"; echo -n ' '; done)"
   # A "#" in the request line is a 400 (RFC 9112 3.2: no target has a fragment; until 0.1.0-alpha.169 the rules judged
   # what is before it and the application was sent the whole). "%23" is data and goes on.
-  check "a '#' in the request line, in the path or after the query, is 400; '%23' goes on to the application as sent" "400 400 400 GET /headers?q=%23a HTTP/1.1" \
-    "$(for p in '/x#/../headers' '/headers?q#f' 'http://127.0.0.1:18089/headers#f'; do code --request-target "$p" http://127.0.0.1:18089/; echo -n ' '; done; curl -sS 'http://127.0.0.1:18089/headers?q=%23a' | tr -d '\r' | head -1)"
+  # So is a backslash in the path (RFC 3986 3.3), which an application that reads an address as a browser does takes for
+  # a "/"; in the query a browser sends it as it is. Slashes at the start are a valid path and go on as sent.
+  check "a '#' in the request line, in the path or after the query, and a backslash in the path are 400; '%23' and a query's backslash go on to the application as sent" "400 400 400 400 GET /headers?q=%23a\\b HTTP/1.1" \
+    "$(for p in '/x#/../headers' '/headers?q#f' 'http://127.0.0.1:18089/headers#f' '/x\..\headers'; do code --request-target "$p" http://127.0.0.1:18089/; echo -n ' '; done; curl -sS --request-target '/headers?q=%23a\b' http://127.0.0.1:18089/ | tr -d '\r' | head -1)"
   kill $IDLE_PID 2>/dev/null; wait $IDLE_PID 2>/dev/null
   check "proxy: origin down gives 502" "502" "$(code $P/down/json)"
   check "proxy: 502 reason in the error log" "yes" "$(grep -q 'proxy 127.0.0.1:9199 connect_refused' bench/tmp/error.log && echo yes)"

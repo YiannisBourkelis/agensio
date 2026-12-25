@@ -357,6 +357,13 @@ static void test_security_parser() {
     CHECK(st("GET /# HTTP/1.0\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET http://b.test/x#f HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET /a%23b?c=%23d HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::complete && r.target == "/a%23b?c=%23d");
+    // Nor does its path hold a backslash (RFC 3986 3.3: no pchar): a 400 too. A program that reads an address as a
+    // browser does takes it for a "/" (Node's URL: "/x\..\api" is "/api"), where the rules judged a name. Browsers never send
+    // one in a path; in a query they do, and it stays. "%5C" is data.
+    CHECK(st("GET /x\\..\\api/users HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET /a\\ HTTP/1.0\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET http://b.test/a\\b?c HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET /a%5Cb?c=\\d?\\ HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::complete && r.target == "/a%5Cb?c=\\d?\\");
     // The absolute-form (RFC 9112 3.2.2, 0.1.0-alpha.149; the alpha.148 report, F5): accepted, the
     // target's host in Request::host and in the Host field's place (what HTTP_HOST and a proxied Host
     // read), the target its origin-form; the Host the client sent is ignored.
@@ -20711,6 +20718,9 @@ static void test_request_assembly_field_bytes() {
     // A "#": no target has a fragment (RFC 9113 8.3.1: ":path" is the path and query of the target URI).
     CHECK(!assemble(with("GET", "https", "/x#/../api/users", "a.test")));
     CHECK(!assemble(with("GET", "https", "/q?a#b", "a.test")));
+    // A backslash in the path (RFC 3986 3.3), and not in the query, where browsers send it as it is.
+    CHECK(!assemble(with("GET", "https", "/x\\..\\api/users", "a.test")));
+    CHECK(assemble(with("GET", "https", "/q%5C?a\\b", "a.test")));
 
     // :authority and host: the same, plus the delimiters HTTP/1's Host refuses.
     CHECK(!assemble(with("GET", "https", "/", "a.test\r\nX-Injected: yes")));
@@ -20782,6 +20792,10 @@ static void test_request_assembly_field_bytes() {
         const bool target2 = assemble(with("GET", "https", "/a" + b + "b", "a.test"));
         if (target1 != target2) std::printf("target byte 0x%02x: HTTP/1 %d, HTTP/2 %d\n", c, target1, target2);
         CHECK(target1 == target2);
+        const bool query1 = h1("GET /a?a" + b + "b HTTP/1.1\r\nHost: a.test\r\n\r\n");
+        const bool query2 = assemble(with("GET", "https", "/a?a" + b + "b", "a.test"));
+        if (query1 != query2) std::printf("query byte 0x%02x: HTTP/1 %d, HTTP/2 %d\n", c, query1, query2);
+        CHECK(query1 == query2);
         const bool host1 = h1("GET / HTTP/1.1\r\nHost: a" + b + "b\r\n\r\n");
         const bool host2 = assemble(with("GET", "https", "/", "a" + b + "b"));
         if (host1 != host2) std::printf("host byte 0x%02x: HTTP/1 %d, HTTP/2 %d\n", c, host1, host2);
@@ -24769,6 +24783,14 @@ static void test_proxy_site_upstream() {
         expect("path_check /events/a", asked(cfg, "/events/a"), "127.0.0.1:9100/v2/ site| /v2/events/a");
         expect("path_check without a path", asked(whole, "/events/a"), "127.0.0.1:9100 | ");  // as sent
         expect("path_check without a path, a dot segment", asked(whole, "/a%2Fb/../events/a"), "127.0.0.1:9100 | /a/events/a");
+        {
+            std::string error;
+            control::path_check(whole, whole.sites[0], "/x\\..\\events/a", error);
+            expect("path_check of a backslash in the path", error.find("%5C") != std::string::npos ? "told" : error, "told");
+            error.clear();
+            control::path_check(whole, whole.sites[0], "/events/a?q=\\", error);
+            expect("path_check of a backslash in the query", error, "");
+        }
         expect("path_check of an address with a fragment", asked(whole, "/x/../events/a?q=1#top"), "127.0.0.1:9100 | /events/a?q=1");
         expect("path_check of an address with a fragment, as sent", asked(whole, "/events/a?q=1#top"), "127.0.0.1:9100 | ");
     }

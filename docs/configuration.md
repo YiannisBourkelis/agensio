@@ -2862,6 +2862,15 @@ sends. nginx with a `proxy_pass` without a URI, Caddy and Apache httpd send the 
 
 An address with a `#` is answered `400` over every protocol: a request line has no fragment (RFC 9112 3.2), and a
 browser keeps it to itself. `%23` is a `#` that belongs to the path or the query, and goes on as sent.
+An address with a backslash in its path is `400` too, since a path cannot hold one (RFC 3986 3.3): a browser sends a
+`/` in its place, and an application that reads addresses as a browser does takes `/x\..\api/` for `/api/`. `%5C` is a
+backslash that belongs to a name, and in the query a backslash goes on as sent.
+
+A rule on a path does not take the place of the application's own permission check. An application may give one
+page several addresses, and may read a valid address in a way of its own: `//x/api/users` is the path
+`//x/api/users`, judged as `/x/api/users` and sent as it came, but a program that asks Node's `new URL(req.url, base)`
+takes `x` for a host name and answers with `/api/users`. What must stay closed is closed in the application, and
+here too.
 
 A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
 the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it

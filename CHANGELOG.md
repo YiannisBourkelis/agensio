@@ -100,6 +100,11 @@
   sent to a server has no `#` (RFC 9112 3.2): a browser keeps that part to itself. The server read the address up
   to the `#` and sent an application the whole of it, so the two could read different paths. Apache httpd
   answers the same. `%23` is an ordinary character of a path or a query and works as before.
+- **Security: a request with a backslash in its path is answered `400`**, over the three protocols, for the same
+  reason: a path cannot hold one (RFC 3986 3.3), and an application may take it for a `/` where the site's rules did
+  not. A browser sends a `/` in its place, so visitors see no difference; a program that writes `\` in an address
+  has to write `/`, or `%5C` for one that belongs to a name. A backslash in the query is sent on as before. nginx and
+  Apache httpd let it through.
 - **`agensio ctl site NAME` and `path-check` show the path of an `upstream`** (`site_show` and `path_check` for an
   agent). They gave the address alone, so nothing told `http://127.0.0.1:3000/public/` from the whole application.
   `upstream_from` is `site` where a location uses the site's upstream, whose path goes before the whole path asked

@@ -51,17 +51,23 @@ inline bool valid_value(std::string_view value) noexcept {
 // over HTTP/2 or HTTP/3 that HTTP/1 could not have carried. Until 0.1.0-alpha.146 these four
 // were stored as they came and the target was looked at only up to its "?".
 
-// A request target: no space, no control character, no DEL (HTTP/1: the request line's rule), and no '#', which no
-// form of a target has (RFC 9112 3.2, RFC 9113 8.3.1; a client keeps the fragment to itself, RFC 9110 7.1). RFC 9112 3
-// asks a recipient to refuse such a line rather than correct it, since it may be made to pass a filter on the way:
-// until 0.1.0-alpha.169 the site's rules judged what came before the '#' and an application was sent the whole.
+// A request target, over HTTP/1 too (`parse_request` asks this one): no space, no control character, no DEL. No '#',
+// which no form of a target has (RFC 9112 3.2, RFC 9113 8.3.1; a client keeps the fragment to itself, RFC 9110 7.1).
+// No '\\' before the query (RFC 3986 3.3): a program that reads an address as a browser does takes it for a '/', and a
+// browser never sends one there; in a query it does. RFC 9112 3 asks a recipient to refuse such a line rather than
+// correct it, since it may be made to pass a filter on the way: until 0.1.0-alpha.169 the site's rules judged one path
+// and an application could read another. The other bytes a URI has no place for ('"', '<', '|', beyond ASCII) lead a
+// path nowhere else and pass; a browser sends a '|' as it is. A path that begins with "//" is a valid one (RFC 9110 4.1).
 inline bool valid_target(std::string_view value) noexcept {
-    for (const unsigned char c : value)
-        if (c <= 0x20 || c == 0x7f || c == '#') return false;
+    bool query = false;
+    for (const unsigned char c : value) {
+        if (c <= 0x20 || c == 0x7f || c == '#' || (c == '\\' && !query)) return false;
+        if (c == '?') query = true;
+    }
     return true;
 }
 
-// :authority and host: the same, and none of the delimiters HTTP/1's Host is refused for.
+// :authority and host: no space, no control character, no DEL, and none of the delimiters HTTP/1's Host is refused for.
 inline bool valid_host(std::string_view value) noexcept {
     for (const unsigned char c : value)
         if (c <= 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '"' || c == '<' || c == '>') return false;
