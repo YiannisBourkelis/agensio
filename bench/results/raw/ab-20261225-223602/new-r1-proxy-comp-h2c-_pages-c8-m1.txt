@@ -1,0 +1,38 @@
+starting benchmark...
+spawning thread #0: 2 total client(s). Timing-based test with 0s of warm-up time and 5s of main duration for measurements.
+spawning thread #1: 2 total client(s). Timing-based test with 0s of warm-up time and 5s of main duration for measurements.
+spawning thread #2: 2 total client(s). Timing-based test with 0s of warm-up time and 5s of main duration for measurements.
+spawning thread #3: 2 total client(s). Timing-based test with 0s of warm-up time and 5s of main duration for measurements.
+Warm-up started for thread #1.
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
+Warm-up started for thread #3.
+Warm-up phase is over for thread #3.
+Main benchmark duration is started for thread #3.
+Warm-up started for thread #2.
+Warm-up phase is over for thread #2.
+Main benchmark duration is started for thread #2.
+Warm-up started for thread #0.
+progress: 50% of clients started
+progress: 100% of clients started
+Warm-up phase is over for thread #0.
+Main benchmark duration is started for thread #0.
+Application protocol: h2c
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
+Main benchmark duration is over for thread #3. Stopping all clients.
+Stopped all clients for thread #3
+Main benchmark duration is over for thread #2. Stopping all clients.
+Stopped all clients for thread #2
+Main benchmark duration is over for thread #0. Stopping all clients.
+Stopped all clients for thread #0
+
+finished in 5.00s, 760.00 req/s, 110.67MB/s
+requests: 3800 total, 3808 started, 3800 done, 3800 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 3802 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 553.36MB (580234901) total, 27.54KB (28198) headers (space savings 95.06%), 552.81MB (579660038) data
+                     min         max         mean         sd        +/- sd
+time for request:     6.44ms     12.78ms     10.52ms       128us    96.29%
+time for connect:        8us        37us        17us        10us    75.00%
+time to 1st byte:      906us     10.34ms      5.17ms      3.24ms    50.00%
+req/s           :      94.98       95.00       94.99        0.01    62.50%

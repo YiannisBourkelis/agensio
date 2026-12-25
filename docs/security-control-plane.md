@@ -224,6 +224,65 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-26, the release check of 0.1.0-alpha.170, before the tag, on 4fdcefe1: the seventeen commits since
+alpha.169 and one that changes tests alone (the suites, the root and the thread check ran before it, on the same server
+code; integration and the HTTP/3 rows again after it). The seventeen are the HTTP/3 idle timeout (RFC 9000 10.1), its credit
+(19.9, 19.10) and the confirmed bytes of a slow link; certificates not valid yet, expired, or put in place early;
+an order the CA takes minutes to answer; `exclude_paths`; and what an application behind the proxy is asked for: an
+upstream's path, an address with a `..`, a `#`, a backslash. No finding in the server, one in the tests: the rows of
+`tests/h3-attacks.py` that read the server's memory failed by chance on the sanitizer build, whose own copy of the
+stack frames (`detect_stack_use_after_return`) grew by 4 MB during them. The sanitizer build of alpha.169 fails the same
+rows too, and the release build grows by 0 to 88 KB in the two that failed most. That check is off for these five
+rows now (4fdcefe1). The release build: unit (under umask 0022 and 0002), integration (980 checks), reload (33), pools
+(29), provision (69), tasks (155), control (35), install (31), trash (28), files (30), site-user (30), protection (33),
+auth (59, in `agensio-devbox:php`), isolation (58) and Pebble (21) pass, and so do the installations of Kanboard (10),
+DokuWiki (23), a WordPress network (27), Uptime Kuma (15), Wagtail (22) and Redmine (15), the services under systemd
+(23) and the two compiled Laravel applications (37). Not run: PrestaShop, Magento, and the live beds. The builds
+without OpenSSL, without libxcrypt, without libbrotli and without libzstd link and pass their unit tests. The sanitizer
+build (`build-asan`, GCC 14): unit, integration (980), reload (33) and Pebble (21) clean, with `log_path` set and no
+report written. `scripts/asan-root-check.sh`, the nine root suites, clean (49 s). `scripts/tsan-check.sh`: unit,
+integration and reload (33) pass and ThreadSanitizer reported nothing (810 s). The release workflow's jobs
+(`scripts/release-check.sh`, 279 s): packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 (OpenSSL 3.5.10) 9,
+Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 103 compiler warnings on Arch. `scripts/fuzz-all.sh -t
+300`, every target (twenty-eight, twenty-four at once, one process each): 0.66 G runs, no finding. The A/B against
+alpha.169 in the devbox: `bench/ab.sh v0.1.0-alpha.169 -2 -P -A -C -r 3` (`ab-20261225-223602.md`) 0.970 to 1.035,
+above 1.03 one row of fifty-two, a page compressed with gzip on every answer; measured alone, six runs a side, it is 1.003
+(`gzip-row-20261226.md`). `-3 -r 3` (`ab-20261225-230235.md`): the HTTP/3 rows 1.005, 0.982, 1.019 and 1.012, the static
+rows 0.993 to 1.008. The code-layout check (`bench/layout.sh`, eleven copies of each binary, the server pinned alone on a
+core, `layout-20261225-230801.md`): 0.985 and 0.993 of alpha.169's cycles on the HTTP/3 rows at ten and sixty-four
+streams, 1.003 on h2c.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 14.94 M | 687 | clean |
+| fuzz_auth_users | 14.62 M | 497 | clean |
+| fuzz_chunked | 123.60 M | 63 | clean |
+| fuzz_compressed_body | 0.61 M | 606 | clean |
+| fuzz_cron_lines | 9.23 M | 120 | clean |
+| fuzz_dotenv | 1.25 M | 2362 | clean |
+| fuzz_fcgi | 56.25 M | 96 | clean |
+| fuzz_fields | 4.58 M | 588 | clean |
+| fuzz_h2_bodies | 0.03 M | 9809 | clean |
+| fuzz_h2_conn | 0.67 M | 12633 | clean |
+| fuzz_hpack | 2.34 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.39 M | 466 | clean |
+| fuzz_http_head | 59.44 M | 152 | clean |
+| fuzz_json | 6.38 M | 553 | clean |
+| fuzz_linre | 0.05 M | 2609 | clean |
+| fuzz_log_line | 5.10 M | 752 | clean |
+| fuzz_parser | 40.96 M | 285 | clean |
+| fuzz_path | 6.70 M | 291 | clean |
+| fuzz_php_constraint | 13.20 M | 923 | clean |
+| fuzz_qpack | 7.34 M | 646 | clean |
+| fuzz_quic_conn | 0.40 M | 1912 | clean |
+| fuzz_quic_packet | 19.85 M | 217 | clean |
+| fuzz_redirect | 4.87 M | 1242 | clean |
+| fuzz_refuse | 2.18 M | 1177 | clean |
+| fuzz_response_headers | 0.28 M | 5265 | clean |
+| fuzz_rewrite | 0.13 M | 3614 | clean |
+| fuzz_sql_scan | 5.69 M | 158 | clean |
+| fuzz_transport_params | 263.48 M | 211 | clean |
+
 2026-12-23, the second release check of 0.1.0-alpha.167, before the tag, on b804c4b6: the thirteen commits of the
 series since alpha.166, six of them after the first check below (approval for a redirect to an alias and for a
 redirecting site that takes another name, whichever comes last; a site's certificate loaded in a dry run; a
