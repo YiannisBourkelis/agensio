@@ -36,6 +36,13 @@
   the same way. It asks for five minutes now, as often as the CA says. The current certificate serves meanwhile, a
   stop of the server ends the wait at once, and the orders of other sites wait their turn, as before. No
   configuration changes.
+- **A certificate of your own that is not valid yet is reported, and so is an expired one everywhere.** With
+  `tls = { cert = ..., key = ... }` and a certificate bought ahead of its first day, every visitor got a certificate
+  error and nothing said so; of an expired one `agensio -t` and the error log said nothing. Both are a warning in
+  `agensio -t`, in the error log at a start, a reload and a certificate refresh, and in the answers of `site-create`
+  and `site-update`, and an error in health (`certificate_not_yet_valid`, `certificate_expired`), with the date and
+  what to do. The site is served as before. Where a file that is not valid yet waits on disk beside a good
+  certificate in service, health (`certificate_not_loaded`) says so and no longer advises to load it now.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

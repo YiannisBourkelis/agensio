@@ -2235,9 +2235,10 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             add("error", "certificate_not_issued", name,
                 "still on the placeholder certificate; the ACME order has not succeeded" + (failure.empty() ? "" : ": " + failure),
                 "make sure the names resolve here and port 80 is reachable, then agensio ctl cert-renew " + name + " (MCP cert_renew) to try at once; the error log has the acme lines");
-        } else if (st.days_left < 0) {
-            add("error", "certificate_expired", name, what + " expired on " + date(st.not_after),
-                s.tls->automatic ? "read the acme lines in the error log" : "install a new certificate and reload");
+        } else if (const CertificateDates d = certificate_dates(st.not_before, st.not_after, now); *d.code) {
+            const bool early = now < st.not_before;  // an automatic one only by the clock: a CA dates its certificates back
+            add("error", d.code, name, what + " " + d.text,
+                !s.tls->automatic ? d.fix : early ? "correct the server's clock" : "read the acme lines in the error log");
         } else if (!s.tls->automatic && st.days_left < 14) {
             add(hsts ? "error" : "warn", "certificate_expiring", name, what + " expires in " + std::to_string(st.days_left) + " days (" + date(st.not_after) + ")" + hsts_why,
                 "renew it and reload, or switch to tls = \"auto\"");
@@ -2268,6 +2269,9 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             if (!failed.empty()) {
                 reason = "the server could not load it: " + failed;
                 fix = "make the files readable to the server's account (tls_key_unreadable gives the lines) or correct them, then cert-renew " + name;
+            } else if (CertificateDates d = certificate_dates(disk.not_before, disk.not_after, now); *d.code) {  // not to be loaded now
+                reason += "; it " + d.text;
+                fix = std::move(d.fix);
             }
             add(served->days_left < 7 ? "error" : "warn", "certificate_not_loaded", name,
                 "the certificate on disk (valid until " + date(disk.not_after) + ") is not the one served (valid until " + date(served->not_after) +

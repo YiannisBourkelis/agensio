@@ -1,5 +1,6 @@
 #include "services/certificates.hpp"
 
+#include "control/sites.hpp"
 #include "core/host.hpp"
 #include "services/acme.hpp"
 #include "services/pools.hpp"
@@ -10,6 +11,7 @@
 #endif
 
 #include <cerrno>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -44,6 +46,16 @@ std::string certificate_gap(const std::vector<std::string>& server_names, const 
     if (missing.empty()) return "";
     return "does not name " + first_names(missing) + ", so " + (missing.size() == 1 ? "its" : "their") +
            " visitors get a certificate error and then 421; it names " + (named.empty() ? "no host" : first_names(named));
+}
+
+CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic) {
+    const std::string or_automatic = ", or " + std::string(automatic);
+    if (now < not_before)
+        return {"certificate_not_yet_valid", "is not valid before " + control::utc_minute(not_before) + ", so visitors get a certificate error until then",
+                "use the previous certificate until then" + or_automatic + "; if that time has passed, the server's clock is wrong"};
+    if (now > not_after)
+        return {"certificate_expired", "expired on " + control::utc_minute(not_after) + ", so visitors get a certificate error", "put the renewed one in its place" + or_automatic};
+    return {};
 }
 
 #ifdef AGENSIO_HAS_TLS
@@ -108,13 +120,22 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
 
 std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded) {
     std::vector<AccessNotice> out;
+    const std::time_t now = std::time(nullptr);
     for (const auto& s : cfg.sites) {
         if (!s.tls || s.tls->automatic) continue;
         const auto at = loaded.find(s.tls->cert.string() + '\n' + s.tls->key.string());
         const X509* cert = at == loaded.end() || !at->second ? nullptr : SSL_CTX_get0_certificate(at->second->native_handle());
         if (!cert) continue;  // not loaded here, or not read (check_certificates)
-        if (const std::string gap = certificate_gap(s.server_names, acme::certificate_names(cert)); !gap.empty())
-            out.push_back({"certificate_names_missing", "warning", s.server_names.front(), "site " + s.server_names.front() + ": the certificate " + gap, kCertificateNamesFix});
+        const std::string& name = s.server_names.front();
+        acme::CertInfo info;
+        std::string error;
+        const bool dated = acme::certificate_info_of(cert, info, error);  // the names it reads either way
+        if (const std::string gap = certificate_gap(s.server_names, info.names); !gap.empty())
+            out.push_back({"certificate_names_missing", "warning", name, "site " + name + ": the certificate " + gap, kCertificateNamesFix});
+        if (!dated) continue;
+        using std::chrono::system_clock;
+        if (CertificateDates d = certificate_dates(system_clock::to_time_t(info.not_before), system_clock::to_time_t(info.not_after), now); *d.code)
+            out.push_back({d.code, "warning", name, "site " + name + ": the certificate " + d.text, std::move(d.fix)});
     }
     return out;
 }

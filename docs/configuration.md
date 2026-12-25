@@ -3327,7 +3327,9 @@ server account's already. Adding the server's account to a group that reads the 
 the server's memory, not the file on disk (before 0.1.0-alpha.64 it read the file, so a renewal
 written but not loaded looked fine while the expiring one kept being served):
 `certificate_expired` and `certificate_expiring` (a managed certificate with under 14 days left)
-give the served one's date; `certificate_not_issued` is an automatic site still on its
+give the served one's date; `certificate_not_yet_valid` (an error) is one whose first day is still to come,
+which every browser refuses until then (`agensio -t`, the error log and the answers of `site-create` and
+`site-update` say it too, and one that has expired); `certificate_not_issued` is an automatic site still on its
 placeholder; `certificate_names_missing` (a warning) is a certificate of the site's own that leaves out
 one of the site's names, whose visitors get a certificate error and then `421` (`agensio -t`, the error log and
 the answers of `site-create` and `site-update` say it too); `certificate_not_loaded` is a file on disk newer than the one served, with why (a

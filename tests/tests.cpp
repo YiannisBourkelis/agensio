@@ -16957,6 +16957,101 @@ static void test_certificate_leaves_a_name_out() {
 #endif
 }
 
+// A certificate of a site's own that is not valid yet, or not any more: every visitor gets a certificate error. Of the first
+// nothing said a word, of the second only health and the site's commands (found 2026-12-24).
+static void test_certificate_dates() {
+    const std::time_t now = std::time(nullptr), day = 86400;
+    const auto minute = [](std::time_t t) { return control::utc_minute(t); };
+    const auto text = [&](std::time_t from, std::time_t to) { return certificate_dates(from, to, now).text; };
+    CHECK(text(now, now).empty() && text(now - day, now + day).empty() && std::string(certificate_dates(now, now, now).code).empty());  // both ends count
+    CHECK(text(now + 1, now + day) == "is not valid before " + minute(now + 1) + ", so visitors get a certificate error until then");
+    CHECK(text(now - day, now - 1) == "expired on " + minute(now - 1) + ", so visitors get a certificate error");
+#ifdef AGENSIO_HAS_TLS
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-certdates-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "www");
+    Config made;
+    made.acme.storage = (dir / "made").string();
+    const std::string cert = (dir / "made/shop/fullchain.pem").string(), key = (dir / "made/shop/key.pem").string();
+    acme::prepare_storage(made, {{{"shop.test"}, dir / "made/shop", key, cert}}, -1, -1);
+    // The same certificate with other dates and an issuer that is not the placeholder's, signed again with its key.
+    const auto dated = [&](std::time_t from, std::time_t to) {
+        const auto file = [](const std::string& path, const char* mode) { return std::unique_ptr<std::FILE, int (*)(std::FILE*)>(std::fopen(path.c_str(), mode), &std::fclose); };
+        const std::unique_ptr<X509, void (*)(X509*)> x(PEM_read_X509(file(cert, "r").get(), nullptr, nullptr, nullptr), X509_free);
+        const std::unique_ptr<EVP_PKEY, void (*)(EVP_PKEY*)> k(PEM_read_PrivateKey(file(key, "r").get(), nullptr, nullptr, nullptr), EVP_PKEY_free);
+        const std::unique_ptr<X509_NAME, void (*)(X509_NAME*)> issuer(X509_NAME_new(), X509_NAME_free);
+        X509_NAME_add_entry_by_txt(issuer.get(), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("Test CA"), -1, -1, 0);
+        CHECK(x && k && X509_set_issuer_name(x.get(), issuer.get()) == 1 && ASN1_TIME_set(X509_getm_notBefore(x.get()), from) && ASN1_TIME_set(X509_getm_notAfter(x.get()), to) &&
+              X509_sign(x.get(), k.get(), EVP_sha256()) > 0 && PEM_write_X509(file(cert, "w").get(), x.get()) == 1);
+    };
+    const auto notices = [&](const std::string& names, const std::string& tls) {
+        std::ofstream(dir / "s.toml") << "[server]\nstate_dir = \"" + (dir / "state").string() + "\"\nacme = { email = \"a@example.com\" }\n[[site]]\nserver_name = [" + names +
+                                             "]\nlisten = [\"127.0.0.1:18764\"]\nroot = \"www\"\ntls = " + tls + "\n";
+        Config cfg = load_config(dir / "s.toml");
+        std::string out;
+        for (const auto& n : check_certificates(cfg)) out += n.severity + " " + n.code + " " + n.site + ": " + n.text + " | " + n.fix + "\n";
+        return out;
+    };
+    const std::string own = "{ cert = \"" + cert + "\", key = \"" + key + "\" }";
+    const std::string early_fix = "use the previous certificate until then, or tls = \"auto\"; if that time has passed, the server's clock is wrong";
+    // agensio -t, the start, a reload and a refresh: a warning, and the site is served.
+    dated(now + 40 * day, now + 130 * day);
+    CHECK(notices("\"shop.test\"", own) == "warning certificate_not_yet_valid shop.test: site shop.test: the certificate is not valid before " + minute(now + 40 * day) +
+                                               ", so visitors get a certificate error until then | " + early_fix + "\n");
+    const std::string both = notices("\"shop.test\", \"www.shop.test\"", own);
+    CHECK(both.find("certificate_names_missing") != std::string::npos && both.find("certificate_not_yet_valid") != std::string::npos);
+    CHECK(notices("\"shop.test\"", "\"auto\"").empty());  // the server's own to renew
+    // What site_create and site_update answer.
+    control::SiteSpec spec;
+    spec.domain = "shop.test";
+    spec.https = "manual";
+    spec.cert = cert;
+    spec.key = key;
+    CHECK(control::certificate_warnings(spec, now) ==
+          std::vector<std::string>{"the certificate is not valid before " + minute(now + 40 * day) +
+                                   ", so visitors get a certificate error until then; fix: use the previous certificate until then, or https: \"auto\"; if that time has "
+                                   "passed, the server's clock is wrong"});
+    CHECK(control::certificate_warnings(spec, now + 41 * day).empty());
+    // Health, of the certificate served.
+    Config cfg;
+    cfg.config_path = dir / "none.toml";
+    SiteConfig site;
+    site.server_names = {"shop.test"};
+    site.listen = {"127.0.0.1:443"};
+    site.tls = TlsConfig{cert, key};
+    cfg.sites.push_back(site);
+    const auto findings = [&](const control::TlsFacts* facts) {
+        std::string out;
+        for (const auto& f : control::health_findings(cfg, cfg, false, now, facts))
+            if (f.code.starts_with("certificate_")) out += f.severity + " " + f.code + ": " + f.message + " | " + f.fix + "\n";
+        return out;
+    };
+    control::TlsFacts facts;
+    control::CertificateState& served = facts.served[cert + '\n' + key] = control::certificate_state(*cfg.sites[0].tls, now);
+    const std::string early = "error certificate_not_yet_valid: the certificate served is not valid before " + minute(now + 40 * day) + ", so visitors get a certificate error until then | ";
+    CHECK(findings(&facts) == early + early_fix + "\n");
+    cfg.sites[0].tls->automatic = true;  // the CA dates its certificates back: the clock is behind
+    CHECK(findings(&facts) == early + "correct the server's clock\n");
+    cfg.sites[0].tls->automatic = false;
+    // A valid one served and this one on disk: the server takes it within the hour, so health says what that does, and not to load it now.
+    served.not_before = now - 60 * day;
+    served.not_after = now + 30 * day;
+    served.days_left = 30;
+    served.fingerprint = "another";
+    const std::string waits = findings(&facts);
+    CHECK(waits.starts_with("warn certificate_not_loaded: ") && waits.find("; it is not valid before " + minute(now + 40 * day) + ", so visitors get a certificate error until then") != std::string::npos &&
+          waits.ends_with(" | " + early_fix + "\n"));
+    // Expired: -t and the log say it as health and the commands do.
+    dated(now - 90 * day, now - 3600);
+    CHECK(notices("\"shop.test\"", own) == "warning certificate_expired shop.test: site shop.test: the certificate expired on " + minute(now - 3600) +
+                                               ", so visitors get a certificate error | put the renewed one in its place, or tls = \"auto\"\n");
+    served = control::certificate_state(*cfg.sites[0].tls, now);
+    CHECK(findings(&facts).starts_with("error certificate_expired: the certificate served expired on " + minute(now - 3600) + ", so visitors get a certificate error | "));
+    fs::remove_all(dir);
+#endif
+}
+
 static void test_served_certificates() {
     using control::Finding;
     constexpr auto npos = std::string::npos;
@@ -24898,6 +24993,7 @@ int main() {
     test_tls_read();
     test_served_certificates();
     test_certificate_leaves_a_name_out();
+    test_certificate_dates();
     test_hsts_clearing_health();
     test_preset_mismatch();
     test_rotated_logs();

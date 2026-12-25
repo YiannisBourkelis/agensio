@@ -69,7 +69,7 @@ namespace {
 // A notice as an error-log line: the log path and certificate ones with their fix, which they carry apart for health
 // (the alpha.130 report, F3a: the refusal's fix was inside its text before, so the line keeps it).
 std::string notice_line(const AccessNotice& n) {
-    return (n.code.starts_with("log_path_") || n.code == "certificate_names_missing") && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
+    return (n.code.starts_with("log_path_") || n.code.starts_with("certificate_")) && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
 }
 
 // Runs f off the workers; an exception it throws is logged, `what` stopped and `after` what happens
@@ -2672,7 +2672,7 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         std::string all;
         for (const auto& l : loaded) all += (all.empty() ? "" : "; ") + l;
         error_log_.warn("certificates refreshed: " + all);
-        log_notices(certificate_notices(gen->cfg, renewed));  // a renewal may leave a name out
+        log_notices(certificate_notices(gen->cfg, renewed));  // a renewal may leave a name out, or come before its day
     }
     if (failed && error.empty()) error = "a certificate could not be loaded";
     return !failed;

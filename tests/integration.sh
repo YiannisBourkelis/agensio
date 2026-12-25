@@ -2397,18 +2397,38 @@ printf '[ca]\ndefault_ca = c\n[c]\ndatabase = %s/index.txt\nnew_certs_dir = %s\n
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout bench/tmp/certs-gap/old.key -out bench/tmp/certs-gap/old.csr -subj "/CN=wg.wild.test" >/dev/null 2>&1
 openssl ca -batch -config bench/tmp/certs-gap/ca.cnf -selfsign -keyfile bench/tmp/certs-gap/old.key -in bench/tmp/certs-gap/old.csr -out bench/tmp/certs-gap/old.pem -notext \
   -startdate 20260101000000Z -enddate 20260201000000Z >/dev/null 2>&1
+openssl ca -batch -config bench/tmp/certs-gap/ca.cnf -selfsign -keyfile bench/tmp/certs-gap/old.key -in bench/tmp/certs-gap/old.csr -out bench/tmp/certs-gap/early.pem -notext \
+  -startdate 20490101000000Z -enddate 20491231000000Z >/dev/null 2>&1
 wsays() {  # PATH FIELDS: what the change's answer says of the certificate (cpost approves the creation, whose root is not empty)
   cpost "$1" "{$2,\"reason\":\"gap\",\"confirm\":true}" > /dev/null
   python3 -c '
 import json
 w = [x for x in json.load(open("bench/tmp/ctl-reply.json")).get("warnings", []) if x.startswith("the certificate ")]
-print(" ".join("expired" if x.startswith("the certificate expired on 2026-02-01") else x.split("does not name ")[1].split(",")[0] for x in w) or "none")'
+print(" ".join("expired" if x.startswith("the certificate expired on 2026-02-01") else "early" if x.startswith("the certificate is not valid before 2049-01-01") else x.split("does not name ")[1].split(",")[0] for x in w) or "none")'
 }
 WG="\"domain\":\"wg.wild.test\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8472\",\"listen_tls\":\"127.0.0.1:8473\",\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-wild/cert.pem\",\"key\":\"$ROOT/bench/tmp/certs-wild/key.pem\"}"
-check "site-create and site-update warn of a name the certificate leaves out and of an expired one, in a dry run too; a certificate that names them all draws none" \
-  "none | wg.other.test | wg.other.test written | none | expired | wg.other.test" \
-  "$(wsays /v1/sites "$WG,\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"],\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"]") $([ -f bench/tmp/sites.d/wg.wild.test.toml ] && echo written) | $(wsays /v1/sites/wg.wild.test '"aliases":[]') | $(wsays /v1/sites/wg.wild.test "\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-gap/old.pem\",\"key\":\"$ROOT/bench/tmp/certs-gap/old.key\"},\"dry_run\":true") | $(wsays /v1/sites/wg.wild.test '"aliases":["wg.other.test"]')"
+check "site-create and site-update warn of a name the certificate leaves out, of an expired one and of one not valid yet, in a dry run too; a certificate that names them all draws none" \
+  "none | wg.other.test | wg.other.test written | none | expired | early | wg.other.test" \
+  "$(wsays /v1/sites "$WG,\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"],\"dry_run\":true") | $(wsays /v1/sites "$WG,\"aliases\":[\"wg.other.test\"]") $([ -f bench/tmp/sites.d/wg.wild.test.toml ] && echo written) | $(wsays /v1/sites/wg.wild.test '"aliases":[]') | $(wsays /v1/sites/wg.wild.test "\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-gap/old.pem\",\"key\":\"$ROOT/bench/tmp/certs-gap/old.key\"},\"dry_run\":true") | $(wsays /v1/sites/wg.wild.test "\"https\":{\"cert\":\"$ROOT/bench/tmp/certs-gap/early.pem\",\"key\":\"$ROOT/bench/tmp/certs-gap/old.key\"},\"dry_run\":true") | $(wsays /v1/sites/wg.wild.test '"aliases":["wg.other.test"]')"
 cpost /v1/sites/wg.wild.test/delete '{"confirm":true,"reason":"gap"}' > /dev/null
+# A certificate of the site's own that is not valid yet, or not any more: every visitor gets a certificate error, and of the first
+# nothing said so, of the second -t and the error log said nothing. A warning: the site is served, and right when its day comes.
+for when in early old; do
+  cat > bench/tmp/sites.d/dated.toml <<DATED
+[[site]]
+server_name = ["wg.wild.test"]
+listen = ["127.0.0.1:8473"]
+root = "$ROOT/bench/www"
+tls = { cert = "$ROOT/bench/tmp/certs-gap/$when.pem", key = "$ROOT/bench/tmp/certs-gap/old.key" }
+DATED
+  cpost /v1/reload '{"confirm":true,"reason":"dated"}' > /dev/null
+  [ $when = early ] && SAYS="is not valid before 2049-01-01 00:00 UTC, so visitors get a certificate error until then" || SAYS="expired on 2026-02-01 00:00 UTC, so visitors get a certificate error"
+  check "a certificate $([ $when = early ] && echo "not valid yet" || echo "that expired"): the site is served and visitors get a certificate error; -t, the error log and health say so" \
+    "200 60 yes yes error" \
+    "$(code -k --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/) $(curl -s --cacert bench/tmp/certs-gap/$when.pem --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/ > /dev/null; echo $?) $(said=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1); grep -q "^warning: site wg.wild.test: the certificate $SAYS; fix: " <<< "$said" && echo yes || echo no) $(grep -q "site wg.wild.test: the certificate $SAYS; fix: " bench/tmp/error.log && echo yes || echo no) $(ctl health --socket $CS 2>/dev/null | SAYS="the certificate served $SAYS" python3 -c 'import json,os,sys; f=[x for x in json.load(sys.stdin)["findings"] if x.get("site")=="wg.wild.test" and x["message"]==os.environ["SAYS"]]; print(f[0]["severity"] if f else "none")')"
+done
+rm -f bench/tmp/sites.d/dated.toml
+cpost /v1/reload '{"confirm":true,"reason":"dated"}' > /dev/null
 # Path redirects on a managed site (alpha.83, docs/redirects.md 5, 8): site_create's redirects
 # rendered as the file's tables, the ctl flags replacing the list, path-check naming the rule, a
 # preview of proposed rules through ctl and MCP that changes nothing, site_show listing the rules.

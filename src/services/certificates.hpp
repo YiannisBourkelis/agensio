@@ -3,10 +3,12 @@
 // (validate, health) share this code, so each says what the others do.
 #pragma once
 
+#include <ctime>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef AGENSIO_HAS_TLS
@@ -22,6 +24,14 @@ namespace agensio {
 // so what is said and what is answered agree.
 std::string certificate_gap(const std::vector<std::string>& server_names, const std::vector<std::string>& certificate);
 inline constexpr const char* kCertificateNamesFix = "use a certificate with every name of the site, or tls = \"auto\"";
+// What a certificate's dates say at `now` (RFC 5280 4.1.2.5: both ends count), in words that follow "the certificate": not
+// valid yet, or not any more; empty between the two. A visitor's browser refuses both. `automatic`: how the fix names the
+// other way, a site file's or a command's.
+struct CertificateDates {
+    const char* code = "";  // certificate_not_yet_valid, certificate_expired
+    std::string text, fix;
+};
+CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic = "tls = \"auto\"");
 
 #ifdef AGENSIO_HAS_TLS
 using CertificateSet = std::map<std::string, std::shared_ptr<asio::ssl::context>>;  // by "cert\nkey"
@@ -36,8 +46,9 @@ std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, con
 void isolate_certificates(Config& cfg, const Config* running, CertificateSet& out, const CertificateSet* previous,
                           const std::function<std::shared_ptr<asio::ssl::context>(const TlsConfig&, std::string&)>& load,
                           std::vector<std::string>& kept);
-// The sites whose own certificate, as loaded in `loaded`, does not name every name of theirs (certificate_names_missing).
-// Not an automatic one, which is ordered for all of them, nor a site whose pair is not in `loaded`.
+// The sites whose own certificate, as loaded in `loaded`, does not name every name of theirs (certificate_names_missing),
+// is not valid yet or has expired. Not an automatic one, which is ordered for all of them and renewed by the server, nor a
+// site whose pair is not in `loaded`.
 std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded);
 #endif
 // The certificate step without a server: each pair loaded as the start loads it (the alpha.64 report,

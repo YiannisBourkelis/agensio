@@ -203,8 +203,19 @@ site shop.example.com: the certificate does not name www.shop.example.com, so it
 ```
 
 `*.example.com` names `shop.example.com`, but neither `example.com` nor `www.shop.example.com`: a
-wildcard stands for one label (RFC 6125 6.4.3). `site-create` and `site-update` also say when the
-certificate has expired, as health does.
+wildcard stands for one label (RFC 6125 6.4.3).
+
+The same places say when the certificate's dates are wrong, one that is bought ahead of its first day or one that
+has run out (`certificate_not_yet_valid`, `certificate_expired`). Every visitor gets a certificate error then; the site
+is served all the same, and is right by itself when the first day comes. Since 0.1.0-alpha.170; before, nothing said a
+word of the first, and `agensio -t` and the error log none of the second.
+
+```
+site shop.example.com: the certificate is not valid before 2027-02-01 00:00 UTC, so visitors get a certificate error until then; fix: use the previous certificate until then, or tls = "auto"; if that time has passed, the server's clock is wrong
+```
+
+Put a new certificate in place of the old one on its first day, not before: the server loads a changed file
+within the hour (3.3), and does not wait for that day.
 
 ### 3.2 Who must be able to read them
 
@@ -310,10 +321,11 @@ mistaken for one in service.
 | Finding | Severity | Means | Do |
 |---|---|---|---|
 | `certificate_expired` | error | the certificate served has expired | automatic: see `acme_renewal_*`; your own: install a renewed one, `cert-renew` |
+| `certificate_not_yet_valid` | error | the first day of the certificate served is still to come: every visitor gets a certificate error until then (3.1) | your own: put the previous one back until that day; if the day has passed, or on an automatic site, correct the server's clock |
 | `certificate_expiring` | warn, error with `hsts` | your own certificate served expires within 14 days | renew it; the hourly check or `cert-renew` loads it |
 | `certificate_names_missing` | warn | your own certificate served does not name one of the site's names: that name's visitors get a certificate error, then `421` (3.1) | a certificate with every name of the site, or `tls = "auto"` |
 | `certificate_not_issued` | error | an automatic site still serves its placeholder | names resolving here, port 80 reachable; the acme lines of the error log |
-| `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected |
+| `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected; if the message says it is not valid yet, put the previous file back until its first day |
 | `certificate_watch_stalled` | warn | the hourly watch of the certificate files (3.3) has not run for two of its intervals, so a file renewed by another tool waits; for the server, not a site | `cert-renew NAME` loads a site's files now; a restart starts the watch again. A watch that stops is a bug: report it with the error log around its last run |
 | `acme_renewal_failed` | warn, error with `hsts` | the last automatic order failed, with the CA's message and when the next is tried (an hour later, then less and less often, once a day in the end) | correct what the CA says (DNS, port 80, a firewall, a CDN in front), then `cert-renew NAME` |
 | `acme_renewal_overdue` | error | a day past the renewal point (a third of the lifetime left), with the last failure | the same, now |
@@ -341,6 +353,9 @@ resolves here, port 80 closed by a firewall or a cloud security group, a CDN or 
 answering `/.well-known/acme-challenge/` itself, or the CA's rate limits (its message says
 which). On your own certificate, `certificate_not_loaded` says whether a renewed file is waiting
 and why.
+
+**Browsers say the certificate is not valid yet.** Your own certificate starts on a later day
+(`certificate_not_yet_valid`, 3.1), or the visitor's clock is behind.
 
 **certbot renewed, but the old certificate is still served.** The server loads it within the
 hour; `agensio ctl cert-renew NAME` loads it now and says what happened. If it answers that the

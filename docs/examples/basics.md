@@ -162,7 +162,8 @@ pair as the start does and names a site whose files do not load (missing, not PE
 not the certificate's): its file is set aside, or for a site of the main file the configuration is
 refused. The certificate must name every name in
 `server_name`: visitors of one it leaves out get a certificate error, then `421`, and `agensio -t`, the
-error log and health (`certificate_names_missing`) name it. The server checks the
+error log and health (`certificate_names_missing`) name it. They also say when the certificate has expired or is
+not valid yet, which every browser refuses: put a new one in place on its first day, not before. The server checks the
 files every hour and loads a renewed certificate by itself, without a reload; your ACME client's
 renewal hook can run `agensio ctl cert-renew example.com --yes` to load it at once. It reads the
 files as the account the server runs as, not as root, so a key only root can read works at start
