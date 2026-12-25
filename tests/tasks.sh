@@ -63,7 +63,7 @@ case "$*" in
 esac
 SH
 chmod 755 $RT/ruby $RT/gem $RT/bundle
-# The fake PHP 9.9 (2026-11-04, the grabloop.app report): a root-configured runtime whose command-line
+# The fake PHP 9.9 (2026-11-04, the Laravel report): a root-configured runtime whose command-line
 # binary reports what Laravel's tasks gave it; an FPM side that is never started.
 cat > $RT/php9.9 <<'SH'
 #!/bin/sh
@@ -439,7 +439,7 @@ check "a ledger entry with neither a site nor a file is pruned" "no" "$(grep -q 
 check "unsetting every variable removes the file and the answer says so" "yes no" "$(ctl site-env-set r1.test --unset DATABASE_URL --unset SECRET_KEY_BASE --yes --reason empty > $T/out; j '"yes" if d["removed"].endswith("r1.test.env") and "no variables left" in d["done"][0] else d') $([ -e $T/env/r1.test.env ] && echo yes || echo no)"
 check "health: no PHP finding and no unreadable-files finding for the rails sites (nothing is served from their root); the site file names app = rails" "no yes" "$(ctl health | grep -q 'php_tmp_missing\|pools_stale\|files_unreadable' && echo yes || echo no) $(grep -q '^app = "rails"' $T/sites.d/r1.test.toml && echo yes)"
 
-# Laravel's tasks on a php site (2026-11-04, the grabloop.app report): in the release that holds artisan,
+# Laravel's tasks on a php site (2026-11-04, the Laravel report): in the release that holds artisan,
 # the nearest from served_dir up, with the site's own PHP version's command-line binary, as its account.
 LV=$T/www/lv.test
 out=$(ctl site-create --domain lv.test --app php --root $LV --served-dir releases/r1/public --user r9 --php-socket unix:$T/run/lv.sock --https none --listen-plain 127.0.0.1:18399 --yes --reason laravel)
@@ -469,18 +469,18 @@ check "the task list names the link too" "yes" "$(ctl site-tasks lv.test > $T/ou
 ctl site-update lv.test --served-dir releases/r2/public --yes --reason back > /dev/null; approve > /dev/null
 rm $LV/current
 
-# A Laravel site's own .env (2026-11-04, the grabloop.app answer): env_file names it; site_env_set writes it
+# A Laravel site's own .env (2026-11-04, the Laravel answer): env_file names it; site_env_set writes it
 # root's with the site's group, 0640, every other line kept; site_env shows names and lengths, no value.
-printf '# mine\nAPP_NAME=Grab\nDB_PASSWORD=old\n' > $LV/shared/.env; chown r9:r9 $LV/shared/.env; chmod 600 $LV/shared/.env
+printf '# mine\nAPP_NAME=Shop\nDB_PASSWORD=old\n' > $LV/shared/.env; chown r9:r9 $LV/shared/.env; chmod 600 $LV/shared/.env
 check "site-env on a php site without env_file is refused with the way" "yes" "$(ctl site-env lv.test > $T/out 2>&1; grep -q 'names no env_file' $T/out && echo yes)"
 ctl site-update lv.test --env-file shared/.env --yes --reason env > /dev/null
 ctl site-env-set lv.test --set APP_DEBUG=false --generate APP_KEY --yes --reason env > $T/out
 check "site-env-set writes the site's .env: root's, the site's group, 0640; the other lines kept; APP_KEY in Laravel's form; no value in the answer; optimize named" \
   "True root $(id -gn r9) 640 yes APP_KEY 51 no yes" \
-  "$(j 'd["ok"]') $(stat -c '%U %G %a' $LV/shared/.env) $(grep -q '^# mine$' $LV/shared/.env && grep -q '^APP_NAME=Grab$' $LV/shared/.env && grep -q '^DB_PASSWORD=old$' $LV/shared/.env && grep -q '^APP_DEBUG=false$' $LV/shared/.env && echo yes) $(j '",".join(d["generated"])') $(sed -n 's/^APP_KEY=//p' $LV/shared/.env | tr -d '\n' | wc -c) $(grep -q 'base64:\|=old' $T/out && echo yes || echo no) $(j '"yes" if "optimize" in d["next_steps"][0] else d.get("next_steps")')"
+  "$(j 'd["ok"]') $(stat -c '%U %G %a' $LV/shared/.env) $(grep -q '^# mine$' $LV/shared/.env && grep -q '^APP_NAME=Shop$' $LV/shared/.env && grep -q '^DB_PASSWORD=old$' $LV/shared/.env && grep -q '^APP_DEBUG=false$' $LV/shared/.env && echo yes) $(j '",".join(d["generated"])') $(sed -n 's/^APP_KEY=//p' $LV/shared/.env | tr -d '\n' | wc -c) $(grep -q 'base64:\|=old' $T/out && echo yes || echo no) $(j '"yes" if "optimize" in d["next_steps"][0] else d.get("next_steps")')"
 ctl site-env lv.test > $T/out
 check "site-env lists the .env's names with their lengths, no value, and names optimize" "APP_NAME,DB_PASSWORD,APP_DEBUG,APP_KEY 51 no yes" \
-  "$(j '",".join(v["name"] for v in d["variables"]) + " " + str(int([v for v in d["variables"] if v["name"] == "APP_KEY"][0]["length"]))') $(grep -q 'base64:\|"old"\|Grab' $T/out && echo yes || echo no) $(j '"yes" if "optimize" in d["hint"] else d["hint"]')"
+  "$(j '",".join(v["name"] for v in d["variables"]) + " " + str(int([v for v in d["variables"] if v["name"] == "APP_KEY"][0]["length"]))') $(grep -q 'base64:\|"old"\|Shop' $T/out && echo yes || echo no) $(j '"yes" if "optimize" in d["hint"] else d["hint"]')"
 check "the site's account reads its .env and cannot write it in place" "yes no" "$(su -s /bin/sh r9 -c "cat $LV/shared/.env" > /dev/null 2>&1 && echo yes) $(su -s /bin/sh r9 -c "echo x >> $LV/shared/.env" 2>/dev/null && echo yes || echo no)"
 # A dry run writes nothing (the alpha.125 report: site_env_set read no dry_run, and the gate let the dry
 # run through unapproved, so it wrote the file), and a change its dry run refuses is answered at once,
@@ -535,7 +535,7 @@ print(" ".join(out))
 PYT
 ) $(cmp -s $T/env.before $LV/shared/.env && echo same) $(waiting)"
 
-# The scheduler (2026-11-04, the grabloop.app answer): the timer asks for schedule_run with --scheduled;
+# The scheduler (2026-11-04, the Laravel answer): the timer asks for schedule_run with --scheduled;
 # it holds no task slot, is skipped while a task runs, keeps the deploy's output, and the audit log
 # names it only when its outcome changes.
 ctl site-task lv.test schedule_run --scheduled --yes --reason scheduler > $T/out

@@ -1218,12 +1218,12 @@ access = "/var/log/agensio/access.log"   # its directory's sites/ holds the site
 ```
 
 ```toml
-# /etc/agensio/sites.d/grabloop.app.toml
+# /etc/agensio/sites.d/example.com.toml
 [[site]]
-server_name = ["grabloop.app", "www.grabloop.app"]
-root = "/var/www/grabloop.app/web"
+server_name = ["example.com", "www.example.com"]
+root = "/var/www/example.com/web"
 tls = "auto"
-access_log = "/var/log/agensio/sites/grabloop.app.log"
+access_log = "/var/log/agensio/sites/example.com.log"
 access_log_exclude_paths = [
     "/api/notices/",   # every copy of the app fetches it daily; the privacy notice promises no record
     "/healthz",        # the load balancer's probe every 10 s
@@ -1237,7 +1237,7 @@ where the client's address would be. The paths are matched on the cleaned path, 
 judges, so `/api/notices/../../wp-login.php` is logged as the login attempt it is. A login path, a
 path behind a `[[site.auth]]` password and one an `[[site.access]]` rule restricts cannot be
 excluded: the fail2ban jails count those, and the load says which rule is in the way. Every hour
-agensio deletes the site's rotated files that hold a line older than 7 days (`grabloop.app.log.7.gz`
+agensio deletes the site's rotated files that hold a line older than 7 days (`example.com.log.7.gz`
 and older); the current file is logrotate's, rotated daily. The days need the site's own log in
 `sites/` beside `[log] access`, as a managed site with its own account has. The application keeps
 whatever it logs itself; agensio's keys cover agensio's logs. Lines written before a path was
@@ -1246,11 +1246,11 @@ excluded stay until their file goes.
 **Check it.**
 
 ```sh
-curl -s -o /dev/null https://grabloop.app/api/notices/1.json
-sleep 1; grep -c '/api/notices/' /var/log/agensio/sites/grabloop.app.log   # 0: no line for it
-agensio ctl path-check grabloop.app /api/notices/1.json                   # what answers it: unchanged
+curl -s -o /dev/null https://example.com/api/notices/1.json
+sleep 1; grep -c '/api/notices/' /var/log/agensio/sites/example.com.log   # 0: no line for it
+agensio ctl path-check example.com /api/notices/1.json                    # what answers it: unchanged
 agensio ctl health                                                         # access_log_excluded names the paths
-ls /var/log/agensio/sites/grabloop.app.log*                                # within the hour: nothing past .6.gz
+ls /var/log/agensio/sites/example.com.log*                                 # within the hour: nothing past .6.gz
 ```
 
 **On a managed site.** Both are fields of `site-update` (and `site-create`); adding or widening a
@@ -1258,8 +1258,8 @@ path, or setting or lowering the days, waits for a person's approval, since less
 lines do not come back:
 
 ```sh
-agensio ctl site-update grabloop.app --access-log-exclude /api/notices/ --access-log-exclude /healthz --access-log-keep-days 7 --yes --reason "privacy notice"
-agensio ctl site-update grabloop.app --no-access-log-exclude --access-log-keep-days none --yes --reason "logs as before"   # does not wait
+agensio ctl site-update example.com --access-log-exclude /api/notices/ --access-log-exclude /healthz --access-log-keep-days 7 --yes --reason "privacy notice"
+agensio ctl site-update example.com --no-access-log-exclude --access-log-keep-days none --yes --reason "logs as before"   # does not wait
 ```
 
 **MCP:** `site_update` with `access_log_exclude_paths` (the list sent whole) and

@@ -2698,7 +2698,7 @@ void ControlHandler::site_files(Stream& s, std::string_view name, const json::Va
             else if (cur["exists"].boolean()) diff = "the file there is not shown (binary, or larger than " + std::to_string(files::kContentMax / 1024) + " KB); its new text:\n" + control::unified_diff("", after, 0);
             else diff = control::unified_diff("", after, 0);
             // A credential file's diff shows no value, its context lines included: the preview is kept
-            // with the waiting change, which approvals_list hands to any admin client (the grabloop.app
+            // with the waiting change, which approvals_list hands to any admin client (the Laravel
             // report: DB_PASSWORD stood in the context of a .env edit).
             if (r["secured"].boolean() && new_is_text) {
                 const std::string_view before = cur["text"].is_string() ? cur["text"].str() : std::string_view();
@@ -2805,7 +2805,7 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         return answer(409, json::Value::object().set("error", "the site has no directory a task can run in" + (why.empty() ? std::string() : ": " + why))
                                .set("hint", "the site's root is the project directory tasks run in; site_update sets it"));
     // Where and with what it runs: Laravel's rows in the release that holds artisan, with the site's own
-    // PHP version's command-line binary (the grabloop.app report); every other row in the project.
+    // PHP version's command-line binary (the Laravel report); every other row in the project.
     const control::TaskSetup setup = control::task_setup(cfg, *site, *row);
     if (!setup.error.empty()) {
         json::Value f = json::Value::object().set("error", setup.error).set("task", task);
@@ -2830,7 +2830,7 @@ void ControlHandler::site_task(Stream& s, std::string_view name, const json::Val
         if (approving_ && sitebinary::valid_sha256(body.get("binary_sha256"))) approved_sha256 = std::string(body.get("binary_sha256"));
         else if (const auto b = control::BinaryLedger(control::binary_ledger_path(cfg)).find(key)) approved_sha256 = b->sha256;
     }
-    // The site's scheduler timer (2026-11-04, the grabloop.app answer): schedule_run every minute, quietly.
+    // The site's scheduler timer (2026-11-04, the Laravel answer): schedule_run every minute, quietly.
     // It holds no task slot, so a deploy's migrate is never refused for it, and is skipped while a task
     // runs on the site or the previous minute's still runs; its runs are kept apart from the deploy's
     // output, and the audit log names them only when their outcome changes.
@@ -3212,7 +3212,7 @@ void ControlHandler::site_service(Stream& s, std::string_view name, bool logs, s
         return;
     }
     const std::string key = site->server_names.front();
-    // A Laravel site (2026-11-04, the grabloop.app answer): its scheduler, so whoever looks knows one
+    // A Laravel site (2026-11-04, the Laravel answer): its scheduler, so whoever looks knows one
     // exists before making another: agensio's timer as installed, any cron line that runs schedule:run
     // for the site, and the runs agensio recorded.
     if (schedule_app(site->app) && !logs) {
@@ -4168,7 +4168,7 @@ void ControlHandler::run_approved(std::shared_ptr<std::vector<std::string>> ids,
                 p->state = p->status >= 200 && p->status < 300 ? control::PendingChange::State::done : control::PendingChange::State::failed;
                 p->finished = at;
                 // A batch stops at its first failure: the changes approved after it in the same code are
-                // not run (the grabloop.app answer: a deploy queues the install, the switch to it and the
+                // not run (the Laravel answer: a deploy queues the install, the switch to it and the
                 // deletes of older releases together, and a switch after a failed install serves a release
                 // that is not there).
                 if (p->state == control::PendingChange::State::failed)

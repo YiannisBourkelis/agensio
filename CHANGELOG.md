@@ -633,13 +633,13 @@
   managed site whose root additions file (`sites.d/<domain>.root.toml`) does not load, or holds a
   `[[location]]` that does not, is set aside, and `site_file_held_back` said to run `agensio ctl
   site-update <site> --yes`. That renders the managed file again and never writes the additions
-  file, root's own, so the site stayed down whatever the agent did: the test VPS's
-  `mayday.grbytes.com` after the upgrade to alpha.161, a location of its additions file still
-  holding `add_headers`. The fix now names the file, says root changes what the error names there
-  and then runs `agensio -t` and `agensio reload`, and that a response field or anything else a field
-  of the site covers goes through `site_update` once the site loads, since the additions file holds
-  `[[location]]` tables only. A site file written by hand gets the same fix when its additions file
-  is the cause. Found on the test VPS after the alpha.161 upgrade.
+  file, root's own, so the site stayed down whatever the agent did: a site of the test VPS after the
+  upgrade to alpha.161, a location of its additions file still holding `add_headers`. The fix now
+  names the file, says root changes what the error names there and then runs `agensio -t` and
+  `agensio reload`, and that a response field or anything else a field of the site covers goes
+  through `site_update` once the site loads, since the additions file holds `[[location]]` tables
+  only. A site file written by hand gets the same fix when its additions file is the cause. Found on
+  the test VPS after the alpha.161 upgrade.
 - **Corrected in alpha.161's entries** (the upgrade of the test VPS). What an upgrade changes named a
   hand-written site file and a managed file's `rules.cache`, and not a root additions file holding
   `add_headers`, `hashed_names` or `add_headers_hashed`: its managed site is set aside at the restart
@@ -3450,7 +3450,7 @@
 
 ## 0.1.0-alpha.128 (2026-11-05)
 
-- **Fewer records of a site: `access_log_exclude_paths` and `access_log_keep_days`** (grabloop.app's
+- **Fewer records of a site: `access_log_exclude_paths` and `access_log_keep_days`** (a Laravel site's
   request, the owner's design; `docs/configuration.md` 8b). A site whose privacy notice promises that
   some requests leave no record, or that its logs go after a week, says so in two site keys:
   - `access_log_exclude_paths = ["/api/notices/", "/healthz"]`: a request under one of the paths
@@ -3645,7 +3645,7 @@
 ## 0.1.0-alpha.124 (2026-11-04)
 
 - **Fix: no value of a credential file leaves the server through a preview, a dry run or a result**
-  (the grabloop.app report). An edit of `shared/.env` answered a diff whose three context lines
+  (the Laravel report). An edit of `shared/.env` answered a diff whose three context lines
   carried `DB_PASSWORD`, and the same diff was the approval's preview, which `approvals_list` hands to
   any admin client, so even a `.env` the owner wrote from the server's terminal reached an agent that
   listed the approvals; and every approved write or edit answered the previous file whole, kept as
@@ -3654,13 +3654,13 @@
   each value's length (`DB_PASSWORD=<16 bytes>`) and only the lengths of any other, context lines
   included, and no write or edit answers a file's text. Rotate a secret that was in a `.env` edited
   or written through the tools since 0.1.0-alpha.120.
-- **Changes approved together stop at the first that fails** (the grabloop.app answer). A deploy
+- **Changes approved together stop at the first that fails** (the Laravel answer). A deploy
   queues the install of a release, the switch to it and the deletes of older releases, and one code
   approves them; if the install failed, the switch ran anyway and the site served a release that was
   not there. The changes after a failed one are now `skipped`, not run, each naming the change that
   failed, and the server runs the changes of one code in the order they were queued, whatever order
   the client sends their ids in.
-- **Laravel's tasks** (the grabloop.app report): `site_task` has artisan's own commands for
+- **Laravel's tasks** (the Laravel report): `site_task` has artisan's own commands for
   `app = "laravel"` and for a Laravel application on `app = "php"`: `migrate_force`, `optimize`,
   `optimize_clear`, `storage_link`, `queue_restart`, `schedule_run` and `queue_work_once`, each a fixed
   argv. They run as the site's account in the directory that holds `artisan`, the nearest from
@@ -3685,7 +3685,7 @@
   helper, every other line kept, the file root's with the group PHP runs the site as, `0640`, so the
   application reads it and cannot change it in place; `generate: ["APP_KEY"]` writes Laravel's key.
   Managed field `env_file`, `agensio ctl site-update --env-file`.
-- **SSH private keys are credentials of the file tools** (the grabloop.app report: a deploy key named
+- **SSH private keys are credentials of the file tools** (the Laravel report: a deploy key named
   `shared/deploy_key` was listed and read with no approval). Anything below `.ssh/` and the private
   keys' own names (`id_rsa`, `id_ecdsa`, `id_ed25519` and their kin, never the `.pub`) count as
   credentials like a `.env`; a file whose first line is a private key's (PEM or PuTTY) does too,
@@ -5108,7 +5108,7 @@
   `docs/configuration.md` 4c.
 - **A site change's next steps judge the jail as health does** (the same report). With the installed
   jail differing from the rendering in comment lines only (`installed_jail: comments`), `agensio ctl
-  site-update ag4.edoc.gr --set pm=ondemand` answered that the jail was "older than this change",
+  site-update ag4.example.com --set pm=ondemand` answered that the jail was "older than this change",
   with the re-render and reload line, for a change of the PHP process manager. alpha.96 taught health
   and `protection_show` the comment-blind comparison and missed this third reader. The step is now
   `control::protection_steps`, a pure function over the installed files that compares them as health

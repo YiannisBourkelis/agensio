@@ -74,7 +74,7 @@ check "an edit's dry run: the diff (the line gone, the one in its place), the ve
 ctl site-file-write a.test index.html $T/page.html --overwrite --yes --reason "same" > $T/out
 check "a write of the file's own text: unchanged, no diff, not pending, nothing queued, the file untouched" "True no change yes 0 hello" \
   "$(j 'd["unchanged"]') $(j 'd["diff"].strip()') $(j '"yes" if not d.get("pending") and not d.get("needs_approval") else d') $(curl -sS --unix-socket $CS http://control/v1/approvals | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["waiting"]))') $(grep -o 'hello' $A/index.html)"
-# A private key under a name no rule knows (2026-11-04, the grabloop.app report: shared/deploy_key was
+# A private key under a name no rule knows (2026-11-04, the Laravel report: shared/deploy_key was
 # read with no approval): written 0600 with a preview of lengths only; its first read answers nothing of
 # it and remembers it, the next waits for approval and is handed out once.
 printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAkeymaterial\n-----END OPENSSH PRIVATE KEY-----\n' > $T/key
@@ -96,7 +96,7 @@ OID=$(j 'd["id"]')
 approve $OID > /dev/null
 check "a secret is handed out to the account that asked: another admin account (the server's) gets a note and is audited, the requester gets the content" "no yes yes yes" \
   "$(su -s /bin/sh agensio -c "curl -sS --unix-socket $CS http://control/v1/approvals/$OID" > $T/other; grep -q keymaterial $T/other && echo yes || echo no) $(grep -q 'to the account that asked for it (uid 0)' $T/other && echo yes) $(grep -q "approvals/$OID: secret not handed out: uid 0 asked for it" $T/logs/audit.log && echo yes) $(curl -sS --unix-socket $CS http://control/v1/approvals/$OID | grep -q keymaterial && echo yes)"
-# An approved batch stops at its first failure (the grabloop.app answer: a deploy queues the install, the
+# An approved batch stops at its first failure (the Laravel answer: a deploy queues the install, the
 # switch and the deletes together, and a failed install must not be followed by the switch). The write
 # is bound to its file being absent; the file appears before the approval, so the write fails, and the
 # directory queued after it is not made.
@@ -130,7 +130,7 @@ printf 'API_TOKEN=t0ps3cret\n' > $T/env
 ctl site-file-write a.test .env $T/env --yes --reason "token" > /dev/null; approve > /dev/null
 check "a credential file is t1's, 0600" "t1 600" "$(stat -c '%U %a' $A/.env)"
 # No value of a credential file leaves the server through a preview, a dry run or a result (the
-# grabloop.app report: an edit's diff showed DB_PASSWORD from its context lines, and an approved write
+# Laravel report: an edit's diff showed DB_PASSWORD from its context lines, and an approved write
 # answered the previous file whole, which approvals_list hands to any admin client).
 printf 'APP_DEBUG=false\nDB_PASSWORD=dbs3cr3t\n' > $T/env2
 ctl site-file-write a.test .env.app $T/env2 --yes --reason "app env" > $T/out

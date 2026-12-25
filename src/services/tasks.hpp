@@ -155,7 +155,7 @@ struct Context {
     std::string runtime_dir;  // [control] runtimes.<row.runtime>
     // The interpreter itself, when it is not runtime_dir/program: a PHP site's own version's
     // command-line binary (php::Runtime::cli, /usr/bin/php8.5), never the host's default php
-    // (the grabloop.app report). The interpreter rule (trusted_program) applies to it the same.
+    // (the Laravel report). The interpreter rule (trusted_program) applies to it the same.
     std::string program;
     std::string root;         // the site's directory: the working directory
     std::string home;         // the account's home (<state_dir>/<account>); TMPDIR is its tmp/

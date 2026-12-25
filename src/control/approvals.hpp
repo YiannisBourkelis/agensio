@@ -130,7 +130,7 @@ std::string url_host(std::string_view url);
 // @@ -l,s +l,s @@), at most `max_lines` lines of it with the count of the rest; a file replaced
 // beyond a few thousand edits is shown as its new text instead.
 std::string unified_diff(std::string_view before, std::string_view after, std::size_t max_lines);
-// A credential file's diff as anyone may see it (the grabloop.app report, 2026-11-03: the context
+// A credential file's diff as anyone may see it (the Laravel report, 2026-11-03: the context
 // lines of a .env edit carried DB_PASSWORD to the agent): every line of the file, context included,
 // shows no value. env_like: the names and the '=' stay, each value becomes "<N bytes>"; otherwise each
 // line becomes "<N bytes>". A comment keeps a name only when it is one of `names` (env_names of the

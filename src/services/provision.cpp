@@ -887,7 +887,7 @@ json::Value env_op(const json::Value& req, const Config& cfg) {
     const SiteConfig* site = control::find_site(fresh, name);
     if (!site) return fail("no site " + name + " in the configuration on disk");
     const std::string dir = appenv::dir_of(cfg.config_path);
-    // A Laravel site (2026-11-04, the grabloop.app answer): its own .env where env_file says, root's with
+    // A Laravel site (2026-11-04, the Laravel answer): its own .env where env_file says, root's with
     // the group PHP runs the site's pool as, 0640; the account and the group from the system, the path
     // from the site on disk, nothing of either from the server.
     if (schedule_app(site->app)) {
@@ -1044,7 +1044,7 @@ std::string read_small_file(const std::string& path, std::size_t max) {
     return text;
 }
 
-// The cron lines that run a Laravel site's scheduler (2026-11-04, the grabloop.app answer: the agent
+// The cron lines that run a Laravel site's scheduler (2026-11-04, the Laravel answer: the agent
 // must know one exists before it makes another): the account's own crontab, /etc/crontab and
 // /etc/cron.d, a line not a comment that runs schedule:run and names the site's project directory (in
 // the account's own crontab, any such line when the account has no other Laravel site). Named by file
@@ -1120,7 +1120,7 @@ json::Value app_check(const Config& cfg) {
     };
     std::vector<Watched> sites;
     std::vector<std::string> units;
-    std::vector<const SiteConfig*> laravel;  // the Laravel sites, whose scheduler is looked at too (the grabloop.app answer)
+    std::vector<const SiteConfig*> laravel;  // the Laravel sites, whose scheduler is looked at too (the Laravel answer)
     for (const auto& s : fresh.sites) {
         std::string why;
         if (s.server_names.empty()) continue;

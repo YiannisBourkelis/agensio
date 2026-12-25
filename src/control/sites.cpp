@@ -2554,7 +2554,7 @@ std::string agensio_binary() {
     return path;
 }
 
-// The Laravel scheduler (2026-11-04, the grabloop.app report): a timer that every minute starts a
+// The Laravel scheduler (2026-11-04, the Laravel report): a timer that every minute starts a
 // oneshot service, which asks agensio over its control socket to run the site task schedule_run. The
 // task runner resolves the live release and the site's PHP version at each run, so nothing in the
 // units names a release and a switch needs nothing of root; root installs them once. The service

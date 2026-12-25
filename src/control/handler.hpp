@@ -311,7 +311,7 @@ private:
         bool cut = false;  // the task kept less than it printed
     };
     std::map<std::string, TaskOutput> last_output_;
-    // The Laravel scheduler's runs (2026-11-04, the grabloop.app answer): schedule_run asked every
+    // The Laravel scheduler's runs (2026-11-04, the Laravel answer): schedule_run asked every
     // minute by the site's timer (--scheduled). Kept apart from last_output_ so a deploy's task output
     // survives; worker 0, gone at a restart.
 public:

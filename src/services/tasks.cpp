@@ -310,7 +310,7 @@ const std::vector<Family>& families() {
         {"django", kDjangoEnv, kDjangoSecrets},
         {"wagtail", kDjangoEnv, kDjangoSecrets},
         {"node", kNodeEnv, kNodeSecrets},
-        // Laravel (2026-11-04, the grabloop.app report): the application reads its own .env, so the
+        // Laravel (2026-11-04, the Laravel report): the application reads its own .env, so the
         // tasks need no variables of agensio's; what artisan may write that is a credential.
         {"laravel", {}, {".env", ".env.*", "storage/*.key", "database/*.sqlite"}},
         // Laravel Rust and Laravel Go: what their units set (docs/design-site-operations.md 28.5), the site's environment
@@ -494,7 +494,7 @@ const std::vector<Row>& rows() {
          "python3", "python3", {{"{venv}/bin/wagtail"}, {"start"}, {"{project}"}, {"."}}, {}, {}, false, true, 300,
          {{"{venv}/bin/wagtail", "install Wagtail into the site's virtualenv first: pip_install with packages \"wagtail\""}},
          {{"manage.py", "wagtail start wrote no manage.py; the output says why"}}, nullptr, nullptr, 0640, {}, true, "{venv}/bin/python"},
-        // Laravel (2026-11-04, the grabloop.app report): artisan's own commands, fixed, as the site's
+        // Laravel (2026-11-04, the Laravel report): artisan's own commands, fixed, as the site's
         // account in the directory that holds artisan (a release below the project, found from
         // served_dir), with the site's own PHP version; never a command the release declares.
         {"laravel", "migrate_force", "Runs the pending database migrations (php artisan migrate --force): after a release with new migrations.",
@@ -566,7 +566,7 @@ std::string_view base_of(std::string_view app) noexcept {
     if (app == "redmine") return "rails";
     if (app == "wagtail") return "django";
     // A Laravel application served as app = "php" (served_dir on a release, shared/ beside the
-    // releases; the grabloop.app report) has Laravel's rows: each needs an artisan file, so a site
+    // releases; the Laravel report) has Laravel's rows: each needs an artisan file, so a site
     // that is no Laravel application is refused by the row's need, never run.
     if (app == "php") return "laravel";
     // Laravel Rust and Laravel Go run the same commands of their binaries.
@@ -643,7 +643,7 @@ json::Value catalog(std::string_view app, const CatalogContext* ctx) {
             // No interpreter: the site's own binary (docs/design-site-operations.md 28.4), whose check is its checksum.
             item.set("program", "the site's binary (its entry), run as the site's account; a binary no person approved waits for one's code first");
         } else if (ctx && std::string_view(r.runtime) == "php" && ctx->php_program.empty()) {
-            // The site's PHP version has no command-line binary: what root installs (the grabloop.app report).
+            // The site's PHP version has no command-line binary: what root installs (the Laravel report).
             json::Value in = json::Value::object().set("ok", false).set("error", ctx->php_problem);
             if (!ctx->php_run_as_root.empty()) in.set("run_as_root", ctx->php_run_as_root);
             item.set("interpreter", std::move(in));

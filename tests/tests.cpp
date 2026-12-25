@@ -2118,13 +2118,13 @@ static void test_listen_canonical() {
     fs::remove_all(dir);
 }
 
-// A Laravel application's .env through site_env and site_env_set (2026-11-04, the grabloop.app answer):
+// A Laravel application's .env through site_env and site_env_set (2026-11-04, the Laravel answer):
 // names, lengths and fingerprints read, values written without passing through an agent, every other
 // line kept, quoting as phpdotenv reads it, APP_KEY in Laravel's form, the file reached without a
 // symlink and written root's with the site's group (here the test's own account), 0640.
 static void test_dotenv() {
     namespace fs = std::filesystem;
-    const std::string text = "# grabloop\nAPP_NAME=Grab\nAPP_KEY=\nexport DB_PASSWORD='s3 cr3t'\nMAIL_FROM=\"a@b.c\" # inline\nMULTI=\"line\none\"\n\n";
+    const std::string text = "# example\nAPP_NAME=Shop\nAPP_KEY=\nexport DB_PASSWORD='s3 cr3t'\nMAIL_FROM=\"a@b.c\" # inline\nMULTI=\"line\none\"\n\n";
     const auto lines = dotenv::parse(text);
     std::map<std::string, std::string> v;
     std::size_t unreadable = 0;
@@ -2132,7 +2132,7 @@ static void test_dotenv() {
         if (l.assignment && l.readable) v[l.name] = l.value;
         if (l.assignment && !l.readable) ++unreadable;
     }
-    CHECK(v["APP_NAME"] == "Grab" && v["APP_KEY"].empty() && v["DB_PASSWORD"] == "s3 cr3t" && v["MAIL_FROM"] == "a@b.c" && unreadable == 1);
+    CHECK(v["APP_NAME"] == "Shop" && v["APP_KEY"].empty() && v["DB_PASSWORD"] == "s3 cr3t" && v["MAIL_FROM"] == "a@b.c" && unreadable == 1);
     std::string out;
     CHECK(dotenv::render_value("plain-Value_1.2:3@x/y+z=", out).empty() && out == "plain-Value_1.2:3@x/y+z=");
     CHECK(dotenv::render_value("with space $HOME", out).empty() && out == "'with space $HOME'");
@@ -2147,7 +2147,7 @@ static void test_dotenv() {
     ch.generate.push_back("APP_KEY");   // empty counts as missing
     ch.generate.push_back("APP_NAME");  // present: kept
     const dotenv::Result r = dotenv::apply(text, ch);
-    CHECK(r.error.empty() && r.text.find("# grabloop\nAPP_NAME=Grab\n") == 0 && r.text.find("\nexport DB_PASSWORD=n3w\n") != std::string::npos &&
+    CHECK(r.error.empty() && r.text.find("# example\nAPP_NAME=Shop\n") == 0 && r.text.find("\nexport DB_PASSWORD=n3w\n") != std::string::npos &&
           r.text.find("MAIL_FROM") == std::string::npos && r.text.find("\nAPP_DEBUG=false\n") != std::string::npos && r.text.find("MULTI=\"line\none\"") != std::string::npos &&
           r.text.find("\nAPP_KEY=base64:") != std::string::npos && r.generated == std::vector<std::string>{"APP_KEY"} && r.kept == std::vector<std::string>{"APP_NAME"});
     appenv::Change multi;
@@ -4678,7 +4678,7 @@ static void test_served_dir() {
         CHECK(mc.sites[0].root == project + "/public" && mc.sites[0].project_root == project);
         CHECK(apply(R"({"served_dir":""})").empty() && spec.served_dir.empty() && control::render_site(spec, "x").find("served_dir") == npos);
     }
-    // Laravel's tasks (the grabloop.app report): offered to app = "laravel" and to app = "php", never to
+    // Laravel's tasks (the Laravel report): offered to app = "laravel" and to app = "php", never to
     // WordPress; a fixed argv of artisan; run in the directory that holds artisan, the nearest one from
     // served_dir up to the project (a release below it), with the site's own PHP command-line binary.
     {
@@ -6290,11 +6290,11 @@ static void test_appenv() {
     CHECK(check_value("").empty() && check_value("postgres://u:p@h/db?x=1&y=$z").empty() && check_value("caf\xc3\xa9 \xe2\x82\xac").empty());
     for (const char* bad : {"a\nb", "a\tb", "a\rb", "\xff", "\xc3", "\xc0\xaf"}) CHECK(!check_value(bad).empty());
     CHECK(!check_value(std::string(kMaxValue + 1, 'x')).empty() && check_value(std::string(kMaxValue, 'x')).empty());
-    CHECK(valid_site("ag6.edoc.gr") && valid_site("localhost") && !valid_site("*") && !valid_site("../x") && !valid_site("a/b") && !valid_site(".x") && !valid_site("A.test"));
+    CHECK(valid_site("ag6.example.com") && valid_site("localhost") && !valid_site("*") && !valid_site("../x") && !valid_site("a/b") && !valid_site(".x") && !valid_site("A.test"));
     // Render and parse are each other's inverse, in systemd's syntax.
     const std::vector<Var> vars = {{"A", "plain"}, {"B", "with \"quotes\" and \\ and $HOME and `id`"}, {"C", ""}, {"D", "  spaced  "}, {"E", "caf\xc3\xa9'"}};
-    const std::string text = render(vars, "ag6.edoc.gr");
-    CHECK(text.find("# The application environment of site ag6.edoc.gr") == 0 && text.find("B=\"with \\\"quotes\\\" and \\\\ and \\$HOME and \\`id\\`\"\n") != std::string::npos);
+    const std::string text = render(vars, "ag6.example.com");
+    CHECK(text.find("# The application environment of site ag6.example.com") == 0 && text.find("B=\"with \\\"quotes\\\" and \\\\ and \\$HOME and \\`id\\`\"\n") != std::string::npos);
     std::vector<Var> back;
     std::string why;
     CHECK(parse(text, back, why) && back.size() == vars.size());
@@ -13233,7 +13233,7 @@ static void test_site_files() {
                           "var/app.db", "config/credentials/production.key", "config/credentials/x"})
         CHECK(files::secret_path(s, secrets));
     for (const char* s : {"index.html", "wp-config.php.txt", "envelope.txt", "keyboard.css", "db.sql.txt", ".gitignore", "credentials.html"}) CHECK(!files::secret_path(s, secrets));
-    // SSH keys (2026-11-04, the grabloop.app report: a deploy key named shared/deploy_key was read with no
+    // SSH keys (2026-11-04, the Laravel report: a deploy key named shared/deploy_key was read with no
     // approval): below .ssh/, the private keys' own names; a public key is no secret; a file whose first
     // line is a private key's header is one whatever its name.
     for (const char* s : {".ssh/id_ed25519", "shared/.ssh/config", "shared/id_rsa", "id_ecdsa", "keys/id_ed25519_sk", "id_dsa"}) CHECK(files::secret_path(s, secrets));
@@ -13251,7 +13251,7 @@ static void test_site_files() {
     CHECK(control::unified_diff("a\nb\nc\n", "a\nB\nc\n", 0) == "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n");
     CHECK(control::unified_diff("", "x\ny\n", 0) == "@@ -0,0 +1,2 @@\n+x\n+y\n");
     CHECK(control::unified_diff("same\n", "same\n", 0) == "no change\n");
-    // A credential file's diff shows no value, context lines included (the grabloop.app report: an edit
+    // A credential file's diff shows no value, context lines included (the Laravel report: an edit
     // of shared/.env showed DB_PASSWORD three lines above the change). An env-like file keeps its names
     // and each value's length; any other credential file (a key, wp-config.php) only the lengths.
     {

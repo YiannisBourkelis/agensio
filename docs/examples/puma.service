@@ -2,7 +2,7 @@
 # (roadmap F14, docs/design-site-operations.md section 5). `agensio ctl site-unit NAME --raw`
 # renders this unit for a site with its values and the Ruby of [control] runtimes filled in;
 # this file is the same unit by hand. Replace ag5 (the site's account,
-# its `user`), the application's directory (the site's `root`), ag5.edoc.gr in the
+# its `user`), the application's directory (the site's `root`), ag5.example.com in the
 # environment file's name (the site's first host name) and 127.0.0.1:3000 (the site's
 # `upstream`), then, as root:
 #   cp puma.service /etc/systemd/system/agensio-app-ag5.service
@@ -24,12 +24,12 @@ After=network.target
 [Service]
 User=ag5
 Group=ag5
-WorkingDirectory=/var/www/ag5.edoc.gr/app
+WorkingDirectory=/var/www/ag5.example.com/app
 Environment=RAILS_ENV=production HOME=/var/lib/agensio/ag5 TMPDIR=/var/lib/agensio/ag5/tmp LANG=C.UTF-8
 Environment=BUNDLE_PATH=vendor/bundle BUNDLE_WITHOUT=development:test RAILS_LOG_TO_STDOUT=1
 Environment=GEM_HOME=/var/lib/agensio/ag5/gems GEM_PATH=/var/lib/agensio/ag5/gems
 Environment=PATH=/usr/bin:/usr/local/bin:/bin
-EnvironmentFile=-/etc/agensio/env/ag5.edoc.gr.env
+EnvironmentFile=-/etc/agensio/env/ag5.example.com.env
 ExecStart=/usr/bin/bundle exec puma -e production -b tcp://127.0.0.1:3000
 Restart=on-failure
 RestartSec=2
@@ -40,7 +40,7 @@ UMask=0027
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/var/www/ag5.edoc.gr/app /var/lib/agensio/ag5
+ReadWritePaths=/var/www/ag5.example.com/app /var/lib/agensio/ag5
 ProtectHome=yes
 RestrictSUIDSGID=yes
 ProtectKernelTunables=yes

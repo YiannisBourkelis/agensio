@@ -395,7 +395,7 @@ struct SiteConfig {
     // "" serves the root itself (2026-10-22). PHP's open_basedir and the install stay on the project.
     std::string served_dir;
     // app = "laravel" | "php": the application's .env, relative to the project (2026-11-04, the
-    // grabloop.app answer: "shared/.env" beside the releases); "" none. site_env and site_env_set
+    // Laravel answer: "shared/.env" beside the releases); "" none. site_env and site_env_set
     // read and write it (services/dotenv.*), root's, group the site's account, 0640. laravel: ".env".
     std::string env_file;
     // app = "django" | "wagtail": the project's Python package (NAME/settings, NAME/wsgi.py),
@@ -998,7 +998,7 @@ bool service_app(std::string_view app) noexcept;
 // Laravel Rust or Laravel Go site with queue_worker its agensio-queue-USER.service; none for a site without
 // a service preset or an account (docs/design-site-operations.md 28.5).
 std::vector<std::string> app_unit_names(const SiteConfig& site);
-// A preset whose Laravel scheduler agensio renders and watches (2026-11-04, the grabloop.app report):
+// A preset whose Laravel scheduler agensio renders and watches (2026-11-04, the Laravel report):
 // "laravel", and "php" for a Laravel application on it (an artisan file where its tasks run).
 bool schedule_app(std::string_view app) noexcept;
 // The scheduler units of a site: agensio-schedule-<site>.timer starts agensio-schedule-<site>.service.

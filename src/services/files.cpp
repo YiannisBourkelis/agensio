@@ -114,7 +114,7 @@ bool secret_path(std::string_view rel, const std::vector<std::string>& secrets) 
     const std::string_view name = slash == std::string_view::npos ? rel : rel.substr(slash + 1);
     for (const std::string_view end : {".key", ".pem", ".sqlite", ".sqlite3", ".db"})
         if (name.size() > end.size() && name.ends_with(end)) return true;
-    // SSH (2026-11-04, the grabloop.app report): anything below .ssh/, and the private keys' own names
+    // SSH (2026-11-04, the Laravel report): anything below .ssh/, and the private keys' own names
     // (their .pub is public).
     for (std::size_t s = 0; s <= rel.size();) {
         const std::size_t e = std::min(rel.find('/', s), rel.size());

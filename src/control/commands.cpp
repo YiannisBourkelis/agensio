@@ -3076,7 +3076,7 @@ std::vector<Finding> service_findings(const json::Value& check, const json::Valu
                                   "site_service_logs " + site + " shows why"});
         }
     }
-    // The Laravel schedulers (2026-11-04, the grabloop.app answer): two of them run every scheduled
+    // The Laravel schedulers (2026-11-04, the Laravel answer): two of them run every scheduled
     // command twice, and an installed unit that is no longer the render asks the wrong socket or binary.
     for (const auto& r : check["schedules"].items()) {
         const std::string site(r.get("site")), timer(r.get("timer_unit"));

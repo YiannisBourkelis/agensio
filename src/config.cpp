@@ -3406,7 +3406,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     } else if (t.contains("served_dir")) {
         fail(where + ".served_dir must be a string");
     }
-    // The Laravel application's .env (2026-11-04, the grabloop.app answer): what site_env reads and
+    // The Laravel application's .env (2026-11-04, the Laravel answer): what site_env reads and
     // site_env_set writes, so a secret never passes through an agent. Outside the served directory.
     if (auto ef = t["env_file"].value<std::string>()) {
         if (!schedule_app(site.app)) fail(where + ".env_file names a Laravel application's .env: it goes with app = \"laravel\" or app = \"php\"");

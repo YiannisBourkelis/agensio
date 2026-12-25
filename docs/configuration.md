@@ -481,7 +481,7 @@ Dotfiles (`.env`) stay hidden by the site default. `public/storage` is a symlink
 why `symlinks = "allow"` is the default; set `symlinks = "deny"` on sites that have no
 such link.
 
-**Tasks** (2026-11-04, the grabloop.app report): a Laravel site, `app = "laravel"` or a Laravel
+**Tasks** (2026-11-04, the Laravel report): a Laravel site, `app = "laravel"` or a Laravel
 application on `app = "php"`, has artisan's own commands as site tasks (section 15, `site-task`):
 `migrate_force` (`migrate --force`), `optimize`, `optimize_clear`, `storage_link`, `queue_restart`,
 `schedule_run`, `schedule_clear_cache` (`schedule:clear-cache`, below) and `queue_work_once`
@@ -497,7 +497,7 @@ runtimes agensio found, or `cli` in root's `[php.runtimes]`), never the host's d
 version without one answers with root's package line (`php8.5-cli`). They run in the live release,
 the one `served_dir` names, so after a switch `migrate_force` runs the new release's migrations.
 
-**Its .env** (2026-11-04, the grabloop.app answer): the site key `env_file` names the application's
+**Its .env** (2026-11-04, the Laravel answer): the site key `env_file` names the application's
 `.env`, relative to the project (`.env` by default for `app = "laravel"`, none for `app = "php"`, where
 `shared/.env` beside the releases is the usual place), outside the directory the site serves. `site-env`
 lists its names, lengths and fingerprints, a value only on request; `site-env-set` changes it through
@@ -2309,9 +2309,9 @@ log is personal data, kept only as long as needed). Both since 0.1.0-alpha.128.
 
 ```toml
 [[site]]
-server_name = ["grabloop.app", "www.grabloop.app"]
+server_name = ["example.com", "www.example.com"]
 # ...
-access_log = "/var/log/agensio/sites/grabloop.app.log"
+access_log = "/var/log/agensio/sites/example.com.log"
 access_log_exclude_paths = [
     "/api/notices/",   # every copy of the app fetches it daily; the privacy notice promises no record
     "/healthz",        # the load balancer's probe every 10 s

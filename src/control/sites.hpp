@@ -326,7 +326,7 @@ std::string units_restart_step(std::string_view site, std::string_view units, bo
 // Debian's Ruby on a bundle built by /opt's). Text for root to put in place; every value in
 // it is checked to be a plain path or name, so nothing can add a line to the unit.
 // {"ok", "site", "unit_name", "path", "unit", "run_as_root": [...], "hint"} or {"ok": false, "error"}.
-// Where a site's task runs and with what (the grabloop.app report, 2026-11-04). A row of the "php"
+// Where a site's task runs and with what (the Laravel report, 2026-11-04). A row of the "php"
 // runtime (Laravel's) runs in the directory that holds artisan: the nearest from served_dir up to the
 // project, reached without a symlink (a release below the project), else the project; its interpreter
 // is the command-line binary of the site's own PHP version from the runtimes discovered (the pool's,

@@ -1,4 +1,4 @@
-// A Laravel application's .env (2026-11-04, the grabloop.app answer): what site_env lists and
+// A Laravel application's .env (2026-11-04, the Laravel answer): what site_env lists and
 // site_env_set changes for a site with env_file, so a secret never passes through an agent's
 // conversation. The file is the application's own, in phpdotenv's syntax, wherever the site's
 // env_file puts it (shared/.env beside the releases); every line this does not change is kept as it
