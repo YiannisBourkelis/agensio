@@ -70,9 +70,9 @@ def readable(sock, timeout):
 class Client:
     """One QUIC connection driven by hand: connect, request, pump."""
 
-    def __init__(self, token=None, alpn="h3", max_stream_data=None, max_data=None):
+    def __init__(self, token=None, alpn="h3", max_stream_data=None, max_data=None, idle=10.0):
         cfg = QuicConfiguration(is_client=True, alpn_protocols=[alpn], verify_mode=ssl.CERT_NONE, server_name="localhost")
-        cfg.idle_timeout = 10.0
+        cfg.idle_timeout = idle
         if token:
             cfg.token = token
         if max_stream_data:
@@ -91,6 +91,15 @@ class Client:
         self.received_on = {}  # socket -> datagrams
         self.kept = None  # a list: every datagram received, as it came
         self.drop_until = 0.0  # datagrams that arrive before this time are read and lost
+        self.goaways = []  # the ids the server's GOAWAY frames named (aioquic passes over the frame)
+        control_frame = self.h3._handle_control_frame
+
+        def on_control_frame(frame_type, frame_data):
+            if frame_type == 0x07:
+                self.goaways.append(Buffer(data=frame_data).pull_uint_var())
+            control_frame(frame_type, frame_data)
+
+        self.h3._handle_control_frame = on_control_frame
 
     def now(self):
         return time.monotonic()
@@ -720,7 +729,9 @@ def row_handshake_deadline(args):
             assert wait_delta(args, baseline, 1, born + 5) == 1, "probe did not retire, or half-open connection disappeared early"
             sent = 0
             closed = None
-            deadline = born + 16
+            # Closed at 15 s, gone after the closing state (three probe timeouts, RFC 9000 10.2: 3 s here).
+            # The client is not told: the server has sent it three times what it sent (8.1).
+            deadline = born + 19.5
             while time.monotonic() < deadline:
                 if dribble and time.monotonic() >= born + 14 * (sent + 1):
                     sock.sendto(forged, SERVER)
@@ -731,14 +742,14 @@ def row_handshake_deadline(args):
                     closed = time.monotonic() - born
                     break
                 time.sleep(0.05)
-            good = closed is not None and 14.5 <= closed <= 16 and sent == int(dribble)
-            state = "still allocated at 16 s" if closed is None else "retired at %.3f s" % closed
+            good = closed is not None and 14.5 <= closed <= 19.2 and sent == int(dribble)
+            state = "still allocated at 19.5 s" if closed is None else "retired at %.3f s" % closed
             log("  %s %s: %s; %d undecryptable datagrams; new handshake and GET passed" %
                 ("PASS" if good else "FAIL", name, state, sent))
             if not good:
                 failures.append(name)
     return not failures, ("deadline failed: " + ", ".join(failures) if failures else
-                          "both half-open status deltas retired at 15 s, new handshakes accepted")
+                          "both half-open status deltas retired after 15 s, new handshakes accepted")
 
 
 def row_handshake_authenticated(args):
@@ -752,12 +763,21 @@ def row_handshake_authenticated(args):
         second = pending.initial_ping()
         log("  authenticated Initial PING %d acknowledged at %.3f s" %
             (second, time.monotonic() - pending.born))
-        remaining = wait_delta(args, baseline, 0, pending.born + 16)
+        # Closed at 15 s, gone after the closing state (three probe timeouts, RFC 9000 10.2: 3 s here). The
+        # server announced a longer idle timeout by then, so it owes the client a close (10.1).
+        told = close = None
+        while told is None and readable(pending.sock, max(0, pending.born + 16.5 - time.monotonic())):
+            close = initial_close(pending.quic, pending.sock.recvfrom(65536)[0])
+            if close:
+                told = time.monotonic() - pending.born
+        remaining = wait_delta(args, baseline, 0, pending.born + 19.5)
         age = time.monotonic() - pending.born
         assert live_probe(), "fresh handshake/GET failed after deadline"
-        return remaining == 0 and 14.5 <= age <= 16.2, (
-            "status delta %d at %.3f s after creation; both fresh Initials ACKed, no Finished sent; new GET works" %
-            (remaining, age))
+        if told is None or not 14.5 <= told <= 16 or close[:2] != (0x1C, 0):
+            return False, "expected a close with NO_ERROR at 15 s, got %s at %s s" % (close, told)
+        return remaining == 0 and 14.5 <= age <= 19.2, (
+            "both fresh Initials ACKed, no Finished sent; closed with NO_ERROR at %.3f s, status delta %d at %.3f s; new GET works" %
+            (told, remaining, age))
 
 
 def row_handshake_budget(args):
@@ -778,7 +798,7 @@ def row_handshake_budget(args):
         sent = 0
         first_drop = None
         remaining = 1024
-        while time.monotonic() < last + 16:
+        while time.monotonic() < last + 19.5:
             while sent < len(clients) and time.monotonic() >= clients[sent].born + 14:
                 pending = clients[sent]
                 assert time.monotonic() < pending.born + 14.75, "fixture missed a pre-deadline dribble"
@@ -794,7 +814,7 @@ def row_handshake_budget(args):
         age = time.monotonic() - last
         accepted = live_probe(timeout=1)
         good = (remaining == 0 and sent == 1024 and first_drop is not None
-                and 14.5 <= first_drop <= 16.2 and age <= 16.2 and accepted)
+                and 14.5 <= first_drop <= 19.2 and age <= 19.2 and accepted)
         return good, ("dribbles=%d remaining=%d first_drop=%s s, last cohort age=%.3f s; "
                       "new handshake/GET after deadline=%s" % (sent, remaining, first_drop, age, accepted))
 
@@ -1092,8 +1112,7 @@ def row_file_windows(args):
     through a 64 KB window per stream: at most sixteen hold one at a time (design-http3 6.10), the
     others send their head and wait. The client grants each stream 64 KB and never more, so every
     holder stops, its window held, until the server cancels it for making no progress (idle_timeout
-    3 s here; the client's PINGs keep the connection, which would otherwise end idle at the same
-    time); then the four that waited get their windows and their bytes. They are not cancelled
+    3 s here); then the four that waited get their windows and their bytes. They are not cancelled
     with the holders: the connection's cap held them back, not the client. Until 0.1.0-alpha.143
     every stream read through a window of its own, at once, and kept it in the stream pool until the
     connection closed: 128 such streams held 8 MB."""
@@ -1110,13 +1129,12 @@ def row_file_windows(args):
     holders = set(bodies)
     waiting = set(sids) - holders
     end = c.now() + 10.0
-    while not all(reset_arrived(c, s) for s in holders):  # PINGs keep the connection (nothing else moves)
+    while not all(reset_arrived(c, s) for s in holders):
         if c.terminated or c.now() > end:
             t = c.terminated
             c.close()
             return False, "the sixteen stalled holders were not cancelled in 10 s%s" % (
                 t and " (closed: %s)" % t.reason_phrase or "")
-        c.quic.send_ping(1)
         c.pump(0.5, lambda: all(reset_arrived(c, s) for s in holders))
     early = [s for s in waiting if reset_arrived(c, s)]
     c.pump(2.0, lambda: waiting <= stream_sets(c)[1])
@@ -1208,6 +1226,12 @@ def row_file_windows_queue(args):
 
 # ---- the idle timer (RFC 9000 10.1) ----
 
+def ends_by_itself(c):
+    """aioquic's own idle timer out of the way: the server's is what a row measures. aioquic does not
+    restart its timer at a send, and ends the connection itself when it expires."""
+    c.quic._configuration.idle_timeout = c.quic._remote_max_idle_timeout = 30.0
+
+@contextmanager
 def slow_origin(port, seconds):
     """An application on 127.0.0.1:PORT that answers each request after `seconds`."""
     listener = socket.create_server(("127.0.0.1", port), reuse_port=False)
@@ -1226,25 +1250,89 @@ def slow_origin(port, seconds):
                 return
             threading.Thread(target=answer, args=(conn,), daemon=True).start()
 
-    threading.Thread(target=serve, daemon=True).start()
-    return listener
+    accepting = threading.Thread(target=serve, daemon=True)
+    accepting.start()
+    try:
+        yield
+    finally:
+        listener.shutdown(socket.SHUT_RDWR)  # wakes accept(), which would keep the port after a close
+        accepting.join()
+        listener.close()
+
+
+def row_idle_unused(args):
+    """idle_timeout (2 s here) is how long a connection without an open request is kept, and a longer
+    timeout is announced (at least 30 s), so that a client that waits for a page has time to keep its
+    connection open, which is the client's to do (RFC 9114 5.1). The connection nothing is open on ends
+    at 2 s by an immediate close, as an endpoint must that gives a connection up before the timeout it
+    announced (RFC 9000 10.1), the GOAWAY before it naming the first request never read (RFC 9114 5.1,
+    5.2). One whose client sends something every second is kept; and a page the application takes 4 s
+    for reaches a client that sends nothing meanwhile, the server silent too. Until 0.1.0-alpha.170
+    idle_timeout was announced as it is, and the page was lost with its connection."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    announced = c.quic._remote_max_idle_timeout
+    if announced != 30.0:
+        c.close()
+        return False, "the server announced an idle timeout of %.0f s, expected 30" % announced
+    ends_by_itself(c)
+    if (got := c.get("/")[0]) != 200:
+        return False, "the first request gave %s" % got
+    c.pump(0.1)
+    began = c.now()
+    c.pump(4.0)
+    took, t = c.now() - began, c.terminated
+    c.close()
+    if t is None:
+        return False, "no close came within 4 s of the last request"
+    if t.error_code != 0x100 or c.goaways != [4] or not 1.5 < took < 2.6:
+        return False, "closed after %.1f s with 0x%x (%s), GOAWAY for %s; expected 2 s, H3_NO_ERROR and stream 4" % (
+            took, t.error_code, t.reason_phrase, c.goaways)
+
+    with slow_origin(args.port + 1, 4.0):
+        used = Client()
+        waiting = Client()
+        if not used.connect() or not waiting.connect():
+            return False, "handshake did not complete"
+        ends_by_itself(used)
+        ends_by_itself(waiting)
+        used.get("/")
+        page = waiting.request("/slow")
+        waiting.pump(0.7)
+        before = sum(waiting.received_on.values())
+        for _ in range(3):
+            used.quic.send_ping(1)
+            used.pump(1.0)
+        waiting.pump(0.1)
+        quiet = sum(waiting.received_on.values()) - before
+        status, body = waiting.wait_response(page, 2.5)
+        kept = used.get("/")[0] if used.terminated is None else None
+        used.close()
+        waiting.close()
+    if (status, body) != (200, b"slow"):
+        return False, "a page of 4 s gave %s %r" % (status, body)
+    if quiet:
+        return False, "the server sent %d datagrams while the application worked on the page" % quiet
+    if kept != 200:
+        return False, "a connection whose client sent something every second did not last 3 s"
+    return True, "30 s announced; unused: GOAWAY and H3_NO_ERROR after %.1f s; a page of 4 s arrives, nothing sent meanwhile" % took
 
 
 def row_idle_restart(args):
     """The first ack-eliciting packet sent since a packet came restarts the idle timer, and only the
-    first (RFC 9000 10.1). idle_timeout is 2 s; the application answers after 1.5 s and the client hears
-    nothing of it. At 2.7 s, 1.2 s after the answer went, the connection must still be there: the lost
+    first (RFC 9000 10.1). The timeout is the client's, 2 s; the application answers after 1.5 s and the
+    client hears nothing of it. At 2.7 s, 1.2 s after the answer went, the connection must still be there: the lost
     answer comes again, and the next request is answered. A second connection asks at 4.6 s: the
     server's probes after the answer (RFC 9002 6.2.4) must not have kept it. Until 0.1.0-alpha.170 the
     connection ended 2 s after the request, half a second after the answer went."""
-    origin = slow_origin(args.port + 1, 1.5)
-    try:
+    with slow_origin(args.port + 1, 1.5):
         said = []
         for ask_at, want in ((2.7, True), (4.6, False)):
-            c = Client()
+            c = Client(idle=2.0)
             if not c.connect():
                 return False, "handshake did not complete"
-            c.quic._remote_max_idle_timeout = 30.0  # aioquic does not restart its own timer at a send
+            ends_by_itself(c)
             c.pump(0.2)
             began = c.now()
             slow = c.request("/slow")
@@ -1261,8 +1349,6 @@ def row_idle_restart(args):
                 return False, "the answer lost on its way came as %s %r" % (late, body)
             said.append("%.1f s: %s" % (ask_at, "answered, the lost answer too" if want else "ended"))
         return True, "; ".join(said)
-    finally:
-        origin.close()
 
 
 def over_link(c, delay, timeout, until=lambda: False):
@@ -1289,18 +1375,18 @@ def over_link(c, delay, timeout, until=lambda: False):
 
 
 def row_idle_long_link(args):
-    """The idle timeout is at least three times the probe timeout (RFC 9000 10.1, MUST): idle_timeout is
-    1 s and the link takes 0.6 s there and back, so the probe timeout is over 0.6 s. A request 1.7 s after
+    """The idle timeout is at least three times the probe timeout (RFC 9000 10.1, MUST): the client's is
+    1 s, idle_timeout is 1 s too, and the link takes 0.6 s there and back, so the probe timeout is over 0.6 s. A request 1.7 s after
     the last packet is answered; on a link without delay the same pause ends the connection. Until
     0.1.0-alpha.170 it ended both."""
     said = []
     for delay, want in ((0.3, True), (0.0, False)):
-        c = Client()
+        c = Client(idle=1.0)
         c.link_out, c.link_in = collections.deque(), collections.deque()
         c.quic.connect(SERVER, c.now())
         if not over_link(c, delay, 3.0, lambda: any(isinstance(e, qe.HandshakeCompleted) for e in c.events)):
             return False, "handshake did not complete over %.1f s" % delay
-        c.quic._remote_max_idle_timeout = 30.0
+        ends_by_itself(c)
         answered = lambda sid: any(isinstance(e, DataReceived) and e.stream_id == sid and e.stream_ended for e in c.h3_events)
         sid = c.request("/")
         if not over_link(c, delay, 3.0, lambda: answered(sid)):
@@ -1758,6 +1844,7 @@ ROWS = [
     ("file-windows", row_file_windows),
     ("file-windows-queue", row_file_windows_queue),
     ("slow-lossy-link", row_slow_lossy_link),
+    ("idle-unused", row_idle_unused),
     ("idle-restart", row_idle_restart),
     ("idle-long-link", row_idle_long_link),
     ("oversized-headers", row_oversized_headers),
@@ -1837,8 +1924,8 @@ def main():
                          control=name in ("handshake-deadline", "handshake-authenticated",
                                           "handshake-budget", "connection-ceiling"),
                          ceiling=name == "connection-ceiling",
-                         idle={"file-windows": 3, "slow-lossy-link": 3, "idle-restart": 2, "idle-long-link": 1}.get(name),
-                         slow=name == "idle-restart")
+                         idle={"file-windows": 3, "slow-lossy-link": 3, "idle-unused": 2, "idle-restart": 2, "idle-long-link": 1}.get(name),
+                         slow=name in ("idle-unused", "idle-restart"))
         args.server = p
         try:
             try:

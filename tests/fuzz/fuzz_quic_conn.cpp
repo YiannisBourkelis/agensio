@@ -236,6 +236,10 @@ extern "C" int LLVMFuzzerTestOneInput(const unsigned char* data, std::size_t siz
             ep.batch.clear();
             conn.reschedule(now);
             app.check_windows();
+            // The server ends a connection nobody uses (the endpoint's part): never one with a request open.
+            if (conn.unused(now))
+                for (const auto& s : app.streams)
+                    if (s->open && stream_is_bidi(s->id)) __builtin_trap();
             continue;
         }
         if (pos >= size) break;

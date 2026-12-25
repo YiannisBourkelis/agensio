@@ -15,6 +15,14 @@
   sent again. And the timeout is at least three times the wait for a lost packet, which counts on a link with
   a very long round trip or with a small `idle_timeout`. A client that has gone is let go as before. HTTP/1.1 and
   HTTP/2 are not concerned.
+- **A page that takes longer than 14 s to make reaches Chrome over HTTP/3.** While it waits, the browser is the one
+  that keeps the connection open (RFC 9114 5.1), and Chromium first does so after 15 s; agensio announced
+  `idle_timeout`, 15 s by default, as the longest a client may be silent, so the browser gave the page up and
+  asked for it again. At least 30 s are announced now. `idle_timeout` keeps its meaning: a connection with no
+  request open is closed after it, and the client is told so (a `GOAWAY` and a close, where the connection ended
+  silently). An event stream needs no help of the server's any more, so the `PING` it sent while the application
+  paused is gone. A client that disappears in the middle of a request is let go after 30 s instead of 15. A server
+  that raised `idle_timeout` for slow pages may set it back. HTTP/1.1 and HTTP/2 are not concerned.
 - **An application's redirect to its own front page reaches it without the last slash too** (the test VPS's
   report on alpha.168). With `path = "/app/"` and `upstream = "http://127.0.0.1:9100/v2/"`, a redirect to
   `http://127.0.0.1:9100/v2/` goes to the visitor as the site's `/app/`, but one to `http://127.0.0.1:9100/v2`

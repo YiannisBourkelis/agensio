@@ -1459,8 +1459,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   alpha.142, design 7.3), read piece by piece into send blocks kept until acknowledged
   (`quic/send_blocks.hpp`; reads paced by the packets, 512 KB a stream and 1 MB a connection beyond each stream's
   first block, which is what a read waiting on a quiet source holds (alpha.151: before, the first blocks
-  counted, sixty-four quiet answers held a connection's 64 and the next was not served), a PING
-  at half the idle timeout while the source pauses, H3_REQUEST_CANCELLED and the error line when it
+  counted, sixty-four quiet answers held a connection's 64 and the next was not served), nothing sent
+  while the source pauses (a PING until alpha.170), H3_REQUEST_CANCELLED and the error line when it
   fails, `reader_gone` on the client's cancel or close; before, reset with H3_INTERNAL_ERROR after the
   application ran), request bodies
   pulled from the QUIC stream's buffer so credit returns as the handler reads (a read outside a
@@ -1506,10 +1506,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   falls back to the previous address when that fails, probes the path once for 1,472-byte
   datagrams (1,452 over IPv6; again after an address change), and closes on the reset
   budget (`H3_EXCESSIVE_LOAD`) and the glitch budget; a handshake finishes within `idle_timeout`
-  of the connection's creation or is dropped silently, and only a packet that opens restarts the
+  of the connection's creation or is closed, and only a packet that opens restarts the
   idle timer, or the first ack-eliciting one sent since (alpha.170), and the period is at least three probe
   timeouts, `QuicConnection::idle_timeout` (RFC 9000 10.1; while an application works on an answer the client keeps
-  the connection open, never the server: RFC 9114 5.1, the owner's decision of 2026-12-25; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
+  the connection open, never the server, which sends no PING for it: RFC 9114 5.1, the owner's decision of
+  2026-12-25; we announce `idle_timeout` or 30 s, whichever is longer, `h3_limits`, because Chromium's first PING
+  comes after 15 s, and a connection with no request open is ended at `idle_timeout` by GOAWAY and
+  H3_NO_ERROR, `QuicConnection::unused_end`, `Endpoint::end`, design 6.9; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
   half-open handshake before). `tests/h3-attacks.py` (aioquic in
   the devbox image) drives thirteen rows of the design's threat table by hand; the
   integration suite runs it where aioquic is installed, and the sanitizer build runs

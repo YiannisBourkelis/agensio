@@ -885,7 +885,12 @@ static quic::RetryMode retry_mode(const Config& cfg) {
 // The transport's limits derive from the existing keys (docs/design-http3.md section 10).
 static quic::Limits h3_limits(const Config& cfg) {
     quic::Limits l;
-    l.idle_timeout_ms = static_cast<std::uint64_t>(cfg.idle_timeout_s) * 1000;
+    l.unused_timeout_ms = static_cast<std::uint64_t>(cfg.idle_timeout_s) * 1000;
+    // Keeping the connection open while an answer is worked on is the client's to do (RFC 9114 5.1),
+    // and Chromium's first PING comes after 15 s of silence: with 15 s announced it lost every page
+    // slower than 14 s (measured 2026-12-25). A longer time would gain little: after 30 s without a
+    // packet most middleboxes may have forgotten the UDP flow (RFC 9000 10.1.2).
+    l.idle_timeout_ms = std::max<std::uint64_t>(l.unused_timeout_ms, 30000);
     l.stream_window = cfg.max_header_size;
     l.max_data = std::max<std::uint64_t>(1u << 20, cfg.max_header_size);
     l.max_streams_bidi = cfg.http2.max_concurrent_streams;

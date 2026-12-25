@@ -139,7 +139,7 @@ The eight items of design-http2 5.1, in HTTP/3 terms:
    or a `StreamBody` pulled one chunk at a time within the stream's send credit.
 5. It applies the server's limits in its terms: `max_header_size` is the field section
    limit and the stream's first receive window, `max_body_size` the window raised for a
-   declared body, `idle_timeout` the QUIC idle timeout, `body_timeout` the wait between
+   declared body, `idle_timeout` how long a connection nobody uses is kept (6.9), `body_timeout` the wait between
    DATA, `max_requests_per_connection` the GOAWAY, `max_concurrent_streams` the
    bidirectional stream limit.
 6. It refreshes its generation at each new stream and retires (GOAWAY, then
@@ -381,16 +381,18 @@ refusals (`server_status`, health, the error-log line); a refusal needs no Retry
 Until alpha.116 the QUIC accept path never asked (audit 2026-10-07, item 2.4).
 
 The handshake must finish within `idle_timeout` of the connection's creation, whatever
-arrives meanwhile, or the connection is dropped silently, as at the idle timeout (since
-alpha.116, security audit 2026-10-07, item 2.4; `on_timer` and `reschedule` read `created_`
+arrives meanwhile, or the connection is closed with NO_ERROR (since alpha.116, security audit
+2026-10-07, item 2.4, silently until alpha.170, which announces a longer idle timeout, so the end is
+an immediate close, RFC 9000 10.1; within the three times of 8.1, so a client that sent one Initial
+and nothing more is told nothing; `on_timer` and `reschedule` read `created_`
 while the state is `handshaking`). And only a packet that opens restarts the idle timer (RFC
 9000 10.1), while every datagram on the path still counts for the amplification limit (8.1):
 before, any datagram routed to the connection restarted it, so one undecryptable packet every
 14 s held a half-open handshake indefinitely. The absolute deadline also covers Initial
 packets, which anyone can open. `tests/h3-attacks.py` row `handshake-deadline` holds a
-half-open connection fed one undecryptable Handshake packet at 14 s to a retirement at 15 s,
-with Retry auto and always (alpha.115 kept it past 16 s), and a new handshake is accepted
-meanwhile. The Initial and Handshake spaces have
+half-open connection fed one undecryptable Handshake packet at 14 s to a retirement at 15 s
+(the closing state's three probe timeouts later since alpha.170), with Retry auto and always
+(alpha.115 kept it past 16 s), and a new handshake is accepted meanwhile. The Initial and Handshake spaces have
 their own PTO (6.5) so a lost ServerHello is resent on time; a Handshake packet from a
 peer whose address changed during the handshake is ignored.
 
@@ -574,10 +576,11 @@ per wake-up, the HTTP/2 rule.
 ### 6.9 Lifecycle: close, draining, idle, key update, address change
 
 - **Close**: an application close (HTTP/3 GOAWAY first, CONNECTION_CLOSE of type 0x1d
-  when the streams are done), a transport error (0x1c with the frame type), the idle
-  timeout (`min(idle_timeout, the peer's max_idle_timeout)`, at least three probe
-  timeouts, silent; below), the peer's CONNECTION_CLOSE (enter draining). Closing lasts
-  three PTOs, answers further packets
+  when the streams are done), a transport error (0x1c with the frame type), a connection
+  nobody uses (below: GOAWAY, then H3_NO_ERROR), the idle timeout (silent, below), the
+  peer's CONNECTION_CLOSE (enter draining). Closing lasts three PTOs (since 0.1.0-alpha.170
+  without their backoff, which kept a connection whose client had gone for much longer), answers
+  further packets
   with the same CONNECTION_CLOSE at a rate that halves each time (RFC 9000 10.2.1), then
   the ids leave the table and the object is freed; draining sends nothing. Which packets
   carry the frame (RFC 9000 10.2.3, `send_close`): a 1-RTT packet once the handshake is
@@ -598,17 +601,33 @@ per wake-up, the HTTP/2 rule.
   three probe timeouts (MUST), which matters where the round trip is long beside
   `idle_timeout`: over 15 s from a probe timeout of 5 s. The probe timeout is taken without
   its backoff, which would move the end on at every probe. A client that delays its
-  acknowledgements lengthens its own period; it could as well send a packet every 14 s. The
+  acknowledgements lengthens its own period; it could as well send a packet now and then. The
   handshake's bound (6.3) stays `idle_timeout` from the connection's creation. Before, only
-  a packet that came restarted the timer and nothing bounded it from below. Keeping a
-  connection open while an answer is awaited is the client's to do ("HTTP clients are
-  expected to request that the transport keep connections open while there are responses
-  outstanding", "Servers SHOULD NOT actively keep connections open", RFC 9114 5.1): no PING
-  goes out while an application works on an answer. What clients do (2026-12-25, a page of
-  20 and 35 s): curl 8.14 and Firefox 153 keep the connection; Chromium 156 sends its first
-  PING after 15 s and takes one second off the timeout we announce, so it needs an
-  `idle_timeout` of 17 s or more and loses the page at the default 15. Rows `idle-restart`
-  and `idle-long-link` of `tests/h3-attacks.py`.
+  a packet that came restarted the timer and nothing bounded it from below. Rows
+  `idle-restart` and `idle-long-link` of `tests/h3-attacks.py`.
+- **Two times, one key** (since 0.1.0-alpha.170). `idle_timeout` is how long a connection is
+  kept with no request open, as it is for HTTP/2; `max_idle_timeout`, what we announce, is that
+  or 30 s, whichever is longer (`h3_limits` in `server.cpp`), and bounds how long a client may
+  be silent with a request open.
+  What the RFCs say: keeping a connection open while an answer is awaited is the client's to do
+  ("HTTP clients are expected to request that the transport keep connections open while there
+  are responses outstanding", "Servers SHOULD NOT actively keep connections open", RFC 9114
+  5.1), so no PING of ours goes out for it, neither while an application works on a page nor
+  while a streamed answer pauses (7.3 had one until then). An endpoint that gives a connection
+  up before the timeout it announced owes the peer an immediate close (RFC 9000 10.1), and a
+  GOAWAY goes first, so that the client knows which requests were never read (RFC 9114 5.1,
+  5.3): `QuicConnection::unused_end`, `Endpoint::end`, the pair a shutdown sends. A
+  connection is unused when every request stream opened is closed, which needs its answer
+  acknowledged; it is counted from where the idle timer is, so a client that wants it kept has
+  only to send something.
+  Why 30 s (2026-12-25, a page of 20 and 35 s): curl 8.14 and Firefox 153 kept the connection
+  with 15 s announced; Chromium 156 sends its first PING after 15 s and takes one second off
+  what we announce, so it lost every page slower than 14 s and asked again. A longer time
+  would gain little, since most middleboxes may have forgotten a UDP flow after 30 s without a
+  packet (RFC 9000 10.1.2). What it costs: a client that disappears with a request open is held
+  30 s where it was 15. Rows `idle-unused`, `handshake-authenticated` (the close at the
+  handshake's bound) and `file-windows` of `tests/h3-attacks.py`, `h3-quiet-stream` of
+  `tests/h2-streamed-bodies.py`.
 - **Key update** (RFC 9001 6): the peer flips the key phase, we derive the next
   generation, keep the previous for three PTOs for reordered packets, then drop it; a
   second flip before the first is acknowledged is KEY_UPDATE_ERROR; we initiate one only
@@ -769,9 +788,9 @@ follow the writes: one at a time per stream, a read while fewer than 64 KB wait 
 packets and the blocks are under their caps, asked again at every turn of the packetiser
 (`before_produce`, after each acknowledgement), so a client that stops reading or
 acknowledging stops the reads, and the exchange's own read-ahead stops its origin. While a
-source pauses (an event stream between events) the connection sends a PING at half the
-idle timeout, at most every 15 s (RFC 9000 10.1.2), so it outlives the idle timeout as over
-HTTP/1 and HTTP/2; the location's `read_timeout` bounds the pause. A source that fails
+source pauses (an event stream between events) nothing is sent; the location's `read_timeout`
+bounds the pause, and the client keeps the connection (6.9; until 0.1.0-alpha.170 we sent a
+PING at half the idle timeout, which RFC 9114 5.1 leaves to the client). A source that fails
 resets the stream with H3_REQUEST_CANCELLED, both directions (RFC 9114 4.1.1), and writes
 the error line HTTP/1 and HTTP/2 write (the report's F3); the client's STOP_SENDING,
 RESET_STREAM or the connection's close ends the exchange at once (`reader_gone`, as
@@ -1015,7 +1034,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Connection id games (the 2024 quic-go class) | NEW_CONNECTION_ID with `Retire Prior To` floods, RETIRE floods | at most four active ids from the peer, CONNECTION_ID_LIMIT_ERROR beyond; the retirements a `Retire Prior To` demands are queued as one range, never one frame each; a retirement of an id we never issued is PROTOCOL_ERROR; retirements beyond the ids issued are glitches | 4 ids | `h3-attacks.py cid-flood` |
 | An id that shares its table key with another connection's | the endpoint finds a connection by an id's first eight bytes, ours are eight bytes long, and a client's original destination id may be twenty: an Initial whose id shares those bytes with a live connection's was accepted as a new connection, which took the entry; the connection that lost its last entry was freed while the timer heap still pointed at it (the memory-safety review of 2026-11-19, M1) | such an Initial is dropped (`Endpoint::dispatch`); `add_cid` never replaces an entry, and a connection whose id meets one is not made; a connection leaves the timer heap in its destructor too, and with its endpoint | one entry per key | `h3-attacks.py id-table` |
 | Stream flood, Rapid Reset over QUIC | streams beyond the limit; streams reset at once | STREAM_LIMIT_ERROR beyond MAX_STREAMS; the reset counter (RESET_STREAM and STOP_SENDING before the answer, resets we send) closes at 128 per second; the glitch budget | 128 streams, 128 resets per second, 100 glitches | `h3-attacks.py stream-flood`, `rapid-reset` |
-| Flow-control games | a zero window held, 1-byte MAX_STREAM_DATA dribbles, DATA_BLOCKED floods; a client that never reads a streamed answer | a streamed answer's reads stop while its bytes wait (512 KB a stream, 1 MB a connection beyond each stream's first block, 7.3), test `h2-streamed-bodies.py h3-backpressure`; the write-stall rule (0.1.0-alpha.143, the alpha.142 report's F3): an answer the client takes nothing of (no byte put into packets or acknowledged) for `idle_timeout`, its application not being read, is reset with H3_REQUEST_CANCELLED and its exchange ended, by a check every 2 s while answers are open (`Http3Connection::on_check`, the progress sampled there, never per packet; an answer waiting for a file window, 6.6, is not counted until it has one; bytes acknowledged behind a lost packet count since 0.1.0-alpha.170), test `h2-streamed-bodies.py h3-stalled-reader`, `h3-attacks.py file-windows`, `slow-lossy-link`; alone on its connection, to a client that sends nothing, such an answer ends with the connection's idle timeout first (RFC 9000 10.1, silently; RFC 9114 5.1 leaves keeping it open to the client), with an info line for each answer that had bytes unsent (`Http3Connection::on_closed`, `QuicConnection::ended_idle`, 0.1.0-alpha.144), test `h2-streamed-bodies.py h3-idle-unfinished`; the application's `read_timeout` no longer runs while such a client holds it back; updates under 1 KB while more is pending are glitches | | `h3-attacks.py slow-read`, `dribble` |
+| Flow-control games | a zero window held, 1-byte MAX_STREAM_DATA dribbles, DATA_BLOCKED floods; a client that never reads a streamed answer | a streamed answer's reads stop while its bytes wait (512 KB a stream, 1 MB a connection beyond each stream's first block, 7.3), test `h2-streamed-bodies.py h3-backpressure`; the write-stall rule (0.1.0-alpha.143, the alpha.142 report's F3): an answer the client takes nothing of (no byte put into packets or acknowledged) for `idle_timeout`, its application not being read, is reset with H3_REQUEST_CANCELLED and its exchange ended, by a check every 2 s while answers are open (`Http3Connection::on_check`, the progress sampled there, never per packet; an answer waiting for a file window, 6.6, is not counted until it has one; bytes acknowledged behind a lost packet count since 0.1.0-alpha.170), test `h2-streamed-bodies.py h3-stalled-reader`, `h3-attacks.py file-windows`, `slow-lossy-link`; to a client that announced a shorter idle timeout and sends nothing, such an answer ends with its connection first (RFC 9000 10.1, silently; RFC 9114 5.1 leaves keeping it open to the client), with an info line for each answer that had bytes unsent (`Http3Connection::on_closed`, `QuicConnection::ended_idle`, 0.1.0-alpha.144), test `h2-streamed-bodies.py h3-idle-unfinished`; the application's `read_timeout` no longer runs while such a client holds it back; updates under 1 KB while more is pending are glitches | | `h3-attacks.py slow-read`, `dribble` |
 | Reassembly memory | out-of-order STREAM and CRYPTO data held in gaps; a byte kept ahead of the rest, so that a receive buffer is never read empty | bounded by the windows we granted (beyond is FLOW_CONTROL_ERROR) and the CRYPTO cap per level; the bytes read leave a stream's buffer once they are half of it (`QuicStream::compact`; alpha.152, the memory-safety review's M9: before, the buffer kept everything since it was last read empty, all a client sent on the stream); the sum is 6.10 | 16 KB per level, twice the stream's window | `h3-attacks.py gaps`, `receive-buffer-gap`; `fuzz_quic_conn` |
 | Request bodies the server never reads | uploads refused (403, 413) or cancelled, their bytes sent on after the answer, or under a RESET_STREAM's final size past what arrived: each byte counts against the connection's window at the client (RFC 9000 4.5) | the bytes a stream received and nothing read come back when it closes; a request the server reads no more discards what arrives with its credit returned at once and stays open until its final size (6.6, 7.3); STOP_SENDING once a stream; a RESET_STREAM's final size past the connection's window is FLOW_CONTROL_ERROR (4.1); 0.1.0-alpha.158: before, three cancelled uploads with 400 KB in flight each left a connection no room even for a request's header section, two refused uploads of 512 KB left it no room for a request body, and every later upload on it stalled; a RESET_STREAM's final size was held to the stream's window only | the windows: 1 MB a stream, 1 MB the connection | `h3-body-credit.py refused-uploads`, `over-limit`, `cancelled-in-flight`, `small-forms`; `h3-attacks.py flow-control-reset`; `fuzz_quic_conn` |
 | A header section larger than the limit | a HEADERS frame that says more than `max_header_size`, its bytes sent on | 431 (RFC 9114 4.2.2), the frame skipped and nothing of it kept, STOP_SENDING(H3_NO_ERROR) (4.1); alpha.152, the memory-safety review's M6: before, the frame stayed in progress after the 431 and every later byte went into the field section with its credit given back | `max_header_size` | `h3-attacks.py oversized-headers` |
@@ -1026,7 +1045,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Key update flood | a key phase flipped repeatedly | a second update before the previous is acknowledged is KEY_UPDATE_ERROR; old keys kept three PTOs | | `h3-attacks.py key-update` |
 | Path validation flood, migration to a victim | packets from spoofed new addresses | passive changes only, one validation at a time, three times the bytes on the new path until validated, PATH_RESPONSE rate-limited, migration to a validated path only | 1 validation in flight | `h3-attacks.py path-flood` |
 | Spoofed stateless reset, Version Negotiation or CONNECTION_CLOSE | tear down a connection from outside | a reset must end in a token we issued (HMAC under the server secret); Version Negotiation answered only for unknown versions and ignored after the handshake; CONNECTION_CLOSE only from a packet that decrypts | | unit tests; the interop runner |
-| Slow handshake, slowloris | a client that dribbles | `max_idle_timeout` = `idle_timeout`; the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
+| Slow handshake, slowloris | a client that dribbles | a connection with no request open is closed after `idle_timeout`, one with a request open ends after `max_idle_timeout` (30 s at least) without a packet (6.9); the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
 | 0-RTT replay | a replayed early request | early data refused in phase I (`SSL_set_quic_tls_early_data_enabled` off); later opt-in for GET and HEAD only, with `Early-Data: 1` to upstreams | | unit |
 | Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 10 MB per connection at the defaults (6.10) | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
 
@@ -1079,7 +1098,8 @@ time) and the same profile load (`profile-transport.txt` and the files before it
   answers; `retry` (`"auto"`, `"always"`, `"never"`, default `"auto"`).
 - Everything else derives: `max_header_size` (the field section limit, the first
   window, the QPACK section cap), `max_body_size` (the raised window, `initial_max_data`),
-  `idle_timeout` (`max_idle_timeout`, the handshake bound), `body_timeout`,
+  `idle_timeout` (a connection nobody uses, the handshake bound, `max_idle_timeout` from
+  30 s up), `body_timeout`,
   `max_requests_per_connection` (GOAWAY), the QPACK table (4 KB) and blocked streams
   (16), the ids (4), `max_ack_delay` (25 ms), the MTU probe sizes, the budgets. No key
   for congestion control until a real path says which to prefer.

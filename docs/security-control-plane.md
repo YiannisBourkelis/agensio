@@ -1483,7 +1483,7 @@ with H3_EXCESSIVE_LOAD) and the glitch budget (100 credit updates that raise not
 aioquic is installed) asserts twenty-four rows of the design's table against the release and
 sanitizer builds (and a twenty-fifth on request, `handshake-budget`: 1,024 half-open clients
 held to the deadline): the handshake deadline (a half-open connection silent or fed
-undecryptable packets, and one fed Initial packets that open, retired at `idle_timeout` of its
+undecryptable packets, and one fed Initial packets that open, closed at `idle_timeout` of its
 creation), new connections over `server.max_connections` refused with CONNECTION_REFUSED
 while TCP holds the slots, the handshake, Retry in both modes, a garbage token, a key update and a
 second one before the first is acknowledged, a client that changes its port, retired ids,

@@ -286,8 +286,9 @@ public:
         }
     }
 
-    // The server is going (RFC 9114 5.2): GOAWAY names the first request id it will not
-    // process, so the client retries those elsewhere; the close follows once it is sent.
+    // The connection ends by the server's choice, one nobody uses or all of them at a shutdown (RFC
+    // 9114 5.1, 5.2): GOAWAY names the first request id it will not process, so the client knows it may
+    // ask those again; the close follows once it is sent.
     void shutdown_notice(TimePoint now) {
         now_ = now;
         if (closed_ || goaway_sent_ || !quic_.established() || !ctl_.q.open) return;
@@ -299,14 +300,14 @@ public:
         ctl_.q.total = ctl_.q.head_end();
         quic_.stream_ready(ctl_.q);
     }
-    void shutdown_close(TimePoint now) {
+    void shutdown_close(TimePoint now, std::string_view reason) {
         now_ = now;
         if (closed_) return;
         std::uint64_t code = err::no_error;
 #ifdef AGENSIO_INTEROP
         if (hq_) code = 0;  // hq-interop has no error codes of its own: zero is the clean close
 #endif
-        quic_.close(true, code, "server shutdown", now);
+        quic_.close(true, code, reason, now);
     }
 
     void on_closed(bool by_peer, std::uint64_t code) {
@@ -315,24 +316,24 @@ public:
         if (closed_) return;
         closed_ = true;
         // A connection that ended idle with an answer unfinished: no packet came for the idle timeout
-        // while bytes of the answer waited on the client (its credit, its acknowledgements), which the
-        // no-progress check, at most 2 s later, did not get to see. QUIC closes silently (RFC 9000
-        // 10.1) and keeping the connection is the client's to do (RFC 9114 5.1), so this line is all
-        // that tells a download cut short from one that was whole; HTTP/1.1 and a cancelled stream
-        // have theirs. Only an answer with bytes never sent: one sent whole whose last acknowledgement
-        // did not come may well have arrived. Until 0.1.0-alpha.144 the error log said nothing (the
-        // alpha.143 report, O3).
+        // while bytes of the answer waited on the client (its credit, its acknowledgements), and the
+        // no-progress check did not get to see it first (a client that announced less than idle_timeout,
+        // say). QUIC closes silently (RFC 9000 10.1) and keeping the connection is the client's to do
+        // (RFC 9114 5.1), so this line is all that tells a download cut short from one that was whole;
+        // HTTP/1.1 and a cancelled stream have theirs. Only an answer with bytes never sent: one sent
+        // whole whose last acknowledgement did not come may well have arrived. Until 0.1.0-alpha.144
+        // the error log said nothing (the alpha.143 report, O3).
         ErrorLog* idle_log = quic_.ended_idle() ? dispatcher_.error_log() : nullptr;
         if (idle_log && !idle_log->enabled(LogLevel::info)) idle_log = nullptr;
         for (auto& sp : streams_.all()) {
             H3Stream& s = *sp;
             if (idle_log && s.kind == H3Stream::Kind::request && !s.closed && s.responded && !s.finished && !s.q.reset_sent &&
                 !s.q.reset_due && s.q.next < s.q.total) {
-                const auto period = std::chrono::duration_cast<std::chrono::seconds>(quic_.idle_period());
+                const auto period = std::chrono::duration_cast<std::chrono::seconds>(quic_.idle_period()).count();
                 const auto silent = std::chrono::round<std::chrono::seconds>(quic_.silent_for());
                 idle_log->info(request_text(s) + ": no packet from the client for " + std::to_string(silent.count()) +
                                " s with the answer unfinished (" +
-                               (period.count() == static_cast<long long>(live_->idle_timeout_s) ? "idle_timeout" : "the client's idle timeout") +
+                               (period < static_cast<long long>(live_->idle_timeout_s) ? "the client's idle timeout" : "the idle timeout") +
                                "); the connection ended idle");
             }
             stop_streaming(s);
@@ -904,7 +905,6 @@ private:
         s.responded = true;
         s.streaming = true;
         ++streaming_;
-        quic_.keep_alive(true);  // a source that pauses is not an idle connection (RFC 9000 10.1.2)
         quic_.stream_ready(q);
         quic_.check_after(kCheckEvery);
         pull(s);
@@ -1034,7 +1034,7 @@ private:
     void stop_streaming(H3Stream& s) noexcept {
         if (!s.streaming) return;
         s.streaming = false;
-        if (--streaming_ == 0) quic_.keep_alive(false);
+        --streaming_;
     }
 
     // The body bytes of a streamed answer put into packets, for the access log: all of them once its
@@ -1466,7 +1466,7 @@ private:
 #endif
     unsigned inline_reads_ = 0;
     unsigned body_reads_ = 0;        // read_body calls under way, nested (the outermost sends what they freed)
-    unsigned streaming_ = 0;        // streams reading a streamed answer's source (the keep-alive while any does)
+    unsigned streaming_ = 0;        // streams reading a streamed answer's source
     std::size_t blocks_held_ = 0;    // the send blocks its streams hold beyond each one's first (quic/send_blocks.hpp), against kConnBlocks
     std::uint64_t streams_opened_ = 0;
 };

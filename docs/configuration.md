@@ -2279,27 +2279,25 @@ a very slow link that also loses packets (5 KB/s and one in twenty lost), a down
 with its packets still arriving.
 What the client then does with the bytes does not matter: an answer whose last
 byte the client's kernel has acknowledged is finished and in the access log, and a client that
-stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its connection, to a client that sends
-nothing more. Nothing moves in either direction then, so the connection's own idle timeout (the same
-`idle_timeout`) ends it first, up to 2 s before the check would cancel the stream: silently on the
-wire, as QUIC closes an idle connection (RFC 9000 10.1; keeping the connection while an answer is
-outstanding is the client's to do, RFC 9114 5.1). Its info line reads `no packet from the client
-for 15 s with the answer unfinished (idle_timeout); the connection ended idle` (since
-0.1.0-alpha.144; nothing before), written for an answer with bytes the server could not send, not
-for one sent whole.
+stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its
+connection, to a client that asked for a shorter idle timeout than `idle_timeout` and sends nothing more.
+Nothing moves in either direction then, so the connection's own idle timeout, the shorter of the two sides',
+ends it first: silently on the wire, as QUIC closes an idle connection (RFC 9000 10.1; keeping the
+connection while an answer is outstanding is the client's to do, RFC 9114 5.1). Its info line reads `no
+packet from the client for 10 s with the answer unfinished (the client's idle timeout); the connection ended
+idle` (since 0.1.0-alpha.144; nothing before), written for an answer with bytes the server could not
+send, not for one sent whole.
 
-A page the application works on for longer than `idle_timeout` before it answers: over HTTP/1.1 and
-HTTP/2 the connection waits for it, as long as the location's `read_timeout` allows. Over HTTP/3 the
-client is the one that keeps the connection open meanwhile, by a PING now and then (RFC 9114 5.1, which
-asks servers not to). Firefox and curl do so in time. Chromium sends its first PING after 15 s and gives
-the connection up one second before the timeout the server announces, so with the default of 15 it loses
-such a page and asks for it again (measured with Chromium 156 on 2026-12-25; the access log has each try
-with status 499). A site with pages that slow wants more than that, for the whole server:
-
-```toml
-[server]
-idle_timeout = 30     # 17 is the least with which Chromium waits for a page over HTTP/3
-```
+A page the application works on for longer than `idle_timeout` before it answers: the connection waits for
+it, as long as the location's `read_timeout` allows. Over HTTP/3 the client has a part in that. It is the
+one that keeps the connection open while it waits, by a PING now and then; the standard asks servers not to
+(RFC 9114 5.1), so agensio sends none. What agensio does is announce a timeout of 30 s, or `idle_timeout`
+when that is longer, so that the client's PING comes in time: browsers and curl send theirs well before that,
+and only a client that sends nothing at all for 30 s loses such a page. A connection with no request open is still
+closed after `idle_timeout`, and the client is told so. Until 0.1.0-alpha.170 `idle_timeout` itself
+was announced, 15 s by default, and Chromium, whose first PING comes after 15 s, lost every page slower than
+14 s and asked for it again (measured with Chromium 156 on 2026-12-25; the access log had each try with
+status 499). No setting is needed for slow pages now.
 
 A query whose `since` reaches back past the first line of the current file reads on into the
 rotated files as the shipped logrotate configuration leaves them (`packaging/agensio.logrotate`:
@@ -5050,7 +5048,8 @@ Every HTTP/3 limit derives from keys you already know:
 | streams a client may have open on one connection (`initial_max_streams_bidi`, then `MAX_STREAMS` as they close) | `http2.max_concurrent_streams` | 128 |
 | the field section limit (`SETTINGS_MAX_FIELD_SECTION_SIZE`) and a request stream's first window | `max_header_size` | 16 KB |
 | the window a request body gets, and the connection's | `max_body_size`, or the site's own | up to 1 MB |
-| the idle timeout (`max_idle_timeout`) and the handshake's bound | `idle_timeout` | 15 s |
+| how long a connection is kept with no request open, then closed with a `GOAWAY` and `H3_NO_ERROR`, and the longest a handshake may take | `idle_timeout` | 15 s |
+| how long a client may send nothing while a request is open (`max_idle_timeout`, the shorter of the client's and this) | `idle_timeout`, at least 30 s | 30 s |
 | a body announced but not arriving | `body_timeout` | 60 s |
 | the QPACK dynamic table a client's encoder may fill (`SETTINGS_QPACK_MAX_TABLE_CAPACITY`) and the field sections that may wait for it (`SETTINGS_QPACK_BLOCKED_STREAMS`) | fixed | 4 KB, 16 streams (each holding at most `max_header_size` of encoded section) |
 | the QPACK dynamic table our answers use on the client's side (`server`, `date`, `content-type` as one index byte each after the first) | fixed, and at most what the client announces | 1 KB; none for a client that announces no table (curl) |
@@ -5060,7 +5059,6 @@ Every HTTP/3 limit derives from keys you already know:
 | stream resets a client may send per second (`RESET_STREAM`, `STOP_SENDING`) before the connection closes with `H3_EXCESSIVE_LOAD` | `http2.max_concurrent_streams` | 128 |
 | protocol glitches (flow-control or stream credit that does not raise the limit) before `PROTOCOL_VIOLATION` | fixed | 100 |
 | a streamed answer's bytes held until the client acknowledges them (an application with `buffering = false`, an event stream, CGI, an answer compressed in pieces); past it the server reads no more from the application until the client catches up | fixed | 512 KB a stream, 1 MB a connection |
-| a streamed answer whose application pauses (an event stream between events): the connection kept with a `PING` | the idle timeout, bounded by the location's `read_timeout` | every 7.5 s (half `idle_timeout`, at most 15 s) |
 | an answer the client takes nothing of (no credit granted, nothing acknowledged), its application not being read: cancelled with `H3_REQUEST_CANCELLED` and an info line, the application's exchange ended (section 8; since 0.1.0-alpha.143) | `idle_timeout` | 15 s, checked every 2 s |
 | the windows a connection reads files through (a file above `cache.max_file_size`, 64 KB each): a download past them sends its headers and starts as soon as one of them is done, in the order they came; a window is freed with its download (since 0.1.0-alpha.143) | fixed | 16 a connection, 1 MB |
 

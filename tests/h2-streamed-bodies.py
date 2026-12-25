@@ -138,8 +138,9 @@ skipped where it is not installed).
 - h3-streamed: /rnd/100000 and /rnd/5000000 with their content-length, /pause/3 chunked without one,
   through buffering = false: each whole.
 - h3-cgi: left-h1-cgi over HTTP/3, the client gone as soon as it has the answer, three times.
-- h3-quiet-stream: h1-quiet-stream over HTTP/3, the client's own idle timeout 3 s: the keep-alive PING
-  keeps the connection while the origin is quiet.
+- h3-quiet-stream: h1-quiet-stream over HTTP/3: five seconds of a quiet origin, past idle_timeout, and
+  the answer is whole; the server sends nothing meanwhile, since keeping the connection open is the
+  client's to do (RFC 9114 5.1). Until 0.1.0-alpha.170 it sent a PING at half the idle timeout.
 - h3-backpressure: a flood through the one-slot origin while the client reads and acknowledges nothing
   for 2 s: the server's RSS grows less than 32 MB, the answer goes on after, the slot comes back.
 - left-h3-stop, left-h3-close: left-h2-* over HTTP/3, the client's STOP_SENDING or close.
@@ -149,16 +150,16 @@ skipped where it is not installed).
 
 A streamed answer's end over HTTP/3 (the alpha.142 report, F2): when the source ended (a CGI script's
 exit) or failed (an origin that closed early, read_timeout) on a read answered later, its FIN or
-RESET_STREAM was queued and nothing sent it until the connection's next turn: the keep-alive PING at
-half the idle timeout (7.5 s by default), or a packet from the client (curl's acknowledgements came in
-time, aioquic's do not).
+RESET_STREAM was queued and nothing sent it until the connection's next turn: the PING it then sent at
+half the idle timeout, or a packet from the client (curl's acknowledgements came in time, aioquic's do
+not).
 - h3-ends-on-time: a CGI event stream whose script exits after 0.3 s ends within 1 s, and an origin
   that closes without its last chunk after 0.3 s is reset (H3_REQUEST_CANCELLED) within 1 s; on
   0.1.0-alpha.142 both waited for the PING, about 1.5 s here (idle_timeout 3 s).
 
 A client that holds a streamed answer back (the alpha.142 report, F3): the application's read_timeout
 ran while agensio, its read-ahead full, read nothing more, cut the answer and blamed the application;
-HTTP/3 had no bound of its own on a client that takes nothing (the server's PINGs keep the connection).
+HTTP/3 had no bound of its own on a client that takes nothing.
 On 0.1.0-alpha.142 each of these fails.
 - slow-reader-whole: 2 s of no reading against a read_timeout of 1 s (/burst/K: K events of 64 KB at
   once) over HTTP/1.1, HTTP/2 and HTTP/3: the whole answer.
@@ -171,10 +172,10 @@ On 0.1.0-alpha.142 each of these fails.
   line said only "no progress, cancelled" (the alpha.143 report, N1).
 
 An HTTP/3 connection that ends idle with an answer unfinished (the alpha.143 report, O3): a download
-alone on its connection whose client grants no more credit and sends nothing more. Nothing moves
-either way, so QUIC's idle timeout ends the connection, silently on the wire (RFC 9000 10.1; keeping
-it open while an answer is outstanding is the client's to do, RFC 9114 5.1), before the no-progress
-check reaches the stream.
+alone on its connection whose client announced an idle timeout shorter than idle_timeout (2 s), grants
+no more credit and sends nothing more. Nothing moves either way, so QUIC's idle timeout ends the
+connection, silently on the wire (RFC 9000 10.1; keeping it open while an answer is outstanding is the
+client's to do, RFC 9114 5.1), before the no-progress check reaches the stream.
 - h3-idle-unfinished: the connection ends idle, and an info line names the client and the request.
   Until 0.1.0-alpha.144 the error log said nothing.
 Requires python3-h2 and openssl (aioquic for the h3 rows). Exit 1 on any failed row.
@@ -472,6 +473,7 @@ class H3:
         self.sock.bind(("127.0.0.1", 0))
         self.sock.setblocking(False)
         self.streams, self.terminated = {}, None
+        self.arrivals = []  # when each datagram came
         self.quic.connect(("127.0.0.1", port), time.monotonic())
         handshake = []
         self.on_event = lambda ev: handshake.append(ev) if isinstance(ev, qe.HandshakeCompleted) else None
@@ -516,6 +518,7 @@ class H3:
                         data, addr = self.sock.recvfrom(65536)
                     except BlockingIOError:
                         break
+                    self.arrivals.append(time.monotonic())
                     self.quic.receive_datagram(data, addr, time.monotonic())
             elif (t := self.quic.get_timer()) is not None and time.monotonic() >= t:
                 self.quic.handle_timer(time.monotonic())
@@ -1404,7 +1407,7 @@ def row_h2_quiet_streams_all_read(srv):
 
 def row_h3_quiet_streams_all_read(srv):
     streams = 90  # more than the connection's sixty-four send blocks, fewer than the streams it allows (128)
-    c = H3(srv.ports["h3"])
+    c = H3(srv.ports["h3"], idle=30)
     try:
         sts = [c.request("/quiet/12")[0] for _ in range(streams)]
         c.pump(5, lambda: all(st["body"] or st["reset"] is not None for st in sts))
@@ -1412,7 +1415,7 @@ def row_h3_quiet_streams_all_read(srv):
         if delivered != streams:
             heads = sum(1 for st in sts if st["status"] is not None)
             return f"{heads} of {streams} quiet answers began and only {delivered} delivered their piece within five seconds"
-        # None is cut for the client's sake while its origin is quiet: the idle timeout is 3 s here,
+        # None is cut for the client's sake while its origin is quiet: idle_timeout is 3 s here,
         # and a stream that was offered nothing used to be reset from about 6 s on.
         c.pump(7, lambda: any(st["reset"] is not None for st in sts))
         resets = [st["reset"] for st in sts if st["reset"] is not None]
@@ -1562,7 +1565,7 @@ def row_h3_cgi(srv):
 
 
 def row_h3_quiet_stream(srv):
-    c = H3(srv.ports["h3-slots"], idle=3.0)
+    c = H3(srv.ports["h3-slots"], idle=30)
     start = time.monotonic()
     try:
         st = c.get("/later/5", seconds=10)
@@ -1572,7 +1575,10 @@ def row_h3_quiet_stream(srv):
         return "the event stream itself: " + h3_text(st)
     if b"data: two" not in st["body"] or not st["ended"]:
         why = f"the connection closed (0x{c.terminated.error_code:x})" if c.terminated else h3_text(st)
-        return f"cut after {time.monotonic() - start:.1f} s, before the origin's second event (idle timeout 3 s): {why}"
+        return f"cut after {time.monotonic() - start:.1f} s, before the origin's second event (idle_timeout 3 s): {why}"
+    meanwhile = [at - start for at in c.arrivals if 1 < at - start < 4.5]
+    if meanwhile:
+        return f"the server sent {len(meanwhile)} datagrams while the origin was quiet, the first after {meanwhile[0]:.1f} s"
     return None
 
 
@@ -1725,8 +1731,7 @@ def row_h2_stalled_reader(srv):
 
 
 def row_h3_stalled_reader(srv):
-    """A client that acknowledges what arrives (so the server's keep-alive PINGs keep the connection)
-    but grants no more credit, on an event stream through the one-slot origin: the answer is cancelled
+    """A client that acknowledges what arrives but grants no more credit, on an event stream through the one-slot origin: the answer is cancelled
     within the idle timeout (3 s here) plus a check, the slot comes back. On 0.1.0-alpha.142 nothing but
     the origin's read_timeout (60 s by default) ended it, and once that no longer runs while the client
     holds the answer back (F3), nothing would."""
@@ -1754,17 +1759,18 @@ def row_h3_stalled_reader(srv):
 
 
 def row_h3_idle_unfinished(srv):
-    """A 3 MB file over HTTP/3, alone on its connection, to a client that takes its first credit (1 MB)
-    and grants no more: the server has nothing it may send and the client sends nothing, so the
-    connection ends idle (3 s here), and an info line says which request was left unfinished. Until
+    """A 3 MB file over HTTP/3, alone on its connection, to a client that announced an idle timeout of
+    2 s, takes its first credit (1 MB) and grants no more: the server has nothing it may send and the
+    client sends nothing, so the connection ends idle before idle_timeout (3 s here) cancels the
+    answer, and an info line says which request was left unfinished. Until
     0.1.0-alpha.144 nothing in the error log did (the alpha.143 report, O3). A connection whose answer
     was whole ends idle beside it and leaves no line."""
-    whole = H3(srv.ports["h3-cgi"])  # left open, never pumped again: it ends idle on the server too
+    whole = H3(srv.ports["h3-cgi"], idle=2)  # left open, never pumped again: it ends idle on the server too
     done = whole.get("/small.txt")
     if done["status"] != 200 or not done["ended"]:
         whole.close()
         return "the small file: " + h3_text(done)
-    c = H3(srv.ports["h3-cgi"])
+    c = H3(srv.ports["h3-cgi"], idle=2)
     try:
         c.quic._write_connection_limits = lambda *a, **k: None  # aioquic's MAX_DATA and MAX_STREAM_DATA
         c.quic._write_stream_limits = lambda *a, **k: None
@@ -1779,7 +1785,7 @@ def row_h3_idle_unfinished(srv):
     if st["ended"] or st["reset"] is not None:
         return f"after {took:.1f} s: {h3_text(st)}; the row wants a download that stays unfinished"
     if not ended_idle:
-        return f"the connection did not end idle within {took:.1f} s (idle_timeout 3 s): {h3_text(st)}"
+        return f"the connection did not end idle within {took:.1f} s (the client's idle timeout 2 s): {h3_text(st)}"
     print(f"  the connection ended idle after {took:.1f} s, {len(st['body'])} bytes taken")
     line = logged(srv, ["http3", "/large.bin", "answer unfinished"])
     if line is None:
