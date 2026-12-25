@@ -4214,8 +4214,9 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   rm -f bench/www/h3-shrink.bin
   # The attack suite (docs/design-http3.md 9.1) where aioquic is installed (the devbox image).
   if python3 -c 'import aioquic' 2>/dev/null; then
-    check "$p attack suite, retry auto"   "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry auto 2>&1 | tail -1)"
-    check "$p attack suite, retry always" "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood 2>&1 | tail -1)"
+    # A row that fails is named with its reason.
+    check "$p attack suite, retry auto"   "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry auto 2>&1 | grep -E '^FAIL |^all rows passed$|Error|did not come up')"
+    check "$p attack suite, retry always" "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood 2>&1 | grep -E '^FAIL |^all rows passed$|Error|did not come up')"
     # Request bodies the server never reads still count against the connection's window at the
     # client (RFC 9000 3.5, 4.5): refused and cancelled uploads must give that credit back.
     python3 tests/h3-body-credit.py "$BIN" > bench/tmp/h3-body-credit.log 2>&1

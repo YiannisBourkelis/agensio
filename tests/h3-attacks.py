@@ -1922,10 +1922,19 @@ def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None, 
     return conf
 
 
-def start_server(binary, port, retry, control=False, ceiling=False, idle=None, slow=False):
+# The rows that read the server's memory. AddressSanitizer moves stack frames to memory of its own to find a pointer
+# kept past its function's return, and that memory fills up while a row's packets are handled: 4 MB, measured, which
+# read as the server's. Off for these rows, so a sanitizer build is held to the same bound as any other.
+MEMORY_ROWS = ("oversized-headers", "crypto-after-handshake", "crypto-old-level", "never-acks", "receive-buffer-gap")
+
+
+def start_server(binary, port, retry, control=False, ceiling=False, idle=None, slow=False, memory=False):
     conf = write_config(port, retry, control=control, ceiling=ceiling, idle=idle, slow=slow)
     err = open(os.path.join(ROOT, "bench", "tmp", "h3-attacks.err"), "w")
-    p = subprocess.Popen([binary, "-c", conf], stdout=subprocess.DEVNULL, stderr=err)
+    env = dict(os.environ)
+    if memory:
+        env["ASAN_OPTIONS"] = env.get("ASAN_OPTIONS", "") + ":detect_stack_use_after_return=0"
+    p = subprocess.Popen([binary, "-c", conf], stdout=subprocess.DEVNULL, stderr=err, env=env)
     for _ in range(50):
         time.sleep(0.1)
         try:
@@ -1963,7 +1972,7 @@ def main():
                                           "handshake-budget", "connection-ceiling"),
                          ceiling=name == "connection-ceiling",
                          idle={"file-windows": 3, "slow-lossy-link": 3, "idle-unused": 2, "idle-restart": 2, "idle-long-link": 1}.get(name),
-                         slow=name in ("idle-unused", "idle-restart"))
+                         slow=name in ("idle-unused", "idle-restart"), memory=name in MEMORY_ROWS)
         args.server = p
         try:
             try:
