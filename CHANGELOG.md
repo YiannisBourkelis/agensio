@@ -92,6 +92,11 @@
   same holds for the site's `upstream` when it has a path. Every other address goes on as before, a `%2F`
   in a name included, and so does everything behind an `upstream` without a path. Browsers clean such addresses
   before they send them. No configuration changes.
+- **`agensio ctl site NAME` and `path-check` show the path of an `upstream`** (`site_show` and `path_check` for an
+  agent). They gave the address alone, so nothing told `http://127.0.0.1:3000/public/` from the whole application.
+  `upstream_from` is `site` where a location uses the site's upstream, whose path goes before the whole path asked
+  rather than in place of the location's, and `path-check` gives the address the application is asked for
+  (`upstream_target`) where that is not the visitor's own.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

@@ -4176,6 +4176,12 @@ static std::string compression_own(const CompressionConfig& c) {
     return s;
 }
 
+std::vector<std::string> upstream_origins(const UpstreamConfig& u) {
+    std::vector<std::string> v;
+    for (const UpstreamAddress& a : u.addresses) v.push_back(a.key + u.rewrite);
+    return v;
+}
+
 void explain_config(const Config& cfg, std::ostream& out) {
     out << "# effective configuration of " << cfg.config_path.string() << " (presets expanded)\n";
     if (!cfg.mime_types.empty()) out << "mime_types = " << mime_types_toml(cfg.mime_types) << "   # over the built-in table, for every site\n";
@@ -4202,14 +4208,9 @@ void explain_config(const Config& cfg, std::ostream& out) {
         print_list(out, "server_name", site.server_names);
         // Every other preset's expansion stands without app. A proxied one's stands on "proxy", which adds nothing
         // to what is printed and lets a site have no root.
-        const auto origins = [](const UpstreamConfig& u) {
-            std::vector<std::string> v;
-            for (const UpstreamAddress& a : u.addresses) v.push_back(a.key + u.rewrite);
-            return v;
-        };
         if (proxy_app(site.app)) out << "app = \"proxy\"\n";
         // Without app, only for the locations that use it with its path (below).
-        if (proxy_app(site.app) || !site.proxy.rewrite.empty()) print_list(out, "upstream", origins(site.proxy));
+        if (proxy_app(site.app) || !site.proxy.rewrite.empty()) print_list(out, "upstream", upstream_origins(site.proxy));
         if (site.listen_default) {
             out << "listen = " << list_text(site.listen) << "   # the server's " << (site.tls ? "listen_tls" : "listen_plain") << ", the site names none\n";
         } else {
@@ -4390,7 +4391,7 @@ void explain_config(const Config& cfg, std::ostream& out) {
             if (loc.kind == HandlerKind::fastcgi) print_upstream(out, "fastcgi", loc.fastcgi, site);
             if (loc.kind == HandlerKind::cgi) print_upstream(out, "cgi", loc.cgi, site);
             if (loc.kind == HandlerKind::proxy) {
-                if (!of_site) print_list(out, "upstream", origins(loc.proxy));
+                if (!of_site) print_list(out, "upstream", upstream_origins(loc.proxy));
                 print_upstream(out, "proxy", loc.proxy, site);
             }
             if (loc.priority) out << "priority = true\n";

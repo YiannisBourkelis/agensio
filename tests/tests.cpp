@@ -24718,6 +24718,33 @@ static void test_proxy_site_upstream() {
     }
     expect("without a path /events/a", origin_asked(whole.sites[0], "/events/a", "/events/a"), "/events/a");
     expect("without a path, redirect from /events/", redirect_sent(whole.sites[0], "/events/a", "/events/b"), "/events/b");
+    // What the control plane says of it (site_show, path_check): an upstream with its path, whose path it is where a
+    // location uses the site's, and what the application is asked for. Until 0.1.0-alpha.169 the path was left out,
+    // so nothing told "http://127.0.0.1:9100/v3/" from the whole application.
+    {
+        const json::Value shown = control::site(cfg, cfg.sites[0], std::time(nullptr));
+        const auto said = [](const json::Value& v) {
+            std::string all;
+            for (const auto& u : v["upstream"].items()) all.append(u.str()).append(" ");
+            return all + std::string(v.get("upstream_from"));
+        };
+        expect("site_show, the site's upstream", said(shown), "127.0.0.1:9100/v2/ ");
+        for (const auto& l : shown["locations"].items())
+            if (l.get("path") == "/events/" || l.get("path") == "/api/") expect("site_show " + std::string(l.get("path")), said(l), l.get("path") == "/api/" ? "127.0.0.1:9100/v3/ " : "127.0.0.1:9100/v2/ site");
+        const json::Value bare = control::site(whole, whole.sites[0], std::time(nullptr));
+        expect("site_show without a path", said(bare), "127.0.0.1:9100 ");
+        for (const auto& l : bare["locations"].items())
+            if (l.get("path") == "/events/") expect("site_show /events/ without a path", said(l), "127.0.0.1:9100 ");
+        std::string why;
+        const auto asked = [&](const Config& c, std::string_view target) {
+            const json::Value v = control::path_check(c, c.sites[0], target, why);
+            return said(v) + "| " + std::string(v.get("upstream_target"));
+        };
+        expect("path_check /api/a%2Fb?q", asked(cfg, "/api/a%2Fb?q"), "127.0.0.1:9100/v3/ | /v3/a%2Fb?q");
+        expect("path_check /api/../api/a", asked(cfg, "/api/../api/a"), "127.0.0.1:9100/v3/ | /v3/a");
+        expect("path_check /events/a", asked(cfg, "/events/a"), "127.0.0.1:9100/v2/ site| /v2/events/a");
+        expect("path_check without a path", asked(whole, "/events/a"), "127.0.0.1:9100 | ");  // as sent
+    }
     if (!wrong.empty()) std::printf("a location that uses the site's upstream:%s\n", wrong.c_str());
     CHECK(wrong.empty());
     fs::remove_all(dir);

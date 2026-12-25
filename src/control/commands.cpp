@@ -530,11 +530,12 @@ json::Value redirect_rule_json(const RedirectRule& r) {
     return j;
 }
 
-json::Value upstream_json(const UpstreamConfig& u) {
-    json::Value a = json::Value::array();
-    for (const auto& addr : u.addresses) a.push(addr.key);
-    if (u.addresses.empty() && u.configured) a.push(u.address.key);
-    return a;
+// Where a site or a location sends its requests, the upstream's path included. `upstream_from` = "site" where a
+// location uses the site's upstream and that has a path: it goes before the whole path asked, where a location's
+// own takes the place of the location's path (LocationConfig::proxied_folder).
+void set_upstream(json::Value& v, const UpstreamConfig& u) {
+    v.set("upstream", strings(upstream_origins(u)));
+    if (u.of_site && !u.rewrite.empty()) v.set("upstream_from", "site");
 }
 
 }  // namespace
@@ -1002,8 +1003,8 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
 // request's answer follows one step (docs/design-rewrite.md 8) and no further.
 static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error, int depth) {
     std::string path;
-    bool encoded = false;
-    if (raw_path.empty() || raw_path.front() != '/' || !normalize_target(raw_path, path, &encoded)) {
+    bool encoded = false, dot_segment = false;
+    if (raw_path.empty() || raw_path.front() != '/' || !normalize_target(raw_path, path, &encoded, &dot_segment)) {
         error = "path must be a request path starting with '/', such as /typo3conf/ext/news/Configuration/setup.typoscript";
         return {};
     }
@@ -1287,7 +1288,12 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             return loc.alias.empty() ? loc.root + p : loc.alias + p.substr(std::min(p.size(), loc.path.size() - 1));
         };
         if (loc.kind == HandlerKind::proxy) {
-            v.set("upstream", upstream_json(loc.proxy));
+            set_upstream(v, loc.proxy);
+            if (!rewritten && !loc.proxy.rewrite.empty()) {  // without a path in the upstream: the target as sent
+                std::string target;
+                ProxyHandler::upstream_target(target, loc, raw_path, path, dot_segment);
+                v.set("upstream_target", target);
+            }
             if (rewritten) {  // the target the application is sent: the new path escaped again, then the new query (6.4)
                 std::string target;
                 ProxyHandler::rewritten_target(target, loc, path, query);
@@ -1502,7 +1508,7 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
                 .set("version_from", s.pool.version_from.empty() ? json::Value() : json::Value(s.pool.version_from));
         v.set("php", std::move(php));
     }
-    if (s.proxy.configured) v.set("upstream", upstream_json(s.proxy));
+    if (s.proxy.configured) set_upstream(v, s.proxy);
     // The login paths the rendered fail2ban jail counts attempts on (docs/configuration.md 18):
     // the preset's known ones and the site's own `login_paths`.
     {
@@ -1552,7 +1558,7 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
         if (l.kind == HandlerKind::proxy && !l.proxy.options.buffering) loc.set("buffering", false);  // answered as it arrives
         if (!l.alias.empty()) loc.set("alias", l.alias);
         else if (l.root != s.root) loc.set("root", l.root);
-        if (l.kind == HandlerKind::proxy) loc.set("upstream", upstream_json(l.proxy));
+        if (l.kind == HandlerKind::proxy) set_upstream(loc, l.proxy);
         if (l.kind == HandlerKind::fastcgi) loc.set("socket", l.fastcgi.address.key);
         locs.push(std::move(loc));
     }

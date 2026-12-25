@@ -2839,7 +2839,10 @@ upstream = "http://127.0.0.1:3000/public/"
 `/api/../api/users` asks the application for `/public/users`, as `/api/users` does, whichever way the `..` is
 spelled, and as nginx does. Until 0.1.0-alpha.169 it went on as
 `/public/../api/users`, which an application resolves to a page of its own, `/api/users`. The same holds
-for the site's `upstream` when it has a path.
+for the site's `upstream` when it has a path. `agensio ctl path-check NAME '/api/../api/users'` (MCP
+`path_check`) says what the application is asked for (`upstream_target`), and `agensio ctl site NAME`
+(`site_show`) shows each location's `upstream` with its path; `upstream_from` is `site` where the location uses
+the site's, whose path goes before the whole path asked.
 
 A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
 the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it
@@ -4284,7 +4287,7 @@ uid, gid, role, command and outcome. Rotated with the other logs (`SIGUSR1`).
 |---|---|---|
 | `status` | viewer | version, pid, uptime, configuration path, workers, open connections, listeners, sites (names, listen, root, app, user, tls, redirect), whether ACME is on, and the caller's uid/gid/role |
 | `sites` | viewer | every site: names, listen, root, app, user, redirect, access log, and its certificate (mode, issuer, names, days left, whether it is still the placeholder) |
-| `site NAME` | viewer | one site in full (`refuse` and `refuse_preset`, what it never answers; a location's `handler` is `deny` where an ending is a 404 whatever exists): the above plus index, php socket and generated pool, upstreams, and every location after the preset expanded (path, match, handler, root/alias, upstream, added headers, which preset added it) |
+| `site NAME` | viewer | one site in full (`refuse` and `refuse_preset`, what it never answers; a location's `handler` is `deny` where an ending is a 404 whatever exists): the above plus index, php socket and generated pool, upstreams with their path, and every location after the preset expanded (path, match, handler, root/alias, upstream, added headers, which preset added it) |
 | `presets` | viewer | the application presets: for each `app` value the served root, whether every `.php` runs or only the front controller, refused suffixes, directories that never run PHP, files never served, `secrets` (the credential files among them: what the hosting rules check and every write path creates `0600`), and `source`, the official archive `site-install` takes when the preset has one |
 | `validate` | viewer | loads the file on disk again and runs the hosting rules: `ok`, `errors`, site count, and the restart-only settings that differ from the running server |
 | `logs` | viewer | `--site NAME` (default: all sites plus the error log), `--since 3h` (`m`, `h`, `d`, `w`, seconds, or a local `YYYY-MM-DDThh:mm:ss`; default 1h), `--level error|warn|info` for the error log (default warn = error+warn), `--status 5xx|4xx|all|NNN` for access logs (default 5xx; a class means that class and above, `NNN` that status and above; anything else is refused with a 400), `--limit N` (default 200, newest). Reads at most 2 MB per file from the end; `truncated` says when that cut in. A line's `source` is `error`, `access` (the server-wide `[log] access` file, which every site without an `access_log` of its own writes into, so a line there is no site's in particular) or the site's name (a file it alone writes); `--site NAME` for a site sharing the server-wide file answers `shared: true` with a note, JSON lines filtered to the site's host names, combined ones not attributable |

@@ -1184,6 +1184,9 @@ std::string preset_uploads(const std::string& app);
 // location, so nothing a preset did is hidden (`agensio -t --explain`).
 void explain_config(const Config& cfg, std::ostream& out);
 
+// An upstream's members as a configuration writes them, its path included ("127.0.0.1:3000/v2/").
+std::vector<std::string> upstream_origins(const UpstreamConfig& u);
+
 // Loads and validates a configuration file. Throws std::runtime_error with a human readable
 // message on a problem of the main file or one every site shares; an included site file with
 // an error, or one that conflicts with another, is set aside (Config::held_back) and the rest
