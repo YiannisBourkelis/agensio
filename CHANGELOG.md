@@ -23,6 +23,10 @@
   silently). An event stream needs no help of the server's any more, so the `PING` it sent while the application
   paused is gone. A client that disappears in the middle of a request is let go after 30 s instead of 15. A server
   that raised `idle_timeout` for slow pages may set it back. HTTP/1.1 and HTTP/2 are not concerned.
+- **An HTTP/3 client is held to the limits it was told, not to the next ones** (RFC 9000 19.9, 19.10; found while
+  testing the change above). A client that sent more than the server had allowed so far, in the packet that made
+  the server allow more, was let through; its connection is closed with `FLOW_CONTROL_ERROR` now. Browsers and
+  curl never do this, and the server kept nothing more for it.
 - **An application's redirect to its own front page reaches it without the last slash too** (the test VPS's
   report on alpha.168). With `path = "/app/"` and `upstream = "http://127.0.0.1:9100/v2/"`, a redirect to
   `http://127.0.0.1:9100/v2/` goes to the visitor as the site's `/app/`, but one to `http://127.0.0.1:9100/v2`

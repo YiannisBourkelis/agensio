@@ -39,7 +39,8 @@ struct QuicStream {
     bool fin_seen = false;        // the final size is known
     bool fin_delivered = false;   // the application saw the end
     bool read_stopped = false;    // the application reads no more: what arrives is discarded, its credit given back, until the final size
-    std::uint64_t max_recv = 0;   // the offset the peer may send up to (our MAX_STREAM_DATA)
+    std::uint64_t max_recv = 0;   // the offset the peer may send up to, once told (our next MAX_STREAM_DATA)
+    std::uint64_t advertised = 0;  // the largest it was told: what arrives is held to it (RFC 9000 19.10)
     std::uint64_t window = 0;     // the window we keep open beyond what was consumed
     bool credit_due = false;      // a MAX_STREAM_DATA should go out
     bool reset_received = false;
@@ -142,7 +143,7 @@ struct QuicStream {
         highest = 0;
         final_size = kNoSize;
         fin_seen = fin_delivered = read_stopped = false;
-        max_recv = window = 0;
+        max_recv = advertised = window = 0;
         credit_due = reset_received = stop_sending_received = false;
         reset_code = stop_code = 0;
         head.clear();

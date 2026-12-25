@@ -24,7 +24,8 @@ application's close there as APPLICATION_ERROR without its reason), crypto-old-l
 crypto-level-change (RFC 9001 4.1.3: CRYPTO data that extends a level TLS has left, or is left
 unread there when TLS moves on). flow-control-reset (RFC 9000 4.1, 4.5, 0.1.0-alpha.158): a RESET_STREAM
 whose final size goes past the connection's window is FLOW_CONTROL_ERROR at that frame, as STREAM data
-is; before, only at the next STREAM frame."""
+is; before, only at the next STREAM frame. flow-control-unsent (RFC 9000 19.9, 19.10, 0.1.0-alpha.170): what
+arrives is held to the limits the server has sent, not to those it is about to send."""
 import argparse
 import collections
 from contextlib import contextmanager, ExitStack
@@ -935,7 +936,10 @@ def row_flow_control_reset(args):
     4.5: the final size is the credit the stream consumed; 4.1: a sender that goes past MAX_DATA is a
     FLOW_CONTROL_ERROR). Two uploads each reset with a final size of 600 KB, within each stream's window
     (1 MB, max_body_size) and together past the connection's (1 MB): the connection is closed with
-    FLOW_CONTROL_ERROR. Until 0.1.0-alpha.158 only STREAM frames were held to it."""
+    FLOW_CONTROL_ERROR. Until 0.1.0-alpha.158 only STREAM frames were held to it. The resets go once
+    both answers have been acknowledged, when the server reads the uploads no more and gives a reset's
+    credit back at once: until 0.1.0-alpha.170 that raised the limit the second reset of the same
+    packet was held to, before any MAX_DATA said so (19.9: the value the receiver has sent)."""
     c = Client()
     if not c.connect():
         return False, "handshake did not complete"
@@ -944,6 +948,7 @@ def row_flow_control_reset(args):
     sids = [c.request("/", headers=[(b"content-length", str(size).encode())], end_stream=False) for _ in range(2)]
     c.quic._remote_max_data = 1 << 30  # so that aioquic writes the header sections whatever its own count
     c.pump(5.0, lambda: all(c.quic._streams[s].max_stream_data_remote >= size for s in sids) or c.terminated is not None)
+    c.pump(0.5)  # the answers and their acknowledgements
     if c.terminated:
         return False, "the connection closed before the resets: 0x%x" % c.terminated.error_code
     # RESET_STREAM (type 0x04): stream id, application error code, final size.
@@ -959,6 +964,38 @@ def row_flow_control_reset(args):
         return False, "FLOW_CONTROL_ERROR only at a later frame (type 0x%x, %s), not at the RESET_STREAM" % (
             t.frame_type or 0, t.reason_phrase)
     return True, "FLOW_CONTROL_ERROR at the RESET_STREAM whose final size went past the connection's window"
+
+
+def row_flow_control_unsent(args):
+    """A stream's data is held to the largest MAX_STREAM_DATA the server has sent (RFC 9000 19.10), not to
+    one it is about to send. On a stream the server reads as it comes (a reserved type's, RFC 9114
+    6.2.3), one packet carries the bytes that complete a quarter of the window, which is when the
+    credit goes back, and one byte past the limit the client knows: FLOW_CONTROL_ERROR. Until
+    0.1.0-alpha.170 the byte was held to the new limit and taken."""
+    c = Client()
+    if not c.connect():
+        return False, "handshake did not complete"
+    c.get("/")
+    sid = c.quic.get_next_available_stream_id(is_unidirectional=True)
+    c.quic.send_stream_data(sid, b"\x21")  # a reserved stream type (0x1f * 0 + 0x21)
+    c.pump(0.2)
+    stream = c.quic._streams[sid]
+    limit = stream.max_stream_data_remote
+    off, quarter = 1, limit // 4
+    while off < quarter - 100:
+        n = min(1000, quarter - 100 - off)
+        inject_one(c, [(0x0E, varint(sid) + varint(off) + varint(n) + bytes(n))])
+        off += n
+    c.pump(0.2)
+    if c.terminated or stream.max_stream_data_remote != limit:
+        return False, "before the quarter of the window: limit %d, then %d, %s" % (limit, stream.max_stream_data_remote, c.terminated)
+    c.inject([(0x0E, varint(sid) + varint(off) + varint(200) + bytes(200)), (0x0E, varint(sid) + varint(limit) + varint(1) + b"x")])
+    c.pump(2.0, lambda: c.terminated is not None)
+    t = c.terminated
+    c.close()
+    if t is None or t.error_code != 0x03:
+        return False, "a byte past the %d the server had sent gave %s" % (limit, t and hex(t.error_code))
+    return True, "FLOW_CONTROL_ERROR for a byte past the last MAX_STREAM_DATA sent, the next one due"
 
 
 def body_bytes(c, sid, at_least, timeout=5.0):
@@ -1837,6 +1874,7 @@ ROWS = [
     ("retire-in-use", row_retire_in_use),
     ("flow-control", row_flow_control),
     ("flow-control-reset", row_flow_control_reset),
+    ("flow-control-unsent", row_flow_control_unsent),
     ("stop-sending-large", row_stop_sending_large),
     ("reset-lost", row_reset_lost),
     ("reset-in-queue", row_reset_in_queue),

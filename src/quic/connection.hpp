@@ -121,6 +121,7 @@ public:
             ours_tp.has_retry_scid = true;
         }
         if (ok_) ok_ = tls_.init(ctx, encode_transport_params(ours_tp));
+        advertised_data_ = limits.max_data;
         advertised_bidi_ = limits.max_streams_bidi;
         advertised_uni_ = limits.max_streams_uni;
         our_max_ack_delay_ = std::chrono::milliseconds(limits.max_ack_delay_ms);
@@ -681,12 +682,12 @@ private:
                 if (s->fin_seen && s->final_size != f.value2) return fail(err::final_size, f.type, "final size changed", now);
                 if (f.value2 < s->highest) return fail(err::final_size, f.type, "final size below data received", now);
                 if (!s->fin_seen) {
-                    if (f.value2 > s->max_recv) return fail(err::flow_control, f.type, "final size beyond the window", now);
+                    if (f.value2 > s->advertised) return fail(err::flow_control, f.type, "final size beyond the window", now);
                     data_received_ += f.value2 - s->highest;
                     // The final size is the credit the stream consumed (RFC 9000 4.5), held to the
                     // connection's window as STREAM data is (4.1). Until 0.1.0-alpha.158 only the stream's
                     // was checked here, and the connection's at the next STREAM frame.
-                    if (data_received_ > our_max_data_) return fail(err::flow_control, f.type, "final size beyond the connection's window", now);
+                    if (data_received_ > advertised_data_) return fail(err::flow_control, f.type, "final size beyond the connection's window", now);
                     s->highest = f.value2;
                     s->fin_seen = true;
                     s->final_size = f.value2;
@@ -870,7 +871,7 @@ private:
         s->id = id;
         s->open = true;
         s->window = bidi ? limits_.stream_window : limits_.uni_stream_window;
-        s->max_recv = s->window;
+        s->max_recv = s->advertised = s->window;
         s->max_send = bidi ? peer_tp_.initial_max_stream_data_bidi_local : 0;
         return s;
     }
@@ -879,7 +880,7 @@ private:
         QuicStream* s = incoming_stream(f.stream_id, now);
         if (!s) return;
         const std::uint64_t end = f.offset + f.length;
-        if (end > s->max_recv) return fail(err::flow_control, f.type, "stream data beyond the window", now);
+        if (end > s->advertised) return fail(err::flow_control, f.type, "stream data beyond the window", now);
         if (s->fin_seen) {
             if (end > s->final_size || (f.fin && end != s->final_size)) return fail(err::final_size, f.type, "data beyond the final size", now);
         } else if (f.fin) {
@@ -889,7 +890,7 @@ private:
         }
         if (end > s->highest) {
             data_received_ += end - s->highest;
-            if (data_received_ > our_max_data_) return fail(err::flow_control, f.type, "connection data beyond the window", now);
+            if (data_received_ > advertised_data_) return fail(err::flow_control, f.type, "connection data beyond the window", now);
             s->highest = end;
         }
         if (s->reset_received) return;
@@ -1425,7 +1426,7 @@ private:
             }
             if (max_data_due_) {
                 const std::size_t n = put_max_data(payload + w, room - w, our_max_data_);
-                if (n) { w += n; max_data_due_ = false; eliciting = in_flight = true; rec.items.push_back({ItemKind::max_data, false, 0, 0, 0}); }
+                if (n) { w += n; max_data_due_ = false; advertised_data_ = our_max_data_; eliciting = in_flight = true; rec.items.push_back({ItemKind::max_data, false, 0, 0, 0}); }
             }
             while (path_responses_ > 0) {
                 const std::size_t n = put_path_response(payload + w, room - w, path_response_[path_responses_ - 1]);
@@ -1477,6 +1478,7 @@ private:
                 if (!n) break;
                 w += n;
                 s->credit_due = false;
+                s->advertised = s->max_recv;
                 credit_.pop_back();
                 eliciting = in_flight = true;
                 rec.items.push_back({ItemKind::max_stream_data, false, s->id, 0, 0});
@@ -2007,6 +2009,7 @@ private:
     std::uint64_t path_gen_ = 0;  // counts the peer's address changes: a probe belongs to one path
     // Flow control (RFC 9000 4).
     std::uint64_t our_max_data_ = 0, data_received_ = 0, data_consumed_ = 0;
+    std::uint64_t advertised_data_ = 0;  // the largest MAX_DATA sent: what arrives is held to it, not to one still due (RFC 9000 19.9)
     std::uint64_t peer_max_data_ = 0, data_sent_ = 0;
     std::uint64_t our_max_streams_bidi_ = 0, our_max_streams_uni_ = 0;
     std::uint64_t opened_bidi_ = 0, opened_uni_ = 0, closed_bidi_ = 0, closed_uni_ = 0;
