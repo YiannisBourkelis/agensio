@@ -30,6 +30,12 @@
   `site_update`).
 - **`agensio -t --explain` prints such a location so that it loads**: `handler = "proxy"` alone, with the
   `upstream` on the site. Before, the copy asked for other pages or, with an exact location, did not load.
+- **An automatic certificate that takes the CA more than a minute is collected** (the test VPS's report on
+  alpha.168). Once every name is validated the CA makes the certificate, and agensio asked for a minute whether it
+  was ready; after that it gave the order up and placed a new one an hour later, which a busy or slow CA could miss
+  the same way. It asks for five minutes now, as often as the CA says. The current certificate serves meanwhile, a
+  stop of the server ends the wait at once, and the orders of other sites wait their turn, as before. No
+  configuration changes.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

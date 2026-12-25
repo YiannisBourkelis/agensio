@@ -69,7 +69,8 @@ tls = "auto"
    (`Retry-After`), every ten seconds at least.
 3. **Issue.** A new P-256 key is made for each certificate, the CA signs it for all the site's
    names, and the key and the chain are written to the storage (2.3). While the CA works on it
-   agensio asks again when the CA says, for a minute at most.
+   agensio asks again when the CA says, else once a second, for five minutes at most (a minute until
+   0.1.0-alpha.170). The orders of a server's other sites wait their turn meanwhile.
 4. **Switch.** The server loads the new certificate through the certificate refresh (section 4):
    `certificates refreshed: site example.com: loaded the certificate valid until ...` in the
    error log. New connections get it; connections in flight finish on the old one.
@@ -80,7 +81,7 @@ tls = "auto"
 6. **Failure.** A failed order is logged with the CA's reason (`acme: example.com: ... (next try in
    an hour)`); the current certificate keeps serving. The next one goes out an hour later, and each
    failure after that doubles the wait, up to a day: 1, 2, 4, 8, 16, 24 hours. A CA that says when to
-   come back (`Retry-After`, over a rate limit or for an order it still works on after that minute) is
+   come back (`Retry-After`, over a rate limit or for an order it still works on after those five minutes) is
    not asked before that. `cert-renew`, a change of
    the site's names or of `acme.directory`, and a restart order at once. Until 0.1.0-alpha.167 an
    order that could not succeed went out every hour for ever, against [Let's Encrypt's

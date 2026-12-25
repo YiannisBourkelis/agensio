@@ -2,7 +2,7 @@
 # How long an automatic certificate's order waits for the CA (docs/tls.md 2.2), against tests/acme-ca.py, a CA that
 # takes its time: a stop of the server ends the wait at once, and Retry-After says when to ask again about an order
 # (RFC 8555 7.4) and no more than suggests it about a name's validation (7.5.1).
-# usage: tests/acme-wait.sh build/agensio   (python3, openssl; no docker, no network; the cases run side by side, a minute)
+# usage: tests/acme-wait.sh build/agensio   (python3, openssl; no docker, no network; the cases run side by side, a minute and a quarter)
 set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,7 +50,7 @@ stopped() {
 }
 # ended CASE PATH: waits for a.test's order to end; the seconds before each of its requests for PATH since the one before, and the end.
 ended() {
-  local end; for _ in $(seq 1 700); do end=$(grep -m1 -o 'certificate issued for a.test\|error.*acme: a.test: .*' "$T/$1/error.log" 2>/dev/null) && break; sleep 0.1; done
+  local end; for _ in $(seq 1 900); do end=$(grep -m1 -o 'certificate issued for a.test\|error.*acme: a.test: .*' "$T/$1/error.log" 2>/dev/null) && break; sleep 0.1; done
   LC_ALL=C awk -v p="$2" '$1 == "/order" && n++ {exit} $1 == p {printf "%.0f ", $2}' "$T/$1/ca/times"; sed 's/.*acme: a.test: //; s#https://[^/]*##' <<< "$end"
 }
 cases=()
@@ -58,7 +58,9 @@ cases=()
 ( start asking "9 30" "0"; stopped asking /challenge > "$T/asking.got" ) & cases+=($!)
 ( start name "1 86400" "0"; ended name /authz > "$T/name.got" ) & cases+=($!)
 ( start order "0" "1 3"; ended order /order/1 > "$T/order.got" ) & cases+=($!)
-( start late "0" "99 7200"; ended late /order/1 > "$T/late.got" ) & cases+=($!)
+( start slow "0" "7 10"; ended slow /order/1 > "$T/slow.got" ) & cases+=($!)
+# The order's five minutes are a twelfth of the schedule's hour: 20 seconds with an hour of 240.
+( export AGENSIO_ACME_RETRY_SECONDS=240; start late "0" "99 7200"; ended late /order/1 > "$T/late.got" ) & cases+=($!)
 wait "${cases[@]}"
 check "a stop while the CA leaves a request without an answer: the server is gone at once, no order is failed and no other begins" \
   "at once, 1 order, 0 failed, 1 given up" "$(cat "$T/silent.got")"
@@ -66,7 +68,9 @@ check "  the same while the order waits to ask again" "at once, 1 order, 0 faile
 check "a validation the CA suggests to ask about in a day: asked again ten seconds later, and the certificate is issued" \
   "0 0 10 certificate issued for a.test" "$(head -c 200 "$T/name.got")"
 check "an order the CA says to ask about in 3 seconds: asked then, not before" "3 certificate issued for a.test" "$(head -c 200 "$T/order.got")"
-check "  in two hours: asked once more when the order's minute is over, and the next order waits those two hours" \
-  "60 timed out waiting for /order/1 (next try in 2 hours)" "$(head -c 200 "$T/late.got")"
+check "an order the CA works on for more than a minute: its certificate is collected when it is ready" \
+  "10 10 10 10 10 10 10 certificate issued for a.test" "$(head -c 200 "$T/slow.got")"
+check "an order the CA says to ask about in two hours: asked once more when its time is over, and the next order waits those two hours" \
+  "20 timed out waiting for /order/1 (next try in 2 hours)" "$(head -c 200 "$T/late.got")"
 echo "acme-wait: $pass passed, $fail failed"
 [ $fail = 0 ]

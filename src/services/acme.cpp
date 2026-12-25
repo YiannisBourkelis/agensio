@@ -590,15 +590,25 @@ private:
     std::string new_nonce_, new_account_, new_order_;
 };
 
-// Asks about `url` (POST-as-GET) until the CA has decided, for a minute at most: once a second, or as often as it asks for
-// (Retry-After). Of an order that is the CA's to say (RFC 8555 7.4: ask "after the time given"), from its answer to
-// finalize on (`first`), and a time the minute does not reach is what the next order waits for. Of a validation it only
-// suggests an interval (7.5.1), and one CA's is a day: ten seconds at most, so a name it validates meanwhile is not lost.
+// The hour of the schedule (AGENSIO_ACME_RETRY_SECONDS for the tests).
+std::chrono::seconds retry_unit() {
+    static const std::chrono::seconds unit = [] {
+        const char* s = std::getenv("AGENSIO_ACME_RETRY_SECONDS");
+        return std::chrono::seconds(s && std::atoi(s) > 0 ? std::atoi(s) : 3600);
+    }();
+    return unit;
+}
+
+// Asks about `url` (POST-as-GET) until the CA has decided: once a second, or as often as it asks for (Retry-After). Of an
+// order that is the CA's to say (RFC 8555 7.4: ask "after the time given"), from its answer to finalize on (`first`), for
+// five minutes at most (a twelfth of the schedule's hour): the certificate is being made, and one given up is lost, since
+// the next try is a new order. A time they do not reach is what that one waits for. A validation has a minute, and the CA
+// only suggests an interval (7.5.1), one CA's a day: ten seconds at most, so a name it validates meanwhile is not lost.
 enum class Polled { validation, order };
 bool poll(Session& s, const std::string& url, Polled what, std::string_view first, json::Value& out, std::string& error) {
     using std::chrono::seconds;
     const bool order = what == Polled::order;
-    seconds left(60), asked = retry_after(first, Clock::now());
+    seconds left = order ? retry_unit() / 12 : seconds(60), asked = retry_after(first, Clock::now());
     do {
         const seconds pause = std::min({asked, left, order ? left : seconds(10)});
         if (!s.pause(pause)) break;
@@ -870,17 +880,6 @@ std::chrono::seconds retry_after(std::string_view value, Clock::time_point now) 
     if (in.fail() || in.peek() != std::istringstream::traits_type::eof()) return seconds(0);
     return std::clamp(std::chrono::duration_cast<seconds>(Clock::from_time_t(timegm(&tm)) - now), seconds(0), most);
 }
-
-namespace {
-// The hour of the schedule (AGENSIO_ACME_RETRY_SECONDS for the tests).
-std::chrono::seconds retry_unit() {
-    static const std::chrono::seconds unit = [] {
-        const char* s = std::getenv("AGENSIO_ACME_RETRY_SECONDS");
-        return std::chrono::seconds(s && std::atoi(s) > 0 ? std::atoi(s) : 3600);
-    }();
-    return unit;
-}
-}  // namespace
 
 std::chrono::seconds retry_delay(int failures, std::chrono::seconds asked) noexcept {
     const int hours = failures > 5 ? 24 : 1 << std::max(failures - 1, 0);
