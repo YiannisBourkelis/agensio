@@ -20,6 +20,11 @@ namespace agensio {
 // `dot_segment`, when given, is set when the target held a "." or ".." segment in any spelling (%2e%2e, ..%2f):
 // `out` is where it leads. An application that resolves the target itself may come out somewhere else (one that
 // takes "a%2Fb" for a single name goes one folder further up), so the proxy sends it `out`. Cleared on entry.
+//
+// The one reader of an address a visitor sends: every rule of a site (locations, [[site.access]], [[site.auth]],
+// `refuse`, redirects) judges its result (WorkerState::path), so whatever acts on that address, or hands it to
+// another program, takes the result too and never reads the target a second way. Two readings of one address are
+// how a protected path is reached by another spelling.
 bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator = nullptr, bool* dot_segment = nullptr);
 
 // True if any path segment starts with '.', i.e. a dotfile or dot-directory (".env",

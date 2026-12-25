@@ -4574,6 +4574,11 @@ try:
     print("closed" if s.recv(1) == b"" else "open")
 except OSError:
     print("closed")')"
+  # An upstream without a path is sent the client's own spelling, but for a "." or ".." segment: an application that
+  # reads "a%2Fb" as one name came out at another path than the one the site's rules judged (until 0.1.0-alpha.169).
+  check "proxy: an upstream without a path is sent the cleaned address when it holds a '.' or '..' segment, else the client's own" \
+    "GET /headers?q=/../b HTTP/1.1|GET /headers HTTP/1.1|GET /headers HTTP/1.1|404 404 " \
+    "$(for p in '/x/../headers?q=/../b' /a%2Fb/../../headers /x/%2e%2E/headers; do curl -sS --path-as-is "http://127.0.0.1:18089$p" | tr -d '\r' | head -1 | tr '\n' '|'; done; for p in /%68eaders //headers; do code --path-as-is "http://127.0.0.1:18089$p"; echo -n ' '; done)"
   kill $IDLE_PID 2>/dev/null; wait $IDLE_PID 2>/dev/null
   check "proxy: origin down gives 502" "502" "$(code $P/down/json)"
   check "proxy: 502 reason in the error log" "yes" "$(grep -q 'proxy 127.0.0.1:9199 connect_refused' bench/tmp/error.log && echo yes)"

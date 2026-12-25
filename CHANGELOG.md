@@ -90,8 +90,12 @@
   in it went on as sent, and an application that resolves such addresses itself could answer with a page outside
   that folder. It is now asked for the cleaned path, the one the server's own rules judged, as nginx does it. The
   same holds for the site's `upstream` when it has a path. Every other address goes on as before, a `%2F`
-  in a name included, and so does everything behind an `upstream` without a path. Browsers clean such addresses
-  before they send them. No configuration changes.
+  in a name included. Browsers clean such addresses before they send them. No configuration changes.
+- **Security: an address with a `..` in it is sent cleaned to every application**, also behind an `upstream` without
+  a path. The rules of a site (`refuse`, `[[site.access]]`, `[[site.auth]]`) judge the cleaned path; the application
+  was sent the address as it came, and where it reads such an address in another way than the server did, a rule
+  could be passed. Both have the same path now. Other addresses go on as sent. `path-check` shows the address
+  the application is asked for (`upstream_target`). No configuration changes.
 - **`agensio ctl site NAME` and `path-check` show the path of an `upstream`** (`site_show` and `path_check` for an
   agent). They gave the address alone, so nothing told `http://127.0.0.1:3000/public/` from the whole application.
   `upstream_from` is `site` where a location uses the site's upstream, whose path goes before the whole path asked

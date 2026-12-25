@@ -1289,10 +1289,10 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
         };
         if (loc.kind == HandlerKind::proxy) {
             set_upstream(v, loc.proxy);
-            if (!rewritten && !loc.proxy.rewrite.empty()) {  // without a path in the upstream: the target as sent
-                std::string target;
-                ProxyHandler::upstream_target(target, loc, raw_path, path, dot_segment);
-                v.set("upstream_target", target);
+            if (!rewritten) {
+                std::string out;
+                const std::string_view target = ProxyHandler::upstream_target(out, loc, raw_path, path, dot_segment);
+                if (target != raw_path) v.set("upstream_target", target);
             }
             if (rewritten) {  // the target the application is sent: the new path escaped again, then the new query (6.4)
                 std::string target;

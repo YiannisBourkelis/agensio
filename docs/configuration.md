@@ -145,7 +145,8 @@ on disk, static, FastCGI and CGI alike, before anything is looked up: it is Apac
 `AllowEncodedSlashes Off`, and it closes spellings such as `/x%2F..%2Fwp-login.php`, which
 decoded and normalised to the script (2026-10-02). Every other escape decodes as before
 (`/style%2Ecss` is `/style.css`). A proxied location hands the raw target to its origin
-undecoded, as nginx does (but for a `..` segment in front of an `upstream` with a path, section 12), so an application that encodes a slash inside a path segment
+undecoded, as nginx does (but for an address with a `.` or `..` segment, which is sent cleaned: section 12), so an
+application that encodes a slash inside a path segment
 (GitLab's `group%2Fproject`) keeps working behind `app = "proxy"`. A PHP application behind a
 front controller that does the same and reads `REQUEST_URI` itself gets `encoded_slashes =
 "allow"` on its site (Apache's `NoDecode` in effect: the escape is decoded for the lookup,
@@ -2814,7 +2815,8 @@ signed was accepted), connections were shared across policies, a redirect from a
 origin to its own address was never rewritten, and `host = "upstream"` sent the scheme in
 `Host`.
 
-**Target.** The client's request line is forwarded as sent. With a URI part on `upstream`
+**Target.** The client's request line is forwarded as sent, but for an address with a `.` or `..` segment,
+which goes on cleaned (below). With a URI part on `upstream`
 (`http://host:port/` or `.../v1/`) the location's prefix is replaced by it, the way
 nginx's `proxy_pass` with a URI works; without one the path is untouched. An exact or a
 suffix location cannot have an `upstream` with a path. The two paths are joined with one slash,
@@ -2843,6 +2845,20 @@ for the site's `upstream` when it has a path. `agensio ctl path-check NAME '/api
 `path_check`) says what the application is asked for (`upstream_target`), and `agensio ctl site NAME`
 (`site_show`) shows each location's `upstream` with its path; `upstream_from` is `site` where the location uses
 the site's, whose path goes before the whole path asked.
+
+**An address with `..` in it is always sent cleaned**, whether the `upstream` has a path or not. The rules of a
+site (`refuse`, `[[site.access]]`, `[[site.auth]]`, the locations) judge the cleaned path, and the application is
+asked for that same path, so a `..` never means one page to the rules and another to the application:
+
+| the visitor sends | the rules judge | the application is asked for |
+|---|---|---|
+| `/files/../photos/a%20b.jpg?w=200` | `/photos/a b.jpg` | `/photos/a%20b.jpg?w=200` |
+| `/a%2Fb/../users` | `/a/users` | `/a/users` (as sent until 0.1.0-alpha.169) |
+| `/group%2Fproject` | `/group/project` | `/group%2Fproject`: no `..`, so as sent |
+
+The query is never touched. Browsers clean an address before they send it, so this meets only what a program
+sends. nginx with a `proxy_pass` without a URI, Caddy and Apache httpd send the address as it came (measured
+2026-12-25), so an application moved from one of them sees a difference for such an address alone.
 
 A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
 the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it

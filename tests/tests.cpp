@@ -7011,12 +7011,11 @@ static void test_proxy() {
         l.path = "/app/";
         l.proxy.rewrite = "/";
         std::string t;
-        const auto sent = [&](std::string_view target, std::string_view path) -> const std::string& {
+        const auto sent = [&](std::string_view target, std::string_view path) {
             std::string cleaned;
             bool dots = false;
             CHECK(normalize_target(target, cleaned, nullptr, &dots) && cleaned == path);  // as the dispatcher does
-            ProxyHandler::upstream_target(t, l, target, path, dots);
-            return t;
+            return std::string(ProxyHandler::upstream_target(t, l, target, path, dots));
         };
         CHECK(sent("/app/a%20b?x=1", "/app/a b") == "/a%20b?x=1");  // the prefix as configured: the rest as sent
         CHECK(sent("/app/secret%3Fx", "/app/secret?x") == "/secret%3Fx");
@@ -24658,11 +24657,10 @@ static std::string redirect_sent(const SiteConfig& site, std::string_view path, 
 static std::string origin_asked(const SiteConfig& site, std::string_view target, std::string_view path) {
     const LocationConfig& loc = Router::location(site, path);
     if (loc.kind != HandlerKind::proxy) return "";
-    std::string out(target), cleaned;
+    std::string out, cleaned;
     bool dots = false;
     CHECK(normalize_target(target, cleaned, nullptr, &dots) && cleaned == path);
-    if (!loc.proxy.rewrite.empty()) ProxyHandler::upstream_target(out, loc, target, path, dots);
-    return out;
+    return std::string(ProxyHandler::upstream_target(out, loc, target, path, dots));
 }
 
 // A location with handler = "proxy" and no `upstream` uses the site's, whose path stands for the site's "/": the
@@ -24716,7 +24714,22 @@ static void test_proxy_site_upstream() {
         expect("redirect from .x to /v2/login", redirect_sent(s, "/a/b.x", "/v2/login"), "/login");
         expect("redirect from /api/ to /v3/login", redirect_sent(s, "/api/a", "/v3/login"), "/api/login");
     }
-    expect("without a path /events/a", origin_asked(whole.sites[0], "/events/a", "/events/a"), "/events/a");
+    // An upstream without a path: the client's own spelling, but for a "." or ".." segment. The rules on a path judge
+    // the cleaned one, and an application that reads "a%2Fb" as one name resolves "/a%2Fb/../api/x" to "/api/x": until
+    // 0.1.0-alpha.169 it was sent that, past an address rule, a password or a refuse line on /api/.
+    const auto bare = [&](std::string_view target, std::string_view path) { return origin_asked(whole.sites[0], target, path); };
+    expect("without a path /events/a", bare("/events/a", "/events/a"), "/events/a");
+    expect("without a path /g%2Fp//%61?q=/../b", bare("/g%2Fp//%61?q=/../b", "/g/p/a"), "/g%2Fp//%61?q=/../b");
+    expect("without a path /a%2Fb/../x/y", bare("/a%2Fb/../x/y", "/a/x/y"), "/a/x/y");
+    expect("without a path /x/%2e%2e/a%20b%3Fc?q=1", bare("/x/%2e%2e/a%20b%3Fc?q=1", "/a b?c"), "/a%20b%3Fc?q=1");
+    expect("without a path /./events/", bare("/./events/", "/events/"), "/events/");
+    {
+        // Behind a try_files fallback the path in use is the fallback's and the application is sent the address asked for.
+        const LocationConfig& loc = Router::location(whole.sites[0], "/events/");
+        std::string out;
+        expect("a fallback, /page", std::string(ProxyHandler::upstream_target(out, loc, "/page?q", "/events/", false)), "/page?q");
+        expect("a fallback, /x/../page", std::string(ProxyHandler::upstream_target(out, loc, "/x/../page?q", "/events/", true)), "/page?q");
+    }
     expect("without a path, redirect from /events/", redirect_sent(whole.sites[0], "/events/a", "/events/b"), "/events/b");
     // What the control plane says of it (site_show, path_check): an upstream with its path, whose path it is where a
     // location uses the site's, and what the application is asked for. Until 0.1.0-alpha.169 the path was left out,
@@ -24744,6 +24757,7 @@ static void test_proxy_site_upstream() {
         expect("path_check /api/../api/a", asked(cfg, "/api/../api/a"), "127.0.0.1:9100/v3/ | /v3/a");
         expect("path_check /events/a", asked(cfg, "/events/a"), "127.0.0.1:9100/v2/ site| /v2/events/a");
         expect("path_check without a path", asked(whole, "/events/a"), "127.0.0.1:9100 | ");  // as sent
+        expect("path_check without a path, a dot segment", asked(whole, "/a%2Fb/../events/a"), "127.0.0.1:9100 | /a/events/a");
     }
     if (!wrong.empty()) std::printf("a location that uses the site's upstream:%s\n", wrong.c_str());
     CHECK(wrong.empty());

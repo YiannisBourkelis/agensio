@@ -384,7 +384,17 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   under it. Query string is stripped before the cache lookup. A separator spelled as a
   percent escape (`%2F`, `%5C`) is 404 for every handler that resolves paths on disk,
   Apache's `AllowEncodedSlashes Off`; a proxied application receives the raw target and
-  decides itself, as nginx hands it on (2026-10-02, the alpha.45 report).
+  decides itself, as nginx hands it on (2026-10-02, the alpha.45 report), but for a target with a `.` or
+  `..` segment, sent cleaned (alpha.170).
+  **Rule: `normalize_target` (`src/path.hpp`, `path.cpp`) is the one reader of an address a visitor sends**, and
+  what new code takes a visitor's path from. The dispatcher calls it once per request; its result is
+  `WorkerState::path`, decoded once and never above the root (400 when it would be), with two flags beside it,
+  `encoded_separator` (`%2F`, `%5C`) and `dot_segment` (a `.` or `..` segment in any spelling). Every rule of a
+  site judges that path, so whatever opens, runs, compares or forwards an address uses it too, and never reads
+  `req.target` a second way: two readings of one address are how a protected path is reached by another
+  spelling (alpha.170: an application behind the proxy took `/a%2Fb/../x` for `/x` where the rules had
+  judged `/a/x`). Written into a request line or a `Location` again it goes through
+  `redirect::append_path`, which escapes it. Tests: `test_path`, `fuzz_path`.
 - **Cache**: two layers. `FileCache` is the shared store (mutex taken only on miss, insert,
   evict) owning the bytes as `shared_ptr<CacheEntry>`. `LocalIndex` is a per-worker map of
   key to that same `shared_ptr`, so a hit is lock-free and memory is never duplicated.
@@ -559,8 +569,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   path stands for a folder of the site, `LocationConfig::proxied_folder`: the location's own path for an
   `upstream` of its own, the site's `/` for the site's (`UpstreamConfig::of_site`, alpha.170); the request, a
   rewrite rule's target, the Location and `--explain` all go by it; an address with a `.` or `..` segment
-  (`WorkerState::dot_segment`, `normalize_target`'s) goes on as its cleaned path, never as sent: the application
-  resolved it out of that folder.
+  (`WorkerState::dot_segment`, `normalize_target`'s) goes on as its cleaned path, never as sent, whether the
+  upstream has a path (the application resolved it out of that folder) or not (it resolved it to a path the
+  site's rules had not judged): `ProxyHandler::upstream_target`, the one writer, `path_check`'s too.
   Upgrades (D3): the origin's 101 hands its connection to `Http1Connection`, which
   tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the connection's timer for
   `tunnel_timeout`, none by default, and for `proxy.send_timeout`, how long a side may take nothing
@@ -1988,7 +1999,7 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    Laravel's `public/storage` link points outside `public/`); an encoded separator in the
    path (`%2F`, `%5C`, `WorkerState::encoded_separator` from `normalize_target`) is 404 on
    every filesystem-backed location, so `/x%2F..%2Fwp-login.php` never reaches a script
-   (2026-10-02 alpha.45 report; a proxy location passes the raw target; the site key
+   (2026-10-02 alpha.45 report; a proxy location passes the raw target, cleaned when it holds a `..`; the site key
    `encoded_slashes = "allow"` restores the lookup for an application that encodes slashes
    inside path segments, Apache's `NoDecode`); Windows path rules
    (`windows_path_ok`: backslash, `:`/ADS, trailing dot or space, reserved device names)

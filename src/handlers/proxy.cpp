@@ -6,6 +6,7 @@
 #include "core/redirect.hpp"
 #include "core/router.hpp"
 #include "handlers/upstream_common.hpp"
+#include "path.hpp"
 #include "upstream/http_head.hpp"
 
 namespace agensio {
@@ -241,7 +242,20 @@ std::string_view upstream_base(const LocationConfig& loc, std::string_view rest)
 
 }  // namespace
 
-void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path, bool dot_segment) {
+std::string_view ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path, bool dot_segment) {
+    // An upstream without a path is sent the client's own target, a "%2F" in a name included (GitLab's
+    // "group%2Fproject"), unless it holds a "." or ".." segment: then where it leads, as normalize_target reads it,
+    // since that is what the site's rules judged ("/a%2Fb/../api/users" is "/a/api/users" to them and "/api/users"
+    // to an application that takes "a%2Fb" for one name; sent as it was until 0.1.0-alpha.169). Cleaned here from
+    // the target: `path` may be a try_files fallback's by now, and this origin is asked for the client's address.
+    out.clear();
+    if (loc.proxy.rewrite.empty()) {
+        if (!dot_segment) return target;
+        std::string cleaned;
+        normalize_target(target, cleaned);  // true: it was read once when the request was routed
+        redirect::append_path(out, cleaned);
+        return out.append(target.substr(std::min(target.size(), target.find('?'))));
+    }
     // The location's prefix (the site's "/" for the site's upstream) becomes the upstream's URI. A
     // target that carries the prefix as the location writes it, as a whole folder (Router::covers:
     // "/svcx/../svc/y" does not carry "/svc"), keeps the client's own spelling of the rest, query included. One that
@@ -257,17 +271,15 @@ void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, 
     // the check that keeps every path inside the site keeps this one inside the upstream's folder; RFC 3986
     // 6.2.2.3). Until 0.1.0-alpha.169 "/app/../app/x" asked for "/base/../app/x", and the origin, resolving it,
     // answered with its own "/app/x", which no line of the configuration gives anyone.
-    out.clear();
     const std::string_view folder = loc.proxied_folder();
     if (!dot_segment && Router::covers(folder, target.substr(0, target.find('?')))) {
         target.remove_prefix(folder.size());
-        out.append(upstream_base(loc, target)).append(target);
-        return;
+        return out.append(upstream_base(loc, target)).append(target);
     }
     path.remove_prefix(std::min(path.size(), folder.size()));
     out.append(upstream_base(loc, path));
     redirect::append_path(out, path);
-    out.append(target.substr(std::min(target.size(), target.find('?'))));
+    return out.append(target.substr(std::min(target.size(), target.find('?'))));
 }
 
 void ProxyHandler::rewritten_target(std::string& out, const LocationConfig& loc, std::string_view path, std::string_view query) {
@@ -308,9 +320,8 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
             return nullptr;
         }
         target = out;
-    } else if (!loc.proxy.rewrite.empty()) {
-        upstream_target(rewritten, loc, target, ws.path, ws.dot_segment);
-        target = rewritten;
+    } else {
+        target = upstream_target(rewritten, loc, target, ws.path, ws.dot_segment);
     }
     const bool upgrading = build_head(ws.scratch, s, target, loc.proxy);
     x->req = std::make_shared<HttpRequest>(pool, loc.proxy.addresses, opts, &loc.proxy.tls);
