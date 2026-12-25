@@ -2423,9 +2423,10 @@ tls = { cert = "$ROOT/bench/tmp/certs-gap/$when.pem", key = "$ROOT/bench/tmp/cer
 DATED
   cpost /v1/reload '{"confirm":true,"reason":"dated"}' > /dev/null
   [ $when = early ] && SAYS="is not valid before 2049-01-01 00:00 UTC, so visitors get a certificate error until then" || SAYS="expired on 2026-02-01 00:00 UTC, so visitors get a certificate error"
+  [ $when = early ] && FILE=", unless the server already serves a valid one from these files, which it keeps until that day" || FILE=""  # what -t cannot know
   check "a certificate $([ $when = early ] && echo "not valid yet" || echo "that expired"): the site is served and visitors get a certificate error; -t, the error log and health say so" \
     "200 60 yes yes error" \
-    "$(code -k --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/) $(curl -s --cacert bench/tmp/certs-gap/$when.pem --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/ > /dev/null; echo $?) $(said=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1); grep -q "^warning: site wg.wild.test: the certificate $SAYS; fix: " <<< "$said" && echo yes || echo no) $(grep -q "site wg.wild.test: the certificate $SAYS; fix: " bench/tmp/error.log && echo yes || echo no) $(ctl health --socket $CS 2>/dev/null | SAYS="the certificate served $SAYS" python3 -c 'import json,os,sys; f=[x for x in json.load(sys.stdin)["findings"] if x.get("site")=="wg.wild.test" and x["message"]==os.environ["SAYS"]]; print(f[0]["severity"] if f else "none")')"
+    "$(code -k --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/) $(curl -s --cacert bench/tmp/certs-gap/$when.pem --resolve wg.wild.test:8473:127.0.0.1 https://wg.wild.test:8473/ > /dev/null; echo $?) $(said=$("$BIN" -t -c bench/tmp/agensio-test.toml 2>&1); grep -q "^warning: site wg.wild.test: the certificate $SAYS$FILE; fix: " <<< "$said" && echo yes || echo no) $(grep -q "site wg.wild.test: the certificate $SAYS; fix: " bench/tmp/error.log && echo yes || echo no) $(ctl health --socket $CS 2>/dev/null | SAYS="the certificate served $SAYS" python3 -c 'import json,os,sys; f=[x for x in json.load(sys.stdin)["findings"] if x.get("site")=="wg.wild.test" and x["message"]==os.environ["SAYS"]]; print(f[0]["severity"] if f else "none")')"
 done
 rm -f bench/tmp/sites.d/dated.toml
 cpost /v1/reload '{"confirm":true,"reason":"dated"}' > /dev/null

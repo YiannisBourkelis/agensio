@@ -4,6 +4,7 @@
 #pragma once
 
 #include <ctime>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -26,12 +27,17 @@ std::string certificate_gap(const std::vector<std::string>& server_names, const 
 inline constexpr const char* kCertificateNamesFix = "use a certificate with every name of the site, or tls = \"auto\"";
 // What a certificate's dates say at `now` (RFC 5280 4.1.2.5: both ends count), in words that follow "the certificate": not
 // valid yet, or not any more; empty between the two. A visitor's browser refuses both. `automatic`: how the fix names the
-// other way, a site file's or a command's.
+// other way, a site file's or a command's. `file`: judged from the file, which a running server may not have loaded.
 struct CertificateDates {
     const char* code = "";  // certificate_not_yet_valid, certificate_expired
     std::string text, fix;
 };
-CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic = "tls = \"auto\"");
+CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic = "tls = \"auto\"",
+                                   bool file = false);
+// The one rule about a site's own certificate put in place before its first day (docs/tls.md 3.1): it does not take the
+// place of one that is valid now. certificate_waiting with the words while that holds, else empty; the hourly check, a
+// reload, a start and health all ask here.
+CertificateDates certificate_waiting(std::time_t next_first, std::time_t served_first, std::time_t served_last, std::time_t now);
 
 #ifdef AGENSIO_HAS_TLS
 using CertificateSet = std::map<std::string, std::shared_ptr<asio::ssl::context>>;  // by "cert\nkey"
@@ -48,8 +54,17 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
                           std::vector<std::string>& kept);
 // The sites whose own certificate, as loaded in `loaded`, does not name every name of theirs (certificate_names_missing),
 // is not valid yet or has expired. Not an automatic one, which is ordered for all of them and renewed by the server, nor a
-// site whose pair is not in `loaded`.
-std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded);
+// site whose pair is not in `loaded`. `file`: as certificate_dates.
+std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded, bool file = false);
+// While a site's certificate on disk waits for its first day, the one served is in no file any more, so a restart needs a
+// copy: certificate, chain and key in one PEM file beside the record of the site files served, 0600, the server's account's.
+// There only while a pair waits.
+std::filesystem::path kept_certificate_path(const Config& cfg, const TlsConfig& t);
+std::string keep_certificate(const Config& cfg, const TlsConfig& t, asio::ssl::context& served);  // "" or why not
+// The copy as a start takes it, null when there is none or it is not to be trusted: the start may be root and the directory
+// is the server's account's, so no link is followed and only a file of that account, closed to others, is read.
+std::shared_ptr<asio::ssl::context> kept_certificate(const Config& cfg, const TlsConfig& t);
+void remove_kept_certificates(const Config& cfg, const std::vector<std::filesystem::path>& but);
 #endif
 // The certificate step without a server: each pair loaded as the start loads it (the alpha.64 report,
 // finding 1), or with `running` as the next reload would (a served site whose pair no longer loads

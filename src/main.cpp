@@ -610,7 +610,7 @@ int main(int argc, char** argv) {
                              "change (each needs --yes, takes --reason TEXT):\n"
                              "        reload | logs-reopen | site-disable NAME | site-enable NAME |\n"
                              "        cert-renew NAME (tls = \"auto\": order again now; own certificate files: load them now,\n"
-                             "                    as the hourly check would, and say what happened)\n"
+                             "                    whatever their dates, and say what happened)\n"
                              "        site-delete NAME [--files]: the configuration alone (a .bak stays), or with --files everything of the\n"
                              "                    site (directory, account state, logs, environment file) into root's trash, <sites_root>/.trash,\n"
                              "                    for [control] trash_keep days; the account is kept\n"

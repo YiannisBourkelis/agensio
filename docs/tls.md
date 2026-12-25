@@ -207,15 +207,36 @@ wildcard stands for one label (RFC 6125 6.4.3).
 
 The same places say when the certificate's dates are wrong, one that is bought ahead of its first day or one that
 has run out (`certificate_not_yet_valid`, `certificate_expired`). Every visitor gets a certificate error then; the site
-is served all the same, and is right by itself when the first day comes. Since 0.1.0-alpha.170; before, nothing said a
-word of the first, and `agensio -t` and the error log none of the second.
+is served all the same. Since 0.1.0-alpha.170; before, nothing said a word of the first, and `agensio -t` and the error
+log none of the second.
 
 ```
-site shop.example.com: the certificate is not valid before 2027-02-01 00:00 UTC, so visitors get a certificate error until then; fix: use the previous certificate until then, or tls = "auto"; if that time has passed, the server's clock is wrong
+site shop.example.com: the certificate is not valid before 2027-02-01 00:00 UTC, so visitors get a certificate error until then, unless the server already serves a valid one from these files, which it keeps until that day; fix: use the previous certificate until then, or tls = "auto"; if that time has passed, the server's clock is wrong
 ```
 
-Put a new certificate in place of the old one on its first day, not before: the server loads a changed file
-within the hour (3.3), and does not wait for that day.
+**A new certificate may be put in place ahead of its first day** (since 0.1.0-alpha.170). Say the site serves a
+certificate that is valid until 2027-02-20, and you copy over its files one that is valid from 2027-02-01:
+
+```toml
+tls = { cert = "/etc/ssl/shop/fullchain.pem", key = "/etc/ssl/shop/privkey.pem" }
+```
+
+The server keeps the certificate it serves, through its hourly check (3.3), a reload and a restart, and loads the new
+one by itself on 2027-02-01. Until then health says `certificate_waiting` with both dates (a warning when the one
+served ends first, because visitors get a certificate error between the two), and so does the error log, once. Nothing is
+to be done.
+
+The certificate served is in no file of yours any more, so for a restart the server keeps a copy of it and its key,
+`<state_dir>/.server/certificate-....pem`, readable by the server's account alone; it is there only while a new
+certificate waits. What does not wait:
+
+- `agensio ctl cert-renew shop.example.com` loads the files now, whatever their dates: that is what it is asked to do;
+- another file name in the configuration (`cert = "/etc/ssl/shop/2027.pem"`) is taken at the next reload, as written;
+- when the certificate served is not valid itself, or the site is new or was disabled meanwhile, there is nothing to
+  keep;
+- a server that did not stop but was cut off (a power cut, `kill -9`) in the hour between your copying the files and its
+  check has no copy yet, and starts with the files it finds. The same when its account cannot read the new
+  certificate file (3.2).
 
 ### 3.2 Who must be able to read them
 
@@ -265,10 +286,11 @@ silent. To see it at work, `agensio ctl status` (MCP `server_status`) carries `c
 |---|---|
 | `interval_s` | how often it runs: 3600 |
 | `pairs` | the certificate and key pairs it watches, one per distinct pair the sites name |
-| `runs` | runs since the start; the first comes an hour after it |
+| `runs` | runs since the start; the first comes an hour after it, or on the first day of a certificate that waits (3.1) when that is sooner |
+| `waiting` | the new certificates on disk whose first day is still to come (3.1) |
 | `last_run_s_ago`, `next_run_in_s` | when it last ran (null before its first run) and when it runs next |
 | `loaded`, `failed` | since the start: renewed pairs it loaded, and changed pairs it could not load (health's `certificate_not_loaded` says why) |
-| `last_run` | what the last run found: `changed` pairs, and of those `loaded`, `unchanged` (the files hold the certificate served), `failed` |
+| `last_run` | what the last run found: `changed` pairs, and of those `loaded`, `unchanged` (the files hold the certificate served), `waiting`, `failed` |
 
 Health reports `certificate_watch_stalled` when the watch has not run for two of its intervals
 (section 5). Every site's certificate at once, the file on disk and the one served, is `agensio ctl
@@ -321,11 +343,12 @@ mistaken for one in service.
 | Finding | Severity | Means | Do |
 |---|---|---|---|
 | `certificate_expired` | error | the certificate served has expired | automatic: see `acme_renewal_*`; your own: install a renewed one, `cert-renew` |
-| `certificate_not_yet_valid` | error | the first day of the certificate served is still to come: every visitor gets a certificate error until then (3.1) | your own: put the previous one back until that day; if the day has passed, or on an automatic site, correct the server's clock |
+| `certificate_not_yet_valid` | error | the first day of the certificate served is still to come: every visitor gets a certificate error until then (3.1) | your own: put the previous one back until that day, and `cert-renew NAME`; if the day has passed, or on an automatic site, correct the server's clock |
 | `certificate_expiring` | warn, error with `hsts` | your own certificate served expires within 14 days | renew it; the hourly check or `cert-renew` loads it |
 | `certificate_names_missing` | warn | your own certificate served does not name one of the site's names: that name's visitors get a certificate error, then `421` (3.1) | a certificate with every name of the site, or `tls = "auto"` |
 | `certificate_not_issued` | error | an automatic site still serves its placeholder | names resolving here, port 80 reachable; the acme lines of the error log |
-| `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected; if the message says it is not valid yet, put the previous file back until its first day |
+| `certificate_not_loaded` | warn, error under 7 days left | the file on disk is newer than the certificate served; the message says why: loaded at the next hourly check (or now with `cert-renew`), or the server could not load it, with the error | `cert-renew NAME`; if it could not be loaded, the fix of `tls_key_unreadable` or the file corrected |
+| `certificate_waiting` | info, warn when the one served ends first | a new certificate of your own is on disk and its first day is still to come: the valid one is served until then, through a restart too (3.1) | nothing; when the one served ends first, a certificate that begins earlier |
 | `certificate_watch_stalled` | warn | the hourly watch of the certificate files (3.3) has not run for two of its intervals, so a file renewed by another tool waits; for the server, not a site | `cert-renew NAME` loads a site's files now; a restart starts the watch again. A watch that stops is a bug: report it with the error log around its last run |
 | `acme_renewal_failed` | warn, error with `hsts` | the last automatic order failed, with the CA's message and when the next is tried (an hour later, then less and less often, once a day in the end) | correct what the CA says (DNS, port 80, a firewall, a CDN in front), then `cert-renew NAME` |
 | `acme_renewal_overdue` | error | a day past the renewal point (a third of the lifetime left), with the last failure | the same, now |
@@ -343,7 +366,8 @@ mistaken for one in service.
 | `app_redirects_elsewhere` | warn | a site with `canonical` whose application redirects its canonical home page to another of the site's names: a redirect loop | the application's own address set to the canonical name (the fix names the setting) |
 
 `agensio ctl site NAME` (MCP `site_show`) shows both: `tls` describes the file on disk and
-`tls.served` the certificate in memory, `same_as_disk` false while a newer file waits.
+`tls.served` the certificate in memory, `same_as_disk` false while a newer file waits; both with `not_before` and
+`not_after`.
 
 ## 6. Troubleshooting
 

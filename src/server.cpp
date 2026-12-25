@@ -52,6 +52,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include "file.hpp"
 #include "http1/connection.hpp"
@@ -71,6 +72,9 @@ namespace {
 std::string notice_line(const AccessNotice& n) {
     return (n.code.starts_with("log_path_") || n.code.starts_with("certificate_")) && !n.fix.empty() ? n.text + "; fix: " + n.fix : n.text;
 }
+
+// The key of a certificate and key pair in the server's tables.
+std::string pair_of(const TlsConfig& t) { return t.cert.string() + '\n' + t.key.string(); }
 
 // Runs f off the workers; an exception it throws is logged, `what` stopped and `after` what happens
 // now, instead of ending the server (the memory-safety review of 2026-11-19, M19). False when it threw.
@@ -602,13 +606,18 @@ std::vector<std::string> Server::load_certificates(Generation& gen, const Genera
     std::vector<std::string> kept;
 #ifdef AGENSIO_HAS_TLS
     isolate_certificates(gen.cfg, previous ? &previous->cfg : nullptr, gen.certificates, previous ? &previous->certificates : nullptr,
-                         [this](const TlsConfig& t, std::string& error) {
+                         [this, previous](const TlsConfig& t, std::string& error) {
                              const std::string pair = t.cert.string() + '\n' + t.key.string();
                              cert_stamps_[pair] = pair_stamp(t);
                              auto ctx = load_certificate_pair(cfg_, t, error);
                              if (ctx) cert_load_errors_.erase(pair);
                              else cert_load_errors_[pair] = error;
-                             return ctx;
+                             if (t.automatic) return ctx;
+                             // One not valid yet waits behind the one served: before a restart, the copy kept of it.
+                             std::shared_ptr<asio::ssl::context> served;
+                             if (!previous) served = kept_certificate(cfg_, t);
+                             else if (const auto at = previous->certificates.find(pair); at != previous->certificates.end()) served = at->second;
+                             return certificate_waits(t, ctx.get(), served.get()) && ctx ? served : ctx;
                          },
                          kept);
 #else
@@ -1500,7 +1509,8 @@ json::Value Server::status() {
             .set("pairs", static_cast<double>(gen_->certificates.size()))
             .set("runs", static_cast<double>(r.runs))
             .set("last_run_s_ago", r.runs ? json::Value(std::chrono::duration<double>(now - r.last).count()) : json::Value(nullptr))
-            .set("next_run_in_s", std::max(0.0, std::chrono::duration<double>((r.runs ? r.last : r.armed) + cert_watch_interval_ - now).count()))
+            .set("next_run_in_s", cert_watch_timer_ ? std::max(0.0, std::chrono::duration<double>(cert_watch_timer_->expiry() - now).count()) : 0.0)
+            .set("waiting", static_cast<double>(cert_waiting_.size()))
             .set("loaded", static_cast<double>(r.loaded))
             .set("failed", static_cast<double>(r.failed));
         if (r.runs)
@@ -1508,6 +1518,7 @@ json::Value Server::status() {
                                   .set("changed", static_cast<double>(r.last_changed))
                                   .set("loaded", static_cast<double>(r.last_tally.loaded))
                                   .set("unchanged", static_cast<double>(r.last_tally.unchanged))
+                                  .set("waiting", static_cast<double>(r.last_tally.waiting))
                                   .set("failed", static_cast<double>(r.last_tally.failed)));
         v.set("certificate_watch", std::move(w));
     }
@@ -1898,6 +1909,7 @@ void Server::run() {
     if (cfg_.control.enabled && cfg_.control.provision) provisioner_.start(gen_->cfg, error_log_);
     drop_privileges();  // ports are bound and logs open: nothing else needs root
     record_served();    // as the server's account, which every reload writes it as
+    settle_waiting_certificates();
     // At a start (docs/design-php-versions.md 6.2): every version's pool directory made what the
     // configuration assigns, and the written pools' sockets awaited, before the listeners accept (a
     // client connecting meanwhile waits in the backlog); a start whose files match changes nothing.
@@ -1990,6 +2002,13 @@ void Server::run() {
         threads_.emplace_back([run_worker, w] { run_worker(w); });
     }
     run_worker(workers_[0].get());
+#ifdef AGENSIO_HAS_TLS
+    // The last look at the files, for a restart: one put in place since the last check may not be valid yet.
+    for (const auto& s : gen_->cfg.sites)
+        if (s.tls && !s.tls->automatic && cert_stamps_[pair_of(*s.tls)] != pair_stamp(*s.tls))
+            if (const auto at = gen_->certificates.find(pair_of(*s.tls)); at != gen_->certificates.end()) certificate_waits(*s.tls, nullptr, at->second.get());
+    settle_waiting_certificates();
+#endif
     for (auto& t : threads_)
         t.join();
     threads_.clear();
@@ -2601,7 +2620,7 @@ void Server::log_notices(const std::vector<AccessNotice>& notices) {
 // pair that loads and differs is switched in; one that does not load keeps the certificate
 // served, its error kept for health; nothing changed, nothing switches. `report`: one line per
 // pair looked at. False when a pair could not be loaded or the switch was refused.
-bool Server::refresh_certificates(std::string& error, const std::vector<std::string>& only, std::vector<std::string>& report, RefreshTally* tally) {
+bool Server::refresh_certificates(std::string& error, const std::vector<std::string>& only, std::vector<std::string>& report, RefreshTally* tally, bool told) {
 #ifdef AGENSIO_HAS_TLS
     RefreshTally count;
     auto gen = std::make_shared<Generation>();
@@ -2609,10 +2628,10 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
     bool failed = false;
     CertificateSet renewed;
     std::vector<std::string> loaded;
-    auto site_of = [&](const std::string& pair) {
+    auto site_of = [&](const std::string& pair) -> const SiteConfig* {
         for (const auto& s : gen->cfg.sites)
-            if (s.tls && s.tls->cert.string() + '\n' + s.tls->key.string() == pair) return s.server_names.front();
-        return std::string("?");
+            if (s.tls && pair_of(*s.tls) == pair) return &s;
+        return nullptr;
     };
     auto until = [](const std::shared_ptr<asio::ssl::context>& ctx) {
         acme::CertInfo info;
@@ -2633,10 +2652,13 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         TlsConfig t;
         t.cert = pair.substr(0, pair.find('\n'));
         t.key = pair.substr(pair.find('\n') + 1);
-        const std::string name = site_of(pair);
+        const SiteConfig* site = site_of(pair);
+        const std::string name = site ? site->server_names.front() : "?";
         cert_stamps_[pair] = pair_stamp(t);
         std::string why;
         auto fresh = load_certificate_pair(cfg_, t, why);
+        if (told) cert_waiting_.erase(pair);
+        const bool waits = !told && site && !site->tls->automatic && certificate_waits(t, fresh.get(), ctx.get());
         if (!fresh) {
             cert_load_errors_[pair] = why;
             gen->certificates.emplace(pair, ctx);
@@ -2653,7 +2675,16 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
             ++count.unchanged;
             continue;
         }
+        if (waits) {
+            gen->certificates.emplace(pair, ctx);
+            report.push_back("site " + name + ": the certificate " + cert_waiting_[pair].words);
+            ++count.waiting;
+            continue;
+        }
         report.push_back("site " + name + ": loaded the certificate valid until " + until(fresh));
+        acme::CertInfo info;
+        if (std::string e; site && !site->tls->automatic && acme::certificate_info_of(SSL_CTX_get0_certificate(fresh->native_handle()), info, e) && info.not_before > std::chrono::system_clock::now())
+            report.back() += "; it is not valid before " + control::utc_minute(std::chrono::system_clock::to_time_t(info.not_before));
         loaded.push_back(report.back());
         gen->certificates.emplace(pair, fresh);
         renewed.emplace(pair, std::move(fresh));
@@ -2666,7 +2697,7 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         std::size_t bound = 0, closed = 0;
         if (!switch_to(gen, error, bound, closed, false)) {
             error_log_.error("certificate refresh refused: " + error);
-            if (tally) *tally = RefreshTally{0, count.unchanged, count.failed + count.loaded};  // none of them is served
+            if (tally) *tally = RefreshTally{0, count.unchanged, count.waiting, count.failed + count.loaded};  // none of them is served
             return false;
         }
         std::string all;
@@ -2674,14 +2705,60 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         error_log_.warn("certificates refreshed: " + all);
         log_notices(certificate_notices(gen->cfg, renewed));  // a renewal may leave a name out, or come before its day
     }
+    settle_waiting_certificates();
     if (failed && error.empty()) error = "a certificate could not be loaded";
     return !failed;
 #else
     (void)only;
     (void)report;
     (void)tally;
+    (void)told;
     error = "built without TLS";
     return false;
+#endif
+}
+
+#ifdef AGENSIO_HAS_TLS
+bool Server::certificate_waits(const TlsConfig& t, asio::ssl::context* fresh, asio::ssl::context* served) {
+    using std::chrono::system_clock;
+    const std::string pair = pair_of(t);
+    acme::CertInfo next, now;
+    std::string error;
+    CertificateDates w;
+    if (served && acme::certificate_info_of(SSL_CTX_get0_certificate(served->native_handle()), now, error) &&
+        (fresh ? acme::certificate_info_of(SSL_CTX_get0_certificate(fresh->native_handle()), next, error) : acme::certificate_info(t.cert, next, error)))
+        w = certificate_waiting(system_clock::to_time_t(next.not_before), system_clock::to_time_t(now.not_before), system_clock::to_time_t(now.not_after), std::time(nullptr));
+    if (!*w.code) {
+        cert_waiting_.erase(pair);
+        return false;
+    }
+    WaitingCertificate& at = cert_waiting_[pair];
+    if (at.words != w.text) at = {system_clock::to_time_t(next.not_before), std::move(w.text), false};
+    return true;
+}
+#endif
+
+std::chrono::seconds Server::next_certificate_check() const {
+    std::chrono::seconds in = cert_watch_interval_;
+    for (const auto& [pair, w] : cert_waiting_) in = std::min(in, std::max(std::chrono::seconds(1), std::chrono::seconds(w.first - std::time(nullptr))));
+    return in;
+}
+
+void Server::settle_waiting_certificates() {
+#ifdef AGENSIO_HAS_TLS
+    std::erase_if(cert_waiting_, [this](const auto& w) { return !gen_->certificates.contains(w.first); });
+    std::vector<std::filesystem::path> kept;
+    for (const auto& s : gen_->cfg.sites) {
+        if (!s.tls || s.tls->automatic) continue;
+        const auto at = cert_waiting_.find(pair_of(*s.tls));
+        if (at == cert_waiting_.end()) continue;
+        const std::string problem = keep_certificate(cfg_, *s.tls, *gen_->certificates.at(at->first));
+        kept.push_back(kept_certificate_path(cfg_, *s.tls));
+        if (std::exchange(at->second.said, true)) continue;
+        error_log_.warn("site " + s.server_names.front() + ": the certificate " + at->second.words + (problem.empty() ? "" : "; a restart before then loads the new one: " + problem));
+    }
+    remove_kept_certificates(cfg_, kept);
+    if (cert_watch_timer_ && std::chrono::steady_clock::now() + next_certificate_check() < cert_watch_timer_->expiry()) arm_certificate_watch();
 #endif
 }
 
@@ -2694,7 +2771,7 @@ void Server::arm_certificate_watch() {
         cert_watch_timer_ = std::make_unique<asio::steady_timer>(workers_[0]->ctx);
         cert_watch_.armed = std::chrono::steady_clock::now();
     }
-    cert_watch_timer_->expires_after(cert_watch_interval_);
+    cert_watch_timer_->expires_after(next_certificate_check());
     cert_watch_timer_->async_wait([this](const asio::error_code& ec) {
         if (ec || stopping_) return;
         std::vector<std::string> changed;
@@ -2705,7 +2782,7 @@ void Server::arm_certificate_watch() {
             const std::string now = pair_stamp(t);
             auto it = cert_stamps_.find(pair);
             if (it == cert_stamps_.end()) cert_stamps_[pair] = now;
-            else if (it->second != now) changed.push_back(pair);
+            else if (it->second != now || (cert_waiting_.contains(pair) && !certificate_waits(t, nullptr, ctx.get()))) changed.push_back(pair);
         }
         RefreshTally tally;
         if (!changed.empty()) {
@@ -2792,6 +2869,7 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
         return false;
     }
     record_served();
+    settle_waiting_certificates();
     for (const auto& w : h3_waiting_)
         error_log_.warn("h3 on udp " + w.address + " is not served after this reload: " + control::h3_bind_words(w) + ". Fix: " + w.fix);
     error_log_.warn("reloaded " + cfg_.config_path.string() + ": " + std::to_string(gen->cfg.sites.size()) +
@@ -3033,7 +3111,7 @@ bool Server::renew_certificate(std::string_view site, std::string& error, std::s
     // A site with its own files (step T3): they are loaded now, as the hourly watch would.
     if (!s->tls->automatic) {
         std::vector<std::string> report;
-        const bool ok = refresh_certificates(error, {s->tls->cert.string() + '\n' + s->tls->key.string()}, report);
+        const bool ok = refresh_certificates(error, {pair_of(*s->tls)}, report, nullptr, true);
         std::string all;
         for (const auto& l : report) all += (all.empty() ? "" : "; ") + l;
         if (!ok) error = all.empty() ? error : all;

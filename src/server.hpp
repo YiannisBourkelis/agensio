@@ -289,13 +289,30 @@ private:
     bool record_warned_ = false;
     // The certificate refresh and its hourly watch (step T3).
     // What one refresh did with the pairs it read: loaded (a new certificate served), unchanged (the
-    // files hold the one served), failed (could not be loaded, or the switch was refused).
+    // files hold the one served), waiting (not valid yet, the one served keeps serving), failed (could
+    // not be loaded, or the switch was refused).
     struct RefreshTally {
-        std::size_t loaded = 0, unchanged = 0, failed = 0;
+        std::size_t loaded = 0, unchanged = 0, waiting = 0, failed = 0;
     };
+    // `told`: a person asked for this pair (cert-renew), so one that is not valid yet is loaded too.
     bool refresh_certificates(std::string& error, const std::vector<std::string>& only, std::vector<std::string>& report,
-                              RefreshTally* tally = nullptr);
+                              RefreshTally* tally = nullptr, bool told = false);
     void arm_certificate_watch();
+    // Certificates put in place before their first day (docs/tls.md 3.1; certificate_waiting has the rule).
+#ifdef AGENSIO_HAS_TLS
+    // Whether the pair's files wait while `served` serves; noted in cert_waiting_. `fresh`: what they hold, null: read here.
+    bool certificate_waits(const TlsConfig& t, asio::ssl::context* fresh, asio::ssl::context* served);
+#endif
+    // After a start, a reload, a refresh and at the stop: what is served kept on disk for each pair that waits, so a
+    // restart finds it, the copies of those that wait no more removed, and the next check set for the first day.
+    void settle_waiting_certificates();
+    std::chrono::seconds next_certificate_check() const;  // an hour, or the first day of one that waits when that is sooner
+    struct WaitingCertificate {
+        std::time_t first = 0;
+        std::string words;
+        bool said = false;  // in the error log, once per certificate
+    };
+    std::map<std::string, WaitingCertificate> cert_waiting_;  // by pair; worker 0's
 #ifdef AGENSIO_HAS_TLS
     static std::string pair_stamp(const TlsConfig& t);
 #endif

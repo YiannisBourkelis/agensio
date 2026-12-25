@@ -194,5 +194,42 @@ start_thr $((T0 + 2))
 check "health with two canonical sites and room for two threads: answered, and the server serves on" "200 alive" \
   "$(curl -sS -o /dev/null -w '%{http_code}' -m 30 --unix-socket "$TH/run/control.sock" http://control/v1/health 2>/dev/null) $(alive)"
 stop
+# A certificate put in place before its first day and a restart (docs/tls.md 3.1): the server, by then its own account,
+# leaves a copy of the one it serves at its stop, and the next start, which is root, serves it. The directory is that
+# account's, so root takes from it only what the account itself wrote: no link to a key of root's, no file of another owner.
+W=$T/waits; mkdir -p "$W/ca" "$W/logs" "$W/www"; echo waits > "$W/www/index.html"; chmod 755 "$W" "$W/www"; chown ctlsrv "$W/logs"; : > "$W/ca/index.txt"
+printf '[ca]\ndefault_ca = c\n[c]\ndatabase = %s/index.txt\nnew_certs_dir = %s\nrand_serial = yes\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[p]\ncommonName = supplied\n' "$W/ca" "$W/ca" > "$W/ca/ca.cnf"
+dated() {  # NAME FROM UNTIL
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W/$1.key" -out "$W/ca/csr" -subj /CN=w.test > /dev/null 2>&1
+  openssl ca -batch -config "$W/ca/ca.cnf" -selfsign -keyfile "$W/$1.key" -in "$W/ca/csr" -out "$W/$1.pem" -notext -startdate "$(date -u -d "$2" +%Y%m%d%H%M%SZ)" -enddate "$(date -u -d "$3" +%Y%m%d%H%M%SZ)" > /dev/null 2>&1
+}
+place() { cp "$W/$1.pem" "$W/cert.pem"; cp "$W/$1.key" "$W/key.pem"; chmod 644 "$W/cert.pem"; chmod 600 "$W/key.pem"; }  # the key root's alone
+fp() { openssl x509 -noout -fingerprint -sha256 2>/dev/null; }
+shown() { local got; got=$(echo | openssl s_client -connect 127.0.0.1:8185 -servername w.test 2>/dev/null | fp); for n in good early roots; do [ -n "$got" ] && [ "$got" = "$(fp < "$W/$n.pem")" ] && echo $n; done; }
+dated good '10 days ago' '30 days'; dated early '5 days' '90 days'; dated roots '10 days ago' '30 days'; cat "$W/roots.pem" "$W/roots.key" > "$W/roots-both.pem"; chmod 600 "$W/roots-both.pem"
+cat > "$W/agensio.toml" <<CFG
+[server]
+workers = 1
+user = "ctlsrv"
+state_dir = "$W/state"
+pid_file = "$W/agensio.pid"
+[log]
+access = "off"
+error = "$W/logs/error.log"
+[[site]]
+server_name = ["w.test"]
+listen = ["127.0.0.1:8185"]
+http = "off"
+root = "$W/www"
+tls = { cert = "$W/cert.pem", key = "$W/key.pem" }
+CFG
+start_w() { "$BIN" -c "$W/agensio.toml" > "$W/server.out" 2>&1 & SRV=$!; for _ in $(seq 1 50); do curl -sk -o /dev/null https://127.0.0.1:8185/ && break; sleep 0.1; done; }
+copy() { ls "$W"/state/.server/certificate-*.pem 2>/dev/null; }
+place good; start_w; place early; stop; LEFT=$(stat -c '%U %a' "$(copy)" 2>/dev/null); start_w
+check "a new certificate not valid yet, its key root's alone, and a restart: the one served before is served, from the copy the server's account left at the stop" "good ctlsrv 600" "$(shown) $LEFT"
+stop; C=$(copy); cp -p "$C" "$W/copy" 2>/dev/null
+ln -sf "$W/roots-both.pem" "$C" 2>/dev/null; start_w; LINK=$(shown); stop
+C=${C:-$W/state/.server/certificate-0.pem}; rm -f "$C"; cp "$W/roots-both.pem" "$C"; start_w; FOREIGN=$(shown); stop
+check "in the copy's place a link to a certificate and key of root's, then a file of root's: neither is read, the files on disk are served" "early early" "$LINK $FOREIGN"
 echo "control: $pass passed, $fail failed"
 [ $fail = 0 ]

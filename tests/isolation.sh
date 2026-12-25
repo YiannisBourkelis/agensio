@@ -444,6 +444,46 @@ check "status: the watch runs every second over the one pair, loaded the renewal
 check "status: the main server's watch, hourly, has not run yet" "3600 never none next" "$(watch_status "$CS" | cut -d' ' -f1,3-5)"
 kill $S4PID 2>/dev/null; wait $S4PID 2>/dev/null
 
+# A certificate put in place before its first day (docs/tls.md 3.1; until 0.1.0-alpha.170 the check, a reload or a restart
+# loaded it, and every visitor got a certificate error until that day). The good one is served through all three, the new
+# one loaded on its day by itself, however far the next hourly check is, and the copy kept for the restart is gone then.
+S7=$T/early; mkdir -p "$S7/sites.d" "$S7/logs" "$CT/s7" "$CT/ca7"; : > "$CT/ca7/index.txt"
+printf '[ca]\ndefault_ca = c\n[c]\ndatabase = %s/index.txt\nnew_certs_dir = %s\nrand_serial = yes\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[p]\ncommonName = supplied\n' "$CT/ca7" "$CT/ca7" > "$CT/ca7/ca.cnf"
+dated() {  # DIR FROM UNTIL: `openssl ca` for the dates, `x509 -not_before` is not in OpenSSL 3.0
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$CT/next/key.pem" -out "$CT/ca7/csr" -subj /CN=t.test > /dev/null 2>&1
+  openssl ca -batch -config "$CT/ca7/ca.cnf" -selfsign -keyfile "$CT/next/key.pem" -in "$CT/ca7/csr" -out "$CT/next/cert.pem" -notext \
+    -startdate "$(date -u -d "$2" +%Y%m%d%H%M%SZ)" -enddate "$(date -u -d "$3" +%Y%m%d%H%M%SZ)" > /dev/null 2>&1
+  cp "$CT/next/cert.pem" "$CT/next/key.pem" "$1/"
+}
+printf 'include = ["sites.d/*.toml"]\n[server]\nworkers = 1\nstate_dir = "%s/state"\npid_file = "%s/agensio.pid"\n[log]\naccess = "off"\nerror = "%s/logs/error.log"\n[control]\nsocket = "%s/control.sock"\nsites_root = "%s/www"\nprovision = false\n' "$S7" "$S7" "$S7" "$S7" "$T" > "$S7/agensio.toml"
+tls_site "$CT/s7" 18316 > "$S7/sites.d/t.toml"
+start7() { env "$@" "$BIN" -c "$S7/agensio.toml" >> "$S7/server.out" 2>&1 & S7PID=$!; for _ in $(seq 1 50); do nc -z 127.0.0.1 18316 2>/dev/null && break; sleep 0.1; done; }
+stop7() { kill $S7PID 2>/dev/null; wait $S7PID 2>/dev/null; }
+which7() { case "$(served_fp 18316)" in "") echo none ;; "$GOOD") echo good ;; "$(disk_fp "$CT/s7")") echo new ;; *) echo other ;; esac; }
+copies7() { find "$S7/state/.server" -name 'certificate-*' -printf '%m ' 2>/dev/null; }
+health7() { "$BIN" ctl health --socket "$S7/control.sock" 2>/dev/null | python3 -c 'import json,sys; print(" ".join(f["severity"] + ":" + f["code"] for f in json.load(sys.stdin)["findings"] if f["code"].startswith("certificate")) or "none")'; }
+dated "$CT/s7" '10 days ago' '30 days'; GOOD=$(disk_fp "$CT/s7")
+start7 AGENSIO_CERT_WATCH_SECONDS=1
+DAY=$(($(date +%s) + 15)); dated "$CT/s7" "@$DAY" '90 days'
+for _ in $(seq 1 40); do grep -q 'site t.test: the certificate on disk is not valid before' "$S7/logs/error.log" && break; sleep 0.1; done; sleep 1.2
+check "a certificate put in place before its first day: the check keeps the good one, the log and health say what waits, and a copy only the server reads is kept" \
+  "good yes info:certificate_waiting 600 " \
+  "$(which7) $(grep -q 'site t.test: the certificate on disk is not valid before' "$S7/logs/error.log" && echo yes) $(health7) $(copies7)"
+kill -HUP $S7PID; for _ in $(seq 1 30); do grep -q 'reloaded ' "$S7/logs/error.log" && break; sleep 0.1; done
+RELOADED=$(which7); stop7; start7 A=1  # the check every hour from here on
+check "a reload keeps the good one, and so does a restart" "good good info:certificate_waiting" "$RELOADED $(which7) $(health7)"
+while [ "$(date +%s)" -le "$DAY" ]; do sleep 0.3; done
+for _ in $(seq 1 30); do [ "$(which7)" = new ] && break; sleep 0.1; done
+check "its first day comes: loaded by itself, not at the next hourly check; the copy is gone, health has nothing to say" "new none " "$(which7) $(health7) $(copies7)"
+# The files replaced and the server stopped before any check has seen them; then cert-renew, which loads what it is told to.
+GOOD=$(disk_fp "$CT/s7"); dated "$CT/s7" '1 day' '90 days'; stop7; start7 A=1
+RESTARTED="$(which7) $(copies7)"
+"$BIN" ctl cert-renew t.test --yes --reason early --socket "$S7/control.sock" > "$S7/renew.out" 2>&1
+check "replaced and restarted before any check saw it: the good one again; cert-renew loads the new one as told and says it is not valid yet" \
+  "good 600  new yes error:certificate_not_yet_valid " \
+  "$RESTARTED $(which7) $(grep -q 'not valid before' "$S7/renew.out" && echo yes) $(health7) $(copies7)"
+stop7
+
 # A broken main file still refuses the reload, as before: the main file is all or nothing.
 cp "$T/agensio.toml" "$T/agensio.toml.good"
 printf 'workres = 2\n' >> "$T/agensio.toml"

@@ -466,7 +466,7 @@ json::Value strings(const std::vector<std::string>& v) {
 }
 
 // The file on disk, and with the running server's facts the certificate it serves (step T2):
-// `served.same_as_disk` false means a newer file waits (or one that could not be loaded).
+// `served.same_as_disk` false means a newer file waits (for the next check, or for its own not_before), or could not be loaded.
 json::Value tls_json(const SiteConfig& s, std::time_t now, const TlsFacts* tls) {
     json::Value t = json::Value::object();
     if (!s.tls) return t.set("mode", "none");
@@ -476,13 +476,14 @@ json::Value tls_json(const SiteConfig& s, std::time_t now, const TlsFacts* tls) 
         if (auto it = tls->served.find(s.tls->cert.string() + '\n' + s.tls->key.string()); it != tls->served.end() && it->second.present) {
             const CertificateState& sv = it->second;
             t.set("served", json::Value::object().set("issuer", sv.issuer).set("placeholder", sv.placeholder).set("names", strings(sv.names))
-                                .set("not_after", static_cast<double>(sv.not_after)).set("days_left", static_cast<double>(sv.days_left))
+                                .set("not_before", static_cast<double>(sv.not_before)).set("not_after", static_cast<double>(sv.not_after))
+                                .set("days_left", static_cast<double>(sv.days_left))
                                 .set("same_as_disk", st.present && st.fingerprint == sv.fingerprint));
         }
     t.set("present", st.present);
     if (!st.present) return t.set("error", st.error);
     t.set("placeholder", st.placeholder).set("issuer", st.issuer).set("names", strings(st.names));
-    t.set("not_after", static_cast<double>(st.not_after)).set("days_left", static_cast<double>(st.days_left));
+    t.set("not_before", static_cast<double>(st.not_before)).set("not_after", static_cast<double>(st.not_after)).set("days_left", static_cast<double>(st.days_left));
     return t;
 }
 
@@ -2224,6 +2225,10 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             if (auto it = tls->served.find(pair); it != tls->served.end()) served = &it->second;
         const CertificateState& st = served ? *served : disk;
         const std::string what = served ? "the certificate served" : "certificate";
+        // The site's own certificate on disk that waits for its first day while the one served is valid (docs/tls.md 3.1).
+        const CertificateDates waiting = served && disk.present && !s.tls->automatic && disk.fingerprint != served->fingerprint
+                                             ? certificate_waiting(disk.not_before, served->not_before, served->not_after, now)
+                                             : CertificateDates{};
         // The last failed automatic order, as the manager recorded it, and when it tries again (docs/tls.md 2.2).
         std::string failure;
         if (tls)
@@ -2239,7 +2244,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             const bool early = now < st.not_before;  // an automatic one only by the clock: a CA dates its certificates back
             add("error", d.code, name, what + " " + d.text,
                 !s.tls->automatic ? d.fix : early ? "correct the server's clock" : "read the acme lines in the error log");
-        } else if (!s.tls->automatic && st.days_left < 14) {
+        } else if (!s.tls->automatic && st.days_left < 14 && !(*waiting.code && disk.not_before <= st.not_after)) {  // its successor is there
             add(hsts ? "error" : "warn", "certificate_expiring", name, what + " expires in " + std::to_string(st.days_left) + " days (" + date(st.not_after) + ")" + hsts_why,
                 "renew it and reload, or switch to tls = \"auto\"");
         }
@@ -2247,9 +2252,9 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         if (st.present && !s.tls->automatic)
             if (const std::string gap = certificate_gap(s.server_names, st.names); !gap.empty())
                 add("warn", "certificate_names_missing", name, what + " " + gap, kCertificateNamesFix);
-        // A newer certificate on disk than the one served: a reload not yet made, or one that
-        // could not load it (the site's file set aside with the certificate's error, C3).
-        if (served && disk.present && !disk.fingerprint.empty() && disk.fingerprint != served->fingerprint && disk.not_after > served->not_after) {
+        // A newer certificate on disk than the one served: a reload not yet made, one that waits for its first day, or
+        // one that could not be loaded (the site's file set aside with the certificate's error, C3).
+        if (served && disk.present && !disk.fingerprint.empty() && disk.fingerprint != served->fingerprint && (*waiting.code || disk.not_after > served->not_after)) {
             // The server reloads changed files within the hour (the watch, step T3) and at once
             // on cert-renew; when it tried and failed, why.
             std::string reason = "the server loads it at its next hourly check of the files, or now with cert-renew";
@@ -2269,14 +2274,14 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             if (!failed.empty()) {
                 reason = "the server could not load it: " + failed;
                 fix = "make the files readable to the server's account (tls_key_unreadable gives the lines) or correct them, then cert-renew " + name;
-            } else if (CertificateDates d = certificate_dates(disk.not_before, disk.not_after, now); *d.code) {  // not to be loaded now
-                reason += "; it " + d.text;
-                fix = std::move(d.fix);
             }
-            add(served->days_left < 7 ? "error" : "warn", "certificate_not_loaded", name,
-                "the certificate on disk (valid until " + date(disk.not_after) + ") is not the one served (valid until " + date(served->not_after) +
-                    "): " + reason,
-                fix);
+            if (failed.empty() && *waiting.code)
+                add(served->not_after < disk.not_before ? "warn" : "info", waiting.code, name, "the certificate " + waiting.text, waiting.fix);
+            else
+                add(served->days_left < 7 ? "error" : "warn", "certificate_not_loaded", name,
+                    "the certificate on disk (valid until " + date(disk.not_after) + ") is not the one served (valid until " + date(served->not_after) +
+                        "): " + reason,
+                    fix);
         }
         // Automatic renewal (ACME orders at a third of the lifetime left, hourly): overdue a day
         // after that point, with the last failure the manager recorded.

@@ -16994,11 +16994,13 @@ static void test_certificate_dates() {
         return out;
     };
     const std::string own = "{ cert = \"" + cert + "\", key = \"" + key + "\" }";
+    // Judged from the file: a server that serves a valid one keeps it (test_certificate_waiting).
+    const std::string unless = ", unless the server already serves a valid one from these files, which it keeps until that day";
     const std::string early_fix = "use the previous certificate until then, or tls = \"auto\"; if that time has passed, the server's clock is wrong";
     // agensio -t, the start, a reload and a refresh: a warning, and the site is served.
     dated(now + 40 * day, now + 130 * day);
     CHECK(notices("\"shop.test\"", own) == "warning certificate_not_yet_valid shop.test: site shop.test: the certificate is not valid before " + minute(now + 40 * day) +
-                                               ", so visitors get a certificate error until then | " + early_fix + "\n");
+                                               ", so visitors get a certificate error until then" + unless + " | " + early_fix + "\n");
     const std::string both = notices("\"shop.test\", \"www.shop.test\"", own);
     CHECK(both.find("certificate_names_missing") != std::string::npos && both.find("certificate_not_yet_valid") != std::string::npos);
     CHECK(notices("\"shop.test\"", "\"auto\"").empty());  // the server's own to renew
@@ -17010,7 +17012,7 @@ static void test_certificate_dates() {
     spec.key = key;
     CHECK(control::certificate_warnings(spec, now) ==
           std::vector<std::string>{"the certificate is not valid before " + minute(now + 40 * day) +
-                                   ", so visitors get a certificate error until then; fix: use the previous certificate until then, or https: \"auto\"; if that time has "
+                                   ", so visitors get a certificate error until then" + unless + "; fix: use the previous certificate until then, or https: \"auto\"; if that time has "
                                    "passed, the server's clock is wrong"});
     CHECK(control::certificate_warnings(spec, now + 41 * day).empty());
     // Health, of the certificate served.
@@ -17034,20 +17036,111 @@ static void test_certificate_dates() {
     cfg.sites[0].tls->automatic = true;  // the CA dates its certificates back: the clock is behind
     CHECK(findings(&facts) == early + "correct the server's clock\n");
     cfg.sites[0].tls->automatic = false;
-    // A valid one served and this one on disk: the server takes it within the hour, so health says what that does, and not to load it now.
+    // A valid one served and this one on disk: it waits, and says so once. The one served ends ten days before the other
+    // begins, so there will be a gap; without one there is nothing to do, and the end of the one served is no news either.
     served.not_before = now - 60 * day;
     served.not_after = now + 30 * day;
     served.days_left = 30;
     served.fingerprint = "another";
-    const std::string waits = findings(&facts);
-    CHECK(waits.starts_with("warn certificate_not_loaded: ") && waits.find("; it is not valid before " + minute(now + 40 * day) + ", so visitors get a certificate error until then") != std::string::npos &&
-          waits.ends_with(" | " + early_fix + "\n"));
+    const std::string waits = "certificate_waiting: the certificate on disk is not valid before " + minute(now + 40 * day) + ", so the server keeps the one it serves, valid until ";
+    CHECK(findings(&facts) == "warn " + waits + minute(now + 30 * day) + ": from then to the first day of the new one visitors get a certificate error | use a certificate that is valid before " +
+                                  minute(now + 30 * day) + ", or tls = \"auto\"\n");
+    dated(now + 5 * day, now + 130 * day);
+    served.not_after = now + 10 * day;
+    served.days_left = 10;
+    CHECK(findings(&facts) == "info " + waits.substr(0, waits.find("before ") + 7) + minute(now + 5 * day) + ", so the server keeps the one it serves, valid until " + minute(now + 10 * day) +
+                                  ", and loads the new one on its first day | nothing to do; if that day has passed, the server's clock is wrong\n");
+    facts.load_errors[cert + '\n' + key] = "no permission";  // it will not load on that day either: said now
+    CHECK(findings(&facts).find("certificate_not_loaded: ") != std::string::npos && findings(&facts).find("could not load it: no permission") != std::string::npos);
+    facts.load_errors.clear();
+    cfg.sites[0].tls->automatic = true;  // never an automatic one: the CA dates its certificates back
+    CHECK(findings(&facts).find("certificate_waiting") == std::string::npos);
+    cfg.sites[0].tls->automatic = false;
     // Expired: -t and the log say it as health and the commands do.
     dated(now - 90 * day, now - 3600);
     CHECK(notices("\"shop.test\"", own) == "warning certificate_expired shop.test: site shop.test: the certificate expired on " + minute(now - 3600) +
                                                ", so visitors get a certificate error | put the renewed one in its place, or tls = \"auto\"\n");
     served = control::certificate_state(*cfg.sites[0].tls, now);
     CHECK(findings(&facts).starts_with("error certificate_expired: the certificate served expired on " + minute(now - 3600) + ", so visitors get a certificate error | "));
+    fs::remove_all(dir);
+#endif
+}
+
+// A certificate put in place before its first day does not take the place of one that is valid now, and the one served is
+// kept on disk meanwhile for a restart (docs/tls.md 3.1).
+static void test_certificate_waiting() {
+    const std::time_t now = 1'800'000'000;
+    const auto waits = [&](long next, long first, long last) { return std::string(certificate_waiting(now + next, now + first, now + last, now).code); };
+    CHECK(waits(1, -1, 1) == "certificate_waiting" && waits(1, 0, 0) == "certificate_waiting");  // both ends of the one served count
+    CHECK(waits(0, -1, 1).empty() && waits(-1, -1, 1).empty());                                 // its first second has come
+    CHECK(waits(9, 1, 20).empty() && waits(9, -20, -1).empty());                                // the one served is not valid either
+#if defined(AGENSIO_HAS_TLS) && !defined(_WIN32)
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-certwaits-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "state/.server");
+    Config cfg;
+    cfg.state_dir = (dir / "state").string();
+    cfg.acme.storage = (dir / "made").string();
+    const auto files = [&](const char* name) { return TlsConfig{(dir / "made" / name / "fullchain.pem").string(), (dir / "made" / name / "key.pem").string()}; };
+    const TlsConfig shop = files("shop"), other = files("other");
+    acme::prepare_storage(cfg, {{{"shop.test"}, dir / "made/shop", shop.key, shop.cert}, {{"other.test"}, dir / "made/other", other.key, other.cert}}, -1, -1);
+    const auto read = [](const fs::path& p) { std::ifstream f(p); return std::string(std::istreambuf_iterator<char>(f), {}); };
+    std::ofstream(shop.cert, std::ios::app) << read(other.cert);  // a chain of two
+    std::string error;
+    const auto served = load_certificate_pair(cfg, shop, error);
+    CHECK(served && !kept_certificate(cfg, shop));
+    CHECK(keep_certificate(cfg, shop, *served).empty());
+    const fs::path copy = kept_certificate_path(cfg, shop);
+    CHECK(copy.parent_path() == dir / "state/.server" && copy != kept_certificate_path(cfg, other));
+    CHECK((fs::status(copy).permissions() & fs::perms::mask) == (fs::perms::owner_read | fs::perms::owner_write));
+    // Back as it was: certificate, chain and key.
+    const auto same = [&](const std::shared_ptr<asio::ssl::context>& got) {
+        if (!got) return false;
+        STACK_OF(X509)*a = nullptr, *b = nullptr;
+        SSL_CTX* const x = served->native_handle();
+        SSL_CTX* const y = got->native_handle();
+        SSL_CTX_get0_chain_certs(x, &a);
+        SSL_CTX_get0_chain_certs(y, &b);
+        return X509_cmp(SSL_CTX_get0_certificate(x), SSL_CTX_get0_certificate(y)) == 0 && EVP_PKEY_eq(SSL_CTX_get0_privatekey(x), SSL_CTX_get0_privatekey(y)) == 1 &&
+               sk_X509_num(a) == 1 && sk_X509_num(b) == 1 && X509_cmp(sk_X509_value(a, 0), sk_X509_value(b, 0)) == 0;
+    };
+    CHECK(same(kept_certificate(cfg, shop)) && !kept_certificate(cfg, other));
+    const auto written = fs::last_write_time(copy);
+    CHECK(keep_certificate(cfg, shop, *served).empty() && fs::last_write_time(copy) == written);  // the same: not written again
+    // The start may be root and the directory is the server's account's: a link, a file others may read, one with a second
+    // name, a FIFO (never waited for), another pair's key, no key, not PEM at all: as if there were no copy.
+    const std::string good = read(copy);
+    const auto refused = [&](const auto& put) {
+        fs::remove(copy);
+        put();
+        const bool none = kept_certificate(cfg, shop) == nullptr;
+        fs::remove(copy);
+        return none;
+    };
+    const auto put = [&](const fs::path& at, const std::string& text, fs::perms mode = fs::perms::owner_read | fs::perms::owner_write) {
+        std::ofstream(at) << text;
+        fs::permissions(at, mode);
+    };
+    const fs::path aside = dir / "aside.pem";
+    put(aside, good);
+    CHECK(refused([&] { fs::create_symlink(aside, copy); }) && refused([&] { fs::create_hard_link(aside, copy); }));
+    CHECK(refused([&] { put(copy, good, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read); }));
+    CHECK(refused([&] { CHECK(::mkfifo(copy.c_str(), 0600) == 0); }) && refused([&] { fs::create_directory(copy); }));
+    CHECK(refused([&] { put(copy, read(shop.cert) + read(other.key)); }) && refused([&] { put(copy, read(shop.cert)); }) && refused([&] { put(copy, "not PEM"); }) &&
+          refused([&] { put(copy, ""); }));
+    CHECK(!refused([&] { put(copy, good); }));
+    // Only the copies of pairs that wait stay, a writer's unfinished one goes too; nothing else of the directory is touched.
+    CHECK(keep_certificate(cfg, shop, *served).empty() && keep_certificate(cfg, other, *served).empty());
+    put(copy.parent_path() / ".certificate-0.pem.agensio-1-0", "x");
+    put(copy.parent_path() / "served", "x");
+    remove_kept_certificates(cfg, {copy});
+    CHECK(fs::exists(copy) && !fs::exists(kept_certificate_path(cfg, other)) && !fs::exists(copy.parent_path() / ".certificate-0.pem.agensio-1-0") && fs::exists(copy.parent_path() / "served"));
+    remove_kept_certificates(cfg, {});
+    CHECK(!fs::exists(copy) && fs::exists(copy.parent_path() / "served"));
+    fs::remove_all(dir / "state");
+    CHECK(keep_certificate(cfg, shop, *served).starts_with("cannot write "));  // said beside what a restart does then
+    remove_kept_certificates(cfg, {});
     fs::remove_all(dir);
 #endif
 }
@@ -24994,6 +25087,7 @@ int main() {
     test_served_certificates();
     test_certificate_leaves_a_name_out();
     test_certificate_dates();
+    test_certificate_waiting();
     test_hsts_clearing_health();
     test_preset_mismatch();
     test_rotated_logs();

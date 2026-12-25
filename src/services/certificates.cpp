@@ -2,14 +2,17 @@
 
 #include "control/sites.hpp"
 #include "core/host.hpp"
+#include "file.hpp"
 #include "services/acme.hpp"
 #include "services/pools.hpp"
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <filesystem>
@@ -17,7 +20,10 @@
 #include <stdexcept>
 
 #ifdef AGENSIO_HAS_TLS
+#include <openssl/bio.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
 #endif
 
 namespace agensio {
@@ -48,14 +54,25 @@ std::string certificate_gap(const std::vector<std::string>& server_names, const 
            " visitors get a certificate error and then 421; it names " + (named.empty() ? "no host" : first_names(named));
 }
 
-CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic) {
+CertificateDates certificate_dates(std::time_t not_before, std::time_t not_after, std::time_t now, std::string_view automatic, bool file) {
     const std::string or_automatic = ", or " + std::string(automatic);
     if (now < not_before)
-        return {"certificate_not_yet_valid", "is not valid before " + control::utc_minute(not_before) + ", so visitors get a certificate error until then",
+        return {"certificate_not_yet_valid", "is not valid before " + control::utc_minute(not_before) + ", so visitors get a certificate error until then" +
+                                                 (file ? ", unless the server already serves a valid one from these files, which it keeps until that day" : ""),
                 "use the previous certificate until then" + or_automatic + "; if that time has passed, the server's clock is wrong"};
     if (now > not_after)
         return {"certificate_expired", "expired on " + control::utc_minute(not_after) + ", so visitors get a certificate error", "put the renewed one in its place" + or_automatic};
     return {};
+}
+
+CertificateDates certificate_waiting(std::time_t next_first, std::time_t served_first, std::time_t served_last, std::time_t now) {
+    if (now >= next_first || now < served_first || now > served_last) return {};
+    const std::string text = "on disk is not valid before " + control::utc_minute(next_first) + ", so the server keeps the one it serves, valid until " +
+                             control::utc_minute(served_last);
+    if (served_last < next_first)
+        return {"certificate_waiting", text + ": from then to the first day of the new one visitors get a certificate error",
+                "use a certificate that is valid before " + control::utc_minute(served_last) + ", or tls = \"auto\""};
+    return {"certificate_waiting", text + ", and loads the new one on its first day", "nothing to do; if that day has passed, the server's clock is wrong"};
 }
 
 #ifdef AGENSIO_HAS_TLS
@@ -118,7 +135,7 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
     }
 }
 
-std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded) {
+std::vector<AccessNotice> certificate_notices(const Config& cfg, const CertificateSet& loaded, bool file) {
     std::vector<AccessNotice> out;
     const std::time_t now = std::time(nullptr);
     for (const auto& s : cfg.sites) {
@@ -134,10 +151,111 @@ std::vector<AccessNotice> certificate_notices(const Config& cfg, const Certifica
             out.push_back({"certificate_names_missing", "warning", name, "site " + name + ": the certificate " + gap, kCertificateNamesFix});
         if (!dated) continue;
         using std::chrono::system_clock;
-        if (CertificateDates d = certificate_dates(system_clock::to_time_t(info.not_before), system_clock::to_time_t(info.not_after), now); *d.code)
+        if (CertificateDates d = certificate_dates(system_clock::to_time_t(info.not_before), system_clock::to_time_t(info.not_after), now, "tls = \"auto\"", file); *d.code)
             out.push_back({d.code, "warning", name, "site " + name + ": the certificate " + d.text, std::move(d.fix)});
     }
     return out;
+}
+
+namespace {
+constexpr std::string_view kKeptPrefix = "certificate-";
+constexpr std::size_t kKeptMax = 1024 * 1024;
+
+template <class T, void (*Free)(T*)>
+struct Freed {
+    void operator()(T* p) const noexcept { Free(p); }
+};
+using X509Ptr = std::unique_ptr<X509, Freed<X509, X509_free>>;
+using KeyPtr = std::unique_ptr<EVP_PKEY, Freed<EVP_PKEY, EVP_PKEY_free>>;
+using BioPtr = std::unique_ptr<BIO, Freed<BIO, BIO_free_all>>;
+
+// The text of a kept copy, "" when it is not one the server's account wrote for itself.
+std::string kept_text(const Config& cfg, const std::filesystem::path& path) {
+    std::string text;
+#ifndef _WIN32
+    unsigned owner = ::geteuid(), gid = 0;
+    if (owner == 0 && !cfg.user.empty() && !system_facts().user(cfg.user, owner, gid)) return text;
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return text;
+    struct stat st {};
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_uid == owner && (st.st_mode & 077) == 0 &&
+        static_cast<std::size_t>(st.st_size) <= kKeptMax) {
+        text.resize(static_cast<std::size_t>(st.st_size));
+        std::size_t have = 0;
+        for (ssize_t n = 1; have < text.size() && n > 0; have += n > 0 ? static_cast<std::size_t>(n) : 0) n = ::read(fd, text.data() + have, text.size() - have);
+        text.resize(have);
+    }
+    ::close(fd);
+#else
+    (void)cfg;
+    (void)path;
+#endif
+    return text;
+}
+}  // namespace
+
+std::filesystem::path kept_certificate_path(const Config& cfg, const TlsConfig& t) {
+    const std::string pair = t.cert.string() + '\n' + t.key.string();
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned len = 0;
+    std::string name(kKeptPrefix);
+    if (EVP_Digest(pair.data(), pair.size(), md, &len, EVP_sha256(), nullptr) == 1)
+        for (unsigned i = 0; i < 16; ++i)
+            for (const int half : {md[i] >> 4, md[i] & 15}) name += "0123456789abcdef"[half];
+    return served_record(cfg).parent_path() / (name + ".pem");
+}
+
+std::string keep_certificate(const Config& cfg, const TlsConfig& t, asio::ssl::context& served) {
+    SSL_CTX* const from = served.native_handle();
+    const std::filesystem::path path = kept_certificate_path(cfg, t);
+    const BioPtr out(BIO_new(BIO_s_mem()));
+    STACK_OF(X509)* chain = nullptr;
+    SSL_CTX_get0_chain_certs(from, &chain);
+    bool ok = out && BIO_puts(out.get(), "# agensio: served until the certificate on disk is valid, then removed (docs/tls.md 3.1)\n") > 0 &&
+              PEM_write_bio_X509(out.get(), SSL_CTX_get0_certificate(from)) == 1;
+    for (int i = 0; ok && i < sk_X509_num(chain); ++i) ok = PEM_write_bio_X509(out.get(), sk_X509_value(chain, i)) == 1;
+    ok = ok && PEM_write_bio_PrivateKey(out.get(), SSL_CTX_get0_privatekey(from), nullptr, nullptr, 0, nullptr, nullptr) == 1;
+    if (!ok) {
+        ERR_clear_error();
+        return "the certificate served could not be written as PEM";
+    }
+    char* data = nullptr;
+    const long size = BIO_get_mem_data(out.get(), &data);
+    const std::string_view text(data, static_cast<std::size_t>(size));
+    std::string problem;
+    if (kept_text(cfg, path) != text) problem = write_file_atomic(path.string(), text, 0600);
+    OPENSSL_cleanse(data, static_cast<std::size_t>(size));
+    return problem;
+}
+
+std::shared_ptr<asio::ssl::context> kept_certificate(const Config& cfg, const TlsConfig& t) {
+    std::string text = kept_text(cfg, kept_certificate_path(cfg, t));
+    if (text.empty()) return nullptr;
+    auto ctx = std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
+    SSL_CTX* const to = ctx->native_handle();
+    const auto no_password = [](char*, int, int, void*) { return -1; };  // never asked of a terminal
+    const BioPtr certs(BIO_new_mem_buf(text.data(), static_cast<int>(text.size()))), key(BIO_new_mem_buf(text.data(), static_cast<int>(text.size())));
+    const X509Ptr leaf(PEM_read_bio_X509(certs.get(), nullptr, no_password, nullptr));
+    const KeyPtr own(PEM_read_bio_PrivateKey(key.get(), nullptr, no_password, nullptr));
+    bool ok = leaf && own && SSL_CTX_use_certificate(to, leaf.get()) == 1 && SSL_CTX_use_PrivateKey(to, own.get()) == 1 && SSL_CTX_check_private_key(to) == 1;
+    while (ok) {
+        const X509Ptr next(PEM_read_bio_X509(certs.get(), nullptr, no_password, nullptr));
+        if (!next) break;
+        ok = SSL_CTX_add1_chain_cert(to, next.get()) == 1;
+    }
+    ERR_clear_error();
+    OPENSSL_cleanse(text.data(), text.size());
+    return ok ? ctx : nullptr;
+}
+
+void remove_kept_certificates(const Config& cfg, const std::vector<std::filesystem::path>& but) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> gone;
+    for (std::filesystem::directory_iterator it(served_record(cfg).parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();  // or a writer's unfinished ".certificate-..."
+        if (std::string_view(name).substr(name.starts_with('.')).starts_with(kKeptPrefix) && std::find(but.begin(), but.end(), it->path()) == but.end()) gone.push_back(it->path());
+    }
+    for (const auto& p : gone) std::filesystem::remove(p, ec);
 }
 #endif
 
@@ -181,7 +299,7 @@ std::vector<AccessNotice> check_certificates(Config& cfg, const Config* running)
                              return load_certificate_pair(cfg, t, error);
                          },
                          kept);
-    for (auto& n : certificate_notices(cfg, loaded)) notes.push_back(std::move(n));
+    for (auto& n : certificate_notices(cfg, loaded, true)) notes.push_back(std::move(n));
 #else
     (void)cfg;
     (void)running;

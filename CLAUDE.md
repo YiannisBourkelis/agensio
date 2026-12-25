@@ -476,7 +476,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `certificate_gap`, judged by the 421 rule's own `CertNames::covers`; `certificate_notices` for `-t`, the start, a
   reload and a refresh, health's of the one served, `control::certificate_warnings` for the two commands), and so are its dates, not
   valid yet or expired (alpha.170, `certificate_dates`, the same four places; an error in health,
-  `certificate_not_yet_valid`, `certificate_expired`; a file on disk whose day is still to come is loaded all the same); `-t`, the start and health (`tls_key_unreadable`, `server_read_problem` in `services/pools.*`, T1)
+  `certificate_not_yet_valid`, `certificate_expired`; a site's own whose first day is still to come does not take the
+  place of a served one that is valid: `certificate_waiting` is the rule, asked by the hourly check, a reload and the start
+  through `Server::certificate_waits`, and by health; loaded on its day by a check set for it, `next_certificate_check`; the
+  served one's copy for a restart in `<state_dir>/.server/`, `keep_certificate` and `kept_certificate`, written and removed by
+  `Server::settle_waiting_certificates`, at the stop too; `cert-renew` loads as told); `-t`, the start and health (`tls_key_unreadable`, `server_read_problem` in `services/pools.*`, T1)
   say ahead of time which certificate or key the server's account cannot read after the drop;
   health judges the certificates as served (`Server::tls_facts`, `control::TlsFacts`, T2):
   `certificate_not_loaded`, `acme_renewal_overdue` and `acme_renewal_failed` with the manager's

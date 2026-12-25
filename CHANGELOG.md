@@ -41,8 +41,15 @@
   error and nothing said so; of an expired one `agensio -t` and the error log said nothing. Both are a warning in
   `agensio -t`, in the error log at a start, a reload and a certificate refresh, and in the answers of `site-create`
   and `site-update`, and an error in health (`certificate_not_yet_valid`, `certificate_expired`), with the date and
-  what to do. The site is served as before. Where a file that is not valid yet waits on disk beside a good
-  certificate in service, health (`certificate_not_loaded`) says so and no longer advises to load it now.
+  what to do. The site is served as before.
+- **A new certificate of your own may be put in place before its first day.** The hourly check, a reload and a
+  restart loaded whatever the files held, so a certificate copied over the old one ahead of its first day took the
+  place of a good one, and every visitor got a certificate error until that day. The server now serves the one it has
+  until then and loads the new one by itself on its first day. For a restart in the meantime it keeps a copy of the
+  certificate and key it serves in `<state_dir>/.server/`, readable by its own account alone and only while a new
+  one waits. Health says `certificate_waiting` with both dates (a warning when the one served ends first), `agensio
+  ctl status` counts them under `certificate_watch.waiting`, and `sites` and `site` show `not_before` too. `agensio ctl
+  cert-renew NAME` loads the files whatever their dates, as before. No configuration changes.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 
