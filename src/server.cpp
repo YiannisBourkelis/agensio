@@ -175,6 +175,7 @@ Server::Server(Config cfg)
     log_notices(access_notices(gen->cfg));
 #ifdef AGENSIO_HAS_TLS
     log_notices(certificate_notices(gen->cfg, gen->certificates));
+    cert_stamps_ = std::move(gen->cert_stamps);
 #endif
     warm_response_tables();
     build_listeners(*gen);
@@ -606,9 +607,9 @@ std::vector<std::string> Server::load_certificates(Generation& gen, const Genera
     std::vector<std::string> kept;
 #ifdef AGENSIO_HAS_TLS
     isolate_certificates(gen.cfg, previous ? &previous->cfg : nullptr, gen.certificates, previous ? &previous->certificates : nullptr,
-                         [this, previous](const TlsConfig& t, std::string& error) {
+                         [this, previous, &gen](const TlsConfig& t, std::string& error) {
                              const std::string pair = t.cert.string() + '\n' + t.key.string();
-                             cert_stamps_[pair] = pair_stamp(t);
+                             gen.cert_stamps[pair] = pair_stamp(t);
                              auto ctx = load_certificate_pair(cfg_, t, error);
                              if (ctx) cert_load_errors_.erase(pair);
                              else cert_load_errors_[pair] = error;
@@ -2869,6 +2870,9 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
         return false;
     }
     record_served();
+#ifdef AGENSIO_HAS_TLS
+    cert_stamps_ = std::move(gen->cert_stamps);
+#endif
     settle_waiting_certificates();
     for (const auto& w : h3_waiting_)
         error_log_.warn("h3 on udp " + w.address + " is not served after this reload: " + control::h3_bind_words(w) + ". Fix: " + w.fix);

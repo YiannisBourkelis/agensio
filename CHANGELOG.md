@@ -50,6 +50,10 @@
   one waits. Health says `certificate_waiting` with both dates (a warning when the one served ends first), `agensio
   ctl status` counts them under `certificate_watch.waiting`, and `sites` and `site` show `not_before` too. `agensio ctl
   cert-renew NAME` loads the files whatever their dates, as before. No configuration changes.
+- **A renewed certificate is loaded after a refused reload too.** A reload reads the certificate files, and it noted
+  them as seen even when it was then refused, for example a site change on a port another program holds. The hourly
+  check found nothing new after that, so a certificate certbot had just renewed was not served until the next reload
+  that went through, a `cert-renew` or a restart, and health said it would be loaded at the next hourly check.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

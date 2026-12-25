@@ -181,6 +181,9 @@ struct Generation {
     // load takes it from the previous generation's (design section 26, C3). Never used for a
     // handshake, so sharing one between generations is safe.
     CertificateSet certificates;
+    // By pair, its files as they were just before they were read. The watch compares with these once the
+    // generation serves, not before: a reload that is refused has loaded nothing.
+    std::map<std::string, std::string> cert_stamps;
 #endif
     SiteConfig control_site;             // the control listener's synthetic site (stable address for its router)
     std::unique_ptr<Listener> control;   // present when [control] is enabled

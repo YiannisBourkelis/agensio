@@ -483,6 +483,18 @@ check "replaced and restarted before any check saw it: the good one again; cert-
   "good 600  new yes error:certificate_not_yet_valid " \
   "$RESTARTED $(which7) $(grep -q 'not valid before' "$S7/renew.out" && echo yes) $(health7) $(copies7)"
 stop7
+# A renewed certificate and then a reload that is refused, here for a port another program holds: the reload had read the
+# files and noted them as seen before it was refused, so until 0.1.0-alpha.170 the hourly check found nothing new, and the
+# certificate served ran out beside its renewal.
+dated "$CT/s7" '10 days ago' '30 days'; GOOD=$(disk_fp "$CT/s7"); start7 AGENSIO_CERT_WATCH_SECONDS=3
+python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 18317)); s.listen(); time.sleep(60)' & HOLDER=$!
+site p.test 18317 "$T/www/a" > "$S7/sites.d/p.toml"; sleep 0.3
+dated "$CT/s7" '1 day ago' '90 days'; kill -HUP $S7PID
+for _ in $(seq 1 20); do grep -q 'reload refused' "$S7/logs/error.log" && break; sleep 0.1; done
+REFUSED="$(grep -q 'reload refused: .*18317' "$S7/logs/error.log" && echo refused) $(which7)"
+for _ in $(seq 1 60); do [ "$(which7)" = new ] && break; sleep 0.1; done
+check "a certificate renewed on disk, then a reload that is refused: the next check loads it all the same" "refused good new" "$REFUSED $(which7)"
+kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev/null; stop7
 
 # A broken main file still refuses the reload, as before: the main file is all or nothing.
 cp "$T/agensio.toml" "$T/agensio.toml.good"
