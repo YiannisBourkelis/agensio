@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.170 (unreleased)
+## 0.1.0-alpha.170 (2026-12-26)
 
 - **A visitor on a slow network that loses packets keeps the download over HTTP/3 too** (found while checking
   the test VPS's report on alpha.169). At 5 KB/s with one packet in twenty lost, a download was cancelled after

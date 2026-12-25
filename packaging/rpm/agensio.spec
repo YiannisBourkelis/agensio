@@ -1,9 +1,9 @@
 # Fedora / EPEL spec for COPR (builds from the release tarball of the tag).
-%global upstream_version 0.1.0-alpha.169
+%global upstream_version 0.1.0-alpha.170
 
 Name:           agensio
 Version:        0.1.0
-Release:        0.1.alpha.169%{?dist}
+Release:        0.1.alpha.170%{?dist}
 Summary:        Fast web server with PHP, reverse proxy, automatic TLS and an MCP control plane
 License:        MIT
 URL:            https://github.com/YiannisBourkelis/agensio
@@ -76,6 +76,9 @@ exit 0
 %dir /var/www/html
 
 %changelog
+* Sat Dec 26 2026 Yiannis Bourkelis - 0.1.0-0.1.alpha.170
+- Release 0.1.0-alpha.170, see CHANGELOG.md.
+
 * Thu Dec 24 2026 Yiannis Bourkelis - 0.1.0-0.1.alpha.169
 - Release 0.1.0-alpha.169, see CHANGELOG.md.
 
