@@ -2288,6 +2288,19 @@ for 15 s with the answer unfinished (idle_timeout); the connection ended idle` (
 0.1.0-alpha.144; nothing before), written for an answer with bytes the server could not send, not
 for one sent whole.
 
+A page the application works on for longer than `idle_timeout` before it answers: over HTTP/1.1 and
+HTTP/2 the connection waits for it, as long as the location's `read_timeout` allows. Over HTTP/3 the
+client is the one that keeps the connection open meanwhile, by a PING now and then (RFC 9114 5.1, which
+asks servers not to). Firefox and curl do so in time. Chromium sends its first PING after 15 s and gives
+the connection up one second before the timeout the server announces, so with the default of 15 it loses
+such a page and asks for it again (measured with Chromium 156 on 2026-12-25; the access log has each try
+with status 499). A site with pages that slow wants more than that, for the whole server:
+
+```toml
+[server]
+idle_timeout = 30     # 17 is the least with which Chromium waits for a page over HTTP/3
+```
+
 A query whose `since` reaches back past the first line of the current file reads on into the
 rotated files as the shipped logrotate configuration leaves them (`packaging/agensio.logrotate`:
 daily, 14 kept, `delaycompress`, `nodateext` so that the names are numbered on RHEL and Fedora too,

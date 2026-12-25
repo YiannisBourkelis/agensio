@@ -37,6 +37,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 
 from aioquic.buffer import Buffer, encode_uint_var
@@ -1205,6 +1206,115 @@ def row_file_windows_queue(args):
     return True, "20 ranges of 100 KB through 16 windows, all whole"
 
 
+# ---- the idle timer (RFC 9000 10.1) ----
+
+def slow_origin(port, seconds):
+    """An application on 127.0.0.1:PORT that answers each request after `seconds`."""
+    listener = socket.create_server(("127.0.0.1", port), reuse_port=False)
+
+    def answer(conn):
+        with conn:
+            conn.recv(65536)
+            time.sleep(seconds)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nslow")
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener
+
+
+def row_idle_restart(args):
+    """The first ack-eliciting packet sent since a packet came restarts the idle timer, and only the
+    first (RFC 9000 10.1). idle_timeout is 2 s; the application answers after 1.5 s and the client hears
+    nothing of it. At 2.7 s, 1.2 s after the answer went, the connection must still be there: the lost
+    answer comes again, and the next request is answered. A second connection asks at 4.6 s: the
+    server's probes after the answer (RFC 9002 6.2.4) must not have kept it. Until 0.1.0-alpha.170 the
+    connection ended 2 s after the request, half a second after the answer went."""
+    origin = slow_origin(args.port + 1, 1.5)
+    try:
+        said = []
+        for ask_at, want in ((2.7, True), (4.6, False)):
+            c = Client()
+            if not c.connect():
+                return False, "handshake did not complete"
+            c.quic._remote_max_idle_timeout = 30.0  # aioquic does not restart its own timer at a send
+            c.pump(0.2)
+            began = c.now()
+            slow = c.request("/slow")
+            c.pump(1.0)
+            c.drop_until = began + ask_at
+            c.pump(began + ask_at - c.now())
+            status, _ = c.wait_response(c.request("/"), 1.5)
+            late, body = c.wait_response(slow, 1.0) if status else (None, b"")
+            c.close()
+            if (status == 200) != want:
+                return False, "the request %.1f s after the last one gave %s, %s" % (
+                    ask_at, status, "the connection had ended" if want else "the connection was kept past the timeout")
+            if want and (late, body) != (200, b"slow"):
+                return False, "the answer lost on its way came as %s %r" % (late, body)
+            said.append("%.1f s: %s" % (ask_at, "answered, the lost answer too" if want else "ended"))
+        return True, "; ".join(said)
+    finally:
+        origin.close()
+
+
+def over_link(c, delay, timeout, until=lambda: False):
+    """Client.pump over a link that holds every datagram for `delay` seconds, each way."""
+    end = c.now() + timeout
+    while True:
+        now = c.now()
+        c.link_out.extend((now + delay, data) for data, _ in c.quic.datagrams_to_send(now))
+        while c.link_out and c.link_out[0][0] <= now:
+            c.sock.sendto(c.link_out.popleft()[1], SERVER)
+        while c.link_in and c.link_in[0][0] <= now:
+            c.quic.receive_datagram(c.link_in.popleft()[1], SERVER, now)
+        timer = c.quic.get_timer()
+        if timer is not None and now >= timer:
+            c.quic.handle_timer(now)
+        c.drain_events()
+        if until():
+            return True
+        if c.terminated or now >= end:
+            return False
+        due = [end] + [q[0][0] for q in (c.link_out, c.link_in) if q] + ([timer] if timer is not None else [])
+        if readable(c.sock, max(0.0, min(min(due) - c.now(), 0.05))):
+            c.link_in.append((c.now() + delay, c.sock.recvfrom(65536)[0]))
+
+
+def row_idle_long_link(args):
+    """The idle timeout is at least three times the probe timeout (RFC 9000 10.1, MUST): idle_timeout is
+    1 s and the link takes 0.6 s there and back, so the probe timeout is over 0.6 s. A request 1.7 s after
+    the last packet is answered; on a link without delay the same pause ends the connection. Until
+    0.1.0-alpha.170 it ended both."""
+    said = []
+    for delay, want in ((0.3, True), (0.0, False)):
+        c = Client()
+        c.link_out, c.link_in = collections.deque(), collections.deque()
+        c.quic.connect(SERVER, c.now())
+        if not over_link(c, delay, 3.0, lambda: any(isinstance(e, qe.HandshakeCompleted) for e in c.events)):
+            return False, "handshake did not complete over %.1f s" % delay
+        c.quic._remote_max_idle_timeout = 30.0
+        answered = lambda sid: any(isinstance(e, DataReceived) and e.stream_id == sid and e.stream_ended for e in c.h3_events)
+        sid = c.request("/")
+        if not over_link(c, delay, 3.0, lambda: answered(sid)):
+            return False, "no answer over %.1f s" % delay
+        over_link(c, delay, 1.7 + delay)
+        sid = c.request("/")
+        ok = over_link(c, delay, 2.0, lambda: answered(sid))
+        c.close()
+        if ok != want:
+            return False, "a pause of 1.7 s, %.1f s there and back: the connection %s" % (2 * delay, "was kept" if ok else "had ended")
+        said.append("%.1f s there and back: %s" % (2 * delay, "kept" if ok else "ended"))
+    return True, "; ".join(said)
+
+
 # ---- what a client can make the server hold (the memory-safety review of 2026-11-19, M6 to M8) ----
 
 def rss_kb(pid):
@@ -1648,6 +1758,8 @@ ROWS = [
     ("file-windows", row_file_windows),
     ("file-windows-queue", row_file_windows_queue),
     ("slow-lossy-link", row_slow_lossy_link),
+    ("idle-restart", row_idle_restart),
+    ("idle-long-link", row_idle_long_link),
     ("oversized-headers", row_oversized_headers),
     ("crypto-after-handshake", row_crypto_after_handshake),
     ("crypto-old-level", row_crypto_old_level),
@@ -1660,7 +1772,7 @@ ROWS = [
 ]
 
 
-def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None):
+def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None, slow=False):
     os.makedirs(os.path.join(ROOT, "bench", "tmp"), exist_ok=True)
     conf = os.path.join(ROOT, "bench", "tmp", "h3-attacks.toml")
     with open(conf, "w") as f:
@@ -1675,6 +1787,8 @@ def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None):
         f.write('[log]\naccess = "off"\n')
         f.write('[[site]]\nlisten = ["127.0.0.1:%d"]\nroot = "%s/bench/www"\n' % (port, ROOT))
         f.write('tls = { cert = "%s/bench/certs/cert.pem", key = "%s/bench/certs/key.pem" }\n' % (ROOT, ROOT))
+        if slow:
+            f.write('[[site.location]]\npath = "/slow"\nupstream = "http://127.0.0.1:%d"\n' % (port + 1))
         if ceiling:
             f.write('[[site]]\nlisten = ["127.0.0.1:%d"]\nroot = "%s/bench/www"\n' % (port + 1, ROOT))
         if control:
@@ -1683,8 +1797,8 @@ def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None):
     return conf
 
 
-def start_server(binary, port, retry, control=False, ceiling=False, idle=None):
-    conf = write_config(port, retry, control=control, ceiling=ceiling, idle=idle)
+def start_server(binary, port, retry, control=False, ceiling=False, idle=None, slow=False):
+    conf = write_config(port, retry, control=control, ceiling=ceiling, idle=idle, slow=slow)
     err = open(os.path.join(ROOT, "bench", "tmp", "h3-attacks.err"), "w")
     p = subprocess.Popen([binary, "-c", conf], stdout=subprocess.DEVNULL, stderr=err)
     for _ in range(50):
@@ -1723,7 +1837,8 @@ def main():
                          control=name in ("handshake-deadline", "handshake-authenticated",
                                           "handshake-budget", "connection-ceiling"),
                          ceiling=name == "connection-ceiling",
-                         idle=3 if name in ("file-windows", "slow-lossy-link") else None)
+                         idle={"file-windows": 3, "slow-lossy-link": 3, "idle-restart": 2, "idle-long-link": 1}.get(name),
+                         slow=name == "idle-restart")
         args.server = p
         try:
             try:

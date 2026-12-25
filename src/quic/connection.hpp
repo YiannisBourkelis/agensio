@@ -71,7 +71,7 @@ public:
 
     QuicConnection(App& app, EndpointBase& ep, SSL_CTX* ctx, const PacketHeader& initial, const AcceptInfo& info,
                    const sockaddr_storage& peer, socklen_t peer_len, const Limits& limits, TimePoint now)
-        : app_(app), ep_(ep), limits_(limits), peer_(peer), peer_len_(peer_len), created_(now), last_receive_(now) {
+        : app_(app), ep_(ep), limits_(limits), peer_(peer), peer_len_(peer_len), created_(now), last_receive_(now), idle_from_(now) {
         odcid_ = info.odcid;
         address_validated_ = info.validated;
         peer_cid_ = initial.scid;
@@ -234,9 +234,11 @@ public:
     // after about 30 s). How long it waits is the source's to bound (an upstream's read_timeout).
     void keep_alive(bool on) noexcept { keep_alive_ = on; }
     // The connection ended by its idle timeout (RFC 9000 10.1: silently, nothing on the wire), read in
-    // the application's on_closed(); and that timeout, the smaller of ours and the peer's.
+    // the application's on_closed(); that timeout, the smaller of ours and the peer's; and how long no
+    // packet had come by then, which is longer when the server sent something late in the period.
     bool ended_idle() const noexcept { return ended_idle_; }
     Duration idle_period() const noexcept { return idle_; }
+    Duration silent_for() const noexcept { return silent_for_; }
     // The application's own check (HTTP/3: answers the client takes nothing of), `wait` after the next
     // wake-up's time; nothing when one is armed already, so asking per answer costs one comparison.
     // It fires through app_.on_check(now), which asks again while it has something to watch.
@@ -396,7 +398,9 @@ public:
                 break;
             }
             QUIC_TRACE("quic: <- space=%u pn=%llu len=%zu\n", si, static_cast<unsigned long long>(pn), plain);
-            last_receive_ = now;  // opened, not a duplicate: the peer, wherever it is now (RFC 9000 10.1)
+            // Opened, not a duplicate: the peer, wherever it is now. It restarts the idle timer (RFC 9000 10.1).
+            last_receive_ = idle_from_ = now;
+            sent_since_receive_ = false;
             current_dcid_ = h.dcid;
             from_peer_path_ = on_peer_path;
             non_probing_ = false;
@@ -505,11 +509,12 @@ public:
         // A handshake finishes within idle_timeout of the connection's creation whatever arrives
         // (design-http3.md 6.3, audit 2.4): Initial packets anyone can open would otherwise keep
         // it half-open; both ends are silent, as for the idle timeout (RFC 9000 10.1).
-        if (now + std::chrono::microseconds(500) >= last_receive_ + idle_ ||
+        if (now + std::chrono::microseconds(500) >= idle_from_ + idle_timeout() ||
             (state_ == State::handshaking && now + std::chrono::microseconds(500) >= created_ + idle_)) {
             QUIC_TRACE("quic: idle timeout\n");
             state_ = State::closed;
             ended_idle_ = true;
+            silent_for_ = now - last_receive_;
             leave_handshake();
             app_.on_closed(false, 0);
             return;
@@ -566,7 +571,7 @@ public:
         if (state_ == State::closing || state_ == State::draining) {
             d = closing_end_;
         } else {
-            d = last_receive_ + idle_;
+            d = idle_from_ + idle_timeout();
             if (state_ == State::handshaking && created_ + idle_ < d) d = created_ + idle_;
             if (keep_alive_ && state_ == State::established && keep_alive_at() < d) d = keep_alive_at();
             const TimePoint lt = rec_.loss_timer(at_amplification_limit());
@@ -621,7 +626,7 @@ public:
         rec_.handshake_confirmed = true;
         mtu_cap_ = 1472;
         start_mtu_search();
-        last_receive_ = now;
+        last_receive_ = idle_from_ = now;
         return true;
     }
     std::string fuzz_alpn_;
@@ -1294,6 +1299,13 @@ private:
 
     bool at_amplification_limit() const noexcept { return !address_validated_ && bytes_sent_ >= 3 * bytes_received_; }
 
+    // The idle timeout: the smaller of the two announced, but at least three probe timeouts (RFC 9000
+    // 10.1, MUST), so that on a slow link more than one probe can be sent and lost before the end. The
+    // probe timeout is taken without its backoff: with it, a peer that has gone would move the end on at
+    // every probe. The handshake's own bound (on_timer) stays idle_ from the connection's creation: the
+    // round trip is measured on acknowledgements the peer may delay as it likes.
+    Duration idle_timeout() const noexcept { return std::max(idle_, 3 * rec_.pto(Space::application)); }
+
     // When the keep-alive's PING is due: half the idle timeout, at most 15 s, after the last packet
     // received or the last PING, whichever is later.
     TimePoint keep_alive_at() const noexcept {
@@ -1637,6 +1649,13 @@ private:
         rec.in_flight = in_flight && !want_ping_;  // an MTU probe is outside the congestion window (RFC 8899 4.6.4)
         ++ps.next_pn;
         rec_.on_packet_sent(space, rec, now);
+        // The first ack-eliciting packet since one came restarts the idle timer too, so that an answer
+        // sent late in the period has the whole of it to be acknowledged, or lost and sent again. Only
+        // the first: a peer that has gone is let go however long its probes go on (RFC 9000 10.1).
+        if (eliciting && !sent_since_receive_) {
+            sent_since_receive_ = true;
+            idle_from_ = now;
+        }
         if (ack_written) {
             rec_.on_ack_sent(space);
             if (space == Space::application) update_ack_pending_ = false;  // acknowledged under the new keys: the update is complete
@@ -1929,9 +1948,12 @@ private:
     bool ok_ = false;
     State state_ = State::handshaking;
     TimePoint created_, last_receive_;
+    TimePoint idle_from_;                            // the idle timer's start: the last packet that came, or
+    bool sent_since_receive_ = false;                // the first ack-eliciting one sent since
     TimePoint last_ping_{};                          // the keep-alive's last PING
     bool keep_alive_ = false, keep_alive_due_ = false;  // keep_alive(); a PING to send
     bool ended_idle_ = false;                        // closed by the idle timeout
+    Duration silent_for_{};                          // then: since the last packet that came
     TimePoint app_check_ = TimePoint::max();         // check_after(): when app_.on_check runs
     Duration app_check_wait_{};                      // asked for, its time set at the next reschedule
     Duration idle_{};

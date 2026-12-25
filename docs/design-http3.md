@@ -575,8 +575,9 @@ per wake-up, the HTTP/2 rule.
 
 - **Close**: an application close (HTTP/3 GOAWAY first, CONNECTION_CLOSE of type 0x1d
   when the streams are done), a transport error (0x1c with the frame type), the idle
-  timeout (`min(idle_timeout, the peer's max_idle_timeout)`, silent), the peer's
-  CONNECTION_CLOSE (enter draining). Closing lasts three PTOs, answers further packets
+  timeout (`min(idle_timeout, the peer's max_idle_timeout)`, at least three probe
+  timeouts, silent; below), the peer's CONNECTION_CLOSE (enter draining). Closing lasts
+  three PTOs, answers further packets
   with the same CONNECTION_CLOSE at a rate that halves each time (RFC 9000 10.2.1), then
   the ids leave the table and the object is freed; draining sends nothing. Which packets
   carry the frame (RFC 9000 10.2.3, `send_close`): a 1-RTT packet once the handshake is
@@ -590,6 +591,24 @@ per wake-up, the HTTP/2 rule.
   whose handshake failed after that (a transport parameter the server refuses) or that was
   still in its handshake at a shutdown got nothing it could open and waited for its own
   timeout; and an application's reason went with the converted frame.
+- **Idle** (RFC 9000 10.1, whole since 0.1.0-alpha.170). The timer starts again at a packet that
+  opens, and at the first ack-eliciting packet sent since one came: an answer that goes out
+  late in the period has the whole of it to be acknowledged, or lost and sent again. Only the
+  first, so the probes to a client that has gone keep nothing. The period is never under
+  three probe timeouts (MUST), which matters where the round trip is long beside
+  `idle_timeout`: over 15 s from a probe timeout of 5 s. The probe timeout is taken without
+  its backoff, which would move the end on at every probe. A client that delays its
+  acknowledgements lengthens its own period; it could as well send a packet every 14 s. The
+  handshake's bound (6.3) stays `idle_timeout` from the connection's creation. Before, only
+  a packet that came restarted the timer and nothing bounded it from below. Keeping a
+  connection open while an answer is awaited is the client's to do ("HTTP clients are
+  expected to request that the transport keep connections open while there are responses
+  outstanding", "Servers SHOULD NOT actively keep connections open", RFC 9114 5.1): no PING
+  goes out while an application works on an answer. What clients do (2026-12-25, a page of
+  20 and 35 s): curl 8.14 and Firefox 153 keep the connection; Chromium 156 sends its first
+  PING after 15 s and takes one second off the timeout we announce, so it needs an
+  `idle_timeout` of 17 s or more and loses the page at the default 15. Rows `idle-restart`
+  and `idle-long-link` of `tests/h3-attacks.py`.
 - **Key update** (RFC 9001 6): the peer flips the key phase, we derive the next
   generation, keep the previous for three PTOs for reordered packets, then drop it; a
   second flip before the first is acknowledged is KEY_UPDATE_ERROR; we initiate one only
@@ -1007,7 +1026,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Key update flood | a key phase flipped repeatedly | a second update before the previous is acknowledged is KEY_UPDATE_ERROR; old keys kept three PTOs | | `h3-attacks.py key-update` |
 | Path validation flood, migration to a victim | packets from spoofed new addresses | passive changes only, one validation at a time, three times the bytes on the new path until validated, PATH_RESPONSE rate-limited, migration to a validated path only | 1 validation in flight | `h3-attacks.py path-flood` |
 | Spoofed stateless reset, Version Negotiation or CONNECTION_CLOSE | tear down a connection from outside | a reset must end in a token we issued (HMAC under the server secret); Version Negotiation answered only for unknown versions and ignored after the handshake; CONNECTION_CLOSE only from a packet that decrypts | | unit tests; the interop runner |
-| Slow handshake, slowloris | a client that dribbles | `max_idle_timeout` = `idle_timeout`; the handshake finishes within `idle_timeout` of the connection's creation, and only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
+| Slow handshake, slowloris | a client that dribbles | `max_idle_timeout` = `idle_timeout`; the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
 | 0-RTT replay | a replayed early request | early data refused in phase I (`SSL_set_quic_tls_early_data_enabled` off); later opt-in for GET and HEAD only, with `Early-Data: 1` to upstreams | | unit |
 | Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 10 MB per connection at the defaults (6.10) | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
 

@@ -21818,6 +21818,11 @@ static void test_quic() {
         bad.ranges[0] = {10, 11};
         CHECK(!rec.on_ack_received(Space::application, bad, t0));  // never sent
         CHECK(rec.has_rtt && rec.smoothed_rtt == std::chrono::milliseconds(47));
+        // One probe timeout (RFC 9002 6.2.1), what three of which bound the idle timeout from below: the
+        // probes that expired in a row double the next one's wait and leave it as it is.
+        CHECK(rec.pto(Space::application) == std::chrono::milliseconds(141) && rec.pto_duration(Space::application) == std::chrono::milliseconds(141));
+        rec.pto_count = 3;
+        CHECK(rec.pto(Space::application) == std::chrono::milliseconds(141) && rec.pto_duration(Space::application) == std::chrono::milliseconds(8 * 141));
     }
 }
 #endif

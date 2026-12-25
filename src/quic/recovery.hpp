@@ -328,9 +328,15 @@ public:
         return earliest;
     }
 
-    Duration pto_duration(Space sp) const noexcept {
+    // One probe timeout (RFC 9002 6.2.1), and below with the backoff of the ones that expired in a row.
+    Duration pto(Space sp) const noexcept {
         Duration d = smoothed_rtt + std::max(rttvar * 4, kGranularity);
         if (sp == Space::application && handshake_confirmed) d += max_ack_delay;
+        return d;
+    }
+
+    Duration pto_duration(Space sp) const noexcept {
+        Duration d = pto(sp);
         for (unsigned i = 0; i < pto_count && i < 12; ++i) d *= 2;
         return d;
     }

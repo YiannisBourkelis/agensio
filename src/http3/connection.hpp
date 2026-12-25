@@ -329,7 +329,8 @@ public:
             if (idle_log && s.kind == H3Stream::Kind::request && !s.closed && s.responded && !s.finished && !s.q.reset_sent &&
                 !s.q.reset_due && s.q.next < s.q.total) {
                 const auto period = std::chrono::duration_cast<std::chrono::seconds>(quic_.idle_period());
-                idle_log->info(request_text(s) + ": no packet from the client for " + std::to_string(period.count()) +
+                const auto silent = std::chrono::round<std::chrono::seconds>(quic_.silent_for());
+                idle_log->info(request_text(s) + ": no packet from the client for " + std::to_string(silent.count()) +
                                " s with the answer unfinished (" +
                                (period.count() == static_cast<long long>(live_->idle_timeout_s) ? "idle_timeout" : "the client's idle timeout") +
                                "); the connection ended idle");

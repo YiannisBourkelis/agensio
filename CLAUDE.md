@@ -1507,7 +1507,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   datagrams (1,452 over IPv6; again after an address change), and closes on the reset
   budget (`H3_EXCESSIVE_LOAD`) and the glitch budget; a handshake finishes within `idle_timeout`
   of the connection's creation or is dropped silently, and only a packet that opens restarts the
-  idle timer (RFC 9000 10.1; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
+  idle timer, or the first ack-eliciting one sent since (alpha.170), and the period is at least three probe
+  timeouts, `QuicConnection::idle_timeout` (RFC 9000 10.1; while an application works on an answer the client keeps
+  the connection open, never the server: RFC 9114 5.1, the owner's decision of 2026-12-25; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
   half-open handshake before). `tests/h3-attacks.py` (aioquic in
   the devbox image) drives thirteen rows of the design's threat table by hand; the
   integration suite runs it where aioquic is installed, and the sanitizer build runs

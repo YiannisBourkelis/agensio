@@ -9,6 +9,12 @@
   such a link the missing one, sent again, waits behind everything already on its way. Every confirmed
   byte counts now, as the manual says. A client that takes nothing is ended as before. HTTP/1.1 and HTTP/2
   are not concerned.
+- **An HTTP/3 connection is not ended too early any more** (RFC 9000 10.1). Two rules of the idle timeout were
+  missing. An answer sent restarts it now, as the standard says: before, an answer that went out 14 s after the last
+  packet of the client had 1 s left to arrive, and if it was lost on the way the connection ended before it could be
+  sent again. And the timeout is at least three times the wait for a lost packet, which counts on a link with
+  a very long round trip or with a small `idle_timeout`. A client that has gone is let go as before. HTTP/1.1 and
+  HTTP/2 are not concerned.
 - **An application's redirect to its own front page reaches it without the last slash too** (the test VPS's
   report on alpha.168). With `path = "/app/"` and `upstream = "http://127.0.0.1:9100/v2/"`, a redirect to
   `http://127.0.0.1:9100/v2/` goes to the visitor as the site's `/app/`, but one to `http://127.0.0.1:9100/v2`
