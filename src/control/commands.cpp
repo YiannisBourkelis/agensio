@@ -1467,7 +1467,8 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
 }
 
 json::Value path_check(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error) {
-    return path_check_at(cfg, site, raw_path, error, 0);
+    // An address copied from a browser may have a fragment, which the browser does not send (RFC 9110 7.1).
+    return path_check_at(cfg, site, raw_path.substr(0, raw_path.find('#')), error, 0);
 }
 
 // HSTS as a site holds it (docs/redirects.md 4, the alpha.101 and .102 reports): the field it sends

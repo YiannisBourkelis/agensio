@@ -349,6 +349,14 @@ static void test_security_parser() {
         many += "\r\n";
         CHECK(st(many) == ParseStatus::too_many_headers);
     }
+    // A request-target has no fragment (RFC 9112 3.2.1, 3.2.2): a "#" is a 400 (3: a recipient should not correct an
+    // invalid request-line, which may be made to pass a filter on the way). Until 0.1.0-alpha.169 the rules judged
+    // "/x" of "/x#/../api" and the application was sent the whole. "%23" is data of the path or the query.
+    CHECK(st("GET /x#/../api/users HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET /x?a=1#f HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET /# HTTP/1.0\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET http://b.test/x#f HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    CHECK(st("GET /a%23b?c=%23d HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::complete && r.target == "/a%23b?c=%23d");
     // The absolute-form (RFC 9112 3.2.2, 0.1.0-alpha.149; the alpha.148 report, F5): accepted, the
     // target's host in Request::host and in the Host field's place (what HTTP_HOST and a proxied Host
     // read), the target its origin-form; the Host the client sent is ignored.
@@ -20685,7 +20693,7 @@ static void test_request_assembly_field_bytes() {
 
     // What every client sends, and what an application may be sent, stays a request.
     CHECK(assemble(with("GET", "https", "/", "a.test")));
-    CHECK(assemble(with("PROPFIND", "https", "/dav/files/?x=%20y&z=\xce\xb1#frag", "a.test:8443")));
+    CHECK(assemble(with("PROPFIND", "https", "/dav/files/?x=%20y&z=\xce\xb1%23", "a.test:8443")));
     CHECK(assemble(with("OPTIONS", "http", "*", "[::1]:8080")));
     CHECK(assemble(with("GET", "coap+tls-1.3", "/", "a.test")));
 
@@ -20700,6 +20708,9 @@ static void test_request_assembly_field_bytes() {
     CHECK(!assemble(with("GET", "https", "/a\x7f", "a.test")));
     CHECK(!assemble(with("GET", "https", "/a\0b"s, "a.test")));
     CHECK(!assemble(with("GET", "https", "/ HTTP/1.1", "a.test")));
+    // A "#": no target has a fragment (RFC 9113 8.3.1: ":path" is the path and query of the target URI).
+    CHECK(!assemble(with("GET", "https", "/x#/../api/users", "a.test")));
+    CHECK(!assemble(with("GET", "https", "/q?a#b", "a.test")));
 
     // :authority and host: the same, plus the delimiters HTTP/1's Host refuses.
     CHECK(!assemble(with("GET", "https", "/", "a.test\r\nX-Injected: yes")));
@@ -24758,6 +24769,8 @@ static void test_proxy_site_upstream() {
         expect("path_check /events/a", asked(cfg, "/events/a"), "127.0.0.1:9100/v2/ site| /v2/events/a");
         expect("path_check without a path", asked(whole, "/events/a"), "127.0.0.1:9100 | ");  // as sent
         expect("path_check without a path, a dot segment", asked(whole, "/a%2Fb/../events/a"), "127.0.0.1:9100 | /a/events/a");
+        expect("path_check of an address with a fragment", asked(whole, "/x/../events/a?q=1#top"), "127.0.0.1:9100 | /events/a?q=1");
+        expect("path_check of an address with a fragment, as sent", asked(whole, "/events/a?q=1#top"), "127.0.0.1:9100 | ");
     }
     if (!wrong.empty()) std::printf("a location that uses the site's upstream:%s\n", wrong.c_str());
     CHECK(wrong.empty());

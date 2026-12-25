@@ -96,6 +96,10 @@
   was sent the address as it came, and where it reads such an address in another way than the server did, a rule
   could be passed. Both have the same path now. Other addresses go on as sent. `path-check` shows the address
   the application is asked for (`upstream_target`). No configuration changes.
+- **Security: a request with a `#` in its address is answered `400`**, over HTTP/1.1, HTTP/2 and HTTP/3. An address
+  sent to a server has no `#` (RFC 9112 3.2): a browser keeps that part to itself. The server read the address up
+  to the `#` and sent an application the whole of it, so the two could read different paths. Apache httpd
+  answers the same. `%23` is an ordinary character of a path or a query and works as before.
 - **`agensio ctl site NAME` and `path-check` show the path of an `upstream`** (`site_show` and `path_check` for an
   agent). They gave the address alone, so nothing told `http://127.0.0.1:3000/public/` from the whole application.
   `upstream_from` is `site` where a location uses the site's upstream, whose path goes before the whole path asked

@@ -4071,7 +4071,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/pseudo-header-bytes.py "$BIN" > bench/tmp/pseudo-header-bytes.log 2>&1
   pseudo_result=$?
   cat bench/tmp/pseudo-header-bytes.log
-  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
+  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
 else
   echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
 fi
@@ -4579,6 +4579,10 @@ except OSError:
   check "proxy: an upstream without a path is sent the cleaned address when it holds a '.' or '..' segment, else the client's own" \
     "GET /headers?q=/../b HTTP/1.1|GET /headers HTTP/1.1|GET /headers HTTP/1.1|404 404 " \
     "$(for p in '/x/../headers?q=/../b' /a%2Fb/../../headers /x/%2e%2E/headers; do curl -sS --path-as-is "http://127.0.0.1:18089$p" | tr -d '\r' | head -1 | tr '\n' '|'; done; for p in /%68eaders //headers; do code --path-as-is "http://127.0.0.1:18089$p"; echo -n ' '; done)"
+  # A "#" in the request line is a 400 (RFC 9112 3.2: no target has a fragment; until 0.1.0-alpha.169 the rules judged
+  # what is before it and the application was sent the whole). "%23" is data and goes on.
+  check "a '#' in the request line, in the path or after the query, is 400; '%23' goes on to the application as sent" "400 400 400 GET /headers?q=%23a HTTP/1.1" \
+    "$(for p in '/x#/../headers' '/headers?q#f' 'http://127.0.0.1:18089/headers#f'; do code --request-target "$p" http://127.0.0.1:18089/; echo -n ' '; done; curl -sS 'http://127.0.0.1:18089/headers?q=%23a' | tr -d '\r' | head -1)"
   kill $IDLE_PID 2>/dev/null; wait $IDLE_PID 2>/dev/null
   check "proxy: origin down gives 502" "502" "$(code $P/down/json)"
   check "proxy: 502 reason in the error log" "yes" "$(grep -q 'proxy 127.0.0.1:9199 connect_refused' bench/tmp/error.log && echo yes)"

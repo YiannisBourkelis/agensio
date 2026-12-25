@@ -51,10 +51,13 @@ inline bool valid_value(std::string_view value) noexcept {
 // over HTTP/2 or HTTP/3 that HTTP/1 could not have carried. Until 0.1.0-alpha.146 these four
 // were stored as they came and the target was looked at only up to its "?".
 
-// A request target: no space, no control character, no DEL (HTTP/1: the request line's rule).
+// A request target: no space, no control character, no DEL (HTTP/1: the request line's rule), and no '#', which no
+// form of a target has (RFC 9112 3.2, RFC 9113 8.3.1; a client keeps the fragment to itself, RFC 9110 7.1). RFC 9112 3
+// asks a recipient to refuse such a line rather than correct it, since it may be made to pass a filter on the way:
+// until 0.1.0-alpha.169 the site's rules judged what came before the '#' and an application was sent the whole.
 inline bool valid_target(std::string_view value) noexcept {
     for (const unsigned char c : value)
-        if (c <= 0x20 || c == 0x7f) return false;
+        if (c <= 0x20 || c == 0x7f || c == '#') return false;
     return true;
 }
 

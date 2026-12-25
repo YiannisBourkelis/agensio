@@ -8,6 +8,8 @@ origin's HTTP/1.1 head, so a pseudo-header with such a byte must never become a 
 (RFC 9113 8.2.1 and 10.3, RFC 9114 4.2 and 10.3). Until 0.1.0-alpha.146 the pseudo-headers were
 stored unchecked and the target was looked at only up to its "?": a line break in a query or in
 :authority reached the origin as a line of its own. On 0.1.0-alpha.145 every row fails.
+A "#" is refused with them since 0.1.0-alpha.170 (RFC 9112 3.2, RFC 9113 8.3.1: no target has a
+fragment); on 0.1.0-alpha.169 those two rows fail.
 
 Every other field's value is held to HTTP/1's rule for a value (RFC 9110 5.5): no control character
 but a tab, no DEL. Until 0.1.0-alpha.147 HTTP/2 and HTTP/3 refused only NUL, CR and LF (RFC 9113
@@ -56,6 +58,8 @@ BAD = [
     ("a line break in the path", b"GET", b"/a\r\nX-Injected: yes", None),
     ("a space in the path", b"GET", b"/a b", None),
     ("a NUL in the query", b"GET", b"/q?a\x00b", None),
+    ("a fragment in the path", b"GET", b"/x#/../b", None),
+    ("a fragment after the query", b"GET", b"/q?x=1#y", None),
     ("a request line as the method", b"GET /x HTTP/1.1\r\nX-Injected:", b"/", None),
 ]
 BAD_AUTHORITY = [

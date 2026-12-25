@@ -37,7 +37,7 @@ bool normalize_target(std::string_view target, std::string& out, bool* encoded_s
         return true;
     }
 
-    // Strip query (and fragment, which clients should never send).
+    // Strip the query, and the fragment of an address a person gave path-check (a request with a '#' is refused before).
     auto q = target.find('?');
     if (q != std::string_view::npos) target = slice(target, 0, q);
     auto h = target.find('#');

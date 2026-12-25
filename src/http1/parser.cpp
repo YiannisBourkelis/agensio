@@ -155,8 +155,8 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
     if (!parse_method(out.method_name, out.method)) out.method = Method::other;
 
     out.target = slice(line, sp1 + 1, sp2 - sp1 - 1);
-    for (unsigned char c : out.target)
-        if (c <= 0x20 || c == 0x7f) return ParseStatus::bad_request;
+    for (unsigned char c : out.target)  // '#': no form of a target has a fragment (RFC 9112 3.2); core/fields.hpp's rule
+        if (c <= 0x20 || c == 0x7f || c == '#') return ParseStatus::bad_request;
 
     std::string_view version = slice(line, sp2 + 1);
     if (version.size() != 8 || slice(version, 0, 5) != "HTTP/" || version[6] != '.') return ParseStatus::bad_request;

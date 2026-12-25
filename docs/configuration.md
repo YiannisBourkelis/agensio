@@ -2860,6 +2860,9 @@ The query is never touched. Browsers clean an address before they send it, so th
 sends. nginx with a `proxy_pass` without a URI, Caddy and Apache httpd send the address as it came (measured
 2026-12-25), so an application moved from one of them sees a difference for such an address alone.
 
+An address with a `#` is answered `400` over every protocol: a request line has no fragment (RFC 9112 3.2), and a
+browser keeps it to itself. `%23` is a `#` that belongs to the path or the query, and goes on as sent.
+
 A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
 the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it
 writes, a `proxy` key for example:
