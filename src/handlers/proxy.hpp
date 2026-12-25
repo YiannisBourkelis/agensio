@@ -48,7 +48,7 @@ public:
     // replacing its location's prefix, then '?' and the query when there is one. Appended to `out`.
     // One writer for the request and for path_check's description of it.
     static void rewritten_target(std::string& out, const LocationConfig& loc, std::string_view path, std::string_view query);
-    static void upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path);
+    static void upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path, bool dot_segment);
 
 private:
     struct Exchange;

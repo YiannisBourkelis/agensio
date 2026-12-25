@@ -4518,6 +4518,12 @@ if [ -n "$UP_PID" ]; then
     "$(code "$P/api/headers%3Fzz") $(code "$P/%61pi/headers%3Fzz") $(code "$P/%61pi/json%20x") $(code --path-as-is "$P/./api/json%23")"
   check "proxy: an address rule on a path below such a location holds for every spelling of the prefix" "403 403 403 404 404" \
     "$(code $P/guarded/headers) $(code $P/%67uarded/headers) $(code --path-as-is $P/./guarded/headers) $(code "$P/%67uarded/headers%3Fz") $(code --path-as-is "$P/./guarded/headers%23")"
+  # Until 0.1.0-alpha.169 a ".." after the prefix went on as sent and the origin resolved it, past the upstream's
+  # path: "/api/../api/x" asked for "/../api/x" here. It is asked for the path the rules judged; a "%2F" with no
+  # such segment, and dots in the query, stay as sent (RFC 3986 6.2.2.3).
+  check "proxy: a '.' or '..' segment never reaches the origin: it is asked for the cleaned path, over HTTP/1.1 and HTTP/2" \
+    "GET /headers HTTP/1.1|GET /headers?q=/../b HTTP/1.1|GET /headers HTTP/1.1|GET /headers HTTP/1.1|GET /headers HTTP/1.1|GET /headers HTTP/1.1|" \
+    "$(for p in /api/../api/headers '/api/%2e%2E/api/headers?q=/../b' /api/..%2fapi/headers /api/a%2Fb/../../headers /api/./headers; do curl -sS --path-as-is "$P$p" | tr -d '\r' | head -1 | tr '\n' '|'; done; command curl -sS --http2-prior-knowledge --path-as-is $P/api/x/../headers | tr -d '\r' | head -1 | tr '\n' '|')"
   check "proxy: the query of such a request reaches the origin as sent" "GET /headers?q=a%20b&r=%3F HTTP/1.1" "$(curl -sS "$P/%61pi/headers?q=a%20b&r=%3F" | tr -d '\r' | head -1)"
   check "proxy: HEAD has no body" "200 0" "$(curl -sS -I $P/json -o /dev/null -w '%{http_code} %{size_download}')"
   # The origin's HEAD answer names the GET's length; it is passed through (RFC 9110 8.6), not

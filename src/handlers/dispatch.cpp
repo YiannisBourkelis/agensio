@@ -638,7 +638,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
         static_.no_content(s, Router::location(*site, "/").allow);
         return nullptr;
     }
-    if (!normalize_target(req.target, ws.path, &ws.encoded_separator)) {
+    if (!normalize_target(req.target, ws.path, &ws.encoded_separator, &ws.dot_segment)) {
         static_.error(s, 400, false);
         return nullptr;
     }

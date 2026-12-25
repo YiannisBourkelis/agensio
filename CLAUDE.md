@@ -558,7 +558,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   response fields, origin-pointing Location rewritten; see `docs/configuration.md` 12. An upstream's
   path stands for a folder of the site, `LocationConfig::proxied_folder`: the location's own path for an
   `upstream` of its own, the site's `/` for the site's (`UpstreamConfig::of_site`, alpha.170); the request, a
-  rewrite rule's target, the Location and `--explain` all go by it.
+  rewrite rule's target, the Location and `--explain` all go by it; an address with a `.` or `..` segment
+  (`WorkerState::dot_segment`, `normalize_target`'s) goes on as its cleaned path, never as sent: the application
+  resolved it out of that folder.
   Upgrades (D3): the origin's 101 hands its connection to `Http1Connection`, which
   tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the connection's timer for
   `tunnel_timeout`, none by default, and for `proxy.send_timeout`, how long a side may take nothing

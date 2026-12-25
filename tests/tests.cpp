@@ -186,6 +186,19 @@ static void test_path() {
         CHECK(normalize_target("/a%2Eb/%2e%2e/c", out, &enc) && !enc && out == "/c");
         CHECK(normalize_target("/plain/%2F", out) && out == "/plain/");  // without the flag: as before
     }
+    // A "." or ".." segment is reported in every spelling, and nothing else is: a name that begins or ends with
+    // dots, a doubled slash, dots in the query.
+    {
+        std::string out;
+        for (std::string_view t : {"/a/../b", "/a/./b", "/a/..", "/a/.", "/./a", "/a/%2e%2e/b", "/a/.%2E/b", "/a/%2e/b", "/a/..%2fb", "/a%2F../b", "/a%2Fb/../c", "/a//../b", "/a/../b?q"}) {
+            bool dots = false;
+            CHECK(normalize_target(t, out, nullptr, &dots) && dots);
+        }
+        for (std::string_view t : {"/", "/a/b", "/a//b", "/a%2Fb", "/a/..b", "/a/b..", "/a/...", "/.well-known/x", "/a/.b/c", "/a/..;/b", "/a?q=/../b", "/a%3F/b?x=/./y"}) {
+            bool dots = true;
+            CHECK(normalize_target(t, out, nullptr, &dots) && !dots);
+        }
+    }
     CHECK_EQ(norm("/index.html"), "/index.html");
     CHECK_EQ(norm("/a/b/c"), "/a/b/c");
     CHECK_EQ(norm("/a/b/"), "/a/b/");
@@ -6999,7 +7012,10 @@ static void test_proxy() {
         l.proxy.rewrite = "/";
         std::string t;
         const auto sent = [&](std::string_view target, std::string_view path) -> const std::string& {
-            ProxyHandler::upstream_target(t, l, target, path);
+            std::string cleaned;
+            bool dots = false;
+            CHECK(normalize_target(target, cleaned, nullptr, &dots) && cleaned == path);  // as the dispatcher does
+            ProxyHandler::upstream_target(t, l, target, path, dots);
             return t;
         };
         CHECK(sent("/app/a%20b?x=1", "/app/a b") == "/a%20b?x=1");  // the prefix as configured: the rest as sent
@@ -7042,6 +7058,21 @@ static void test_proxy() {
         l.path = "/app/";
         l.proxy.rewrite = "/base/";
         CHECK_EQ(sent("/app//x", "/app/x"), "/base//x");
+        // A "." or ".." after the prefix never goes to the application, which would resolve it itself, past the
+        // upstream's path: it is sent where the address leads, the path the rules judged. Until 0.1.0-alpha.169 the
+        // rest went as sent, and "/app/../app/x" asked for "/base/../app/x", the application's own "/app/x". Two
+        // readings of "a%2Fb" are why no ".." is left in: one name or two, so one folder up or none left.
+        CHECK_EQ(sent("/app/../app/x", "/app/x"), "/base/x");
+        CHECK_EQ(sent("/app/%2e%2E/app/x?q=/../1", "/app/x"), "/base/x?q=/../1");
+        CHECK_EQ(sent("/app/..%2fapp/x", "/app/x"), "/base/x");
+        CHECK_EQ(sent("/app/y/../../app/x", "/app/x"), "/base/x");
+        CHECK_EQ(sent("/app/a%2Fb/../../x", "/app/x"), "/base/x");
+        CHECK_EQ(sent("/app/a%2Fb/../c", "/app/a/c"), "/base/a/c");
+        CHECK_EQ(sent("/app/y/../a%20b%3Fc", "/app/a b?c"), "/base/a%20b%3Fc");
+        CHECK_EQ(sent("/app/./x", "/app/x"), "/base/x");
+        CHECK_EQ(sent("/app/x/..", "/app/"), "/base/");
+        CHECK_EQ(sent("/app/a%2Fb", "/app/a/b"), "/base/a%2Fb");  // no such segment: as sent
+        CHECK_EQ(sent("/app/..x/y..", "/app/..x/y.."), "/base/..x/y..");
         CHECK_EQ(ruled("/app/x", ""), "/base/x");
     }
     ProxyHandler::build_head(head, st, st.request.target, policy);
@@ -24627,8 +24658,10 @@ static std::string redirect_sent(const SiteConfig& site, std::string_view path, 
 static std::string origin_asked(const SiteConfig& site, std::string_view target, std::string_view path) {
     const LocationConfig& loc = Router::location(site, path);
     if (loc.kind != HandlerKind::proxy) return "";
-    std::string out(target);
-    if (!loc.proxy.rewrite.empty()) ProxyHandler::upstream_target(out, loc, target, path);
+    std::string out(target), cleaned;
+    bool dots = false;
+    CHECK(normalize_target(target, cleaned, nullptr, &dots) && cleaned == path);
+    if (!loc.proxy.rewrite.empty()) ProxyHandler::upstream_target(out, loc, target, path, dots);
     return out;
 }
 
@@ -24664,6 +24697,8 @@ static void test_proxy_site_upstream() {
         expect("/events/a?q=1", origin_asked(s, "/events/a?q=1", "/events/a"), "/v2/events/a?q=1");
         expect("/events/", origin_asked(s, "/events/", "/events/"), "/v2/events/");
         expect("/%65vents/a%20b", origin_asked(s, "/%65vents/a%20b", "/events/a b"), "/v2/%65vents/a%20b");  // the client's own spelling
+        // The site's own "/" as well: "a%2Fb" is one name to many applications, and two ".." lead out of /v2/ then.
+        expect("/a%2Fb/../../events/x", origin_asked(s, "/a%2Fb/../../events/x", "/events/x"), "/v2/events/x");
         expect("/feed", origin_asked(s, "/feed", "/feed"), "/v2/feed");
         expect("/feed/1", origin_asked(s, "/feed/1", "/feed/1"), "/v2/feed/1");
         expect("/one?q", origin_asked(s, "/one?q", "/one"), "/v2/one?q");

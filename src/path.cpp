@@ -27,8 +27,9 @@ std::size_t plain_path(std::string_view target) noexcept {
 }
 }  // namespace
 
-bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator) {
+bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator, bool* dot_segment) {
     if (encoded_separator) *encoded_separator = false;
+    if (dot_segment) *dot_segment = false;
     out.clear();
     if (target.empty() || target[0] != '/') return false;
     if (const std::size_t n = plain_path(target); n != std::string_view::npos) {  // as it is
@@ -68,9 +69,13 @@ bool normalize_target(std::string_view target, std::string& out, bool* encoded_s
         std::size_t e = out.find('/', r);
         if (e == std::string::npos) e = n;
         const std::size_t len = e - r;
-        if (len == 0 || (len == 1 && out[r] == '.')) {
-            dir = true;  // "//", "/./", trailing "/"
+        if (len == 0) {
+            dir = true;  // "//", trailing "/"
+        } else if (len == 1 && out[r] == '.') {
+            if (dot_segment) *dot_segment = true;
+            dir = true;
         } else if (len == 2 && out[r] == '.' && out[r + 1] == '.') {
+            if (dot_segment) *dot_segment = true;
             if (w == 0) return false;  // would climb above the root
             while (w > 0 && out[w - 1] != '/')
                 --w;  // drop the last segment

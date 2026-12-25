@@ -145,7 +145,7 @@ on disk, static, FastCGI and CGI alike, before anything is looked up: it is Apac
 `AllowEncodedSlashes Off`, and it closes spellings such as `/x%2F..%2Fwp-login.php`, which
 decoded and normalised to the script (2026-10-02). Every other escape decodes as before
 (`/style%2Ecss` is `/style.css`). A proxied location hands the raw target to its origin
-undecoded, as nginx does, so an application that encodes a slash inside a path segment
+undecoded, as nginx does (but for a `..` segment in front of an `upstream` with a path, section 12), so an application that encodes a slash inside a path segment
 (GitLab's `group%2Fproject`) keeps working behind `app = "proxy"`. A PHP application behind a
 front controller that does the same and reads `REQUEST_URI` itself gets `encoded_slashes =
 "allow"` on its site (Apache's `NoDecode` in effect: the escape is decoded for the lookup,
@@ -2821,11 +2821,25 @@ suffix location cannot have an `upstream` with a path. The two paths are joined 
 whichever of them is written with it: with `path = "/svc"` or `"/svc/"` and `upstream = "http://127.0.0.1:3000/v2"`,
 `/svc/x` asks the application for `/v2/x`, and with `path = "/svc"` the bare `/svc` asks for `/v2/`
 (until 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes
-on as the client spelled it when the request carries the prefix as the location writes it. A request that spells the prefix
-another way (`/%61pi/` for `/api/`, a `./` segment, a doubled slash) has the rest taken from
+on as the client spelled it when the request carries the prefix as the location writes it, a `%2F` in a name
+included. A request that spells the prefix
+another way (`/%61pi/` for `/api/`, a doubled slash), or has a `.` or `..` segment anywhere in its path, has the rest taken from
 the normalised path, which is decoded, and percent-encoded again: an escaped `?`, `#`, `%`
 or space stays part of the path, and the query goes on as sent. (Until 0.1.0-alpha.159 the
 decoded bytes were sent as they were, so `%3F` became the `?` of the origin's request line.)
+
+A path in `upstream` is therefore a folder a visitor's address cannot leave. With
+
+```toml
+[[site.location]]
+path = "/api/"
+upstream = "http://127.0.0.1:3000/public/"
+```
+
+`/api/../api/users` asks the application for `/public/users`, as `/api/users` does, whichever way the `..` is
+spelled, and as nginx does. Until 0.1.0-alpha.169 it went on as
+`/public/../api/users`, which an application resolves to a page of its own, `/api/users`. The same holds
+for the site's `upstream` when it has a path.
 
 A location without an `upstream` of its own (`handler = "proxy"`) uses the site's, whose path stands for
 the site's `/`. It asks for the page the rest of the site would ask for, and changes only what it

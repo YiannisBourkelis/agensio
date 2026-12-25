@@ -85,6 +85,13 @@
   since a path is compared without its query. A site file with such an entry is set aside until it is taken out
   (`agensio -t` names it). `"/"` was refused with a sentence about login pages; it now says to write
   `enabled = false`.
+- **Security: a path in `upstream` is a folder no address leaves.** With `path = "/api/"` and `upstream =
+  "http://127.0.0.1:3000/public/"`, only the application's `/public/` is open to visitors. An address with a `..`
+  in it went on as sent, and an application that resolves such addresses itself could answer with a page outside
+  that folder. It is now asked for the cleaned path, the one the server's own rules judged, as nginx does it. The
+  same holds for the site's `upstream` when it has a path. Every other address goes on as before, a `%2F`
+  in a name included, and so does everything behind an `upstream` without a path. Browsers clean such addresses
+  before they send them. No configuration changes.
 
 ## 0.1.0-alpha.169 (2026-12-24)
 

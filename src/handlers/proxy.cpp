@@ -241,7 +241,7 @@ std::string_view upstream_base(const LocationConfig& loc, std::string_view rest)
 
 }  // namespace
 
-void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path) {
+void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, std::string_view target, std::string_view path, bool dot_segment) {
     // The location's prefix (the site's "/" for the site's upstream) becomes the upstream's URI. A
     // target that carries the prefix as the location writes it, as a whole folder (Router::covers:
     // "/svcx/../svc/y" does not carry "/svc"), keeps the client's own spelling of the rest, query included. One that
@@ -253,9 +253,13 @@ void ProxyHandler::upstream_target(std::string& out, const LocationConfig& loc, 
     // the request line holds no space but its two (RFC 9112 3). Until 0.1.0-alpha.159 the decoded
     // rest went out as it was: "/%61pp/secret%3Fx" asked the origin for "/secret?x", past an
     // address rule on "/app/secret", which judges the path "/app/secret?x".
+    // A target with a "." or ".." segment goes that way too, whatever its prefix (`dot_segment`, normalize_target's:
+    // the check that keeps every path inside the site keeps this one inside the upstream's folder; RFC 3986
+    // 6.2.2.3). Until 0.1.0-alpha.169 "/app/../app/x" asked for "/base/../app/x", and the origin, resolving it,
+    // answered with its own "/app/x", which no line of the configuration gives anyone.
     out.clear();
     const std::string_view folder = loc.proxied_folder();
-    if (Router::covers(folder, target.substr(0, target.find('?')))) {
+    if (!dot_segment && Router::covers(folder, target.substr(0, target.find('?')))) {
         target.remove_prefix(folder.size());
         out.append(upstream_base(loc, target)).append(target);
         return;
@@ -305,7 +309,7 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
         }
         target = out;
     } else if (!loc.proxy.rewrite.empty()) {
-        upstream_target(rewritten, loc, target, ws.path);
+        upstream_target(rewritten, loc, target, ws.path, ws.dot_segment);
         target = rewritten;
     }
     const bool upgrading = build_head(ws.scratch, s, target, loc.proxy);

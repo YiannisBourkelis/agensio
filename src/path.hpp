@@ -17,7 +17,10 @@ namespace agensio {
 // Off; nginx hands %2F to an origin undecoded), while a proxied application receives the
 // raw target and decides itself (2026-10-02 alpha.45 report: /x%2F..%2Fwp-login.php
 // reached the file). Cleared on entry, set only inside the escape branch.
-bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator = nullptr);
+// `dot_segment`, when given, is set when the target held a "." or ".." segment in any spelling (%2e%2e, ..%2f):
+// `out` is where it leads. An application that resolves the target itself may come out somewhere else (one that
+// takes "a%2Fb" for a single name goes one folder further up), so the proxy sends it `out`. Cleared on entry.
+bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator = nullptr, bool* dot_segment = nullptr);
 
 // True if any path segment starts with '.', i.e. a dotfile or dot-directory (".env",
 // "/.git/config", "/a/.hidden/b"), except a first segment that is exactly ".well-known": public by
