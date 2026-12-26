@@ -291,9 +291,10 @@ browser shows a connection error), and a new HTTP/3 connection is refused with Q
 not a per-address limit: one client holding thousands of connections is the firewall's to stop,
 and `agensio ctl protection` renders a table that does it.
 
-`idle_timeout` closes a connection with nothing to do (over HTTP/2 and HTTP/3, no request open). It
-never cuts a request that PHP or an origin is still working on: their own `read_timeout` bounds those
-(504 beyond). Lower it when health says the workers are full of idle connections.
+`idle_timeout` closes a connection with nothing to do (over HTTP/2, no request open; over HTTP/3, one whose
+client has sent nothing for 30 s, or for `idle_timeout` when that is longer). It never cuts a request
+that PHP or an origin is still working on: their own `read_timeout` bounds those (504 beyond). Lower it
+when health says the workers are full of idle connections (HTTP/3 ones keep their 30 s).
 `max_requests_per_connection` makes a client open a new connection after that many requests; 0 means
 no limit.
 

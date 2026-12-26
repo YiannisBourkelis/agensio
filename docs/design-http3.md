@@ -139,7 +139,7 @@ The eight items of design-http2 5.1, in HTTP/3 terms:
    or a `StreamBody` pulled one chunk at a time within the stream's send credit.
 5. It applies the server's limits in its terms: `max_header_size` is the field section
    limit and the stream's first receive window, `max_body_size` the window raised for a
-   declared body, `idle_timeout` how long a connection nobody uses is kept (6.9), `body_timeout` the wait between
+   declared body, `idle_timeout` the QUIC idle timeout from 30 s up (6.9), `body_timeout` the wait between
    DATA, `max_requests_per_connection` the GOAWAY, `max_concurrent_streams` the
    bidirectional stream limit.
 6. It refreshes its generation at each new stream and retires (GOAWAY, then
@@ -580,9 +580,8 @@ per wake-up, the HTTP/2 rule.
 ### 6.9 Lifecycle: close, draining, idle, key update, address change
 
 - **Close**: an application close (HTTP/3 GOAWAY first, CONNECTION_CLOSE of type 0x1d
-  when the streams are done), a transport error (0x1c with the frame type), a connection
-  nobody uses (below: GOAWAY, then H3_NO_ERROR), the idle timeout (silent, below), the
-  peer's CONNECTION_CLOSE (enter draining). Closing lasts three PTOs (since 0.1.0-alpha.170
+  when the streams are done), a transport error (0x1c with the frame type), the idle
+  timeout (silent, below), the peer's CONNECTION_CLOSE (enter draining). Closing lasts three PTOs (since 0.1.0-alpha.170
   without their backoff, which kept a connection whose client had gone for much longer), answers
   further packets
   with the same CONNECTION_CLOSE at a rate that halves each time (RFC 9000 10.2.1), then
@@ -609,27 +608,32 @@ per wake-up, the HTTP/2 rule.
   handshake's bound (6.3) stays `idle_timeout` from the connection's creation. Before, only
   a packet that came restarted the timer and nothing bounded it from below. Rows
   `idle-restart` and `idle-long-link` of `tests/h3-attacks.py`.
-- **Two times, one key** (since 0.1.0-alpha.170). `idle_timeout` is how long a connection is
-  kept with no request open, as it is for HTTP/2; `max_idle_timeout`, what we announce, is that
-  or 30 s, whichever is longer (`h3_limits` in `server.cpp`), and bounds how long a client may
-  be silent with a request open.
+- **What we announce is what we keep** (since 0.1.0-alpha.171). `max_idle_timeout` is
+  `idle_timeout` or 30 s, whichever is longer (`h3_limits` in `server.cpp`), and an established
+  connection ends when the client has sent nothing for that long, with a request open or none.
+  `idle_timeout` as it is written bounds the handshake alone.
   What the RFCs say: keeping a connection open while an answer is awaited is the client's to do
   ("HTTP clients are expected to request that the transport keep connections open while there
   are responses outstanding", "Servers SHOULD NOT actively keep connections open", RFC 9114
   5.1), so no PING of ours goes out for it, neither while an application works on a page nor
-  while a streamed answer pauses (7.3 had one until then). An endpoint that gives a connection
-  up before the timeout it announced owes the peer an immediate close (RFC 9000 10.1), and a
-  GOAWAY goes first, so that the client knows which requests were never read (RFC 9114 5.1,
-  5.3): `QuicConnection::unused_end`, `Endpoint::end`, the pair a shutdown sends. A
-  connection is unused when every request stream opened is closed, which needs its answer
-  acknowledged; it is counted from where the idle timer is, so a client that wants it kept has
-  only to send something.
+  while a streamed answer pauses (7.3 had one until 0.1.0-alpha.170). Once every answer has gone
+  out the server may let the connection become idle or close it at once (RFC 9114 5.2), and
+  letting it time out is what 5.1 prefers.
+  Why not the close: 0.1.0-alpha.170 ended a connection with no request open at `idle_timeout`
+  itself, by a GOAWAY and H3_NO_ERROR, as an endpoint must that gives a connection up before the
+  timeout it announced (RFC 9000 10.1). But no request open means here that every byte was
+  acknowledged, and QUIC acknowledges what it received, not what the client's program has read. A
+  close ends every stream at once (RFC 9000 10.2), so the client drops the rest: `curl --limit-rate
+  5k` got 138,015 of 250,000 bytes, the access log a whole 200 (the test VPS's report on
+  0.1.0-alpha.170, F1). curl does keep its connection meanwhile, by a PING at half the timeout we
+  announced, 15 s, the moment the close came. TCP has no such case: the kernel holds the bytes past
+  the close. So nothing short of the announced time is safe. What it costs: an unused connection is
+  held 30 s where HTTP/2 lets go at 15.
   Why 30 s (2026-12-25, a page of 20 and 35 s): curl 8.14 and Firefox 153 kept the connection
   with 15 s announced; Chromium 156 sends its first PING after 15 s and takes one second off
   what we announce, so it lost every page slower than 14 s and asked again. A longer time
   would gain little, since most middleboxes may have forgotten a UDP flow after 30 s without a
-  packet (RFC 9000 10.1.2). What it costs: a client that disappears with a request open is held
-  30 s where it was 15. Rows `idle-unused`, `handshake-authenticated` (the close at the
+  packet (RFC 9000 10.1.2). Rows `idle-unused`, `handshake-authenticated` (the close at the
   handshake's bound) and `file-windows` of `tests/h3-attacks.py`, `h3-quiet-stream` of
   `tests/h2-streamed-bodies.py`.
 - **Key update** (RFC 9001 6): the peer flips the key phase, we derive the next
@@ -1049,7 +1053,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Key update flood | a key phase flipped repeatedly | a second update before the previous is acknowledged is KEY_UPDATE_ERROR; old keys kept three PTOs | | `h3-attacks.py key-update` |
 | Path validation flood, migration to a victim | packets from spoofed new addresses | passive changes only, one validation at a time, three times the bytes on the new path until validated, PATH_RESPONSE rate-limited, migration to a validated path only | 1 validation in flight | `h3-attacks.py path-flood` |
 | Spoofed stateless reset, Version Negotiation or CONNECTION_CLOSE | tear down a connection from outside | a reset must end in a token we issued (HMAC under the server secret); Version Negotiation answered only for unknown versions and ignored after the handshake; CONNECTION_CLOSE only from a packet that decrypts | | unit tests; the interop runner |
-| Slow handshake, slowloris | a client that dribbles | a connection with no request open is closed after `idle_timeout`, one with a request open ends after `max_idle_timeout` (30 s at least) without a packet (6.9); the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
+| Slow handshake, slowloris | a client that dribbles | a connection ends after `max_idle_timeout` (`idle_timeout`, 30 s at least) without a packet, a request open or none (6.9); the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 30 s, 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
 | 0-RTT replay | a replayed early request | early data refused in phase I (`SSL_set_quic_tls_early_data_enabled` off); later opt-in for GET and HEAD only, with `Early-Data: 1` to upstreams | | unit |
 | Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 10 MB per connection at the defaults (6.10) | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
 
@@ -1102,8 +1106,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
   answers; `retry` (`"auto"`, `"always"`, `"never"`, default `"auto"`).
 - Everything else derives: `max_header_size` (the field section limit, the first
   window, the QPACK section cap), `max_body_size` (the raised window, `initial_max_data`),
-  `idle_timeout` (a connection nobody uses, the handshake bound, `max_idle_timeout` from
-  30 s up), `body_timeout`,
+  `idle_timeout` (the handshake bound, `max_idle_timeout` from 30 s up), `body_timeout`,
   `max_requests_per_connection` (GOAWAY), the QPACK table (4 KB) and blocked streams
   (16), the ids (4), `max_ack_delay` (25 ms), the MTU probe sizes, the budgets. No key
   for congestion control until a real path says which to prefer.

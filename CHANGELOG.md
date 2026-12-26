@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.171 (unreleased)
+
+- **A program that reads slowly keeps its download over HTTP/3** (the test VPS's report on alpha.170; new in that
+  version). `curl --http3-only --limit-rate 5k` got 138 KB of a 250 KB file and then `QUIC connection has been shut
+  down`, with a normal `200` in the access log. The network had delivered the whole file, and curl was still
+  handing it on. The server took the connection for unused and closed it after `idle_timeout` (15 s), although it had
+  told the client that it may be silent for 30 s, and a client drops what it has not handed on when the server closes.
+  A connection is now kept for the time the client was told. **What changes**: over HTTP/3 a connection with no request
+  open ends 30 s after the client's last packet, or after `idle_timeout` when that is longer; a shorter `idle_timeout`
+  does not end it sooner. HTTP/1.1 and HTTP/2 are not concerned. A server that raised `idle_timeout` to 30 for this
+  may set it back.
+
 ## 0.1.0-alpha.170 (2026-12-26)
 
 - **A visitor on a slow network that loses packets keeps the download over HTTP/3 too** (found while checking

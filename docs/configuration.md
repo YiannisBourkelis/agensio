@@ -2290,16 +2290,19 @@ packet from the client for 10 s with the answer unfinished (the client's idle ti
 idle` (since 0.1.0-alpha.144; nothing before), written for an answer with bytes the server could not
 send, not for one sent whole.
 
-A page the application works on for longer than `idle_timeout` before it answers: the connection waits for
-it, as long as the location's `read_timeout` allows. Over HTTP/3 the client has a part in that. It is the
-one that keeps the connection open while it waits, by a PING now and then; the standard asks servers not to
-(RFC 9114 5.1), so agensio sends none. What agensio does is announce a timeout of 30 s, or `idle_timeout`
-when that is longer, so that the client's PING comes in time: browsers and curl send theirs well before that,
-and only a client that sends nothing at all for 30 s loses such a page. A connection with no request open is still
-closed after `idle_timeout`, and the client is told so. Until 0.1.0-alpha.170 `idle_timeout` itself
-was announced, 15 s by default, and Chromium, whose first PING comes after 15 s, lost every page slower than
-14 s and asked for it again (measured with Chromium 156 on 2026-12-25; the access log had each try with
-status 499). No setting is needed for slow pages now.
+A page the application works on for longer than `idle_timeout` before it answers: the connection waits for it,
+as long as the location's `read_timeout` allows. Over HTTP/3 the client has a part in that. It is the one that
+keeps the connection open while it waits, by a PING now and then; the standard asks servers not to (RFC 9114
+5.1), so agensio sends none. What agensio does is announce a timeout of 30 s, or `idle_timeout` when that is
+longer, so that the client's PING comes in time: browsers and curl send theirs well before that, and only a
+client that sends nothing at all for 30 s loses such a page. The same time holds for a connection with no
+request open, so a value of `idle_timeout` under 30 does not end an HTTP/3 connection sooner. The server
+cannot tell a client that has finished from one whose program is still reading: QUIC has confirmed the whole
+answer by then, and a client drops what its program has not read when the server closes. 0.1.0-alpha.170
+closed such a connection after `idle_timeout` and cut slow downloads that way (`curl --limit-rate`). Until
+that version `idle_timeout` itself was announced, 15 s by default, and Chromium, whose first PING comes after
+15 s, lost every page slower than 14 s and asked for it again (measured with Chromium 156 on 2026-12-25; the
+access log had each try with status 499). No setting is needed for slow pages now.
 
 A query whose `since` reaches back past the first line of the current file reads on into the
 rotated files as the shipped logrotate configuration leaves them (`packaging/agensio.logrotate`:
@@ -5095,8 +5098,8 @@ Every HTTP/3 limit derives from keys you already know:
 | streams a client may have open on one connection (`initial_max_streams_bidi`, then `MAX_STREAMS` as they close) | `http2.max_concurrent_streams` | 128 |
 | the field section limit (`SETTINGS_MAX_FIELD_SECTION_SIZE`) and a request stream's first window | `max_header_size` | 16 KB |
 | the window a request body gets, and the connection's | `max_body_size`, or the site's own | up to 1 MB |
-| how long a connection is kept with no request open, then closed with a `GOAWAY` and `H3_NO_ERROR`, and the longest a handshake may take | `idle_timeout` | 15 s |
-| how long a client may send nothing while a request is open (`max_idle_timeout`, the shorter of the client's and this) | `idle_timeout`, at least 30 s | 30 s |
+| how long a client may send nothing before its connection ends, with a request open or none (`max_idle_timeout`, the shorter of the client's and this) | `idle_timeout`, at least 30 s | 30 s |
+| the longest a handshake may take | `idle_timeout` | 15 s |
 | a body announced but not arriving | `body_timeout` | 60 s |
 | the QPACK dynamic table a client's encoder may fill (`SETTINGS_QPACK_MAX_TABLE_CAPACITY`) and the field sections that may wait for it (`SETTINGS_QPACK_BLOCKED_STREAMS`) | fixed | 4 KB, 16 streams (each holding at most `max_header_size` of encoded section) |
 | the QPACK dynamic table our answers use on the client's side (`server`, `date`, `content-type` as one index byte each after the first) | fixed, and at most what the client announces | 1 KB; none for a client that announces no table (curl) |

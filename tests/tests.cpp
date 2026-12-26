@@ -21548,7 +21548,6 @@ static void test_quic_send_batch() {
             void* owner() const noexcept { return nullptr; }
             void on_timer(TimePoint) {}
             bool closed() const noexcept { return true; }
-            bool unused(TimePoint) const noexcept { return false; }
             void produce(SendBatch&, TimePoint) {}
             void reschedule(TimePoint) {}
             void unschedule() {}
@@ -21558,8 +21557,6 @@ static void test_quic_send_batch() {
             using Quic [[maybe_unused]] = StubQuic;  // the endpoint names it only in code this test never runs
             StubQuic q;
             StubQuic& quic() noexcept { return q; }
-            void shutdown_notice(TimePoint) {}
-            void shutdown_close(TimePoint, std::string_view) {}
         };
         using StubEndpoint = Endpoint<StubConn>;
         asio::io_context ctx(1);

@@ -1533,8 +1533,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   timeouts, `QuicConnection::idle_timeout` (RFC 9000 10.1; while an application works on an answer the client keeps
   the connection open, never the server, which sends no PING for it: RFC 9114 5.1, the owner's decision of
   2026-12-25; we announce `idle_timeout` or 30 s, whichever is longer, `h3_limits`, because Chromium's first PING
-  comes after 15 s, and a connection with no request open is ended at `idle_timeout` by GOAWAY and
-  H3_NO_ERROR, `QuicConnection::unused_end`, `Endpoint::end`, design 6.9; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
+  comes after 15 s, and keep a connection that long with a request open or none, alpha.171: alpha.170 closed one
+  with none at `idle_timeout`, and a client drops what its program has not read yet, so `curl --limit-rate` lost
+  the rest of its file; design 6.9; alpha.116, audit 2.4: one undecryptable packet every 14 s held a
   half-open handshake before). `tests/h3-attacks.py` (aioquic in
   the devbox image) drives thirteen rows of the design's threat table by hand; the
   integration suite runs it where aioquic is installed, and the sanitizer build runs

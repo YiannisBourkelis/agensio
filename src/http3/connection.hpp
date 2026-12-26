@@ -286,9 +286,8 @@ public:
         }
     }
 
-    // The connection ends by the server's choice, one nobody uses or all of them at a shutdown (RFC
-    // 9114 5.1, 5.2): GOAWAY names the first request id it will not process, so the client knows it may
-    // ask those again; the close follows once it is sent.
+    // The server is going, or its listener is (RFC 9114 5.2): GOAWAY names the first request id it will not
+    // process, so the client knows it may ask those again; the close follows once it is sent.
     void shutdown_notice(TimePoint now) {
         now_ = now;
         if (closed_ || goaway_sent_ || !quic_.established() || !ctl_.q.open) return;
@@ -300,14 +299,14 @@ public:
         ctl_.q.total = ctl_.q.head_end();
         quic_.stream_ready(ctl_.q);
     }
-    void shutdown_close(TimePoint now, std::string_view reason) {
+    void shutdown_close(TimePoint now) {
         now_ = now;
         if (closed_) return;
         std::uint64_t code = err::no_error;
 #ifdef AGENSIO_INTEROP
         if (hq_) code = 0;  // hq-interop has no error codes of its own: zero is the clean close
 #endif
-        quic_.close(true, code, reason, now);
+        quic_.close(true, code, "server shutdown", now);
     }
 
     void on_closed(bool by_peer, std::uint64_t code) {

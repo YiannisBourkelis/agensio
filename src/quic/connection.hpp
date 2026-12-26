@@ -52,7 +52,7 @@ namespace agensio::quic {
 // derives from the existing keys).
 struct Limits {
     std::uint64_t idle_timeout_ms = 30000;     // announced as max_idle_timeout: how long the peer may be silent
-    std::uint64_t unused_timeout_ms = 15000;   // idle_timeout: a connection with no request open, and a handshake's bound
+    std::uint64_t handshake_timeout_ms = 15000;  // idle_timeout: the longest a handshake may take
     std::uint64_t max_data = 1 << 20;          // initial_max_data
     std::uint64_t stream_window = 16384;       // a request stream's first window (max_header_size)
     std::uint64_t uni_stream_window = 65536;   // the peer's control and QPACK streams
@@ -93,7 +93,7 @@ public:
         rec_.max_datagram = limits.max_datagram;
         rec_.reset_cwnd();
         idle_ = std::chrono::milliseconds(limits.idle_timeout_ms);
-        unused_ = std::chrono::milliseconds(limits.unused_timeout_ms);
+        handshake_bound_ = std::chrono::milliseconds(limits.handshake_timeout_ms);
         our_max_data_ = limits.max_data;
         our_max_streams_bidi_ = limits.max_streams_bidi;
         our_max_streams_uni_ = limits.max_streams_uni;
@@ -231,11 +231,6 @@ public:
         s.read_stopped = true;
         discard_received(s);
     }
-    // No request is open and the unused timeout, counted as the idle one, is over: the endpoint ends the
-    // connection with the application's notice and a close (Endpoint::end), as RFC 9000 10.1 asks of an
-    // endpoint that gives a connection up before the timeout it announced. With a request open keeping
-    // it is the client's to do, never ours: no PING goes out for its sake (RFC 9114 5.1).
-    bool unused(TimePoint now) const noexcept { return now + std::chrono::microseconds(500) >= unused_end(); }
     // The connection ended by its idle timeout (RFC 9000 10.1: silently, nothing on the wire), read in
     // the application's on_closed(); that timeout, the smaller of ours and the peer's; and how long no
     // packet had come by then, which is longer when the server sent something late in the period.
@@ -521,7 +516,7 @@ public:
         // A handshake finishes within idle_timeout of the connection's creation whatever arrives
         // (design-http3.md 6.3, audit 2.4): Initial packets anyone can open would otherwise keep
         // it half-open. A longer timeout is announced by then, so the end is a close (RFC 9000 10.1).
-        if (state_ == State::handshaking && now + std::chrono::microseconds(500) >= created_ + unused_)
+        if (state_ == State::handshaking && now + std::chrono::microseconds(500) >= created_ + handshake_bound_)
             return fail(err::no_error, 0, "the handshake took too long", now);
         if (rx_prev_.valid() && now + std::chrono::microseconds(500) >= prev_keys_end_) rx_prev_.clear();  // RFC 9001 6.5
         if (state_ == State::established && now + std::chrono::microseconds(500) >= app_check_) {
@@ -572,8 +567,7 @@ public:
             d = closing_end_;
         } else {
             d = idle_from_ + idle_timeout();
-            if (state_ == State::handshaking && created_ + unused_ < d) d = created_ + unused_;
-            if (unused_end() < d) d = unused_end();
+            if (state_ == State::handshaking && created_ + handshake_bound_ < d) d = created_ + handshake_bound_;
             const TimePoint lt = rec_.loss_timer(at_amplification_limit());
             if (lt < d) d = lt;
             if (rx_prev_.valid() && prev_keys_end_ < d) d = prev_keys_end_;
@@ -1302,16 +1296,15 @@ private:
     // The idle timeout: the smaller of the two announced, but at least three probe timeouts (RFC 9000
     // 10.1, MUST), so that on a slow link more than one probe can be sent and lost before the end. The
     // probe timeout is taken without its backoff: with it, a peer that has gone would move the end on at
-    // every probe. The handshake's own bound (on_timer) stays unused_ from the connection's creation: the
-    // round trip is measured on acknowledgements the peer may delay as it likes.
+    // every probe. The handshake's own bound (on_timer) stays handshake_bound_ from the connection's creation:
+    // the round trip is measured on acknowledgements the peer may delay as it likes.
+    // It is the same with a request open or none, and nothing else ends an established connection for being
+    // quiet: that every byte of an answer was acknowledged says nothing of whether the client's program has
+    // read it, and a close makes the client drop what is left (RFC 9000 10.2). Keeping the connection for as
+    // long as it is needed is the client's to do, within the time we announced, and never ours: no PING goes
+    // out for its sake (RFC 9114 5.1). 0.1.0-alpha.170 closed one with no request open at idle_timeout, 15 s,
+    // and curl, whose PING is due at half the 30 s announced, lost the rest of every slow download.
     Duration idle_timeout() const noexcept { return std::max(idle_, 3 * rec_.pto(Space::application)); }
-
-    // When the connection ends for want of a request: counted from where the idle timeout is, with the
-    // same three probe timeouts as its least; never while a request is open or the handshake runs.
-    TimePoint unused_end() const noexcept {
-        if (state_ != State::established || opened_bidi_ != closed_bidi_) return TimePoint::max();
-        return idle_from_ + std::max(unused_, 3 * rec_.pto(Space::application));
-    }
 
     // How long a closed connection answers late packets with its close, or drains (RFC 9000 10.2: three
     // probe timeouts), without the backoff too, which keeps one whose peer has gone for much longer.
@@ -1955,7 +1948,7 @@ private:
     Duration silent_for_{};                          // then: since the last packet that came
     TimePoint app_check_ = TimePoint::max();         // check_after(): when app_.on_check runs
     Duration app_check_wait_{};                      // asked for, its time set at the next reschedule
-    Duration idle_{}, unused_{};                     // the idle timeout in force; the one with no request open
+    Duration idle_{}, handshake_bound_{};            // the idle timeout in force; the longest a handshake may take
     Duration our_max_ack_delay_{};
     Cid odcid_, peer_cid_;
     Cid initial_scid_;  // ours during the handshake (sequence 0), the source id of our long headers

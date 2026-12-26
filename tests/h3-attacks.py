@@ -1298,62 +1298,57 @@ def slow_origin(port, seconds):
 
 
 def row_idle_unused(args):
-    """idle_timeout (2 s here) is how long a connection without an open request is kept, and a longer
-    timeout is announced (at least 30 s), so that a client that waits for a page has time to keep its
-    connection open, which is the client's to do (RFC 9114 5.1). The connection nothing is open on ends
-    at 2 s by an immediate close, as an endpoint must that gives a connection up before the timeout it
-    announced (RFC 9000 10.1), the GOAWAY before it naming the first request never read (RFC 9114 5.1,
-    5.2). One whose client sends something every second is kept; and a page the application takes 4 s
-    for reaches a client that sends nothing meanwhile, the server silent too. Until 0.1.0-alpha.170
-    idle_timeout was announced as it is, and the page was lost with its connection."""
-    c = Client()
-    if not c.connect():
-        return False, "handshake did not complete"
-    announced = c.quic._remote_max_idle_timeout
-    if announced != 30.0:
-        c.close()
-        return False, "the server announced an idle timeout of %.0f s, expected 30" % announced
-    ends_by_itself(c)
-    if (got := c.get("/")[0]) != 200:
-        return False, "the first request gave %s" % got
-    c.pump(0.1)
-    began = c.now()
-    c.pump(4.0)
-    took, t = c.now() - began, c.terminated
-    c.close()
-    if t is None:
-        return False, "no close came within 4 s of the last request"
-    if t.error_code != 0x100 or c.goaways != [4] or not 1.5 < took < 2.6:
-        return False, "closed after %.1f s with 0x%x (%s), GOAWAY for %s; expected 2 s, H3_NO_ERROR and stream 4" % (
-            took, t.error_code, t.reason_phrase, c.goaways)
-
+    """A connection with no request open is kept for the timeout the server announced, at least 30 s, and
+    not only for idle_timeout (2 s here). The server cannot tell a client that has finished from one whose
+    program still reads: QUIC has confirmed the whole answer by then, and a close makes the client drop what
+    the program has not read yet (RFC 9000 10.2). So a client that sends nothing for 3 s after its answer is
+    told nothing meanwhile, its next request is answered, and one that announced 3 s itself is let go
+    silently after those (RFC 9000 10.1, RFC 9114 5.1). A page the application takes 4 s for reaches a client
+    that sends nothing meanwhile, the server silent too. 0.1.0-alpha.170 ended the first connection at
+    idle_timeout, with a GOAWAY and H3_NO_ERROR, and cut every download curl had not read to its end."""
     with slow_origin(args.port + 1, 4.0):
-        used = Client()
-        waiting = Client()
-        if not used.connect() or not waiting.connect():
-            return False, "handshake did not complete"
-        ends_by_itself(used)
-        ends_by_itself(waiting)
-        used.get("/")
+        done, brief, waiting = Client(), Client(idle=3.0), Client()
+        clients = (done, brief, waiting)
+        for c in clients:
+            if not c.connect():
+                return False, "handshake did not complete"
+        announced = done.quic._remote_max_idle_timeout
+        if announced != 30.0:
+            return False, "the server announced an idle timeout of %.0f s, expected 30" % announced
+        for c in clients:
+            ends_by_itself(c)
+        for c in (done, brief):
+            if (got := c.get("/")[0]) != 200:
+                return False, "the first request gave %s" % got
         page = waiting.request("/slow")
-        waiting.pump(0.7)
-        before = sum(waiting.received_on.values())
-        for _ in range(3):
-            used.quic.send_ping(1)
-            used.pump(1.0)
-        waiting.pump(0.1)
-        quiet = sum(waiting.received_on.values()) - before
+        end = done.now() + 0.7
+        while done.now() < end:  # the packets the handshake and the first answers still owe
+            for c in clients:
+                c.pump(0.02)
+        before = [sum(c.received_on.values()) for c in clients]
+        end = done.now() + 3.0
+        while done.now() < end:
+            for c in clients:
+                c.pump(0.02)
+        quiet = [sum(c.received_on.values()) - n for c, n in zip(clients, before)]
+        ended, goaways = done.terminated, done.goaways
+        again = done.get("/")[0] if ended is None else None
+        late = brief.get("/", 1.0)[0] if brief.terminated is None else "a close"
         status, body = waiting.wait_response(page, 2.5)
-        kept = used.get("/")[0] if used.terminated is None else None
-        used.close()
-        waiting.close()
+        for c in clients:
+            c.close()
+    if ended is not None or goaways:
+        return False, "a connection with no request open was ended within 3.7 s: %s, GOAWAY for %s" % (
+            "0x%x (%s)" % (ended.error_code, ended.reason_phrase) if ended else "no close", goaways)
+    if again != 200:
+        return False, "the next request 3.7 s after the last gave %s" % again
+    if late is not None:
+        return False, "a client that announced 3 s got %s after 3.7 s" % late
     if (status, body) != (200, b"slow"):
         return False, "a page of 4 s gave %s %r" % (status, body)
-    if quiet:
-        return False, "the server sent %d datagrams while the application worked on the page" % quiet
-    if kept != 200:
-        return False, "a connection whose client sent something every second did not last 3 s"
-    return True, "30 s announced; unused: GOAWAY and H3_NO_ERROR after %.1f s; a page of 4 s arrives, nothing sent meanwhile" % took
+    if any(quiet):
+        return False, "datagrams sent in 3 s in which no client sent anything: %s" % quiet
+    return True, "30 s announced; no request open for 3.7 s: kept, nothing sent; a client's own 3 s: ended; a page of 4 s arrives"
 
 
 def row_idle_restart(args):

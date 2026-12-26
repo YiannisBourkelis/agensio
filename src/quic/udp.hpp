@@ -443,8 +443,8 @@ public:
         // left through another connection's socket (the memory-safety review of 2026-11-19, M14).
         fd = -1;
     }
-    // Every connection is told the server is going (end()) and the datagrams go out now; the caller
-    // stops the socket after.
+    // Every connection is told the server is going (the application's notice, HTTP/3's GOAWAY, in a
+    // packet, then the close) and the datagrams go out now; the caller stops the socket after.
     void shutdown() {
         const auto now = Clock::now();
         std::vector<Conn*> conns;
@@ -453,7 +453,12 @@ public:
             for (Conn* k : conns) seen = seen || k == c.get();
             if (!seen) conns.push_back(c.get());
         }
-        for (Conn* c : conns) end(*c, "server shutdown", now);
+        for (Conn* c : conns) {
+            c->shutdown_notice(now);
+            if (!c->quic().closed()) c->quic().produce(batch, now);
+            c->shutdown_close(now);
+            if (!c->quic().closed()) c->quic().produce(batch, now);
+        }
         flush();
     }
     const asio::ip::udp::endpoint& local() const noexcept { return local_; }
@@ -701,15 +706,6 @@ private:
         ++resets_sent;
     }
 
-    // A connection ended by the server's choice: the application's notice (HTTP/3's GOAWAY) in a
-    // packet, then the close.
-    void end(Conn& c, std::string_view reason, Clock::time_point now) {
-        c.shutdown_notice(now);
-        if (!c.quic().closed()) c.quic().produce(batch, now);
-        c.shutdown_close(now, reason);
-        if (!c.quic().closed()) c.quic().produce(batch, now);
-    }
-
     void retire_shared(Conn& c) { retire(c); }
 
 #ifdef AGENSIO_FUZZ_HOOKS
@@ -767,10 +763,8 @@ private:
             c->quic().on_timer(now);
             due.push_back(c);
         }
-        for (Conn* c : due) {
-            if (c->quic().unused(now)) end(*c, "no request was open for idle_timeout", now);
-            else if (!c->quic().closed()) c->quic().produce(batch, now);
-        }
+        for (Conn* c : due)
+            if (!c->quic().closed()) c->quic().produce(batch, now);
         flush();
         for (Conn* c : due) {
             if (c->quic().closed()) retire_shared(*c);
