@@ -655,6 +655,9 @@ on alpha.168; reproduced with netem at 20, 50 and 100 KB/s, all four of h1, h1 o
 h2). The timer now asks the kernel, on Linux (`net/acked_bytes.*`: `TCP_INFO`'s `tcpi_bytes_acked`,
 and `SIOCOUTQ` for what still waits), once a check at most and only where an answer or a write
 waits; nothing is done per request or per write. HTTP/3 counts acknowledged bytes by itself.
+`tcpi_bytes_acked` stands still at a lost packet until it has been sent again, and at 40 kbit/s with one
+packet in twenty lost it stood for 17 s while the packets behind it went on arriving; `tcpi_delivered`, the
+packets the client says it has, in sequence or not (RFC 2018 3), counts as progress too since 0.1.0-alpha.171.
 Per stream it is not the connection's progress that counts: the first check after a stream's last
 write notes how far the socket had been fed by then, and once the client has acknowledged that, what
 it takes of another stream says nothing of this one, whose window it holds closed. Else one slow

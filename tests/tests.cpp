@@ -83,6 +83,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -10409,14 +10410,39 @@ static void test_acked_bytes() {
         }
         return false;
     };
+    (void)acked.look(server);  // the first has none before it to compare with: the handshake's own packet counts
     CHECK(!acked.look(server) && acked.given() == 0);  // nothing sent yet
     CHECK(::send(server, "hello", 5, 0) == 5 && within_a_second() && acked.before() == 0 && acked.given() == 5);
     CHECK(!acked.look(server) && acked.before() == 5 && acked.given() == 5);  // nothing new since
-    // A client that stops reading: what the socket takes and holds counts as given, never as acknowledged.
-    const std::vector<char> data(1 << 20);
+    // A packet lost on the way, and one behind it that arrives: the client says so (RFC 2018 3), and that is progress
+    // although it has no more bytes in sequence. Until 0.1.0-alpha.170 it was none, and on a slow link that loses
+    // packets a download was cut with its packets still arriving. The client takes no packet with fewer than 64 hops
+    // left (IP_MINTTL), so the first of the two is lost; at 1,000 bytes a second, which the kernel keeps to after a
+    // connection's first ten packets, it is sent again only when the 400 bytes behind it have had their time.
     std::uint64_t sent = 5;
+    const auto settled = [&] {
+        for (int quiet = 0; quiet < 5; std::this_thread::sleep_for(std::chrono::milliseconds(10))) quiet = acked.look(server) ? 0 : quiet + 1;
+    };
+    const auto set = [](int fd, int level, int option, int value) { CHECK(::setsockopt(fd, level, option, &value, sizeof value) == 0); };
+    set(client, IPPROTO_IP, IP_MINTTL, 64);
+    set(server, IPPROTO_TCP, TCP_NODELAY, 1);  // a packet for each send
+    set(server, SOL_SOCKET, SO_MAX_PACING_RATE, 1000);
+    for (int i = 0; i < 12; ++i) sent += static_cast<std::uint64_t>(::send(server, "x", 1, 0));
+    settled();
+    const std::uint64_t whole = sent;
+    const std::vector<char> data(1 << 20);
+    set(server, IPPROTO_IP, IP_TTL, 10);
+    CHECK(::send(server, "lost", 4, 0) == 4);
+    set(server, IPPROTO_IP, IP_TTL, 64);
+    CHECK(::send(server, data.data(), 400, 0) == 400 && within_a_second());
+    sent += 404;
+    CHECK(!acked.look(server) && acked.before() == whole && acked.given() == sent && acked.waiting());  // in sequence nothing new
+    set(server, SOL_SOCKET, SO_MAX_PACING_RATE, -1);
+    for (int i = 0; i < 300 && acked.waiting(); ++i, std::this_thread::sleep_for(std::chrono::milliseconds(10))) (void)acked.look(server);
+    CHECK(!acked.waiting() && acked.given() == sent);  // sent again, it arrives
+    // A client that stops reading: what the socket takes and holds counts as given, never as acknowledged.
     for (ssize_t n = 0; (n = ::send(server, data.data(), data.size(), MSG_DONTWAIT)) > 0;) sent += static_cast<std::uint64_t>(n);
-    for (int quiet = 0; quiet < 5; std::this_thread::sleep_for(std::chrono::milliseconds(10))) quiet = acked.look(server) ? 0 : quiet + 1;
+    settled();
     CHECK(acked.given() == sent && acked.before() < sent);
     // It reads on, and that is progress, with nothing written meanwhile.
     std::vector<char> in(4 << 20);

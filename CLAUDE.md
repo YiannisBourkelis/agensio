@@ -334,7 +334,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   timeout was closed with an empty reply; HTTP/2 always did it this way). What a client takes of an
   answer is what it acknowledged, not what the server wrote (alpha.169, `net/acked_bytes.*`: `TCP_INFO`
   and `SIOCOUTQ` on Linux, asked by the two connections' timers at most every 2 s and only while an answer
-  waits; the first look after a write only notes): after a fast start the kernel holds up to 4 MB and takes no
+  waits; packets that arrive behind a lost one count, `tcpi_delivered`, alpha.171; the first look after a write
+  only notes): after a fast start the kernel holds up to 4 MB and takes no
   more for 13 s at 100 KB/s, so a phone that left the wifi was cut at 15 s with bytes still arriving. Over HTTP/2
   a stream counts what the socket had been given by the first check after its own last write, never another
   stream's progress (`H2Stream::given`, `Http2Connection::still_arriving`), and a connection with no stream

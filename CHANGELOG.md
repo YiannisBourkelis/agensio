@@ -23,6 +23,12 @@
   was left alone. Both are left alone now, as nginx does by default. **Look at this if** a location's `upstream` has a
   path and the application sends visitors to `/` of its internal address: tell the application its public address
   (often called base URL). An `upstream` without a path is not concerned.
+- **A visitor on a slow network that loses packets keeps the download over HTTP/1.1 and HTTP/2 too** (the test VPS's
+  report on alpha.170; HTTP/3 has it since that version). At 5 KB/s with one packet in twenty lost, about half of the
+  downloads were cut after `idle_timeout` (15 s) with packets still arriving, and the line `the client took nothing of
+  the answer`. While a lost packet was missing, the server did not see that the ones behind it had arrived. The client
+  says so (RFC 2018), the Linux kernel knows it, and it counts now. The same holds for a WebSocket's
+  `proxy.send_timeout`. A client that takes nothing, or is gone, is ended as before. No configuration changes.
 - **Corrected in alpha.170's entries** (the test VPS's report on alpha.170): an address with a `#`, or with a
   backslash in its path, is answered `400` over HTTP/1.1 alone. Over HTTP/2 and HTTP/3 the client gets no answer: the
   request is ended with `PROTOCOL_ERROR` or `H3_MESSAGE_ERROR`, as the standards ask for a malformed one (RFC 9113 8.1.1,
