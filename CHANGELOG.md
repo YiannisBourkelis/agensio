@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.171 (unreleased)
+## 0.1.0-alpha.171 (2026-12-26)
 
 - **A program that reads slowly keeps its download over HTTP/3** (the test VPS's report on alpha.170; new in that
   version). `curl --http3-only --limit-rate 5k` got 138 KB of a 250 KB file and then `QUIC connection has been shut
