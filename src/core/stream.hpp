@@ -144,6 +144,10 @@ struct Stream {
         request.reset();
         response.reset();
         auth.reset();
+        // The one per-request fact of `conn` a log line reads: a request refused before it is routed (400,
+        // 431) names the connection's peer, never the client a trusted proxy named for the request
+        // before it (every protocol did until 0.1.0-alpha.172).
+        conn.client_address = {};
         fields = nullptr;
         https_site = nullptr;
         header_node = nullptr;

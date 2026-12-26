@@ -439,7 +439,7 @@ private:
         // or PHP was logged in another site's file (2026-09-27: a proxied a.test request in
         // b.test's log, a tenant's traffic in another tenant's hands).
         const SiteConfig* site = site_;
-        if (!site) site = listener_->router.default_site();
+        if (!site) site = listener_->router.site(stream_->request.host);  // refused before routing: its Host's site
         // A request no site took (a 421 on a listener without a catch-all) goes to [log] access, so
         // an address probing by IP is in the log the jails read (alpha.70; before, in no log).
         const int sink = site ? site->access_log_sink : listener_->access_sink;
@@ -804,6 +804,7 @@ private:
         unsent_status_ = 499;
         worker_.state.site = nullptr;
         site_ = nullptr;
+        if (!live_->trusted_proxies.empty()) apply_forwarded();  // before the body's limit: a 413's line names the client too
         if (req.has_body) {
             body_limit_ = body_limit(req.host);  // the site's own limit, looked up only for requests with a body
             if (!req.chunked && req.content_length > body_limit_) {
@@ -811,6 +812,7 @@ private:
                 if constexpr (!IsLocalSocket<Socket>::value) {
                     site = listener_->router.site(req.host);
                     log_body_refused(site, req.content_length, false);
+                    if (site && site->own_trusted_proxies) apply_site_trust(stream_->conn, site->trusted_proxies);
                 }
                 fail_request(413, site);  // refused before the handler runs; the client gets it while it may still be sending
                 return;
@@ -825,7 +827,6 @@ private:
             req.body = &body_source_;
         }
         worker_.state.now = std::time(nullptr);
-        if (!live_->trusted_proxies.empty()) apply_forwarded();
         dispatch();
     }
 

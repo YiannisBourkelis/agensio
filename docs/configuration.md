@@ -2230,6 +2230,20 @@ keeps well-formed UTF-8 and writes a stray byte as `\xHH` too (a TLS ClientHello
 port 80 used to land raw, 2026-10-02). `agensio ctl logs` and `logs_query` escape the same
 way when they read, so older files are answered as valid text as well.
 
+A request refused before it reached a site has its line too: `400` its head is malformed, `431` it has too many
+fields, `413` it announces a body over the limit. Over HTTP/3 a malformed one reads `"-" 400 0`, since
+its method and address are not repeated (the error log has the reason, section 12), and the host in front is `-`:
+
+```
+-:443 203.0.113.7 - - [26/Dec/2026:18:46:27 +0200] "-" 400 0 "-" "Mozilla/5.0"
+```
+
+The line goes to the log of the site its host names, or to the listener's default site's when no host could be
+read. Its client is the connection's peer: a malformed head is not believed about its `X-Forwarded-For`; that of a
+`413` is whole and is. Over HTTP/2 a malformed one has none. Until 0.1.0-alpha.172 such a line went to the
+default site's log whatever the host, and behind a trusted proxy it named the client of the request before it on
+the same connection.
+
 Every request that reached a site has one line, on HTTP/1.1, HTTP/2 and HTTP/3 alike, however it
 ended. When the answer's head went out (the status line, the HEADERS frame), the line has that
 status, also when the body was cut short; the bytes are the body bytes that left the server, what

@@ -4076,6 +4076,16 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
 else
   echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
 fi
+# The access-log line of a request refused before it was routed (400, 413, 431): its own client, never
+# the one a trusted proxy named for the request before it on the connection, and its own site's log.
+if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
+  python3 tests/refused-request-log.py "$BIN" > bench/tmp/refused-request-log.log 2>&1
+  refused_result=$?
+  cat bench/tmp/refused-request-log.log
+  check "refused before routing: the access-log line has the right client behind a trusted proxy and goes to the log of the site the request names, over HTTP/1.1, HTTP/2 and HTTP/3" "0 all rows passed" "$refused_result $(tail -1 bench/tmp/refused-request-log.log)"
+else
+  echo "skip refused-request log (Linux and python3-h2 required; run in the devbox)"
+fi
 # A body in very small TLS records, all of them at once (the memory-safety review of 2026-11-19, M16):
 # every read of a record already there completed inside the one before, so a request body or an
 # origin's answer in one-byte records ran the worker's stack out and ended the server. And an origin's

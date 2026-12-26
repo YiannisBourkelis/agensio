@@ -8,6 +8,7 @@
 
 #include "core/access.hpp"
 #include "core/compress_exclude.hpp"
+#include "core/forwarded.hpp"
 #include "core/log_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
@@ -23,17 +24,6 @@ const asio::ip::address& client_ip(ConnectionInfo& c) {
     static const asio::ip::address none;  // a connection that cannot say (never in practice): matches no entry
     if (!c.client_address.empty()) return c.client_ip;
     return c.peer ? c.peer->peer_ip() : none;
-}
-
-// A site's own trusted_proxies (2026-10-13, docs/redirects.md 2.4): a proxy the server believes and
-// this site does not speaks for nobody here, so the request is the peer's own: its address and its
-// scheme, for the access and password rules, the logs, PHP and the origin alike.
-void apply_site_trust(ConnectionInfo& c, const SiteConfig& site) {
-    if (c.peer && in_any(site.trusted_proxies, c.peer->peer_ip())) return;
-    c.trusted_peer = false;
-    c.client_address = {};
-    c.client_ip = asio::ip::address();
-    c.forwarded_https = false;
 }
 
 // [[site.auth]]: the rule that asks for a password on some reading of the path, or null. An open
@@ -666,7 +656,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
         misdirected(s);
         return nullptr;
     }
-    if (site->own_trusted_proxies && s.conn.trusted_peer) apply_site_trust(s.conn, *site);  // one flag test elsewhere
+    if (site->own_trusted_proxies && s.conn.trusted_peer) apply_site_trust(s.conn, site->trusted_proxies);  // one flag test elsewhere
     // [[site.response_headers]] (docs/headers.md 2): the node for the path the client asked for,
     // found once, so every answer from here on (a redirect, a 403, a file, PHP) gets its fields.
     if (!site->response_headers.empty()) s.header_node = site->response_headers.node_for(ws.path, ws.match_scratch);

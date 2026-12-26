@@ -922,6 +922,8 @@ private:
                 s.site = listener_->router.site(req.host);  // the 413 goes to the site's access log
                 if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
                     log->warn(body_refused_text(s.site, remote_for(&s), s.content_length, s.body_limit));
+                fill_connection_info(s);  // the line's client, as a routed request's
+                if (s.site && s.site->own_trusted_proxies) apply_site_trust(s.stream.conn, s.site->trusted_proxies);
                 return fail_stream(s, 413);
             }
             // The receive window follows the body limit, so an upload runs at the consumer's pace.
@@ -946,7 +948,6 @@ private:
         WorkerState& ws = worker_.state;
         ws.site = nullptr;
         fill_connection_info(s);
-        if (!live_->trusted_proxies.empty()) apply_forwarded(s);
         const LocationConfig* loc = dispatcher_.route(s.stream, listener_->router, ws);
         s.site = static_cast<const SiteConfig*>(ws.site);
         int hops = 0;
@@ -1062,6 +1063,7 @@ private:
         c.forwarded_https = false;
         c.trusted_peer = false;
         c.peer = this;
+        if (!live_->trusted_proxies.empty()) apply_forwarded(s);
     }
 
     void apply_forwarded(H2Stream& s) {
@@ -1644,12 +1646,13 @@ private:
     void log_request(H2Stream& s) {
         if (s.logged) return;
         s.logged = true;
-        const SiteConfig* site = s.site ? s.site : listener_->router.default_site();
+        const SiteConfig* site = s.site ? s.site : listener_->router.site(s.stream.request.host);  // refused before routing: its Host's site
         const int sink = site ? site->access_log_sink : listener_->access_sink;  // no site took it: [log] access (alpha.70)
         if (sink < 0) return;
         const Request& req = s.stream.request;
         // A path the site keeps out of its log (access_log_exclude_paths, core/log_exclude.hpp).
         if (log_exclude::excluded(site, req.target, worker_.state.log_path)) return;
+        if (remote_.empty()) (void)remote_text();  // the connection's first request, refused before it was routed
         AccessRecord rec;
         rec.remote = s.stream.conn.client_address.empty() ? std::string_view(remote_) : s.stream.conn.client_address;
         rec.host = req.host;

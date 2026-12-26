@@ -7,6 +7,15 @@
   upstream's folder is left as the application wrote it. Section 8, on slow clients: a program that reads very slowly
   over HTTP/2 can be ended although it still reads. `curl --limit-rate 2k` allows the server 64 KB and more only after
   24 s, so with the default `idle_timeout` of 15 s a larger file stops at 65,536 bytes; `idle_timeout = 30` keeps it.
+- **The access-log line of a refused request names the right visitor.** This concerns requests refused before the
+  server looks for the site: `400` malformed, `431` too many fields, `413` an upload over the limit. Behind a proxy
+  listed in `trusted_proxies` the line had the address of the visitor whose request came before it on the same
+  connection, over every protocol. Now it has the address of the connection, and for a `413` the visitor the proxy
+  names. The fail2ban jails that count POST requests (`agensio-login`, `agensio-post`) read these lines, so a refused
+  upload could be counted against a visitor who never sent it. Over HTTP/2 the line of a connection's first request
+  had `-` for the address.
+- **Such a line goes to the log of the site the request names.** It went to the listener's default site, also for a
+  path the named site keeps out of its log with `access_log_exclude_paths`.
 
 ## 0.1.0-alpha.171 (2026-12-26)
 

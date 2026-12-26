@@ -98,4 +98,15 @@ inline void resolve_forwarded(const Request& req, const std::vector<Cidr>& trust
     }
 }
 
+// A site's own trusted_proxies (2026-10-13, docs/redirects.md 2.4): a proxy the server believes and
+// this site does not speaks for nobody here, so the request is the peer's own: its address and its
+// scheme, for the access and password rules, the logs, PHP and the origin alike.
+inline void apply_site_trust(ConnectionInfo& c, const std::vector<Cidr>& trusted) {
+    if (c.peer && in_any(trusted, c.peer->peer_ip())) return;
+    c.trusted_peer = false;
+    c.client_address = {};
+    c.client_ip = asio::ip::address();
+    c.forwarded_https = false;
+}
+
 }  // namespace agensio
