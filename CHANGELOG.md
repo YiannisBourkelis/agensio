@@ -15,6 +15,14 @@
   code and gives no answer, and the reason was nowhere to be read; over HTTP/2 the error log had it. Both write it
   now at level `info`, for example `http3 192.0.2.7 stream 0: stream reset, H3_MESSAGE_ERROR: :path with whitespace, a
   control character, a '#' or a backslash before its query`.
+- **A redirect of an application is translated only when it leads into the path the location shows** (the test
+  VPS's report on alpha.170). With `path = "/shop/"` and `upstream = "http://127.0.0.1:9100/shop/"`, the application's
+  redirect to `http://127.0.0.1:9100/shop/account` goes to the visitor as the site's `/shop/account`, and one to
+  another part of the application as the application wrote it. One address outside `/shop/` was an exception: the
+  application's own root, `http://127.0.0.1:9100/`, became the site's `/shop/`, while `http://127.0.0.1:9100/?lang=el`
+  was left alone. Both are left alone now, as nginx does by default. **Look at this if** a location's `upstream` has a
+  path and the application sends visitors to `/` of its internal address: tell the application its public address
+  (often called base URL). An `upstream` without a path is not concerned.
 - **Corrected in alpha.170's entries** (the test VPS's report on alpha.170): an address with a `#`, or with a
   backslash in its path, is answered `400` over HTTP/1.1 alone. Over HTTP/2 and HTTP/3 the client gets no answer: the
   request is ended with `PROTOCOL_ERROR` or `H3_MESSAGE_ERROR`, as the standards ask for a malformed one (RFC 9113 8.1.1,

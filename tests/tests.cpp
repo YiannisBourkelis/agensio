@@ -24730,7 +24730,7 @@ static void test_proxy_site_upstream() {
         expect("redirect from /events/ to /v2/events/b", redirect_sent(s, "/events/a", "/v2/events/b"), "/events/b");
         expect("redirect from /events/ to /v2/login", redirect_sent(s, "/events/a", "/v2/login?x=1"), "/login?x=1");
         expect("redirect from /events/ to /v2", redirect_sent(s, "/events/a", "/v2"), "/");
-        expect("redirect from /events/ to the root", redirect_sent(s, "/events/a", "/"), "/");
+        expect("redirect from /events/ to the root", redirect_sent(s, "/events/a", "/"), "kept");  // outside /v2/, as /other is
         expect("redirect from /events/ to /other", redirect_sent(s, "/events/a", "/other"), "kept");
         expect("redirect from /one to /v2/login", redirect_sent(s, "/one", "/v2/login"), "/login");
         expect("redirect from .x to /v2/login", redirect_sent(s, "/a/b.x", "/v2/login"), "/login");
@@ -24799,7 +24799,8 @@ static void test_proxy_site_upstream() {
 // An origin's redirect to its own address goes to this site (docs/configuration.md 12): the upstream's path
 // is a folder by whole segments, with its last slash or without, as a location's is (Router::covers). Until
 // 0.1.0-alpha.169 "/v2" and "/v2?x=1" did not match the upstream "/v2/" and the visitor was sent to the
-// origin's address, which only this machine reaches.
+// origin's address, which only this machine reaches. Until 0.1.0-alpha.170 the origin's own root, "/" or nothing,
+// was sent to the location's path although it is outside that folder, and "/?lang=el" was not.
 static void test_proxy_redirects() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-proxy-redirects-" + std::to_string(::getpid()));
@@ -24818,15 +24819,16 @@ static void test_proxy_redirects() {
     const Row rows[] = {
         {"/app/", "/v2/login?x=1", "/app/login?x=1"}, {"/app/", "/v2/", "/app/"}, {"/app/", "/v2/?x=1", "/app/?x=1"},
         {"/app/", "/v2", "/app/"}, {"/app/", "/v2?x=1", "/app/?x=1"}, {"/app/", "/v2#top", "/app/#top"},
-        {"/app/", "/", "/app/"}, {"/app/", "", "/app/"},
+        // outside the upstream's folder, the origin's own root among it: as the origin wrote it
+        {"/app/", "/", "kept"}, {"/app/", "", "kept"}, {"/app/", "/?lang=el", "kept"}, {"/app/", "?lang=el", "kept"},
         {"/app/", "/v2x", "kept"}, {"/app/", "/v2x/y", "kept"}, {"/app/", "/other", "kept"}, {"/app/", "0/v2", "kept"},
         // both written without the last slash: what the origin wrote after its folder is what goes out
         {"/bare", "/v2/login", "/bare/login"}, {"/bare", "/v2", "/bare"}, {"/bare", "/v2?x=1", "/bare?x=1"},
-        {"/bare", "/v2/", "/bare/"}, {"/bare", "/v2/?x=1", "/bare/?x=1"}, {"/bare", "/", "/bare"}, {"/bare", "/v2x", "kept"},
+        {"/bare", "/v2/", "/bare/"}, {"/bare", "/v2/?x=1", "/bare/?x=1"}, {"/bare", "/", "kept"}, {"/bare", "/v2x", "kept"},
         // the upstream's path is its root, or it has none
         {"/top/", "/login", "/top/login"}, {"/top/", "", "/top/"}, {"/top/", "?x=1", "/top/?x=1"},
         {"/whole/", "/whole/x", "/whole/x"}, {"/whole/", "", "/"}, {"/whole/", "?x=1", "/?x=1"},
-        {"/", "/v2/login", "/login"}, {"/", "/v2", "/"}, {"/", "/v2?x=1", "/?x=1"},
+        {"/", "/v2/login", "/login"}, {"/", "/v2", "/"}, {"/", "/v2?x=1", "/?x=1"}, {"/", "/", "kept"},
     };
     std::string wrong;  // "path, what the origin names -> what the visitor is sent", for each row that differs
     for (const Row& r : rows)

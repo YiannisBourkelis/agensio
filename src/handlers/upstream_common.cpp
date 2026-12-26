@@ -87,8 +87,8 @@ bool name_ends(std::string_view rest) { return rest.empty() || rest.front() == '
 // untouched, so its root is the site's root and the path stays as it is, nginx's proxy_redirect
 // default for a proxy_pass without a URI (before alpha.62 the location's prefix was added again:
 // /app/app/landing, the alpha.61 report). The URI part is a folder by whole segments, as a location's
-// path is (Router::covers): "/v2" and "/v2?x" name the folder "/v2/", "/v2x" does not; what follows
-// the folder goes out as the origin wrote it.
+// path is (Router::covers): "/v2" and "/v2?x" name the folder "/v2/", "/v2x" and the origin's own root
+// do not; what follows the folder goes out as the origin wrote it.
 bool rewrite_location(std::string& out, std::string_view value, const Stream& s, const LocationConfig& loc) {
     const bool tls = value.starts_with("https://");
     if (!tls && !value.starts_with("http://")) return false;
@@ -116,9 +116,8 @@ bool rewrite_location(std::string& out, std::string_view value, const Stream& s,
     const std::string_view here = loc.proxied_folder();
     std::string_view folder = loc.proxy.rewrite;
     folder.remove_suffix(1);  // the loader ends it with a '/'
-    if (rest.starts_with(folder) && name_ends(rest.substr(folder.size()))) rest.remove_prefix(folder.size());
-    else if (rest.empty() || rest == "/") rest = {};  // the origin's root is this folder's
-    else return false;  // outside the mapped folder: leave it
+    if (!rest.starts_with(folder) || !name_ends(rest.substr(folder.size()))) return false;  // outside the mapped folder: leave it
+    rest.remove_prefix(folder.size());
     if (here.back() == '/' && rest.starts_with('/')) rest.remove_prefix(1);
     out.append(scheme).append(s.request.host).append(here).append(rest);
     return true;

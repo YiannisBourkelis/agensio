@@ -568,7 +568,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (D2, `proxy = { host, forwarded, request_headers, hide, redirects }`, site table as defaults):
   Host passed through, X-Forwarded-* replaced from untrusted peers and appended behind
   `trusted_proxies`, RFC 7239 on request, `$`-variables in configured fields, hidden
-  response fields, origin-pointing Location rewritten; see `docs/configuration.md` 12. An upstream's
+  response fields, origin-pointing Location rewritten (behind an upstream with a path only one that leads into
+  it, never the origin's own root, alpha.171); see `docs/configuration.md` 12. An upstream's
   path stands for a folder of the site, `LocationConfig::proxied_folder`: the location's own path for an
   `upstream` of its own, the site's `/` for the site's (`UpstreamConfig::of_site`, alpha.170); the request, a
   rewrite rule's target, the Location and `--explain` all go by it; an address with a `.` or `..` segment

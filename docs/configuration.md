@@ -2967,8 +2967,11 @@ its root is the site's root and only the scheme and host change (`http://127.0.0
 becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. The URI part is a
 folder by whole segments, as a location's path is: `http://127.0.0.1:3000/v1` and `/v1?x=1` are its
 front page and become `https://example.com/api/` and `/api/?x=1` (until 0.1.0-alpha.169 they went out as
-the origin wrote them, an address only the server reaches), while `/v1x`, or any other path of the origin
-outside it, is not this location's and is left alone. Before
+the origin wrote them, an address only the server reaches), while any other address of the origin is
+outside it, is not this location's and goes out as the origin wrote it: `/v1x`, `/other`, and the origin's
+own root, `http://127.0.0.1:3000/`, which until 0.1.0-alpha.170 became `https://example.com/api/`. An
+application that sends the visitor to its own root by an internal address wants its public address told to
+it (the setting often called base URL, `https://example.com/api/` here). Before
 0.1.0-alpha.62 a location without a URI part added its prefix again (`/app/app/x`); a location
 at `/` was not affected. Response fields of the site's own (CORS, a cache policy) are
 `[[site.response_headers]]` rules (section 14c), for proxied, PHP and static answers alike.
