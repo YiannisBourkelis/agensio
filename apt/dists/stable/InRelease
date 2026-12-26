@@ -1,0 +1,31 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Acquire-By-Hash: yes
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 26 Dec 2026 00:44:23 +0000
+Description: agensio web server (stable)
+Label: agensio
+Origin: agensio
+Suite: stable
+MD5Sum:
+ be687e012009b7f6fed039dfe5cb9a4d             1816 main/binary-amd64/Packages
+ b92aae8529eda4df650dd0046e8f7e07              819 main/binary-amd64/Packages.gz
+SHA1:
+ 18bc47a5ca3e5bdbc4291c73d22b5ae6d523b5ff             1816 main/binary-amd64/Packages
+ 82a4472eed93df4d06e316c479751ae947bd108d              819 main/binary-amd64/Packages.gz
+SHA256:
+ f15e0e11bc2cbbc66b6f573508454d6b38db7570b43f6a699613dac8eaa6ed6b             1816 main/binary-amd64/Packages
+ b2f655972cf11c2c2eeb9d03215233e08f4f09ecf93389d6a4daaa3271c9deab              819 main/binary-amd64/Packages.gz
+SHA512:
+ b0a15baf8a119a922b950ebe994af164660ac90af69387fe404ef8fc6aba31219434433bbb7c378f1608007385c7d21085ab12a7877dd9270ff5500f759b3640             1816 main/binary-amd64/Packages
+ 5e4802cfd181c691a2fb52d9d30cd31d6cc43b18e9f1ec8e69796f1fd9450ce8800dc46af9ff22966d55c3f98012c268dc81c80efa4fc5d3a572874dd6a97763              819 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQSt0AahYlRDWiIbMcX+eB1CErYPEQUCay8N5wAKCRD+eB1CErYP
+EXrzAQDBAyWweoyy1kStwHxapfiU/YujGbV2we1vDU0CK4bRVgD/T6cZUkP0JZat
+/UVhQydadYOoLOL6yJohaDCHOujnpwc=
+=pWFJ
+-----END PGP SIGNATURE-----
