@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.172 (unreleased)
+## 0.1.0-alpha.172 (2026-12-27)
 
 - **Two corrections in the manual** (the test VPS's report on alpha.171), `docs/configuration.md`, no change in the
   server. Section 12, on the redirects of an application: a sentence said unclearly that an address outside the
