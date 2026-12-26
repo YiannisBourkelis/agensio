@@ -2863,11 +2863,18 @@ The query is never touched. Browsers clean an address before they send it, so th
 sends. nginx with a `proxy_pass` without a URI, Caddy and Apache httpd send the address as it came (measured
 2026-12-25), so an application moved from one of them sees a difference for such an address alone.
 
-An address with a `#` is answered `400` over every protocol: a request line has no fragment (RFC 9112 3.2), and a
+An address with a `#` is refused over every protocol: a request line has no fragment (RFC 9112 3.2), and a
 browser keeps it to itself. `%23` is a `#` that belongs to the path or the query, and goes on as sent.
-An address with a backslash in its path is `400` too, since a path cannot hold one (RFC 3986 3.3): a browser sends a
+An address with a backslash in its path is refused too, since a path cannot hold one (RFC 3986 3.3): a browser sends a
 `/` in its place, and an application that reads addresses as a browser does takes `/x\..\api/` for `/api/`. `%5C` is a
 backslash that belongs to a name, and in the query a backslash goes on as sent.
+
+How a refused address looks to the client, as any other malformed request does: over HTTP/1.1 the answer `400 Bad
+Request`; over HTTP/2 and HTTP/3 no answer, the request alone is ended with an error code and the connection goes on
+(`PROTOCOL_ERROR`, RFC 9113 8.1.1; `H3_MESSAGE_ERROR`, RFC 9114 4.1.2; curl says `HTTP/2 stream 1 was not closed
+cleanly: PROTOCOL_ERROR`). The access log has it as a `400` over HTTP/1.1 and HTTP/3; over HTTP/2 a request refused
+for its address or a field has no line there. The error log at level `info` names the client and the reason over
+HTTP/2 and HTTP/3.
 
 A rule on a path does not take the place of the application's own permission check. An application may give one
 page several addresses, and may read a valid address in a way of its own: `//x/api/users` is the path
@@ -5137,6 +5144,9 @@ worker can answer for any id.
 
 Requests over HTTP/3 are logged as `"GET /path HTTP/3.0"` and PHP sees
 `SERVER_PROTOCOL=HTTP/3.0`; `agensio ctl status` lists `h3` among a listener's protocols.
+A malformed request is reset with `H3_MESSAGE_ERROR` and has a line in the error log at level
+info with the client address, the stream id or the request, and the reason (the line since
+0.1.0-alpha.171).
 A reload that removes h3 from a listener (or the listener itself) tells that listener's
 HTTP/3 connections GOAWAY and closes them with H3_NO_ERROR, then closes its UDP sockets;
 a reload that adds h3 to a TLS listener opens them. An answer an application streams

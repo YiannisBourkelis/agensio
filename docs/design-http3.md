@@ -747,9 +747,12 @@ present at build time and compares the fields, as `fuzz_hpack` does with nghttp2
 
 A request stream's first frame must be HEADERS (DATA first is H3_FRAME_UNEXPECTED); its
 field section, once complete and unblocked, goes through `request_assembly` (section 4)
-with the outcomes mapped to HTTP/3: a malformed request is answered 400 when the head
-allows it (RFC 9114 4.1.2 permits a final response before the reset) and the stream is
-reset with H3_MESSAGE_ERROR, a QPACK failure is a connection error. A HEADERS frame longer
+with the outcomes mapped to HTTP/3: a malformed request's stream is reset with
+H3_MESSAGE_ERROR and nothing is answered on it, as HTTP/2 does with PROTOCOL_ERROR (RFC 9114
+4.1.2: a stream error; a response before it is a MAY, not made), the access log has it as
+400 and the error log an info line with the reason (`note_malformed`, 0.1.0-alpha.171; none
+before, and this sentence promised an answer of 400: the test VPS's report on alpha.170,
+F2), a QPACK failure is a connection error. A HEADERS frame longer
 than `max_header_size` is answered 431 (RFC 9114 4.2.2) and the rest of the request is
 not needed: the frame is skipped, nothing of it kept, and STOP_SENDING(H3_NO_ERROR) asks
 the client to stop (4.1; 0.1.0-alpha.152, the memory-safety review's M6: before, the frame

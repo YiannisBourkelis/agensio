@@ -20,10 +20,12 @@ Run inside the Linux devbox: python3 tests/pseudo-header-bytes.py BINARY
 One single-worker server proxying everything to an origin in this script, which records every
 byte it is sent. Rows, one per protocol (h2c, h2 over TLS, HTTP/3 when aioquic is installed):
 each malformed request is answered with a stream error (HTTP/2: RST_STREAM PROTOCOL_ERROR;
-HTTP/3: a reset with H3_MESSAGE_ERROR), the request after it on a new connection is answered
-200, and the origin received that one request and not a byte of the others.
+HTTP/3: a reset with H3_MESSAGE_ERROR), the error log has a line for it with the client, the code and
+the reason (until 0.1.0-alpha.171 HTTP/3 wrote none), the request after it on a new connection is
+answered 200, and the origin received that one request and not a byte of the others.
 """
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -49,6 +51,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = os.path.join(ROOT, "bench", "tmp", "pseudo")
 TLS_PORT, PLAIN_PORT, ORIGIN_PORT = 18490, 18491, 18492
 H3_MESSAGE_ERROR = 0x10E
+H2_SAID = r"http2 127\.0\.0\.1 stream 1: RST_STREAM PROTOCOL_ERROR"
+H3_SAID = r"http3 127\.0\.0\.1 stream 0: stream reset, H3_MESSAGE_ERROR"
 
 # (what, method, path, authority or None for the row's own[, fields after the pseudo-headers]).
 # The authority rows run where no certificate decides the name first (h2c).
@@ -199,15 +203,26 @@ def h3_request(method, path, authority, extra=()):
     return result
 
 
-def run_row(name, origin, request, refused, authority, cases):
-    """`request(method, path, authority, fields)` sends one; `refused` is the answer a malformed one must get."""
+def log_lines():
+    with open(os.path.join(TMP, "error.log")) as f:
+        return f.read().splitlines()
+
+
+def run_row(name, origin, request, refused, authority, cases, said):
+    """`request(method, path, authority, fields)` sends one; `refused` is the answer a malformed one must get
+    and `said` what its line in the error log holds before the reason."""
     problems = []
+    before = len(log_lines())
     origin.take()
     for what, method, path, own, *extra in cases:
         got = request(method, path, own or authority, extra[0] if extra else [])
         if got != refused:
             problems.append("%s: %s (expected %s)" % (what, got, refused))
     time.sleep(0.3)  # anything on its way to the origin has arrived
+    said_re = re.compile(said + ": .*[a-z]")
+    lines = [line for line in log_lines()[before:] if said_re.search(line)]
+    if len(lines) != len(cases):
+        problems.append("%d lines in the error log for %d malformed requests" % (len(lines), len(cases)))
     leaked = origin.take()
     if leaked:
         problems.append("the origin was sent %d bytes: %r" % (len(leaked), leaked[:120]))
@@ -218,7 +233,7 @@ def run_row(name, origin, request, refused, authority, cases):
         problems.append("the request after them: %s" % good)
     if seen.count(b"\r\n\r\n") != 1 or not seen.startswith(b"GET /ok?x=%20y HTTP/1.1\r\n"):
         problems.append("the origin's view of the good request: %r" % seen[:120])
-    print("%-4s %-8s %s" % ("ok" if not problems else "FAIL", name, "; ".join(problems) if problems else "%d malformed requests refused (%s), the next one answered" % (len(cases), refused)))
+    print("%-4s %-8s %s" % ("ok" if not problems else "FAIL", name, "; ".join(problems) if problems else "%d malformed requests refused (%s), a log line each, the next one answered" % (len(cases), refused)))
     return not problems
 
 
@@ -246,10 +261,10 @@ def main():
         else:
             raise SystemExit("the server did not come up (%s/stderr.log)" % TMP)
         failed = 0
-        failed += not run_row("h2c", origin, lambda m, p, a, x=(): h2_request(False, m, p, a, x), "RST_STREAM 1", b"site.test", BAD + BAD_AUTHORITY + BAD_VALUES)
-        failed += not run_row("h2", origin, lambda m, p, a, x=(): h2_request(True, m, p, a, x), "RST_STREAM 1", b"localhost", BAD + BAD_VALUES)
+        failed += not run_row("h2c", origin, lambda m, p, a, x=(): h2_request(False, m, p, a, x), "RST_STREAM 1", b"site.test", BAD + BAD_AUTHORITY + BAD_VALUES, H2_SAID)
+        failed += not run_row("h2", origin, lambda m, p, a, x=(): h2_request(True, m, p, a, x), "RST_STREAM 1", b"localhost", BAD + BAD_VALUES, H2_SAID)
         if HAVE_H3:
-            failed += not run_row("h3", origin, h3_request, "reset 0x%x" % H3_MESSAGE_ERROR, b"localhost", BAD + BAD_VALUES)
+            failed += not run_row("h3", origin, h3_request, "reset 0x%x" % H3_MESSAGE_ERROR, b"localhost", BAD + BAD_VALUES, H3_SAID)
         else:
             print("skip h3       (aioquic not installed)")
     finally:

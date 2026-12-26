@@ -24,7 +24,9 @@ each connection and records every request line it parses.
   client for proxy.read_timeout).
 - exact: the declared length in two DATA frames, to either location: 200, the origin given the body.
 - no-length: a body without content-length: 200, the origin given its 12 bytes.
-Every row then asks for / on the same connection: a stream error, never the connection's.
+Every row then asks for / on the same connection: a stream error, never the connection's. The four resets
+each have an info line in the error log with the client, the request and the reason (none until
+0.1.0-alpha.171: the test VPS's report on alpha.170, F2).
 
 usage: python3 tests/h3-content-length.py BINARY [--rows a,b]
 Requires aioquic and openssl. Exit 1 on any failed row.
@@ -52,6 +54,7 @@ SMUGGLED = b"GET /smuggled HTTP/1.1\r\nHost: origin\r\n\r\n"
 
 seen = []  # (request line, body) of every request the origin parsed
 seen_lock = threading.Lock()
+error_log = None  # the server's output, its error log among it
 
 
 def free_port():
@@ -132,7 +135,9 @@ def server(binary):
             f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
             f'[[site.location]]\npath = "/upload"\nupstream = "{upstream}"\n'
             f'[[site.location]]\npath = "/stream"\nupstream = "{upstream}"\nproxy = {{ request_buffering = false }}\n')
-        with (root / "server.log").open("w+") as log:
+        global error_log
+        error_log = root / "server.log"
+        with error_log.open("w+") as log:
             process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 10
@@ -282,7 +287,8 @@ def malformed(c, path, length, frames, end_stream=True, timeout=5.0):
     return got, origin_seen()[before:]
 
 
-def expect_message_error(c, got, parsed, forbid):
+def expect_message_error(c, got, parsed, forbid, request, reason):
+    """The reset, nothing `forbid` names parsed by the origin, the line of the error log, the connection alive."""
     if got != ("reset", H3_MESSAGE_ERROR):
         what = f"reset 0x{got[1]:x}" if got[0] == "reset" else f"{got[0]} {got[1]}"
         lines = [f"{line.decode(errors='replace')} ({len(body)} bytes)" for line, body in parsed]
@@ -290,30 +296,33 @@ def expect_message_error(c, got, parsed, forbid):
     bad = [line.decode(errors="replace") for line, _ in parsed if forbid(line)]
     if bad:
         return False, f"the origin parsed {bad}"
+    line = f"http3 127.0.0.1 (localhost {request}): stream reset, H3_MESSAGE_ERROR: {reason}"
+    if not any(text.endswith(line) for text in error_log.read_text().splitlines()):
+        return False, f"no line in the error log ending in: {line}"
     problem = serves_on(c)
     if problem:
         return False, problem
-    return True, "reset with H3_MESSAGE_ERROR, nothing of it parsed by the origin, the connection serves on"
+    return True, "reset with H3_MESSAGE_ERROR and a log line, nothing of it parsed by the origin, the connection serves on"
 
 
 def row_excess_streamed(c):
     got, parsed = malformed(c, "/stream", 5, [b"hello", SMUGGLED])
-    return expect_message_error(c, got, parsed, lambda line: b"/smuggled" in line)
+    return expect_message_error(c, got, parsed, lambda line: b"/smuggled" in line, "POST /stream", "more DATA than content-length")
 
 
 def row_excess_buffered(c):
     got, parsed = malformed(c, "/upload", 5, [b"hello" + bytes(35)])
-    return expect_message_error(c, got, parsed, lambda line: True)
+    return expect_message_error(c, got, parsed, lambda line: True, "POST /upload", "more DATA than content-length")
 
 
 def row_short_buffered(c):
     got, parsed = malformed(c, "/upload", 100, [bytes(10)])
-    return expect_message_error(c, got, parsed, lambda line: True)
+    return expect_message_error(c, got, parsed, lambda line: True, "POST /upload", "stream ended before content-length bytes")
 
 
 def row_short_streamed(c):
     got, parsed = malformed(c, "/stream", 100, [bytes(10)], timeout=3.0)
-    return expect_message_error(c, got, parsed, lambda line: True)
+    return expect_message_error(c, got, parsed, lambda line: True, "POST /stream", "stream ended before content-length bytes")
 
 
 def row_exact(c):

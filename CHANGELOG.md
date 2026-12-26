@@ -11,6 +11,14 @@
   open ends 30 s after the client's last packet, or after `idle_timeout` when that is longer; a shorter `idle_timeout`
   does not end it sooner. HTTP/1.1 and HTTP/2 are not concerned. A server that raised `idle_timeout` to 30 for this
   may set it back.
+- **A malformed request over HTTP/3 has its line in the error log.** The server ends such a request with an error
+  code and gives no answer, and the reason was nowhere to be read; over HTTP/2 the error log had it. Both write it
+  now at level `info`, for example `http3 192.0.2.7 stream 0: stream reset, H3_MESSAGE_ERROR: :path with whitespace, a
+  control character, a '#' or a backslash before its query`.
+- **Corrected in alpha.170's entries** (the test VPS's report on alpha.170): an address with a `#`, or with a
+  backslash in its path, is answered `400` over HTTP/1.1 alone. Over HTTP/2 and HTTP/3 the client gets no answer: the
+  request is ended with `PROTOCOL_ERROR` or `H3_MESSAGE_ERROR`, as the standards ask for a malformed one (RFC 9113 8.1.1,
+  RFC 9114 4.1.2), and the connection goes on. Only the text was wrong, here and in the manual.
 
 ## 0.1.0-alpha.170 (2026-12-26)
 

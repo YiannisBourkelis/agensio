@@ -861,6 +861,15 @@ private:
         maybe_close(s);
     }
 
+    // The info line of such a reset, as HTTP/2 writes one for its RST_STREAM (the test VPS's report on
+    // 0.1.0-alpha.170, F2: until then the access log's 400 was all there was, without the reason). A
+    // request refused in its header section has no site yet, so it is named by its stream.
+    [[gnu::cold]] void note_malformed(const H3Stream& s, const char* reason) {
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
+            log->info((s.site ? request_text(s) : "http3 " + std::string(remote_for(s)) + " stream " + std::to_string(s.q.id)) +
+                      ": stream reset, H3_MESSAGE_ERROR: " + reason);
+    }
+
     // A malformed request (RFC 9114 4.1.2): the stream is reset with H3_MESSAGE_ERROR. Found in the
     // header section nothing runs yet; found in the body (its DATA against its content-length, pump) the
     // handler may be at work, and it stops as for a request the client cancelled (on_stream_reset): an
@@ -870,7 +879,7 @@ private:
     // HTTP/1.1 origin behind `request_buffering = false` read the bytes past it as a request of its own,
     // and a buffered body went on with the length it had (the memory-safety review of 2026-11-19, N6).
     void malformed(H3Stream& s, const char* reason) {
-        (void)reason;
+        note_malformed(s, reason);
         quic::QuicStream& q = s.q;
         s.headers_done = true;
         s.responded = true;
