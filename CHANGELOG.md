@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.172 (unreleased)
+
+- **Two corrections in the manual** (the test VPS's report on alpha.171), `docs/configuration.md`, no change in the
+  server. Section 12, on the redirects of an application: a sentence said unclearly that an address outside the
+  upstream's folder is left as the application wrote it. Section 8, on slow clients: a program that reads very slowly
+  over HTTP/2 can be ended although it still reads. `curl --limit-rate 2k` allows the server 64 KB and more only after
+  24 s, so with the default `idle_timeout` of 15 s a larger file stops at 65,536 bytes; `idle_timeout = 30` keeps it.
+
 ## 0.1.0-alpha.171 (2026-12-26)
 
 - **A program that reads slowly keeps its download over HTTP/3** (the test VPS's report on alpha.170; new in that

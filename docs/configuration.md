@@ -2280,6 +2280,11 @@ A byte counts wherever it lies in the answer. A lost packet has to be sent again
 waits behind everything already on its way, while the client says that the packets after it arrive (RFC 2018). At
 5 KB/s with one packet in twenty lost, a download could be cut with its packets still arriving: over HTTP/3 before
 0.1.0-alpha.170, over HTTP/1.1 and HTTP/2 before 0.1.0-alpha.171.
+A program that reads very slowly can look over HTTP/2 like one that has stopped. The client says how many
+bytes it may be sent (RFC 9113 5.2), and once it has them the server must wait until it allows more. curl 8.14
+with `--limit-rate 2k` allows 64 KB and the next bytes only 24 s later, so a larger file is ended after 64 KB
+with the default of 15 s (at `3k` it arrives whole, and so it does over HTTP/1.1). Where such clients matter,
+`idle_timeout = 30` keeps them. nginx has the same rule with 60 s (`send_timeout`).
 What the client then does with the bytes does not matter: an answer whose last
 byte the client's kernel has acknowledged is finished and in the access log, and a client that
 stops afterwards holds nothing of the server's. One case ends another way: an HTTP/3 answer alone on its
@@ -2968,8 +2973,8 @@ its root is the site's root and only the scheme and host change (`http://127.0.0
 becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. The URI part is a
 folder by whole segments, as a location's path is: `http://127.0.0.1:3000/v1` and `/v1?x=1` are its
 front page and become `https://example.com/api/` and `/api/?x=1` (until 0.1.0-alpha.169 they went out as
-the origin wrote them, an address only the server reaches), while any other address of the origin is
-outside it, is not this location's and goes out as the origin wrote it: `/v1x`, `/other`, and the origin's
+the origin wrote them, an address only the server reaches). Any other address of the origin lies outside
+that folder, so it is not this location's and goes out as the origin wrote it: `/v1x`, `/other`, and the origin's
 own root, `http://127.0.0.1:3000/`, which until 0.1.0-alpha.170 became `https://example.com/api/`. An
 application that sends the visitor to its own root by an internal address wants its public address told to
 it (the setting often called base URL, `https://example.com/api/` here). Before
