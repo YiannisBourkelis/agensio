@@ -4072,7 +4072,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/pseudo-header-bytes.py "$BIN" > bench/tmp/pseudo-header-bytes.log 2>&1
   pseudo_result=$?
   cat bench/tmp/pseudo-header-bytes.log
-  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
+  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3 with a line in both logs, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
 else
   echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
 fi

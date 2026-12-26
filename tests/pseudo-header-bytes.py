@@ -21,7 +21,8 @@ One single-worker server proxying everything to an origin in this script, which 
 byte it is sent. Rows, one per protocol (h2c, h2 over TLS, HTTP/3 when aioquic is installed):
 each malformed request is answered with a stream error (HTTP/2: RST_STREAM PROTOCOL_ERROR;
 HTTP/3: a reset with H3_MESSAGE_ERROR), the error log has a line for it with the client, the code and
-the reason (until 0.1.0-alpha.171 HTTP/3 wrote none), the request after it on a new connection is
+the reason (until 0.1.0-alpha.171 HTTP/3 wrote none), the access log one with the client and status 400 that
+holds nothing the head said of itself but its sound fields (until 0.1.0-alpha.172 HTTP/2 wrote none), the request after it on a new connection is
 answered 200, and the origin received that one request and not a byte of the others.
 """
 import os
@@ -203,8 +204,8 @@ def h3_request(method, path, authority, extra=()):
     return result
 
 
-def log_lines():
-    with open(os.path.join(TMP, "error.log")) as f:
+def log_lines(name="error.log"):
+    with open(os.path.join(TMP, name)) as f:
         return f.read().splitlines()
 
 
@@ -212,7 +213,7 @@ def run_row(name, origin, request, refused, authority, cases, said):
     """`request(method, path, authority, fields)` sends one; `refused` is the answer a malformed one must get
     and `said` what its line in the error log holds before the reason."""
     problems = []
-    before = len(log_lines())
+    before, before_access = len(log_lines()), len(log_lines("access.log"))
     origin.take()
     for what, method, path, own, *extra in cases:
         got = request(method, path, own or authority, extra[0] if extra else [])
@@ -229,11 +230,16 @@ def run_row(name, origin, request, refused, authority, cases, said):
     good = request(b"GET", b"/ok?x=%20y", authority)
     time.sleep(0.2)
     seen = origin.take()
+    time.sleep(1.1)  # the access log is written once a second
+    access = log_lines("access.log")[before_access:]
+    refusals = [line for line in access if re.match(r'-:\d+ 127\.0\.0\.1 - - \[[^\]]*\] "-" 400 0 "-" "[^"]*"$', line)]
+    if len(refusals) != len(cases) or len(access) != len(cases) + 1:
+        problems.append("%d lines with 400 in the access log for %d malformed requests, of %d in all: %s" % (len(refusals), len(cases), len(access), access[:2]))
     if good != "status 200":
         problems.append("the request after them: %s" % good)
     if seen.count(b"\r\n\r\n") != 1 or not seen.startswith(b"GET /ok?x=%20y HTTP/1.1\r\n"):
         problems.append("the origin's view of the good request: %r" % seen[:120])
-    print("%-4s %-8s %s" % ("ok" if not problems else "FAIL", name, "; ".join(problems) if problems else "%d malformed requests refused (%s), a log line each, the next one answered" % (len(cases), refused)))
+    print("%-4s %-8s %s" % ("ok" if not problems else "FAIL", name, "; ".join(problems) if problems else "%d malformed requests refused (%s), a line each in both logs, the next one answered" % (len(cases), refused)))
     return not problems
 
 
@@ -244,7 +250,7 @@ def main():
     conf = os.path.join(TMP, "agensio.toml")
     with open(conf, "w") as f:
         f.write('[server]\nworkers = 1\nprotocols = ["h1", "h2", "h2c"%s]\npid_file = "%s/agensio.pid"\n' % (', "h3"' if HAVE_H3 else "", TMP))
-        f.write('[log]\naccess = "off"\nerror = "%s/error.log"\nlevel = "info"\n' % TMP)
+        f.write('[log]\naccess = "%s/access.log"\nerror = "%s/error.log"\nlevel = "info"\n' % (TMP, TMP))
         f.write('[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%d"]\napp = "proxy"\nupstream = "http://127.0.0.1:%d"\n' % (TLS_PORT, ORIGIN_PORT))
         f.write('tls = { cert = "%s/bench/certs/cert.pem", key = "%s/bench/certs/key.pem" }\n' % (ROOT, ROOT))
         f.write('[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%d"]\napp = "proxy"\nupstream = "http://127.0.0.1:%d"\n' % (PLAIN_PORT, ORIGIN_PORT))

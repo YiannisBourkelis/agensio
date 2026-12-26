@@ -468,7 +468,9 @@ Applied while decoding, so nothing invalid ever reaches the dispatcher:
 - trailers are accepted (a HEADERS after DATA with END_STREAM), validated, and dropped.
 
 A malformed request is a `RST_STREAM(PROTOCOL_ERROR)` plus an error-log line naming the
-remote, the stream and the rule, like `log_bad_request_line` does today.
+remote, the stream and the rule, like `log_bad_request_line` does today, and a `400` in the
+access log, as over HTTP/1.1 and HTTP/3 (`stream_error`; before 0.1.0-alpha.172 a request
+refused in its head had none, since only a routed one was owed a line).
 
 The rules run once per field, not once per reference (2026-09-24): the decoder tells
 the sink where a field came from (`Decoder::Origin`), and a dynamic-table entry carries

@@ -1332,6 +1332,7 @@ private:
         send_rst(s.id, code, reason, &s);
         if (!s.responded) count_reset();
         s.unsent_status = 400;  // the client broke the protocol on this stream
+        log_request(s);         // one refused in its head too, which close_stream leaves out as never routed
         close_stream(s);
         glitch({});
     }

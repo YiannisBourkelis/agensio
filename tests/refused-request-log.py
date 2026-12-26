@@ -15,9 +15,9 @@ Rows, each over HTTP/1.1, HTTP/2 (h2c) and HTTP/3 when aioquic is installed:
 - after-forwarded: behind a trusted proxy, a request of the client 203.0.113.77 is answered, then one is
   refused on the same connection. Until 0.1.0-alpha.172 the second line had the first one's client, a
   visitor who never sent it (HTTP/2 and HTTP/3: with its first byte overwritten).
-- own-site: a content-length that is no number (400; HTTP/3 resets the stream) to a site with a log of its own
+- own-site: a content-length that is no number (400; HTTP/2 and HTTP/3 reset the stream) to a site with a log of its own
   has its line there, and none anywhere for a path that site keeps out of its log. Until 0.1.0-alpha.172 both
-  went to the log of the listener's default site.
+  went to the log of the listener's default site, and HTTP/2 wrote no line at all.
 
 Run inside the Linux devbox: python3 tests/refused-request-log.py BINARY
 """
@@ -220,8 +220,7 @@ def main():
             failed += not row("after-forwarded", proto, [FORWARDED, MANY], [(CLIENT, "200"), (b"127.0.0.1", "431")])
             failed += not row("too-large", proto, [FORWARDED, TOO_LARGE], [(CLIENT, "200"), (OTHER, "413")])
             failed += not row("too-large-own-list", proto, [FORWARDED, TOO_LARGE], [(b"127.0.0.1", "200"), (b"127.0.0.1", "413")], OWN_LIST)
-            if proto is not H2:
-                failed += not own_site(proto)
+            failed += not own_site(proto)
         if not HAVE_H3:
             print("skip h3 (aioquic not installed)")
     finally:

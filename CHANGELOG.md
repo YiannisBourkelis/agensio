@@ -7,6 +7,10 @@
   upstream's folder is left as the application wrote it. Section 8, on slow clients: a program that reads very slowly
   over HTTP/2 can be ended although it still reads. `curl --limit-rate 2k` allows the server 64 KB and more only after
   24 s, so with the default `idle_timeout` of 15 s a larger file stops at 65,536 bytes; `idle_timeout = 30` keeps it.
+- **The access log has a malformed request over HTTP/2 too** (the test VPS's report on alpha.170). A request with
+  a `#` in its address, for example, had a line with `400` over HTTP/1.1 and HTTP/3 and none over HTTP/2. It has the
+  same line now, `-:443 203.0.113.7 - - [...] "-" 400 0 "-" "curl/8.14.1"`; its address is not repeated, and the
+  error log at level `info` has the reason as before.
 - **The access-log line of a refused request names the right visitor.** This concerns requests refused before the
   server looks for the site: `400` malformed, `431` too many fields, `413` an upload over the limit. Behind a proxy
   listed in `trusted_proxies` the line had the address of the visitor whose request came before it on the same
