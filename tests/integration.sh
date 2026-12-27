@@ -4278,6 +4278,12 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
     check "$p field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
       "all rows passed" "$(tail -1 bench/tmp/h3-field-sections.log)"
     grep FAIL bench/tmp/h3-field-sections.log || true
+    # The trailers end a request (RFC 9114 4.1, RFC 9113 8.1): before 0.1.0-alpha.174 a DATA frame after them
+    # reached the application over HTTP/3 as more of the body.
+    python3 tests/trailers.py "$BIN" > bench/tmp/trailers.log 2>&1
+    check "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, and nothing accepted behind them" \
+      "all cases passed" "$(tail -1 bench/tmp/trailers.log)"
+    grep FAIL bench/tmp/trailers.log || true
     # An upload that stops arriving is answered 408 after body_timeout (RFC 9114 4.1.1), as HTTP/1.1
     # closes and HTTP/2 cancels: before 0.1.0-alpha.173 it was held for as long as its connection lived.
     python3 tests/h3-body-timeout.py "$BIN" > bench/tmp/h3-body-timeout.log 2>&1

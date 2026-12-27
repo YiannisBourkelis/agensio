@@ -38,6 +38,10 @@
   more. For a request that was refused before it was read to its end, or that the client cancelled, the server did
   not say so, as RFC 9204 2.2.2.2 asks. At worst the client's headers were compressed a little less well on that
   connection. Now it does. Nothing changes in the configuration or in the answers.
+- **HTTP/3: nothing may follow a request's trailers.** They end the request, and what came after them was still read:
+  more body went on to the application, which got 6 bytes for a body of 3, and a second set of trailers was accepted.
+  Now the connection is closed with the error `H3_FRAME_UNEXPECTED`, as RFC 9114 4.1 asks. No browser or common client
+  sends such a request. HTTP/1.1 and HTTP/2 were right.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

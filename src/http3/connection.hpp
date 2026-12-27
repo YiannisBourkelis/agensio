@@ -358,7 +358,9 @@ private:
     // ---- request streams ----
 
     // Frames off the stream: HEADERS assembled and decoded, DATA left for the handler to
-    // pull (or discarded after the answer), the rest skipped (RFC 9114 7.2).
+    // pull (or discarded after the answer), the rest skipped (RFC 9114 7.2). The trailers end the
+    // request: a HEADERS or DATA frame after them MUST be a connection error (4.1). Until
+    // 0.1.0-alpha.174 the one was read as more trailers and the other as more of the body.
     void pump(H3Stream& s) {
         quic::QuicStream& q = s.q;
         if (q.read_stopped) return;  // nothing more is read (stop_reading); the transport discards what comes
@@ -379,15 +381,16 @@ private:
                 s.frame_type = type;
                 s.frame_remaining = len;
                 if (type == frame::headers) {
+                    if (s.trailers) return connection_error(err::frame_unexpected, "HEADERS after the trailers");
+                    s.trailers = s.headers_done;  // decoded and discarded, so the QPACK state and the acknowledgements stay in step
                     if (len > live_->max_header_size) {
-                        if (!s.headers_done) return refuse_header_section(s);
+                        if (!s.trailers) return refuse_header_section(s);
                         s.frame_type = ~std::uint64_t{0};  // oversized trailers: skipped, not decoded
                         abandon_sections(s);
-                    } else if (s.headers_done) {
-                        s.trailers = true;  // decoded and discarded, so the QPACK state and the acknowledgements stay in step
                     }
                 } else if (type == frame::data) {
                     if (!s.headers_done) return connection_error(err::frame_unexpected, "DATA before HEADERS");
+                    if (s.trailers) return connection_error(err::frame_unexpected, "DATA after the trailers");
                     // RFC 9114 4.1.2: a request is malformed when its content-length differs from the sum of
                     // its DATA frames' lengths, and an intermediary MUST NOT forward it. Judged at the frame's
                     // header, before a byte of it reaches the handler; the stream's end is judged below.
@@ -578,7 +581,6 @@ private:
                                        [](std::string_view, std::string_view, qpack::Origin) { return true; }, required);
         if (r == qpack::Decoder::Result::blocked) return block(s, required);
         s.section.clear();
-        s.trailers = false;
         if (r == qpack::Decoder::Result::malformed) return connection_error(err::qpack_decompression_failed, "QPACK error in the trailers");
         if (required) acknowledge_section(s.q.id, required);
     }

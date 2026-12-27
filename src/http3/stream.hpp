@@ -78,7 +78,7 @@ struct H3Stream {
     qpack::Section qpack;  // our answer's dynamic-table references until the peer acknowledges the section
     bool headers_done = false;
     bool blocked = false;         // the section waits for the encoder stream (RFC 9204 2.2.1)
-    bool trailers = false;        // the pending section is a trailer section (decoded, discarded)
+    bool trailers = false;        // the trailer section has come (decoded, discarded): no HEADERS or DATA after it
     std::uint64_t required = 0;   // the blocked section's Required Insert Count
 
     // Request body: the bytes stay in the QUIC stream's receive buffer until the handler
