@@ -6911,6 +6911,12 @@ static void test_proxy() {
     CHECK(http::parse_response_head("HTTP/1.1 99 x\r\n\r\n", h) == HeadStatus::error);
     CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nBad Name: 1\r\n\r\n", h) == HeadStatus::error);
     CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nX: a\nb\r\n\r\n", h) == HeadStatus::error);  // bare LF
+    // RFC 9112 5.1: a proxy removes whitespace between a name and its colon, and the field is then any other's equal.
+    CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nX-A : b\r\nX-B\t \t:c\r\nContent-Length : 3\r\n\r\nabc", h) == HeadStatus::complete);
+    CHECK(h.headers.size() == 3 && h.headers.begin()->name == "X-A" && h.headers.get("x-a") == "b" && h.headers.get("x-b") == "c" &&
+          h.headers.get("content-length") == "3");
+    for (const char* line : {" X-A: b", "\tX-A: b", ": b", " : b", " \t : b", "X A : b", "X-A\v: b", "X-A\r : b"})  // nowhere else
+        CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\n" + std::string(line) + "\r\n\r\n", h) == HeadStatus::error);
     CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nX: a\x01\r\n\r\n", h) == HeadStatus::error);
     CHECK(http::connection_lists("close", "close") && http::connection_lists("keep-alive, X-Custom", "x-custom") &&
           !http::connection_lists("keep-alive", "close"));

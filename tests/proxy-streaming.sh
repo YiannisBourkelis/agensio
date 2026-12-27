@@ -101,8 +101,8 @@ check "an origin that closes halfway: streamed, the client sees a short body; bu
 # length wrapped past 2^64, the others chunked and cut), the alpha.148 report's F2. An empty
 # Content-Length is no number either (RFC 9110 8.6: 1*DIGIT): until 0.1.0-alpha.150 both kinds of
 # site sent it on as a 200 (the alpha.149 report's F1).
-check "an origin's invalid framing is a 502 on a streaming site as on a buffered one" "502 502 502 502 502 502 502 502 502 502 502 502 502 502" \
-  "$(for u in badlen/99999999999999999999 badlen/-1 badlen/1e9 badlen/+10 emptylen twolen upgrade; do for p in 18481 18483; do
+check "an origin's invalid framing is a 502 on a streaming site as on a buffered one" "502 502 502 502 502 502 502 502 502 502 502 502 502 502 502 502" \
+  "$(for u in badlen/99999999999999999999 badlen/-1 badlen/1e9 badlen/+10 emptylen twolen twolen/spaced upgrade; do for p in 18481 18483; do
        curl -s -o /dev/null --max-time 10 -w '%{http_code} ' "http://127.0.0.1:$p/$u"; done; done | sed 's/ $//')"
 
 # An answer framed by Transfer-Encoding with a Content-Length beside it: the transfer coding frames it and
@@ -111,6 +111,15 @@ check "an origin's invalid framing is a 502 on a streaming site as on a buffered
 check "an origin's chunked answer with a Content-Length beside it arrives whole, streamed and buffered, small and large" \
   "${SHA[700]} ${SHA[100000]} ${SHA[700]} ${SHA[100000]} ${SHA[100000]}" \
   "$(got "http://127.0.0.1:18481/tecl/700") $(got "http://127.0.0.1:18481/tecl/100000") $(got "http://127.0.0.1:18483/tecl/700") $(got "http://127.0.0.1:18483/tecl/100000") $(got --http2 "https://127.0.0.1:18482/tecl/100000")"
+
+# A space or a tab between a field's name and its colon in an answer: a proxy removes it and passes the answer
+# on (RFC 9112 5.1), and a length or a transfer coding written so frames the body like any other. Until
+# 0.1.0-alpha.174 each was a 502.
+spaced() { curl -sk --max-time 10 -D "$T/spaced.txt" "$@" | sha256sum | cut -d' ' -f1; tr -d '\r' < "$T/spaced.txt" | grep -i '^x-note' | tr A-Z a-z; }
+check "an origin's fields with a space before the colon are passed on without it, and frame the body: streamed and buffered, over HTTP/1.1 and HTTP/2" \
+  "$(for u in 1 2 3 4 5; do echo "${SHA[100000]} x-note: a"; done)" \
+  "$(for u in http://127.0.0.1:18481/spaced http://127.0.0.1:18483/spaced http://127.0.0.1:18481/spacedte http://127.0.0.1:18483/spacedte; do echo $(spaced "$u/100000"); done
+     echo $(spaced --http2 https://127.0.0.1:18482/spacedte/100000))"
 
 # Clients that leave mid-body, more of them than the location has connections: every slot comes
 # back (a read in flight into a gone client's buffer is cancelled, the exchange ended), the server

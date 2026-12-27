@@ -14,8 +14,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const auto st = agensio::http::parse_response_head(in, head);
     if (st == agensio::http::HeadStatus::complete) {
         assert(head.length <= in.size() && head.status >= 100 && head.status <= 599);
-        for (const auto& h : head.headers)
+        for (const auto& h : head.headers) {
             assert(h.name.data() >= in.data() && h.value.data() + h.value.size() <= in.data() + in.size());
+            assert(!h.name.empty() && h.name.find_first_of(" \t") == std::string_view::npos);
+        }
         (void)agensio::http::connection_lists(head.headers.get("connection"), "close");
     }
     return 0;

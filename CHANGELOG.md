@@ -49,6 +49,12 @@
   HTTP/3 (RFC 9113 8.1, RFC 9114 4.3). An application that gets the upload as it arrives (`request_buffering = false`)
   sees it cut short, never as a whole one. Good trailers are accepted and dropped as before, and so are those of an
   application's answer.
+- **An application's header with a space before the colon no longer ends in a `502`.** When an application behind
+  `upstream` sent `X-Note : a`, its whole answer was replaced by `502 Bad Gateway`. The space is a mistake of the
+  application, but RFC 9112 5.1 tells a proxy to remove it and pass the answer on, and now the visitor gets the page
+  with `X-Note: a`. The same for any other header: with `Content-Length : 3` the length counts. Two things stay as they
+  were: a visitor's request with such a space is refused with `400`, as the same section asks, and so is a PHP or CGI
+  script's answer, with `502` (RFC 3875 6.3 does not allow the space there and asks nothing else of the server).
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

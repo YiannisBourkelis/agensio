@@ -1,7 +1,8 @@
 // HTTP/1.x response head parser for the reverse proxy: "HTTP/1.1 200 OK\r\n" + fields +
 // blank line. Same field rules as the request parser (no obs-fold, no bare CR, no control
-// characters, names are tokens). Views point into `in`; the caller owns that buffer for
-// the response's life. Header-only and Asio-free so it can be fuzzed.
+// characters, names are tokens) but one: whitespace before a colon, for which a request is
+// refused, a proxy removes from a response. Views point into `in`; the caller owns that buffer
+// for the response's life. Header-only and Asio-free so it can be fuzzed.
 #pragma once
 
 #include <cstddef>
@@ -58,8 +59,10 @@ inline HeadStatus parse_response_head(std::string_view in, HeadInfo& out, Header
         pos = nl + 1;
         if (field.empty()) break;  // end of head
         const std::size_t colon = field.find(':');
-        if (colon == std::string_view::npos || colon == 0) return HeadStatus::error;
+        if (colon == std::string_view::npos) return HeadStatus::error;
         std::string_view name = field.substr(0, colon);
+        while (name.ends_with(' ') || name.ends_with('\t')) name.remove_suffix(1);  // removed, never refused: RFC 9112 5.1
+        if (name.empty()) return HeadStatus::error;
         std::string_view value = field.substr(colon + 1);
         while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
         while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.remove_suffix(1);
