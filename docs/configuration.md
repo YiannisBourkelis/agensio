@@ -2245,11 +2245,19 @@ port 80 used to land raw, 2026-10-02). `agensio ctl logs` and `logs_query` escap
 way when they read, so older files are answered as valid text as well.
 
 A request refused before it reached a site has its line too: `400` its head is malformed, `431` it has too many
-fields, `413` it announces a body over the limit. The error log has the reason of a `400` (section 12).
+fields, `413` it announces a body over the limit.
 
 ```
 www.example.com:443 203.0.113.7 - - [26/Dec/2026:18:46:27 +0200] "GET /shop HTTP/2.0" 400 0 "-" "Mozilla/5.0"
 -:443 203.0.113.7 - - [26/Dec/2026:18:46:29 +0200] "-" 400 0 "-" "Mozilla/5.0"
+```
+
+The error log has the reason of a `400`. A head that does not parse has its line at level `warn` over HTTP/1.1 and at
+`info` over HTTP/2 and HTTP/3, a request without a `Host` or whose address leaves the root at `info` over all three:
+
+```
+[warn] a request from 203.0.113.7 refused with 400, the Host is not a host and a port: GET /shop HTTP/1.1
+[info] a request from 203.0.113.7 refused with 400, the address is no path, leaves the root or has a broken escape: GET /../x
 ```
 
 What could not be read is written `-`: the second line's request had an address with a `#` and a host that is not a
@@ -2383,12 +2391,13 @@ access_log_keep_days = 7   # rotated lines older than 7 days are deleted (logrot
 
 **`access_log_exclude_paths`.** A request under one of the paths writes no line in the site's access
 log, on every method and whatever its status, and the error log's lines about it (a body over the
-limit, an unknown method, an HTTP/2 or HTTP/3 stream reset, a tunnel's end) are still written but with
-`-` where the client's address would be, so a problem there is still seen. Lines written before the
-path is known keep the address: a TLS handshake that failed, a request line that did not parse, the
-connection's own HTTP/2 lines. A path is a prefix from `/` covering whole segments: `/healthz` covers
-`/healthz` and `/healthz/live`, never `/healthzx`; `/api/notices/` everything below it. It is matched
-in the capitalisation written, on the cleaned path, the one routing judges, never the raw request:
+limit, an unknown method, an HTTP/2 or HTTP/3 stream reset, a tunnel's end) are still written but
+with `-` where the client's address would be, so a problem there is still seen. Lines written before
+the path is known keep the address: a TLS handshake that failed, a request line that did not parse,
+the connection's own HTTP/2 lines. A request refused for one of its header fields has its path by
+then, and `-`. A path is a prefix from `/` covering whole segments: `/healthz` covers `/healthz` and
+`/healthz/live`, never `/healthzx`; `/api/notices/` everything below it. It is matched in the
+capitalisation written, on the cleaned path, the one routing judges, never the raw request:
 `/api/notices/../../wp-login.php` is a request for `/wp-login.php` and is logged. At most 16; plain
 characters, no query.
 
@@ -2921,7 +2930,7 @@ How a refused address looks to the client, as any other malformed request does: 
 Request`; over HTTP/2 and HTTP/3 no answer, the request alone is ended with an error code and the connection goes on
 (`PROTOCOL_ERROR`, RFC 9113 8.1.1; `H3_MESSAGE_ERROR`, RFC 9114 4.1.2; curl says `HTTP/2 stream 1 was not closed
 cleanly: PROTOCOL_ERROR`). The access log has it as a `400` over all three (over HTTP/2 since 0.1.0-alpha.172,
-section 8). The error log at level `info` names the client and the reason over HTTP/2 and HTTP/3.
+section 8). The error log names the client and the reason over all three (section 8 has the levels).
 
 A rule on a path does not take the place of the application's own permission check. An application may give one
 page several addresses, and may read a valid address in a way of its own: `//x/api/users` is the path

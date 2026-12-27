@@ -69,6 +69,13 @@
   by a catch-all site, and `[cafe.de]` by a site named `cafe.de`, whose name has only letters that an address may have.
   Now they get a `400`, as a name in brackets did already (RFC 3986 3.2.2; over HTTP/2 and HTTP/3 the request is ended
   as malformed). `[::1]` and `[2001:db8::1]:8443` are served as before. No browser sends the others.
+- **The error log says why a request got a `400`, over HTTP/1.1 too** (the same report, F2). Whatever was wrong, a bad
+  `Host`, a space in a header's name or two `Host` lines, the line said `request line did not parse`. Now it says what:
+  `a request from 203.0.113.7 refused with 400, the Host is not a host and a port: GET /shop HTTP/1.1`. **Something
+  that looks for the old text in the error log needs the new one.** For a path in `access_log_exclude_paths` the line
+  has `-` in place of the visitor's address, as the error log's other lines about such a path. A request without a
+  `Host` and an address that leaves the root (`/../x`) had no line at all; they have one now, over every protocol, at
+  level `info`, so at the default level (`warn`) scanners do not fill the log. The answers to the visitor are the same.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

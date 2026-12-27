@@ -723,9 +723,9 @@ check "absolute-form: the target's host chooses the site over Host, either way r
   "$(absf 'GET http://strict.test/ HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://evil.example.com/ HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET HTTP://STRICT.TEST:8099/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://strict.test/ HTTP/1.0\r\n\r\n' 8099) $(absf 'GET http://u@strict.test/ HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://strict.test/ HTTP/1.1\r\nConnection: close\r\n\r\n' 8099)"
 # An empty host is no host, with a port or without (RFC 9110 4.2.1: a recipient MUST reject such a URI;
 # the alpha.149 report's F3: http://:PORT/ was a 421). An HTTP/1.1 request in the absolute-form without a
-# Host field is the dispatcher's 400, as an origin-form one is, never a "did not parse" warning (its note).
+# Host field is the dispatcher's 400, as an origin-form one is, never a warning (its note).
 check "absolute-form: an empty host is 400, with a port too; HTTP/1.1 without Host is the 400 an origin-form request gets, with no warning" "400 400 400 400 0" \
-  "$(absf 'GET http://:8099/ HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://:8099/ HTTP/1.0\r\n\r\n' 8099) $(absf 'GET http://:/x HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://strict.test/no-host-probe HTTP/1.1\r\nConnection: close\r\n\r\n' 8099) $(sleep 0.3; grep -c 'did not parse.*no-host-probe' bench/tmp/error.log)"
+  "$(absf 'GET http://:8099/ HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://:8099/ HTTP/1.0\r\n\r\n' 8099) $(absf 'GET http://:/x HTTP/1.1\r\nHost: strict.test\r\nConnection: close\r\n\r\n' 8099) $(absf 'GET http://strict.test/no-host-probe HTTP/1.1\r\nConnection: close\r\n\r\n' 8099) $(sleep 0.3; grep -c '\[warn\].*no-host-probe' bench/tmp/error.log)"
 ABSP=$(printf 'GET http://abs.example/php/params.php?abs=1 HTTP/1.1\r\nHost: wrong.example\r\nConnection: close\r\n\r\n' | ncq 127.0.0.1 8080)
 absf 'GET http://strict.test/abs-form-probe HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n' 8099 > /dev/null
 sleep 1.3
@@ -1846,7 +1846,7 @@ with ThreadPoolExecutor() as side: print("after-slow=%s after-fast=%s" % tuple(s
 PYT
 )
 check "boundaries: after a slow exchange, a pipelined request's body sent later is drained as a body and the next request answered" "after-slow=ok after-fast=ok" "$afterbody"
-check "boundaries: an unrecognised method is 405 and the line is logged, escaped; a malformed line is 400 and logged" "405 400 yes yes" "$(printf 'GETGET /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(printf 'GET\x01 /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(grep -q "unrecognised method 'GETGET' for /x from 127.0.0.1 (405)" bench/tmp/error.log && echo yes) $(grep -q 'request line did not parse from 127.0.0.1: GET\\x01 /x HTTP/1.1' bench/tmp/error.log && echo yes)"
+check "boundaries: an unrecognised method is 405 and the line is logged, escaped; a malformed line is 400 and logged" "405 400 yes yes" "$(printf 'GETGET /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(printf 'GET\x01 /x HTTP/1.1\r\nHost: localhost\r\n\r\n' | ncq 127.0.0.1 8080 | head -1 | awk '{print $2}') $(grep -q "unrecognised method 'GETGET' for /x from 127.0.0.1 (405)" bench/tmp/error.log && echo yes) $(grep -q 'a request from 127.0.0.1 refused with 400, the method is not a token: GET\\x01 /x HTTP/1.1' bench/tmp/error.log && echo yes)"
 
 # The rendered files are grepped as captured strings, never as `ctl ... | grep -q`: under
 # pipefail the writer's SIGPIPE after grep's early exit fails the check (the sanitizer

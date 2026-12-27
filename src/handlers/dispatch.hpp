@@ -29,6 +29,12 @@ std::string log_text(std::string_view v);
 // for X)" behind a try_files fallback or a directory's index routed as a request for it; "" when `path` is
 // what was asked for. X at most 200 bytes, through log_text when `escaped`. Cold (dispatch_notes.cpp).
 std::string asked_note(const Stream& s, const WorkerState& ws, std::string_view path, bool escaped);
+// Whom an error-log line about a request names: its visitor, or "-" for a path that `site` keeps out of its
+// logs (access_log_exclude_paths). Cold, as the next one.
+std::string client_text(const Stream& s, const SiteConfig* site, WorkerState& ws);
+// The line of a request answered 400 before a site took it: whose it was, why, and `line`, its request line
+// made safe to log.
+std::string refused_text(const Stream& s, const SiteConfig* site, WorkerState& ws, std::string_view why, std::string_view line);
 
 class Dispatcher {
 public:
@@ -76,6 +82,8 @@ private:
     // so a POST to a Laravel route reaches /index.php as nginx would route it; the static
     // handler then answers 405 only if the request resolves to an actual file.
     bool check_method(Stream& s, const LocationConfig& loc, WorkerState& ws);
+    // 400 for a request that parsed and that no site can take, the reason in the error log.
+    void bad_request(Stream& s, const SiteConfig* site, WorkerState& ws, std::string_view why);
     void redirect_https(Stream& s, const SiteConfig& site, WorkerState& ws);
     void note_scheme_missing(const Stream& s, const SiteConfig& site, WorkerState& ws);
     bool redirect_host(Stream& s, const SiteConfig& site, WorkerState& ws);

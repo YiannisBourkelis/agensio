@@ -26,6 +26,10 @@ Rows, each over HTTP/1.1, HTTP/2 (h2c) and HTTP/3 when aioquic is installed:
 - error-log: behind a trusted proxy, the error log's line for a refused body and for an unknown method names the
   visitor the access log names, the proxy on a site that does not trust it, and no one for a path the site keeps out
   of its logs. Until 0.1.0-alpha.173 it named the proxy.
+- reason: the error log says why a request got its 400, over HTTP/1.1 for a head that does not parse and over each
+  protocol for one the routing refuses (no Host, an address that leaves the root), with the visitor as above. Before
+  0.1.0-alpha.174 HTTP/1.1 said "request line did not parse" whatever was wrong, with the address also for a path the
+  site keeps out of its logs, and the routing's had no line.
 
 Run inside the Linux devbox: python3 tests/refused-request-log.py BINARY
 """
@@ -232,6 +236,29 @@ def error_log(proto):
     return seen == want
 
 
+def reason(proto):
+    before = len(lines("error.log"))
+    want = []
+    if proto is H1:
+        for head, line in (
+                (b"GET /x HTTP/1.1\r\nHost: one.test:@evil.test\r\n", "127.0.0.1 refused with 400, the Host is not a host and a port: GET /x HTTP/1.1"),
+                (b"GET /open HTTP/1.1\r\nHost: one.test\r\nx bad: 1\r\n", "127.0.0.1 refused with 400, a character that a header field's name cannot have: GET /open HTTP/1.1"),
+                (b"GET /private/x HTTP/1.1\r\nHost: one.test\r\nx bad: 1\r\n", "- refused with 400, a character that a header field's name cannot have: GET /private/x HTTP/1.1"),
+                (b"GET /a\\b HTTP/1.1\r\nHost: one.test\r\n", "127.0.0.1 refused with 400, a control character, a '#' or a backslash in the address: GET /a\\x5cb HTTP/1.1"),
+                (b"GET /x?q=1 HTTP/1.1\r\nX-Forwarded-For: 203.0.113.88\r\n", "203.0.113.88 refused with 400, no Host: GET /x")):
+            with socket.create_connection(("127.0.0.1", PLAIN_PORT)) as s:
+                s.sendall(head + b"\r\n")
+                s.settimeout(3)
+                want.append(line if s.recv(65536).startswith(b"HTTP/1.1 400 ") else "no 400 for %s" % head)
+    got = proto(0).get([(b"x-forwarded-for", OTHER)], path=b"/../x?q=1")
+    want.append("203.0.113.88 refused with 400, the address is no path, leaves the root or has a broken escape: GET /../x")
+    logged(0)  # its access-log line is written before the next row counts them
+    seen = [m.group(1) for line in lines("error.log")[before:] if (m := re.search(r"a request from (.* refused with 400, .*)", line.decode()))]
+    ok = got == "400" and seen == want
+    print("%-4s %s reason%s" % ("ok" if ok else "FAIL", proto.__name__.lower(), "" if ok else ": answer %s, the error log has %s, expected %s" % (got, seen, want)))
+    return ok
+
+
 def own_fields():
     everyone, own = len(lines()), len(lines("one.log"))
     c = H3(0)
@@ -286,6 +313,7 @@ def main():
             failed += not row("too-large-own-list", proto, [FORWARDED, TOO_LARGE], [(b"127.0.0.1", "200"), (b"127.0.0.1", "413")], OWN_LIST)
             failed += not own_site(proto)
             failed += not error_log(proto)
+            failed += not reason(proto)
         if HAVE_H3:
             failed += not own_fields()
         else:

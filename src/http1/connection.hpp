@@ -811,7 +811,7 @@ private:
                 do_read();
                 return;
             case ParseStatus::bad_request:
-                log_bad_request_line();
+                log_bad_request();
                 fail_request(400);
                 return;
             case ParseStatus::version_not_supported:
@@ -1242,13 +1242,15 @@ private:
     }
 
     // Protocol-level error: answer, drop whatever is buffered, close.
-    // The first line of a request that did not parse, hex-escaped and capped, so a
-    // corrupted line is told apart from a client's odd choice (and a bug like the one
-    // settle_read fixes is diagnosed from the log rather than suspected).
-    void log_bad_request_line() {
+    // A request that did not parse: why, and its first line hex-escaped and capped, so a corrupted line is told
+    // apart from a client's odd choice (and a bug like the one settle_read fixes is diagnosed from the log rather
+    // than suspected). The site is the one whose access log has the request's line.
+    void log_bad_request() {
         if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn)) {
             fill_connection_info();
-            log->warn("request line did not parse from " + remote_ + ": " + escape_line(std::string_view(in_.data(), in_len_)));
+            const Request& req = stream_->request;
+            log->warn(refused_text(*stream_, listener_->router.site(req.host), worker_.state, req.refused,
+                                   escape_line(std::string_view(in_.data(), in_len_))));
         }
     }
     // A body above the site's limit, in the error log with the fix (config.hpp).

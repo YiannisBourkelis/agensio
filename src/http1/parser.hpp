@@ -12,7 +12,7 @@ namespace agensio {
 enum class ParseStatus {
     complete,               // Request filled, Request::length bytes consumed
     incomplete,             // need more data
-    bad_request,            // malformed; respond 400 and close
+    bad_request,            // malformed, Request::refused says how; respond 400 and close
     version_not_supported,  // HTTP major version != 1
     too_many_headers,       // more than kMaxHeaderCount fields; respond 431 and close
     unsupported_transfer_encoding,  // a coding other than a lone "chunked"; respond 501 and close

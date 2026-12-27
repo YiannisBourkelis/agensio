@@ -363,6 +363,20 @@ static void test_security_parser() {
     CHECK(!fields::valid_host(std::string_view("[::1\0]", 6)) && !fields::valid_host("[" + std::string(500, '1') + "]"));  // as HTTP/2 may carry them
     CHECK(fields::valid_host(""));  // an empty Host is a valid one (RFC 9112 3.2); an empty target host is not
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Fold: 1\r\n continued\r\n\r\n") == ParseStatus::bad_request);
+    // Each 400 has its reason for the error log; before 0.1.0-alpha.174 every one "did not parse" (the alpha.173 report, F2).
+    const auto why = [&](std::string_view head) { return st(std::string(head) + "\r\n\r\n") == ParseStatus::bad_request ? std::string_view(r.refused) : std::string_view(); };
+    CHECK(why("GET") == "not a request line" && why("G(T / HTTP/1.1") == "the method is not a token");
+    CHECK(why("GET /a#b HTTP/1.1") == "a control character, a '#' or a backslash in the address");
+    CHECK(why("GET /a b HTTP/1.1") == "no HTTP version after the address, or a space in the address");
+    CHECK(why("GET / HTTP/1.1\r\nHost: a:b") == "the Host is not a host and a port" && why("GET / HTTP/1.1\r\nHost: a\r\nHost: a") == "a second Host");
+    CHECK(why("GET / HTTP/1.1\r\nX-A: 1\r\n 2") == "a header field continued on the next line" && why("GET / HTTP/1.1\r\nX") == "a header field without a name or a colon");
+    CHECK(why("GET / HTTP/1.1\r\nX-A : 1") == "a character that a header field's name cannot have");
+    CHECK(why("GET / HTTP/1.1\r\nX-A: a\rb") == "a carriage return inside a header field" && why("GET / HTTP/1.1\r\nX-A: a\x01") == "a control character in a header field's value");
+    CHECK(why("GET / HTTP/1.1\r\nContent-Length: 1x") == "a Content-Length that is no number");
+    CHECK(why("GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2") == "two Content-Lengths that differ");
+    CHECK(why("GET / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked") == "Content-Length and Transfer-Encoding together");
+    CHECK(why("GET / HTTP/1.0\r\nTransfer-Encoding: chunked") == "Transfer-Encoding in HTTP/1.0");
+    CHECK(why("GET http://u@a/ HTTP/1.1\r\nHost: a") == "no host and port, or no path, in the address");
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Bare: a\rb\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Ctl: a\x01b\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Tab: a\tb\r\n\r\n") == ParseStatus::complete);

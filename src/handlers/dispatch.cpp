@@ -9,7 +9,6 @@
 #include "core/access.hpp"
 #include "core/compress_exclude.hpp"
 #include "core/forwarded.hpp"
-#include "core/log_exclude.hpp"
 #include "core/redirect.hpp"
 #include "core/refuse.hpp"
 #include "core/site_notices.hpp"
@@ -523,7 +522,7 @@ void Dispatcher::redirect_https(Stream& s, const SiteConfig& site, WorkerState& 
     std::string_view host, port;
     split_host(req.host.empty() ? std::string_view(site.server_names.front()) : req.host, host, port);
     if (host.empty() || host == "*") {
-        static_.error(s, 400, false);
+        bad_request(s, &site, ws, "no Host to send to HTTPS");
         return;
     }
     const std::string* listed = listed_name(site, host);
@@ -610,7 +609,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
     // Bodies on requests nobody reads are drained by the connection after the response
     // (nginx behaviour); oversize bodies were already refused with 413 before we ran.
     if (req.version_minor == 1 && req.host.empty()) {
-        static_.error(s, 400, false);
+        bad_request(s, router.site(req.host), ws, "no Host");
         return nullptr;
     }
     // On TLS the connection is authoritative only for the names of the certificate it
@@ -629,12 +628,12 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
         return nullptr;
     }
     if (!normalize_target(req.target, ws.path, &ws.encoded_separator, &ws.dot_segment)) {
-        static_.error(s, 400, false);
+        bad_request(s, router.site(req.host), ws, "the address is no path, leaves the root or has a broken escape");
         return nullptr;
     }
 #ifdef _WIN32
     if (!windows_path_ok(ws.path)) {
-        static_.error(s, 400, false);
+        bad_request(s, router.site(req.host), ws, "the address is no path on this system");
         return nullptr;
     }
 #endif
@@ -799,15 +798,7 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
             if (c >= 0x20 && c < 0x7f && c != '\\') line.push_back(static_cast<char>(c));
             else { char h[5]; std::snprintf(h, sizeof h, "\\x%02x", c); line += h; }
         }
-        // The peer as the connection knows it: HTTP/1 fills remote_address on need, and on a server
-        // without trusted_proxies nothing had asked yet, so the line said "from  (405)". No client
-        // address for a path the site keeps out of its logs (access_log_exclude_paths).
-        const bool unlogged = log_exclude::excluded(static_cast<const SiteConfig*>(ws.site), req.target, ws.log_path);
-        const std::string from = unlogged ? std::string("-")
-                                 : !s.conn.remote_address.empty() ? std::string(s.conn.remote_address)
-                                 : s.conn.peer ? s.conn.peer->peer_ip().to_string()
-                                               : std::string("-");
-        log_->warn("unrecognised method '" + line + "' for " + std::string(req.target) + " from " + std::string(visitor(s.conn, from)) + " (405)");
+        log_->warn("unrecognised method '" + line + "' for " + std::string(req.target) + " from " + client_text(s, static_cast<const SiteConfig*>(ws.site), ws) + " (405)");
     }
     static_.error(s, 405, req.keep_alive, loc.allow);
     return false;

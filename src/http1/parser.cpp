@@ -77,6 +77,12 @@ Absolute absolute_form(Request& out, std::size_t host_index) noexcept {
     return Absolute::done;
 }
 
+// 400, with the reason for the error log.
+[[gnu::cold]] ParseStatus bad(Request& out, const char* why) noexcept {
+    out.refused = why;
+    return ParseStatus::bad_request;
+}
+
 }  // namespace
 
 bool iequals(std::string_view a, std::string_view b) noexcept {
@@ -111,20 +117,20 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
 
     // request-line = method SP request-target SP HTTP-version
     std::size_t sp1 = line.find(' ');
-    if (sp1 == std::string_view::npos || sp1 == 0) return ParseStatus::bad_request;
+    if (sp1 == std::string_view::npos || sp1 == 0) return bad(out, "not a request line");
     std::size_t sp2 = line.find(' ', sp1 + 1);
-    if (sp2 == std::string_view::npos || sp2 == sp1 + 1) return ParseStatus::bad_request;
+    if (sp2 == std::string_view::npos || sp2 == sp1 + 1) return bad(out, "not a request line");
 
     out.method_name = slice(line, 0, sp1);
     for (unsigned char c : out.method_name)
-        if (!fields::is_tchar(c)) return ParseStatus::bad_request;
+        if (!fields::is_tchar(c)) return bad(out, "the method is not a token");
     if (!parse_method(out.method_name, out.method)) out.method = Method::other;
 
     out.target = slice(line, sp1 + 1, sp2 - sp1 - 1);
-    if (!fields::valid_target(out.target)) return ParseStatus::bad_request;
+    if (!fields::valid_target(out.target)) return bad(out, "a control character, a '#' or a backslash in the address");
 
     std::string_view version = slice(line, sp2 + 1);
-    if (version.size() != 8 || slice(version, 0, 5) != "HTTP/" || version[6] != '.') return ParseStatus::bad_request;
+    if (version.size() != 8 || slice(version, 0, 5) != "HTTP/" || version[6] != '.') return bad(out, "no HTTP version after the address, or a space in the address");
     if (version[5] != '1') return ParseStatus::version_not_supported;
     if (version[7] == '1') out.version_minor = 1;
     else if (version[7] == '0') out.version_minor = 0;
@@ -142,18 +148,18 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
         if (++header_count > kMaxHeaderCount) return ParseStatus::too_many_headers;
 
         // obs-fold (RFC 9112 5.2) and bare CR (RFC 9112 2.2) are rejected outright.
-        if (line[0] == ' ' || line[0] == '\t') return ParseStatus::bad_request;
-        if (std::memchr(line.data(), '\r', line.size()) != nullptr) return ParseStatus::bad_request;
+        if (line[0] == ' ' || line[0] == '\t') return bad(out, "a header field continued on the next line");
+        if (std::memchr(line.data(), '\r', line.size()) != nullptr) return bad(out, "a carriage return inside a header field");
 
         std::size_t colon = line.find(':');
-        if (colon == std::string_view::npos || colon == 0) return ParseStatus::bad_request;
+        if (colon == std::string_view::npos || colon == 0) return bad(out, "a header field without a name or a colon");
         std::string_view name = slice(line, 0, colon);
         for (unsigned char c : name)
-            if (!fields::is_tchar(c)) return ParseStatus::bad_request;  // also rejects whitespace before the colon
+            if (!fields::is_tchar(c)) return bad(out, "a character that a header field's name cannot have");  // also rejects whitespace before the colon
         std::string_view value = trim(slice(line, colon + 1));
         if (!out.headers.add(name, value)) return ParseStatus::too_many_headers;
         for (unsigned char c : value)
-            if ((c < 0x20 && c != '\t') || c == 0x7f) return ParseStatus::bad_request;  // field-value: no CTLs
+            if ((c < 0x20 && c != '\t') || c == 0x7f) return bad(out, "a control character in a header field's value");  // field-value: no CTLs
 
         switch (lower(name[0])) {
             case 'a':
@@ -161,9 +167,9 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
                 break;
             case 'h':
                 if (iequals(name, "host")) {
-                    if (seen_host) return ParseStatus::bad_request;  // RFC 9112 3.2: exactly one Host
+                    if (seen_host) return bad(out, "a second Host");  // RFC 9112 3.2: exactly one Host
                     seen_host = true;
-                    if (!fields::valid_host(value)) return ParseStatus::bad_request;
+                    if (!fields::valid_host(value)) return bad(out, "the Host is not a host and a port");
                     host_index = out.headers.size() - 1;
                     out.host = value;
                 }
@@ -171,21 +177,21 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
             case 'c':
                 if (iequals(name, "connection")) out.connection = value;
                 else if (iequals(name, "content-length")) {
-                    if (value.empty() || value.size() > kMaxContentLengthDigits) return ParseStatus::bad_request;
+                    if (value.empty() || value.size() > kMaxContentLengthDigits) return bad(out, "a Content-Length that is no number");
                     bool nonzero = false;
                     for (unsigned char c : value) {
-                        if (c < '0' || c > '9') return ParseStatus::bad_request;
+                        if (c < '0' || c > '9') return bad(out, "a Content-Length that is no number");
                         if (c != '0') nonzero = true;
                     }
                     // Duplicates are only tolerated when identical (RFC 9110 8.6).
-                    if (seen_content_length && value != content_length) return ParseStatus::bad_request;
+                    if (seen_content_length && value != content_length) return bad(out, "two Content-Lengths that differ");
                     seen_content_length = true;
                     content_length = value;
                     if (nonzero) {
                         out.has_body = true;
                         auto r = std::from_chars(value.data(), value.data() + value.size(), out.content_length);
                         if (r.ec != std::errc() || r.ptr != value.data() + value.size())
-                            return ParseStatus::bad_request;
+                            return bad(out, "a Content-Length that is no number");
                     }
                 }
                 break;
@@ -205,8 +211,8 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
                 break;
             case 't':
                 if (iequals(name, "transfer-encoding")) {
-                    if (out.version_minor == 0) return ParseStatus::bad_request;  // not defined for HTTP/1.0
-                    if (seen_transfer_encoding) return ParseStatus::bad_request;
+                    if (out.version_minor == 0) return bad(out, "Transfer-Encoding in HTTP/1.0");  // not defined for HTTP/1.0
+                    if (seen_transfer_encoding) return bad(out, "a second Transfer-Encoding");
                     seen_transfer_encoding = true;
                     // Only a lone "chunked" is implemented; anything else (gzip, "chunked, x",
                     // "x, chunked") is 501 (RFC 9112 6.1), never silently accepted.
@@ -220,12 +226,12 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
         }
     }
     // Both framing headers present is the request-smuggling signature (RFC 9112 6.1).
-    if (seen_content_length && seen_transfer_encoding) return ParseStatus::bad_request;
+    if (seen_content_length && seen_transfer_encoding) return bad(out, "Content-Length and Transfer-Encoding together");
     if (out.target[0] != '/') {  // the absolute-form (one test on the hot path: origin-form starts with '/')
         switch (absolute_form(out, host_index)) {
             case Absolute::other: break;
             case Absolute::done: break;
-            case Absolute::bad: return ParseStatus::bad_request;
+            case Absolute::bad: return bad(out, "no host and port, or no path, in the address");
             case Absolute::full: return ParseStatus::too_many_headers;
         }
     }

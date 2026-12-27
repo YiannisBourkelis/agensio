@@ -239,7 +239,7 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   Both are templates over the plain/TLS socket type.
 - `handlers/`: `dispatch` (`Dispatcher`: request prologue, site/location routing, method
   policy; the connection drives the hop loop because handlers may finish asynchronously;
-  `dispatch_notes.cpp`, the error-log lines' note of the address asked for, cold, kept out of the
+  `dispatch_notes.cpp`, the error-log lines' note of the address asked for, whom they name and why a request got its 400, cold, kept out of the
   routing code's file), `static` (`StaticHandler`: cache, files, try_files, policies), `fastcgi` (`FcgiHandler`:
   params from a prebuilt per-location block plus a per-request tail; its exchange, like CGI's, is made
   before the request body is collected, as the proxy's always was, so the connection holds it and a
