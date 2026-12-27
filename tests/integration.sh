@@ -4275,7 +4275,7 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
     # Trailers that come after the answer are as valid as any (RFC 9114 4.1): before 0.1.0-alpha.174 they
     # were decoded with what the answer had left in their memory, and ended the connection.
     python3 tests/h3-field-sections.py "$BIN" > bench/tmp/h3-field-sections.log 2>&1
-    check "$p field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; the connection serves on" \
+    check "$p field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
       "all rows passed" "$(tail -1 bench/tmp/h3-field-sections.log)"
     grep FAIL bench/tmp/h3-field-sections.log || true
     # An upload that stops arriving is answered 408 after body_timeout (RFC 9114 4.1.1), as HTTP/1.1

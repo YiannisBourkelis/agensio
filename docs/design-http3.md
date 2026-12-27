@@ -704,8 +704,11 @@ above the insert count waits for the encoder stream, the stream marked blocked, 
 16 of them (the setting we sent; a seventeenth is QPACK_DECOMPRESSION_FAILED), each
 holding at most `max_header_size` of encoded section; our decoder stream carries Section
 Acknowledgement for every section decoded with dynamic references, Insert Count
-Increment otherwise, and Stream Cancellation when a stream is reset with a section
-pending. Decoding runs into the connection's scratch with the exact-size copy per stream
+Increment otherwise, and Stream Cancellation when the client resets a request before its end
+or the server reads no more of one (`Http3Connection::abandon_sections`, RFC 9204 2.2.2.2:
+a section never decoded would keep the entries it refers to in the client's table; until
+0.1.0-alpha.174 only for a stream reset with a section waiting). Decoding runs into the
+connection's scratch with the exact-size copy per stream
 and the list-size budget stopping at the first byte over `max_header_size`, as HPACK's.
 `fuzz_qpack` decodes every input with nghttp3's decoder too when `libnghttp3-dev` is
 present at build time and compares the fields, as `fuzz_hpack` does with nghttp2.

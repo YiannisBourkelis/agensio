@@ -210,6 +210,7 @@ public:
         }
         if (s.pending_handler) deliver_error(s, asio::error::operation_aborted);
         s.body_done = true;
+        if (!q.fin_delivered) abandon_sections(s);
         q.fin_delivered = true;
         if (!q.send_done && !q.reset_sent) quic_.stream_reset(q, err::request_cancelled);
         maybe_close(s);
@@ -381,6 +382,7 @@ private:
                     if (len > live_->max_header_size) {
                         if (!s.headers_done) return refuse_header_section(s);
                         s.frame_type = ~std::uint64_t{0};  // oversized trailers: skipped, not decoded
+                        abandon_sections(s);
                     } else if (s.headers_done) {
                         s.trailers = true;  // decoded and discarded, so the QPACK state and the acknowledgements stay in step
                     }
@@ -579,6 +581,16 @@ private:
         s.trailers = false;
         if (r == qpack::Decoder::Result::malformed) return connection_error(err::qpack_decompression_failed, "QPACK error in the trailers");
         if (required) acknowledge_section(s.q.id, required);
+    }
+
+    // The rest of the request is not read: a section of it still to come, or waiting for the encoder stream,
+    // is never decoded, and the client's encoder is told, which until then may not drop the table entries
+    // the section refers to (RFC 9204 2.2.2.2, 4.4.2). Until 0.1.0-alpha.174 only a waiting one's was.
+    [[gnu::cold]] void abandon_sections(H3Stream& s) {
+        if (s.blocked) std::erase(blocked_, &s);
+        s.blocked = false;
+        decoder_.stream_cancelled(s.q.id, qdec_.q.head);
+        decoder_dirty_ = true;
     }
 
     void acknowledge_section(std::uint64_t stream_id, std::uint64_t required) {
@@ -873,6 +885,7 @@ private:
     // waits for the client, so it is always asked.
     void stop_reading(H3Stream& s, std::uint64_t code) {
         quic::QuicStream& q = s.q;
+        if (!q.read_stopped && !q.fin_delivered) abandon_sections(s);
         if (!q.at_end() && !q.reset_received) quic_.stream_stop_sending(q, code);
         quic_.stream_stop_reading(q);
         if (q.at_end() || q.reset_received) q.fin_delivered = true;
@@ -1324,12 +1337,6 @@ private:
         }
         if (s.pending_handler) deliver_error(s, asio::error::operation_aborted);
         if (s.kind == H3Stream::Kind::request && s.headers_done) log_request(s);
-        if (s.blocked) {  // the encoder learns that the section was never processed (RFC 9204 4.4.2)
-            for (std::size_t i = 0; i < blocked_.size();)
-                if (blocked_[i] == &s) blocked_.erase(blocked_.begin() + static_cast<std::ptrdiff_t>(i)); else ++i;
-            decoder_.stream_cancelled(s.q.id, qdec_.q.head);
-            decoder_dirty_ = true;
-        }
         if (&s == peer_control_) peer_control_ = nullptr;
         if (&s == peer_qenc_) peer_qenc_ = nullptr;
         if (&s == peer_qdec_) peer_qdec_ = nullptr;

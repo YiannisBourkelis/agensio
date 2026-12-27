@@ -33,6 +33,11 @@
   example with a `403` or a `405`, it mixed them up with a part of its own answer, and after a few such requests it
   closed the whole connection with the error `QPACK error in the trailers`. The request was a valid one (RFC 9114
   4.1). Browsers send no trailers, and only the connection of the client that sent them was affected. HTTP/2 was right.
+- **HTTP/3: the client is told when the server stops reading its request.** Client and server compress headers over
+  HTTP/3 with a shared table, and the client may drop an entry only once the server has said that it needs it no
+  more. For a request that was refused before it was read to its end, or that the client cancelled, the server did
+  not say so, as RFC 9204 2.2.2.2 asks. At worst the client's headers were compressed a little less well on that
+  connection. Now it does. Nothing changes in the configuration or in the answers.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

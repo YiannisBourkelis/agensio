@@ -5,7 +5,10 @@ RFC 9114 4.1: a request is its header section, its content and "optionally, the 
 sent as a single HEADERS frame", and "A server can send a complete response prior to the client sending an
 entire request". The trailers after such an answer are as valid as any: QPACK_DECOMPRESSION_FAILED, a
 connection error, is for a section the decoder "failed to interpret" (RFC 9204 6), and a section with
-references to the dynamic table is acknowledged once it is decoded (2.2.2.1).
+references to the dynamic table is acknowledged once it is decoded (2.2.2.1). One that is never decoded is
+cancelled, "When an endpoint receives a stream reset before the end of a stream or before all encoded field
+sections are processed on that stream, or when it abandons reading of a stream" (2.2.2.2): until then the
+client may not drop the entries it refers to.
 
 One single-worker server over QUIC (h3-body-credit.py's). The client encodes its sections by hand, so that
 what it sends and what it is owed on the decoder stream are known to the byte. Each row on a connection of
@@ -14,6 +17,8 @@ its own, which must still answer afterwards:
 - with-body: the same with the trailers right behind the body.
 - waiting: a POST to /private with a wrong password, without a body, whose trailers refer to a table entry that
   has not come; the 401 is made meanwhile, then the entry comes: the trailers are decoded and acknowledged.
+- cancelled: requests the server reads no further, for each of its reasons: one Stream Cancellation each.
+- read-whole: requests it reads to their end, answered before and after that: nothing to cancel.
 
 usage: python3 tests/h3-field-sections.py BINARY [--rows a,b]
 Requires aioquic and openssl. Exit 1 on any failed row.
@@ -139,7 +144,58 @@ def waiting(c):
     return said(c, [("acknowledged", sid)])
 
 
-ROWS = {"after-answer": after_answer, "with-body": with_body, "waiting": waiting}
+def cancelled(c):
+    """Every request the server gives up, by why: the answer, if it gets one."""
+    def form(sid):  # whole, and never read: its password is wrong
+        c.h3.send_data(sid, b"a=1", end_stream=True)
+
+    def upload(sid):  # refused; more of it comes than the server drains
+        c.h3.send_data(sid, bytes(512 * 1024), end_stream=True)
+
+    def reset(sid):  # by the client, halfway through its body
+        c.h3.send_data(sid, b"a=1", end_stream=False)
+        c.pump(0.05)
+        c.quic.reset_stream(sid, credit.H3_REQUEST_CANCELLED)
+
+    def reset_waiting(sid):  # by the client, its trailers waiting for a table entry
+        c.quic.send_stream_data(sid, TRAILERS, False)
+        c.pump(0.05)
+        c.quic.reset_stream(sid, credit.H3_REQUEST_CANCELLED)
+
+    def long_trailers(sid):  # over max_header_size (16 KB): skipped, never decoded
+        c.quic.send_stream_data(sid, encode_frame(FrameType.HEADERS, bytes(20000)), True)
+
+    for path, rest, status in (("/private/form", form, 401), ("/denied", upload, 403), ("/upload", reset, None),
+                               ("/slow/form", reset_waiting, None), ("/denied", long_trailers, 403)):
+        c.encoder.said.clear()
+        sid = c.open("POST", path, [credit.login(b"no")])
+        rest(sid)
+        got = c.answer(sid, timeout=5.0 if status else 0.3)
+        c.pump(0.2)
+        if c.terminated or got != status:
+            return f"{rest.__name__}: {cut(c) or f'answered {got}, not {status}'}"
+        if fail := said(c, [("cancelled", sid)]):
+            return f"{rest.__name__}: {fail}"
+    c.encoder.said.clear()
+    sid = c.quic.get_next_available_stream_id()  # a header section over max_header_size: 431, nothing of it decoded
+    c.quic.send_stream_data(sid, encode_frame(FrameType.HEADERS, bytes(20000)), True)
+    got = c.answer(sid)
+    c.pump(0.2)
+    return said(c, [("cancelled", sid)]) if got == 431 else cut(c) or f"a long head was answered {got}, not 431"
+
+
+def read_whole(c):
+    for method, path, body, status in (("GET", "/", b"", 200), ("POST", "/upload", b"a=1", 200), ("POST", "/denied", b"a=1", 403)):
+        sid = c.open(method, path, [(b"content-length", b"%d" % len(body))] if body else [], end_stream=not body)
+        if body:
+            c.h3.send_data(sid, body, end_stream=True)
+        if (got := c.answer(sid)) != status:
+            return cut(c) or f"{method} {path} was answered {got}, not {status}"
+    c.pump(0.2)
+    return said(c, [])
+
+
+ROWS = {"after-answer": after_answer, "with-body": with_body, "waiting": waiting, "cancelled": cancelled, "read-whole": read_whole}
 
 
 def main():
