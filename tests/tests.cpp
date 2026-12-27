@@ -20738,6 +20738,30 @@ static void test_request_assembly_cookies() {
         const bool ok = assemble(f, req, cookie, seen, arena);
         CHECK(ok && req.headers.get("cookie") == "a=1" && req.headers.get("cookie").data() >= arena.data() && req.headers.get("cookie").data() < arena.data() + arena.size());
     }
+    // A refused request is named by what was valid of it, for its log line and its site's log (the test VPS's
+    // report on 0.1.0-alpha.172, F1): nothing was filled until alpha.173. HEAD is known, so its 431 has no body
+    // (RFC 9110 9.3.2).
+    auto refused = [&](std::vector<std::pair<std::string, std::string>> f, http::Assembled as, Method method, std::string_view line, std::string_view host) {
+        Request req;
+        std::string cookie;
+        http::RequestSeen seen;
+        (void)assemble(f, req, cookie, seen, arena);
+        bool known = false;
+        std::uint64_t len = 0;
+        return http::finish_request(seen, req, cookie, "HTTP/2.0", known, len) == as && req.method == method &&
+               std::string(req.method_name) + " " + std::string(req.target) == line && req.host == host;
+    };
+    {
+        auto f = base;
+        f[0].second = "HEAD", f[2].second = "/x?y=1", f.push_back({"x bad", "1"});
+        CHECK(refused(f, http::Assembled::malformed, Method::head, "HEAD /x?y=1", "a.test"));
+        f.pop_back();
+        for (int i = 0; i < 130; ++i) f.push_back({"x-f" + std::to_string(i), "1"});
+        CHECK(refused(f, http::Assembled::overflow, Method::head, "HEAD /x?y=1", "a.test"));
+        CHECK(refused({{":method", "GET"}, {":scheme", "https"}, {":path", "/x"}, {"host", "b.test"}, {"a b", "1"}}, http::Assembled::malformed, Method::get, "GET /x", "b.test"));
+        CHECK(refused({{":method", "GET"}, {":scheme", "https"}, {":path", "/a b"}, {":authority", "a.test"}}, http::Assembled::malformed, Method::get, " ", "a.test"));
+        CHECK(refused({{":method", "G T"}, {":scheme", "https"}, {":path", "/x"}, {":authority", "a@b"}}, http::Assembled::malformed, Method::other, " /x", ""));
+    }
     {   // 150 crumbs: one field, never the 100-field limit
         auto f = base;
         std::string want;

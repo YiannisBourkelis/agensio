@@ -901,11 +901,13 @@ private:
         s.arena.assign(scratch);  // the capacity a pooled stream keeps is what its requests need
         req.headers.rebase(scratch.data(), scratch.size(), s.arena.data());
         seen.rebase(scratch.data(), scratch.size(), s.arena.data());
-        if (seen.overflow) return fail_stream(s, 431);
         switch (http::finish_request(seen, req, s.cookie, "HTTP/2.0", s.length_known, s.content_length)) {
             case http::Assembled::ok: break;
             case http::Assembled::malformed: return stream_error(s, ErrorCode::protocol_error, seen.reason);
             case http::Assembled::bad_content_length: return stream_error(s, ErrorCode::protocol_error, "content-length not a number");
+            case http::Assembled::overflow:
+                s.site = listener_->router.site(req.host);  // its log, and whether a line may name the client (remote_for)
+                return fail_stream(s, 431);
         }
         if (block_end_stream_) {
             s.state = StreamState::half_closed_remote;

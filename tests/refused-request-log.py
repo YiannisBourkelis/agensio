@@ -15,9 +15,14 @@ Rows, each over HTTP/1.1, HTTP/2 (h2c) and HTTP/3 when aioquic is installed:
 - after-forwarded: behind a trusted proxy, a request of the client 203.0.113.77 is answered, then one is
   refused on the same connection. Until 0.1.0-alpha.172 the second line had the first one's client, a
   visitor who never sent it (HTTP/2 and HTTP/3: with its first byte overwritten).
-- own-site: a content-length that is no number (400; HTTP/2 and HTTP/3 reset the stream) to a site with a log of its own
-  has its line there, and none anywhere for a path that site keeps out of its log. Until 0.1.0-alpha.172 both
-  went to the log of the listener's default site, and HTTP/2 wrote no line at all.
+- own-site: requests to a site with a log of its own have their line there, with the method, the path and the host as
+  over HTTP/1.1, and none anywhere for a path that site keeps out of its log. A content-length that is no number and
+  a field name with a space (400; HTTP/2 and HTTP/3 reset the stream), and too many fields (431). Until
+  0.1.0-alpha.172 all of them went to the log of the listener's default site, and HTTP/2 wrote no line for a 400.
+  Until 0.1.0-alpha.173 the last two still did over HTTP/2 and HTTP/3, as `-:443 ... "-" 400`.
+- own-fields (HTTP/3): a head over max_header_size once decoded (431), whose answer is acknowledged only after another
+  request: its line is in the named site's log with its own User-Agent. Until 0.1.0-alpha.173 it was in the default
+  site's, and its User-Agent was read from the buffer the next request had been decoded into.
 
 Run inside the Linux devbox: python3 tests/refused-request-log.py BINARY
 """
@@ -52,6 +57,8 @@ OTHER = b"203.0.113.88"
 FORWARDED = [(b"x-forwarded-for", CLIENT)]
 TOO_LARGE = [(b"x-forwarded-for", OTHER), (b"content-length", b"50000000")]  # the body itself is never sent
 MANY = [(b"x-f%d" % i, b"1") for i in range(130)]  # over the 100 fields a request may have: 431
+HUGE = [(b"x-f%d" % i, b"1") for i in range(440)]  # over max_header_size decoded (32 bytes a field, RFC 9114 4.2.2), 4 KB on the wire
+REFUSED = [("content-length", [(b"content-length", b"abc")], "400"), ("bad-name", [(b"x bad", b"1")], "400"), ("many", MANY, "431")]
 
 
 class H1:
@@ -75,7 +82,8 @@ class H2:
     def __init__(self, own):
         self.s = socket.create_connection(("127.0.0.1", PLAIN_PORT + own))
         self.s.settimeout(3)
-        self.c = h2.connection.H2Connection(config=h2.config.H2Configuration(client_side=True, header_encoding=None))
+        self.c = h2.connection.H2Connection(config=h2.config.H2Configuration(
+            client_side=True, header_encoding=None, validate_outbound_headers=False, normalize_outbound_headers=False))
         self.c.initiate_connection()
 
     def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
@@ -112,9 +120,16 @@ class H3:
         self.sock.settimeout(0.05)
         self.quic.connect(("127.0.0.1", TLS_PORT + own), time.monotonic())
 
-    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
+    def send(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
+        """The request alone: the answer is neither read nor acknowledged before the next get()."""
         sid = self.quic.get_next_available_stream_id()
         self.h3.send_headers(sid, [(b":method", b"GET"), (b":scheme", b"https"), (b":path", path), (b":authority", host)] + fields, end_stream=ended)
+        for data, addr in self.quic.datagrams_to_send(time.monotonic()):
+            self.sock.sendto(data, addr)
+        return sid
+
+    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
+        sid = self.send(fields, ended, host, path)
         status, end = "no answer", time.monotonic() + 5
         while time.monotonic() < end:
             for data, addr in self.quic.datagrams_to_send(time.monotonic()):
@@ -175,11 +190,34 @@ def row(name, proto, requests, want, own=0):
 def own_site(proto):
     """The third site's own log, one.log, and the paths below /private/ it leaves out."""
     everyone, own = len(lines()), len(lines("one.log"))
-    got = [proto(0).get([(b"content-length", b"abc")], host=b"one.test", path=path) for path in (b"/open", b"/private/x")]
-    seen, elsewhere = logged(own, "one.log"), lines()[everyone:]
-    said = "400" if proto is H1 else "reset"
-    ok = got == [said, said] and seen == [(b"127.0.0.1", "400")] and not elsewhere
-    print("%-4s %s own-site%s" % ("ok" if ok else "FAIL", proto.__name__.lower(), "" if ok else ": answers %s; its own log %s; the default site's %s" % (got, seen, elsewhere)))
+    got = [proto(0).get(fields, host=b"one.test", path=path) for _, fields, _ in REFUSED for path in (b"/open", b"/private/x")]
+    logged(own, "one.log")
+    problems = []
+    want = [status if proto is H1 or status == "431" else "reset" for _, _, status in REFUSED for _ in range(2)]
+    if got != want:
+        problems.append("answers %s, expected %s" % (got, want))
+    port, version = (TLS_PORT, "HTTP/3.0") if proto is H3 else (PLAIN_PORT, "HTTP/2.0" if proto is H2 else "HTTP/1.1")
+    want = ['one.test:%d 127.0.0.1 "GET /open %s" %s' % (port, version, status) for _, _, status in REFUSED]
+    seen = [re.sub(r' - \S+ \[[^\]]*\]|(" \d+) .*', r"\1", line.decode()) for line in lines("one.log")[own:]]
+    if seen != want:
+        problems.append("its own log has %s, expected %s" % (seen, want))
+    if elsewhere := lines()[everyone:]:
+        problems.append("the default site's has %s" % elsewhere)
+    print("%-4s %s own-site%s" % ("ok" if not problems else "FAIL", proto.__name__.lower(), ": " + "; ".join(problems) if problems else ""))
+    return not problems
+
+
+def own_fields():
+    everyone, own = len(lines()), len(lines("one.log"))
+    c = H3(0)
+    got = [c.get([])]
+    c.send([(b"user-agent", b"the-refused-one")] + HUGE, host=b"one.test")
+    time.sleep(0.05)  # answered, not acknowledged
+    got.append(c.get([(b"user-agent", b"behind" * 20)]))
+    logged(own, "one.log")
+    seen = [line.decode() for line in lines("one.log")[own:] + lines()[everyone:] if b" 431 " in line]
+    ok = got == ["200", "200"] and len(seen) == 1 and seen[0].startswith("one.test:") and '"GET /f.txt HTTP/3.0" 431' in seen[0] and seen[0].endswith('"the-refused-one"')
+    print("%-4s h3 own-fields%s" % ("ok" if ok else "FAIL", "" if ok else ": answers %s; the 431's line: %s" % (got, seen)))
     return ok
 
 
@@ -221,7 +259,9 @@ def main():
             failed += not row("too-large", proto, [FORWARDED, TOO_LARGE], [(CLIENT, "200"), (OTHER, "413")])
             failed += not row("too-large-own-list", proto, [FORWARDED, TOO_LARGE], [(b"127.0.0.1", "200"), (b"127.0.0.1", "413")], OWN_LIST)
             failed += not own_site(proto)
-        if not HAVE_H3:
+        if HAVE_H3:
+            failed += not own_fields()
+        else:
             print("skip h3 (aioquic not installed)")
     finally:
         server.terminate()

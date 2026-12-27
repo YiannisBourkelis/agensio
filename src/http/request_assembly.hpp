@@ -109,15 +109,25 @@ enum class Assembled {
     ok,
     malformed,           // seen.reason says what; the stream is malformed (RFC 9113 8.1.1, RFC 9114 4.1.2)
     bad_content_length,  // not a number, or over 19 digits
+    overflow,            // more fields than a request may have, or more bytes of them: 431
 };
 
 // After the decode (and the rebase, when the bytes moved): the rules that need the whole
 // section, then the Request filled for the handlers. `cookie` receives the joined cookie
 // crumbs when there were several (RFC 9113 8.2.3, RFC 9114 4.2.1). `length_known` and
-// `content_length` report a content-length field. An overflow (too many fields) is the
-// caller's to answer with 431 before calling this.
+// `content_length` report a content-length field.
 inline Assembled finish_request(RequestSeen& seen, Request& req, std::string& cookie, std::string_view protocol,
                                 bool& length_known, std::uint64_t& content_length) {
+    // What was read of the request line comes first: the log line of a request refused below names it and
+    // goes to its site's log, as over HTTP/1.1. Until 0.1.0-alpha.173 it was filled for a good request
+    // only, so a refused one was logged as `"-"` for the listener's default site (the test VPS's report on
+    // alpha.172, F1). A part that was missing or not valid is empty (sink_field), and the line says both the
+    // method and the path or `"-"`.
+    req.method_name = seen.path.empty() ? std::string_view{} : seen.method;
+    if (!parse_method(seen.method, req.method)) req.method = Method::other;
+    req.target = seen.path;
+    req.host = seen.authority.empty() ? seen.host : seen.authority;
+    if (seen.overflow) return Assembled::overflow;
     if (!seen.bad) {
         if (seen.method.empty() || seen.scheme.empty() || seen.path.empty()) seen.bad = true, seen.reason = "missing :method, :scheme or :path";
         else if (seen.path == "*" ? seen.method != "OPTIONS" : seen.path.front() != '/') seen.bad = true, seen.reason = ":path not absolute";
@@ -131,10 +141,6 @@ inline Assembled finish_request(RequestSeen& seen, Request& req, std::string& co
                 req.headers.set_value(i, cookie);
                 break;
             }
-    req.method_name = seen.method;
-    if (!parse_method(seen.method, req.method)) req.method = Method::other;
-    req.target = seen.path;
-    req.host = seen.authority.empty() ? seen.host : seen.authority;
     if (!seen.host_field) req.headers.add("host", req.host);  // handlers see HTTP/1's shape (HTTP_HOST)
     req.version_minor = 1;
     req.protocol = protocol;

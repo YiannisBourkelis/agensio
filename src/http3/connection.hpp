@@ -486,7 +486,10 @@ private:
         switch (r) {
             case qpack::Decoder::Result::ok: break;
             case qpack::Decoder::Result::malformed: return connection_error(err::qpack_decompression_failed, "QPACK error in the request");
-            case qpack::Decoder::Result::too_large: s.section.clear(); return fail_stream(s, 431);
+            // Refused below like one of too many fields, what was read of it moved to the stream's arena first:
+            // its log line is written once the 431 is acknowledged, and until 0.1.0-alpha.173 its fields were
+            // read from the scratch then, where the next request had been decoded.
+            case qpack::Decoder::Result::too_large: seen.overflow = true; break;
             case qpack::Decoder::Result::blocked: return block(s, required);
         }
         s.section.clear();
@@ -494,11 +497,13 @@ private:
         s.arena.assign(scratch);
         req.headers.rebase(scratch.data(), scratch.size(), s.arena.data());
         seen.rebase(scratch.data(), scratch.size(), s.arena.data());
-        if (seen.overflow) return fail_stream(s, 431);
         switch (http::finish_request(seen, req, s.cookie, "HTTP/3.0", s.length_known, s.content_length)) {
             case http::Assembled::ok: break;
             case http::Assembled::malformed: return malformed(s, seen.reason);
             case http::Assembled::bad_content_length: return malformed(s, "content-length not a number");
+            case http::Assembled::overflow:
+                s.site = listener_->router.site(req.host);  // its log, and whether a line may name the client (remote_for)
+                return fail_stream(s, 431);
         }
         s.headers_done = true;
         quic::QuicStream& q = s.q;

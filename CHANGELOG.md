@@ -34,6 +34,15 @@
   uploads over 256 KB, and for a proxied application with `request_buffering = false`. Every version up to
   0.1.0-alpha.172 has this: please update. Now the connection is kept until the server is done with it. Nothing
   changes in the configuration or in the answers. Found while testing the entry above.
+- **The access-log line of a refused request over HTTP/2 and HTTP/3 goes to its site's log** (the test VPS's report on
+  alpha.172, F1). A malformed request (`400`) and one with too many header fields (`431`) had their line in the log of
+  the listener's default site, as `-:443 ... "-" 400 0`, although the host was read. Now the line is in the log of the
+  site the request names, with its method, path and host, as over HTTP/1.1:
+  `www.example.com:443 203.0.113.7 - - [...] "GET /shop HTTP/2.0" 400 0 "-" "curl/8.14.1"`. What could not be read is
+  still `-`, and a request for a path in the site's `access_log_exclude_paths` now has no line. Two mistakes next to it
+  are fixed: over HTTP/3 the `431` of a head over `max_header_size` could be logged with text of the next request on the
+  same connection as its User-Agent, and the `431` of a `HEAD` request had a body over HTTP/2 and HTTP/3, which
+  RFC 9110 9.3.2 does not allow.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 

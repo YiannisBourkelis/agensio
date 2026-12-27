@@ -241,7 +241,9 @@ def run_row(name, origin, request, refused, authority, cases, said):
     seen = origin.take()
     time.sleep(1.1)  # the access log is written once a second
     access = log_lines("access.log")[before_access:]
-    refusals = [line for line in access if re.match(r'-:\d+ 127\.0\.0\.1 - - \[[^\]]*\] "-" 400 0 "-" "[^"]*"$', line)]
+    # The site and the request it named, each "-" where it was not valid; never a byte of what was refused.
+    refusals = [line for line in access
+                if re.match(r'(-|(site\.test|localhost)):\d+ 127\.0\.0\.1 - - \[[^\]]*\] "(-|[A-Z]+ /[!-~]* HTTP/[23]\.0)" 400 0 "-" "[^"]*"$', line)]
     if len(refusals) != len(cases) or len(access) != len(cases) + 1:
         problems.append("%d lines with 400 in the access log for %d malformed requests, of %d in all: %s" % (len(refusals), len(cases), len(access), access[:2]))
     if good != "status 200":
