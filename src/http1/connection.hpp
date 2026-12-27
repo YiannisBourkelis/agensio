@@ -811,8 +811,8 @@ private:
                 const SiteConfig* site = nullptr;
                 if constexpr (!IsLocalSocket<Socket>::value) {
                     site = listener_->router.site(req.host);
-                    log_body_refused(site, req.content_length, false);
                     if (site && site->own_trusted_proxies) apply_site_trust(stream_->conn, site->trusted_proxies);
+                    log_body_refused(site, req.content_length, false);
                 }
                 fail_request(413, site);  // refused before the handler runs; the client gets it while it may still be sending
                 return;
@@ -1227,7 +1227,7 @@ private:
             fill_connection_info();
             // No client address for a path the site keeps out of its logs (access_log_exclude_paths).
             const bool unlogged = log_exclude::excluded(site, stream_->request.target, worker_.state.log_path);
-            log->warn(body_refused_text(site, unlogged ? std::string_view("-") : std::string_view(remote_), bytes, body_limit_, at_least));
+            log->warn(body_refused_text(site, visitor(stream_->conn, unlogged ? std::string_view("-") : std::string_view(remote_)), bytes, body_limit_, at_least));
         }
     }
     // A chunked body that passed the limit while the handler read it (a declared one is

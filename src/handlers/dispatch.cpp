@@ -807,7 +807,7 @@ bool Dispatcher::check_method(Stream& s, const LocationConfig& loc, WorkerState&
                                  : !s.conn.remote_address.empty() ? std::string(s.conn.remote_address)
                                  : s.conn.peer ? s.conn.peer->peer_ip().to_string()
                                                : std::string("-");
-        log_->warn("unrecognised method '" + line + "' for " + std::string(req.target) + " from " + from + " (405)");
+        log_->warn("unrecognised method '" + line + "' for " + std::string(req.target) + " from " + std::string(visitor(s.conn, from)) + " (405)");
     }
     static_.error(s, 405, req.keep_alive, loc.allow);
     return false;

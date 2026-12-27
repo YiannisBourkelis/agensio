@@ -922,10 +922,10 @@ private:
             s.body_limit = body_limit(req.host);
             if (s.length_known && s.content_length > s.body_limit) {
                 s.site = listener_->router.site(req.host);  // the 413 goes to the site's access log
-                if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
-                    log->warn(body_refused_text(s.site, remote_for(&s), s.content_length, s.body_limit));
-                fill_connection_info(s);  // the line's client, as a routed request's
+                fill_connection_info(s);  // the lines' client, as a routed request's
                 if (s.site && s.site->own_trusted_proxies) apply_site_trust(s.stream.conn, s.site->trusted_proxies);
+                if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
+                    log->warn(body_refused_text(s.site, visitor(s.stream.conn, remote_for(&s)), s.content_length, s.body_limit));
                 return fail_stream(s, 413);
             }
             // The receive window follows the body limit, so an upload runs at the consumer's pace.
@@ -1190,7 +1190,7 @@ private:
         if (s->body_received > s->body_limit) {
             if (!s->responded && !s->ready) {
                 if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
-                    log->warn(body_refused_text(s->site, remote_for(s), s->body_received, s->body_limit, true));
+                    log->warn(body_refused_text(s->site, visitor(s->stream.conn, remote_for(s)), s->body_received, s->body_limit, true));
                 fail_stream(*s, 413);
             }
             // Nothing more is taken from this request, but the client's side of the stream stays open:

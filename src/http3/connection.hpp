@@ -425,7 +425,7 @@ private:
                         // learns the body ended in an error (its answer, if any, is dropped).
                         if (!s.responded) {
                             if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
-                                log->warn(body_refused_text(s.site, remote_for(s), s.body_received, s.body_limit, true));
+                                log->warn(body_refused_text(s.site, visitor(s.stream.conn, remote_for(s)), s.body_received, s.body_limit, true));
                             fail_stream(s, 413);
                         }
                         return deliver_error(s, make_error_code(BodyError::too_large));
@@ -520,10 +520,10 @@ private:
             s.body_limit = body_limit(req.host);
             if (s.length_known && s.content_length > s.body_limit) {
                 s.site = listener_->router.site(req.host);  // the 413 goes to the site's access log
-                if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
-                    log->warn(body_refused_text(s.site, remote_for(s), s.content_length, s.body_limit));
-                fill_connection_info(s);  // the line's client, as a routed request's
+                fill_connection_info(s);  // the lines' client, as a routed request's
                 if (s.site && s.site->own_trusted_proxies) apply_site_trust(s.stream.conn, s.site->trusted_proxies);
+                if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
+                    log->warn(body_refused_text(s.site, visitor(s.stream.conn, remote_for(s)), s.content_length, s.body_limit));
                 return fail_stream(s, 413);
             }
             quic_.stream_window(q, std::min<std::uint64_t>(std::max<std::uint64_t>(s.body_limit, 1), kStreamWindowMax));

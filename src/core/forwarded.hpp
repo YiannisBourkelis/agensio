@@ -98,6 +98,14 @@ inline void resolve_forwarded(const Request& req, const std::vector<Cidr>& trust
     }
 }
 
+// Whom an error-log line about a request names: the visitor a trusted proxy gave, as the access log
+// does, else `peer`, the connection's other end; "-", a path kept out of the logs, stays. Until
+// 0.1.0-alpha.173 a refused body's line and an unknown method's named the proxy (the test VPS's report
+// on alpha.172, F3).
+inline std::string_view visitor(const ConnectionInfo& c, std::string_view peer) noexcept {
+    return peer == "-" || c.client_address.empty() ? peer : c.client_address;
+}
+
 // A site's own trusted_proxies (2026-10-13, docs/redirects.md 2.4): a proxy the server believes and
 // this site does not speaks for nobody here, so the request is the peer's own: its address and its
 // scheme, for the access and password rules, the logs, PHP and the origin alike.

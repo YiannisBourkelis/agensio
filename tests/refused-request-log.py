@@ -23,6 +23,9 @@ Rows, each over HTTP/1.1, HTTP/2 (h2c) and HTTP/3 when aioquic is installed:
 - own-fields (HTTP/3): a head over max_header_size once decoded (431), whose answer is acknowledged only after another
   request: its line is in the named site's log with its own User-Agent. Until 0.1.0-alpha.173 it was in the default
   site's, and its User-Agent was read from the buffer the next request had been decoded into.
+- error-log: behind a trusted proxy, the error log's line for a refused body and for an unknown method names the
+  visitor the access log names, the proxy on a site that does not trust it, and no one for a path the site keeps out
+  of its logs. Until 0.1.0-alpha.173 it named the proxy.
 
 Run inside the Linux devbox: python3 tests/refused-request-log.py BINARY
 """
@@ -66,8 +69,10 @@ class H1:
         self.s = socket.create_connection(("127.0.0.1", PLAIN_PORT + own))
         self.s.settimeout(3)
 
-    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
-        self.s.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: " + host + b"\r\n" + b"".join(n + b": " + v + b"\r\n" for n, v in fields) + b"\r\n")
+    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt", method=b"GET", body=b""):
+        if body:
+            fields = fields + [(b"transfer-encoding", b"chunked")]
+        self.s.sendall(method + b" " + path + b" HTTP/1.1\r\nHost: " + host + b"\r\n" + b"".join(n + b": " + v + b"\r\n" for n, v in fields) + b"\r\n" + (b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n" if body else b""))
         d = b""
         while b"\r\n\r\n" not in d:
             more = self.s.recv(65536)
@@ -86,9 +91,11 @@ class H2:
             client_side=True, header_encoding=None, validate_outbound_headers=False, normalize_outbound_headers=False))
         self.c.initiate_connection()
 
-    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
+    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt", method=b"GET", body=b""):
         sid = self.c.get_next_available_stream_id()
-        self.c.send_headers(sid, [(b":method", b"GET"), (b":scheme", b"http"), (b":path", path), (b":authority", host)] + fields, end_stream=ended)
+        self.c.send_headers(sid, [(b":method", method), (b":scheme", b"http"), (b":path", path), (b":authority", host)] + fields, end_stream=ended)
+        for i in range(0, len(body), 16384):
+            self.c.send_data(sid, body[i:i + 16384], end_stream=i + 16384 >= len(body))
         self.s.sendall(self.c.data_to_send())
         status = "no answer"
         while True:
@@ -120,16 +127,18 @@ class H3:
         self.sock.settimeout(0.05)
         self.quic.connect(("127.0.0.1", TLS_PORT + own), time.monotonic())
 
-    def send(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
+    def send(self, fields, ended=True, host=b"localhost", path=b"/f.txt", method=b"GET", body=b""):
         """The request alone: the answer is neither read nor acknowledged before the next get()."""
         sid = self.quic.get_next_available_stream_id()
-        self.h3.send_headers(sid, [(b":method", b"GET"), (b":scheme", b"https"), (b":path", path), (b":authority", host)] + fields, end_stream=ended)
+        self.h3.send_headers(sid, [(b":method", method), (b":scheme", b"https"), (b":path", path), (b":authority", host)] + fields, end_stream=ended)
+        if body:
+            self.h3.send_data(sid, body, end_stream=True)
         for data, addr in self.quic.datagrams_to_send(time.monotonic()):
             self.sock.sendto(data, addr)
         return sid
 
-    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt"):
-        sid = self.send(fields, ended, host, path)
+    def get(self, fields, ended=True, host=b"localhost", path=b"/f.txt", method=b"GET", body=b""):
+        sid = self.send(fields, ended, host, path, method, body)
         status, end = "no answer", time.monotonic() + 5
         while time.monotonic() < end:
             for data, addr in self.quic.datagrams_to_send(time.monotonic()):
@@ -207,6 +216,22 @@ def own_site(proto):
     return not problems
 
 
+def error_log(proto):
+    """The visitor in the error log: a body refused by its length, one that passed the limit as it came, and a method nobody knows."""
+    before = len(lines("error.log"))
+    for own, host, path in ((0, b"localhost", b"/f.txt"), (OWN_LIST, b"localhost", b"/f.txt"), (0, b"one.test", b"/private/x")):
+        proto(own).get(TOO_LARGE, False, host, path)
+        proto(own).get([(b"x-forwarded-for", OTHER)], True, host, path, b"BREW")
+    proto(0).get([(b"x-forwarded-for", OTHER)], False, b"localhost", b"/app/upload", b"POST", b"x" * 30000)
+    time.sleep(1.3)  # its access-log lines are written before the next row counts them
+    # Over HTTP/3 one.test is not the certificate's: 421 comes before the method is looked at, so that line is not written.
+    want = ["203.0.113.88", "203.0.113.88", "127.0.0.1", "127.0.0.1", "-"] + ([] if proto is H3 else ["-"]) + ["203.0.113.88"]
+    text = [line.decode() for line in lines("error.log")[before:]]
+    seen = [m.group(1) for line in text if (m := re.search(r"(?:a request body of .* KB|a request body of 47\.7 MB|unrecognised method 'BREW' for \S+) from (\S+) (?:refused with 413|\(405\))", line))]
+    print("%-4s %s error-log%s" % ("ok" if seen == want else "FAIL", proto.__name__.lower(), "" if seen == want else ": it names %s, expected %s" % (seen, want)))
+    return seen == want
+
+
 def own_fields():
     everyone, own = len(lines()), len(lines("one.log"))
     c = H3(0)
@@ -234,10 +259,11 @@ def main():
         for own in (0, OWN_LIST):
             for port in (PLAIN_PORT, TLS_PORT):
                 f.write('[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%d"]\nroot = "%s/www"\n' % (port + own, TMP))
-                if own:
-                    f.write('trusted_proxies = ["127.0.0.9"]\n')
+                f.write('trusted_proxies = ["127.0.0.9"]\n' if own else 'max_body_size = "20KB"\n')
                 if port == TLS_PORT:
                     f.write('tls = { cert = "%s/bench/certs/cert.pem", key = "%s/bench/certs/key.pem" }\n' % (ROOT, ROOT))
+                if not own:  # nothing listens there: a body is taken whole before the application is asked
+                    f.write('[[site.location]]\npath = "/app/"\nupstream = "http://127.0.0.1:9"\n')
         f.write('[[site]]\nserver_name = ["one.test"]\nlisten = ["127.0.0.1:%d"]\nroot = "%s/www"\naccess_log = "%s/one.log"\naccess_log_exclude_paths = ["/private/"]\n' % (PLAIN_PORT, TMP, TMP))
         f.write('[[site]]\nserver_name = ["one.test"]\nlisten = ["127.0.0.1:%d"]\nhttp = "off"\nroot = "%s/www"\naccess_log = "%s/one.log"\naccess_log_exclude_paths = ["/private/"]\n' % (TLS_PORT, TMP, TMP))
         f.write('tls = { cert = "%s/bench/certs/cert.pem", key = "%s/bench/certs/key.pem" }\n' % (ROOT, ROOT))
@@ -259,6 +285,7 @@ def main():
             failed += not row("too-large", proto, [FORWARDED, TOO_LARGE], [(CLIENT, "200"), (OTHER, "413")])
             failed += not row("too-large-own-list", proto, [FORWARDED, TOO_LARGE], [(b"127.0.0.1", "200"), (b"127.0.0.1", "413")], OWN_LIST)
             failed += not own_site(proto)
+            failed += not error_log(proto)
         if HAVE_H3:
             failed += not own_fields()
         else:

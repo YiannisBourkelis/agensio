@@ -43,6 +43,11 @@
   are fixed: over HTTP/3 the `431` of a head over `max_header_size` could be logged with text of the next request on the
   same connection as its User-Agent, and the `431` of a `HEAD` request had a body over HTTP/2 and HTTP/3, which
   RFC 9110 9.3.2 does not allow.
+- **Behind a trusted proxy the error log names the visitor of a refused upload** (the test VPS's report on alpha.172,
+  F3). For a proxy in `trusted_proxies` the access log had the visitor and the error log the proxy:
+  `a request body of 29.3 KB from 127.0.0.1 refused with 413`. Now this line and the one for an unknown method (`405`)
+  have the address the access log has. A site that does not trust the proxy still gets the proxy's address, and a path
+  in `access_log_exclude_paths` still `-`.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 
