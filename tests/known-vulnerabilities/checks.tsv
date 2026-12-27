@@ -47,3 +47,4 @@
 2026-12-27	0.1.0-alpha.172	GHSA-jq3r-fm75-36v3	none	read	Windows only; agensio is released for Linux
 2026-12-27	0.1.0-alpha.172	tool:http11probe	review	test	204 of 206 scored tests pass, two under review; 21 warnings, [the run](../tests/outside/results/0.1.0-alpha.172-20261227-http11probe.txt)
 2026-12-27	0.1.0-alpha.173	tool:http11probe	fixed	test	206 of 206 scored tests pass, a Host that is not a name and a port refused; 21 warnings, [the run](../tests/outside/results/0.1.0-alpha.173-20261227-http11probe.txt)
+2026-12-27	0.1.0-alpha.173	GHSA-mwj6-mfrc-8vvq	fixed	test	a field named `X.Real.IP` was `HTTP_X_REAL_IP` to PHP: `test_fcgi_http_params`, the proxy row of the unit tests, and three rows of `tests/integration.sh`

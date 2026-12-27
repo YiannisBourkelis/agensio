@@ -11,6 +11,14 @@
   (`@`), for a port that is not a number and for brackets around anything but an IPv6 address. A port that is a number,
   or a `:` with nothing after it, is served as before. A test of the server that sends an IPv6 address without its
   brackets (`Host: ::1`) gets a `400` too; the right form is `[::1]`.
+- **Security: a request header with a dot in its name no longer reaches the application.** PHP turns a `.` in a header's
+  name into the same `_` as a `-`, so `X.Real.IP: 10.0.0.1` was `$_SERVER["HTTP_X_REAL_IP"]`. With a CDN or a load
+  balancer in front that replaces a visitor's `X-Real-IP` and lets the dotted name through, a visitor could choose the
+  address the application sees. A PHP application behind `upstream` got `Client.IP` and `CF.Connecting.IP` the same way,
+  although agensio removes `Client-IP` and `CF-Connecting-IP`. **What changes**: PHP, CGI and proxied applications get
+  only headers whose name is made of letters, digits and `-`, as with nginx's defaults. A name with `_` was left out
+  already. An application that reads a header with another character in its name no longer gets it: name it with `-`.
+  Found by checking agensio against Caddy's advisories of 2026-12-24.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 

@@ -920,6 +920,9 @@ check "php: QUERY_STRING" "yes" "$(echo "$P" | grep -q '"QUERY_STRING":"a=1&b=2"
 check "php: SCRIPT_FILENAME under the alias" "yes" "$(echo "$P" | grep -q "\"SCRIPT_FILENAME\":\"$ROOT/tests/php/params.php\"" && echo yes)"
 check "php: REMOTE_ADDR and SERVER_PORT" "yes" "$(echo "$P" | grep -q '"REMOTE_ADDR":"127.0.0.1"' && echo "$P" | grep -q '"SERVER_PORT":"8080"' && echo yes)"
 check "php: HTTP_ header passed" "yes" "$(echo "$P" | grep -q '"HTTP_X_TEST":"yes"' && echo yes)"
+# PHP makes a '_' of a '.' as of a '-': X.Real.IP was HTTP_X_REAL_IP, and first when a proxy's own field came behind it.
+check "php: a field with a dot or an underscore in its name is not passed, its dashed name is" '"HTTP_X_REAL_IP":"192.0.2.7"' \
+  "$(curl -sS -H 'X.Real.IP: 10.0.0.1' -H 'X_Real_IP: 10.0.0.2' -H 'X-Real-IP: 192.0.2.7' -H 'Client.IP: 10.0.0.3' http://127.0.0.1:8080/php/params.php | grep -o -E '"HTTP_(X_REAL|CLIENT)[^,}]*' | paste -sd' ')"
 check "php: SERVER_NAME from the site" "yes" "$(echo "$P" | grep -q '"SERVER_NAME":"localhost"' && echo yes)"
 check "php: no HTTPS on plain" "yes" "$(echo "$P" | grep -qv '"HTTPS"' && echo yes)"
 check "php: HTTPS=on over TLS" "yes" "$(curl -sSk https://127.0.0.1:8443/php/params.php | grep -q '"HTTPS":"on"' && echo yes)"
@@ -4656,6 +4659,12 @@ except OSError:
   H=$(curl -sS --interface 127.0.0.2 -H 'X_Real_IP: 13.13.13.13' -H 'Client_IP: 14.14.14.14' -H 'X_Remote_User: admin' -H 'X-Custom: kept' $P/api/headers | tr -d '\r')
   check "proxy: fields with an underscore in the name (X_Real_IP, Client_IP, X_Remote_User) never reach the origin; a dashed field does" "0 X-Custom: kept" \
     "$(echo "$H" | grep -c -E '13\.13\.13\.13|14\.14\.14\.14|admin') $(echo "$H" | grep -i '^X-Custom:')"
+  # Nor one with a '.' (0.1.0-alpha.173): PHP reads Client.IP as HTTP_CLIENT_IP, the field agensio drops as Client-IP.
+  for v in --http1.1 --http2-prior-knowledge; do
+    H=$(command curl -sS $v --interface 127.0.0.2 -H 'Client.IP: 14.14.14.14' -H 'X.Remote.User: admin' -H 'X-Custom: kept' $P/api/headers | tr -d '\r')
+    check "proxy: fields with a dot in the name (Client.IP, X.Remote.User) never reach the origin (curl $v)" "0 kept" \
+      "$(echo "$H" | grep -c -E '14\.14\.14\.14|admin') $(echo "$H" | awk 'tolower($1) == "x-custom:" {print $2}')"
+  done
   # A site's own trusted_proxies (2026-10-13, docs/redirects.md 2.4): tp.test believes no proxy, so a
   # request through the server's trusted 127.0.0.1 is 127.0.0.1's own (its X-Forwarded-For and the CDN
   # field are not believed); proxy.test, without the key, believes it (the check above).

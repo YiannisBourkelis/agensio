@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cstdint>
 
+#include "core/fields.hpp"
 #include "core/redirect.hpp"
 #include "core/router.hpp"
 #include "handlers/upstream_common.hpp"
@@ -141,12 +142,10 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
         if (http::is_hop_by_hop(h.name) || Headers::iequals(h.name, "expect") ||
             (!connection.empty() && http::connection_lists(connection, h.name)))
             continue;
-        // A field with '_' in its name never reaches the origin (alpha.73 report): Rack and Puma read
-        // Client_IP as HTTP_CLIENT_IP (Rails' IpSpoofAttackError: a 500 on every page) and
-        // X_Remote_User as the field forward_user writes, around the dashed names agensio guards.
-        // FastCGI and CGI drop them too (FcgiHandler::append_http_params); nginx does by default
-        // (underscores_in_headers off).
-        if (h.name.find('_') != std::string_view::npos) continue;
+        // A name an application may read as another one never reaches the origin: Rack and Puma read Client_IP as
+        // HTTP_CLIENT_IP (Rails' IpSpoofAttackError: a 500 on every page, alpha.73 report) and X_Remote_User as the
+        // field forward_user writes, PHP Client.IP too, around the dashed names agensio guards.
+        if (!fields::plain_name(h.name)) continue;
         if (configured(h.name)) continue;  // set below from the configuration
         if (offload && Headers::iequals(h.name, "accept-encoding")) continue;
         // One Cookie line for the origin, the crumbs in the order received (RFC 6265 5.4:

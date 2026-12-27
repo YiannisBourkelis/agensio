@@ -10,6 +10,7 @@
 #include <unistd.h>
 #endif
 
+#include "core/fields.hpp"
 #include "core/strings.hpp"
 #include "handlers/static.hpp"
 #include "response.hpp"
@@ -70,7 +71,7 @@ std::string FcgiHandler::prebuild_params(const SiteConfig& site, const LocationC
 void FcgiHandler::append_http_params(std::string& out, const Headers& headers, std::string& scratch, bool offload) {
     for (std::size_t i = 0; i < headers.size(); ++i) {
         const HeaderField& h = headers[i];
-        if (h.name.find('_') != std::string_view::npos || Headers::iequals(h.name, "proxy")) continue;
+        if (!fields::plain_name(h.name) || Headers::iequals(h.name, "proxy")) continue;
         // offload (docs/design-compression.md 6): PHP's zlib.output_compression and an application's
         // own compressor read HTTP_ACCEPT_ENCODING; without it they answer plain and agensio compresses.
         if (offload && Headers::iequals(h.name, "accept-encoding")) continue;

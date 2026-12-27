@@ -2009,6 +2009,13 @@ when its end came in the same read as its head: php-fpm's end of request usually
 that writes everything at once; a CGI script's end is the close of its output, which comes in a
 read of its own, so a streamed CGI script's short answer is a cut body, never a 502.
 
+**The request's fields.** A script gets each field of the request as a variable, `X-Api-Key` as
+`$_SERVER["HTTP_X_API_KEY"]`, and only fields whose name is made of letters, digits and `-`. PHP
+turns a `.` and a `_` of a name into the same `_` as a `-`, so a visitor's `X.Real.IP` was the
+`HTTP_X_REAL_IP` a proxy in front of the server vouches for (before 0.1.0-alpha.173; a name with
+`_` never passed). `Proxy` is never passed either (httpoxy). CGI scripts and proxied applications
+the same (section 12).
+
 ## 7b. PHP versions
 
 Several PHP versions can be installed side by side, each its own php-fpm with its own
@@ -2959,14 +2966,15 @@ taken out, so `/events/stream` asked for `/v2/stream`.)
   saw.
 - Every other field except the hop-by-hop ones (`Connection` and whatever it lists,
   `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Expect`), the framing, and any
-  field with `_` in its name: Rack and Puma, like CGI, read `Client_IP` as `HTTP_CLIENT_IP` and
-  `X_Real_IP` as `HTTP_X_REAL_IP`, the fields agensio guards under their dashed names, so such a
-  field could name the client or the user, or make a Rails application answer 500 on every page
-  (alpha.74). FastCGI and CGI drop them the same way, and nginx does by default
-  (`underscores_in_headers off`). There is no switch to pass them (nginx's
-  `underscores_in_headers on`): none of the applications whose proxy guides were reviewed needs
-  one; an application that sends its own fields with `_` gets them under a dashed name instead
-  (`X-Api-Key`, which it reads as `HTTP_X_API_KEY` all the same).
+  field whose name holds anything but letters, digits and `-`: Rack and Puma, like CGI, read
+  `Client_IP` as `HTTP_CLIENT_IP`, PHP reads `Client.IP` as the same, and these are the fields
+  agensio guards under their dashed names, so such a field could name the client or the user, or
+  make a Rails application answer 500 on every page (the `_` since alpha.74, the `.` and the
+  others since alpha.173). FastCGI and CGI drop them the same way, nginx does by default
+  (`ignore_invalid_headers on`, `underscores_in_headers off`), and RFC 9110 17.10 names it as the
+  way to keep such names apart. There is no switch to pass them: none of the applications whose
+  proxy guides were reviewed needs one; an application with fields of its own names them with `-`
+  (`X-Api-Key`, which it reads as `HTTP_X_API_KEY`).
 - One `Cookie` line, whatever the client sent: a browser sends one `cookie` field per
   cookie over HTTP/2 and HTTP/3, and they are joined with `; ` in the order received (RFC
   9113 8.2.3, RFC 9114 4.2.1), as are two `Cookie` lines from an HTTP/1.1 client, so an

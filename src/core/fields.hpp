@@ -27,6 +27,18 @@ inline bool valid_name(std::string_view name) noexcept {
     return true;
 }
 
+// A name an application is given: letters, digits and '-'. A token may hold more (RFC 9110 5.6.2), but CGI's variables
+// (RFC 3875 4.1.18), and Rack, WSGI and PHP after them, make a '_' of a '-', and PHP one of a '.' too: "Client_IP" and
+// "Client.IP" were HTTP_CLIENT_IP, around the "Client-IP" that agensio, or a proxy in front of it, drops or writes
+// itself. RFC 9110 17.10 asks for a mapping that is unambiguous and names the removal of such a field; nginx removes the
+// same ones (ignore_invalid_headers on, underscores_in_headers off). FastCGI, CGI and the proxy ask this before they
+// pass a field on: the '_' since 0.1.0-alpha.74, every other character since alpha.173.
+inline bool plain_name(std::string_view name) noexcept {
+    for (const unsigned char c : name)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    return true;
+}
+
 // A value by HTTP/1's rule for one (`http1/parser.cpp`, RFC 9110 5.5): no control character but
 // a tab, no DEL, anywhere; and no leading or trailing space or tab (RFC 9113 8.2.1). RFC 9113
 // 8.2.1 requires refusing NUL, CR and LF and asks for 5.5's whole rule (SHOULD); RFC 9114 4.1.2

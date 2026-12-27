@@ -3201,6 +3201,23 @@ static void test_fcgi_http_params() {
     const std::string lines = decode_params(out);
     CHECK_EQ(lines, std::string("HTTP_HOST=example.com\nHTTP_X_TEST=a, b, c\nHTTP_COOKIE=a=1; b=2\n"));
     CHECK(lines.find("PROXY") == std::string::npos && lines.find("FORWARDED") == std::string::npos);
+    // Letters, digits and '-' alone reach the application, as nginx has it: PHP reads "Client.IP" as HTTP_CLIENT_IP
+    // (until 0.1.0-alpha.172 only a '_' was dropped), and what others make of the rest of a token's characters is theirs.
+    h.clear();
+    h.add("Host", "example.com");
+    for (const char c : std::string_view("!#$%&'*+.^_`|~")) {
+        const std::string name = std::string("X") + c + "Real" + c + "IP";
+        h.add(name, "10.0.0.1");
+        out.clear();
+        FcgiHandler::append_http_params(out, h, scratch);
+        CHECK_EQ(decode_params(out), std::string("HTTP_HOST=example.com\n"));
+        h.clear();
+        h.add("Host", "example.com");
+    }
+    h.add("Sec-CH-UA-9", "kept");
+    out.clear();
+    FcgiHandler::append_http_params(out, h, scratch);
+    CHECK_EQ(decode_params(out), std::string("HTTP_HOST=example.com\nHTTP_SEC_CH_UA_9=kept\n"));
 }
 
 // One field of a site's successful answer at `path` as its response-header rules decide it, "" when none
@@ -7186,6 +7203,9 @@ static void test_proxy() {
         u.request.method_name = "GET";
         u.request.headers.add("Host", "app.example.com");
         for (const char* n : {"X_Real_IP", "Client_IP", "X_Forwarded_For", "x_remote_user", "X_Custom"}) u.request.headers.add(n, "13.13.13.13");
+        // Nor one with any other character than letters, digits and '-' (0.1.0-alpha.173): a PHP origin reads "Client.IP"
+        // as HTTP_CLIENT_IP, around the "Client-IP" dropped above.
+        for (const char* n : {"X.Real.IP", "client.ip", "CF.Connecting-IP", "X.Remote.User", "X~Custom", "X-Custom!"}) u.request.headers.add(n, "13.13.13.13");
         u.request.headers.add("X-Custom", "kept");
         u.conn.remote_address = "192.0.2.7";
         u.auth.forward_field = "X-Remote-User";
