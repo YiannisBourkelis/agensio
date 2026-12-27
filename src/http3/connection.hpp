@@ -589,8 +589,13 @@ public:
         }
     }
 
-    // Every kCheckEvery while answers are open (armed as an answer starts, QuicConnection::check_after):
-    // an answer the client takes nothing of for idle_timeout (no credit granted, nothing acknowledged)
+    // Every kCheckEvery while answers are open or a handler waits for a request's body (armed as an answer
+    // starts and as the body is read, QuicConnection::check_after). A body: nothing of the stream arriving
+    // for body_timeout is a 408 (answer_body_timeout), measured from the last bytes that came, those behind
+    // a lost packet too, and only while the handler waits for them: time an application takes is its own.
+    // Until 0.1.0-alpha.173 nothing bounded it over HTTP/3 but the connection's end, which a client puts
+    // off with PINGs, holding each upload's memory (docs/known-vulnerabilities.md, GHSA-vcm3-56cf-hwwg).
+    // An answer: one the client takes nothing of for idle_timeout (no credit granted, nothing acknowledged)
     // is cancelled, as HTTP/2 cancels one that makes no progress; one waiting on its application's next
     // bytes (a read out) is the application's to bound, by its read_timeout, and one waiting for a file
     // window (the connection's sixteen are held, design 6.10) waits on the answers ahead of it, which
@@ -602,29 +607,32 @@ public:
     // then cut it while the application had bytes waiting (the alpha.142 report, F3).
     void on_check(TimePoint now) {
         if (closed_) return;
-        const auto limit = std::chrono::seconds(live_->idle_timeout_s);
+        const std::chrono::seconds idle_timeout(live_->idle_timeout_s);
+        const std::chrono::seconds body_timeout(live_->body_timeout_s);
         bool watching = false;
         for (std::size_t i = 0; i < streams_.active();) {
             H3Stream& s = *streams_.all()[i];
             quic::QuicStream& q = s.q;
-            if (s.kind != H3Stream::Kind::request || s.closed || !s.responded || s.finished || q.reset_sent || q.reset_due) {
+            const bool body = !s.responded && s.pending_handler;  // its handler waits for the request's body
+            if (s.kind != H3Stream::Kind::request || s.closed || !(s.responded || body) || s.finished || q.reset_sent || q.reset_due) {
                 ++i;
                 continue;
             }
             watching = true;
-            const std::uint64_t mark = q.next + q.acked.covered();
+            const std::uint64_t mark = body ? q.highest + s.body_received : q.next + q.acked.covered();
             if (s.pulling || q.window_wait || s.since == TimePoint{} || mark != s.progress) {
                 s.progress = mark;
                 s.since = now;
                 ++i;
                 continue;
             }
-            if (now - s.since < limit) {
+            if (now - s.since < (body ? body_timeout : idle_timeout)) {
                 ++i;
                 continue;
             }
             const std::size_t open = streams_.active();
-            cancel_stalled(s, now - s.since);
+            if (body) answer_body_timeout(s, now - s.since);
+            else cancel_stalled(s, now - s.since);
             if (closed_) return;
             if (streams_.active() == open) ++i;  // still open (its reset waits for the acknowledgement): the next one
         }
@@ -707,6 +715,7 @@ private:
         if (s.closed || s.responded || closed_) return;
         Response& r = s.stream.response;
         r.upgrade = false;
+        s.since = {};  // on_check counts the answer's own progress from here, not the request body's
         quic::QuicStream& q = s.q;
 #ifdef AGENSIO_INTEROP
         if (hq_) q.head.clear();  // the body alone, no HEADERS or DATA frame
@@ -855,7 +864,13 @@ private:
     // much as the client sent (the memory-safety review of 2026-11-19, M6).
     void refuse_header_section(H3Stream& s) {
         s.frame_type = ~std::uint64_t{0};
-        fail_stream(s, 431);
+        refuse_rest(s, 431);
+    }
+
+    // An answer to a request that is not whole, whose rest is not needed: the client is asked to stop
+    // sending it with H3_NO_ERROR (RFC 9114 4.1).
+    void refuse_rest(H3Stream& s, int status) {
+        fail_stream(s, status);
         if (s.closed || closed_) return;
         stop_reading(s, err::no_error);
         s.body_done = true;
@@ -1040,6 +1055,22 @@ private:
         maybe_close(s);
     }
 
+    // Nothing of the request's body came for body_timeout: 408 (RFC 9110 15.5.9), an answer rather than a
+    // reset, since the request was begun (RFC 9114 4.1.1). The exchange ends first, with the memory or the
+    // file the body was collected in, so that nothing it says of its end goes into this answer or the logs.
+    void answer_body_timeout(H3Stream& s, quic::Duration waited) {
+        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::info))
+            log->info(request_text(s) + ": no progress for " +
+                      std::to_string(std::chrono::duration_cast<std::chrono::seconds>(waited).count()) +
+                      " s, the request body did not come (body_timeout); answered 408");
+        if (s.upstream) {
+            s.upstream->reader_gone();
+            s.upstream.reset();
+        }
+        deliver_error(s, asio::error::timed_out);
+        if (!s.closed && !closed_) refuse_rest(s, 408);
+    }
+
     void stop_streaming(H3Stream& s) noexcept {
         if (!s.streaming) return;
         s.streaming = false;
@@ -1070,6 +1101,7 @@ private:
         s.pending_len = len;
         s.pending_handler = std::move(handler);
         if (s.body_done && s.q.available() == 0) return deliver(s, 0);
+        quic_.check_after(kCheckEvery);  // body_timeout (on_check); one comparison when armed already
         // Data waiting is delivered at once; an empty buffer waits for the next STREAM frame.
         // Inline completions are bounded (the yield budget): beyond it the pump is posted.
         if (++inline_reads_ >= 16) {

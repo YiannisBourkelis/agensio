@@ -29,12 +29,12 @@ owner before anything else is checked.
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
 | Apache | 305 | 16 | 0 | 0 | 0 | 289 |
-| Caddy | 30 | 0 | 1 | 1 | 3 | 25 |
+| Caddy | 30 | 0 | 2 | 0 | 3 | 25 |
 | h2o | 46 | 2 | 0 | 0 | 0 | 44 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 7 | 0 | 0 | 0 | 77 |
-| **All** | 536 | 29 | 1 | 1 | 3 | 502 |
+| **All** | 536 | 29 | 2 | 0 | 3 | 502 |
 
 ## The outside tools, every run
 
@@ -64,7 +64,7 @@ owner before anything else is checked.
 
 | Published | Server | Vulnerability | Severity | agensio | Checked in | Proof |
 |---|---|---|---|---|---|---|
-| 2026-12-24 | Caddy | [GHSA-vcm3-56cf-hwwg](https://github.com/caddyserver/caddy/security/advisories/GHSA-vcm3-56cf-hwwg) servers.timeouts.read\_body is not applied to HTTP/3, leaving slow-body uploads unbounded | medium | under review | 0.1.0-alpha.172 (2026-12-27, tested) | waits for a decision |
+| 2026-12-24 | Caddy | [GHSA-vcm3-56cf-hwwg](https://github.com/caddyserver/caddy/security/advisories/GHSA-vcm3-56cf-hwwg) servers.timeouts.read\_body is not applied to HTTP/3, leaving slow-body uploads unbounded | medium | was affected, fixed | 0.1.0-alpha.173 (2026-12-27, tested), 0.1.0-alpha.172 (2026-12-27, tested) | an upload that stops is answered 408 after `body_timeout` over HTTP/3: `tests/h3-body-timeout.py`, run by `tests/integration.sh` |
 | 2026-12-24 | Caddy | [GHSA-q34h-28rj-5hjm](https://github.com/caddyserver/caddy/security/advisories/GHSA-q34h-28rj-5hjm) Client Request Headers Override Pinned FastCGI 'env' Values, Allowing Identity Injection | medium | no such feature | 0.1.0-alpha.172 (2026-12-27, code read) | no key sets a PHP variable, so there is none a client's field could replace |
 | 2026-12-24 | Caddy | [GHSA-mwj6-mfrc-8vvq](https://github.com/caddyserver/caddy/security/advisories/GHSA-mwj6-mfrc-8vvq) Dot-form request headers bypass Caddy's underscore header filter, enabling CGI/FastCGI/PHP $\_SERVER key spoofing | high | was affected, fixed | 0.1.0-alpha.173 (2026-12-27, tested), 0.1.0-alpha.172 (2026-12-27, tested) | a field named `X.Real.IP` was `HTTP_X_REAL_IP` to PHP: `test_fcgi_http_params`, the proxy row of the unit tests, and three rows of `tests/integration.sh` |
 | 2026-12-24 | Caddy | [GHSA-jq3r-fm75-36v3](https://github.com/caddyserver/caddy/security/advisories/GHSA-jq3r-fm75-36v3) Windows file\_server path authorization bypass via NTFS 8.3 short directory name | medium | no such feature | 0.1.0-alpha.172 (2026-12-27, code read) | Windows only; agensio is released for Linux |

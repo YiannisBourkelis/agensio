@@ -19,6 +19,14 @@
   only headers whose name is made of letters, digits and `-`, as with nginx's defaults. A name with `_` was left out
   already. An application that reads a header with another character in its name no longer gets it: name it with `-`.
   Found by checking agensio against Caddy's advisories of 2026-12-24.
+- **Security: an upload that stops is ended after `body_timeout` over HTTP/3 too.** When a visitor's upload stops
+  half way, PHP or the application waits for the rest, and the server keeps what has come so far. Over HTTP/1.1 and
+  HTTP/2 it gives up after `body_timeout` (60 s). Over HTTP/3 it waited for as long as the visitor kept the connection
+  open. Now the visitor gets `408 Request Timeout`, the memory is freed and the access log has the `408`; the other
+  requests on the connection go on. The time counts from the last part that arrived, so a slow upload that keeps
+  moving is not cut, and neither is one whose application takes long to read it or to answer. The error log has a line
+  at level `info`: `no progress for 60 s, the request body did not come (body_timeout); answered 408`. HTTP/1.1 and
+  HTTP/2 are as before. Found by checking agensio against Caddy's advisories of 2026-12-24.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 

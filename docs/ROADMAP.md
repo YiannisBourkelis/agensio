@@ -1145,11 +1145,11 @@ share lifted into `src/http/` first. The RFCs are in `docs/rfc/`.
 - [x] I1b (0.1.0-alpha.142) Streamed answers (unbuffered upstreams, CGI, bodies
       compressed in pieces): pieces read into send blocks kept until acknowledged, the
       reads paced by the packets, the keep-alive PING while a source pauses (design 7.3).
-- [~] I1b (rest) The body source and budgets lifted to `src/http/`, the write-stall and
-      body timeouts per stream, NEW_TOKEN.
+- [~] I1b (rest) The body source and budgets lifted to `src/http/`, NEW_TOKEN; the write-stall
+      (0.1.0-alpha.143) and body timeouts (0.1.0-alpha.173) per stream are built.
       Audit 2026-11-13: request assembly and the stream pool are in `src/http/`, and a client
-      that takes nothing of an answer is ended per stream (0.1.0-alpha.143). Left: a request
-      body's timer per HTTP/3 stream (deferred 2026-10-26) and NEW_TOKEN.
+      that takes nothing of an answer is ended per stream (0.1.0-alpha.143). A request
+      body's timer per HTTP/3 stream: 0.1.0-alpha.173. Left: NEW_TOKEN.
 - [x] I1c (decoder side, 2026-09-24) QPACK's dynamic table: the decoder with the encoder
       and decoder streams, blocked sections and the rules-once marks; RFC 9204 appendix B
       as unit tests. On the way: a stream whose id arrived after a higher one was dropped

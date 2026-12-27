@@ -874,7 +874,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the alpha.142 report's F3): the exchange's read deadline is disarmed while backpressure stops its
   reads (`read_more`), and idle_timeout without progress ends the client (HTTP/1 closes, HTTP/2
   cancels the stream, HTTP/3 `Http3Connection::on_check` every 2 s through
-  `QuicConnection::check_after`), each with a "no progress" info line.
+  `QuicConnection::check_after`), each with a "no progress" info line. A request body that stops arriving while its
+  handler waits for it is ended after `body_timeout`: HTTP/1 closes, HTTP/2 cancels the stream, HTTP/3 answers 408 (the
+  same check, `answer_body_timeout`, alpha.173: RFC 9114 4.1.1; before, nothing did there; `tests/h3-body-timeout.py`).
 - **Range requests** (E1, `src/http1/range.hpp`): one `bytes=` range with If-Range; 206
   as a slice of the cache entry or a `FileBody` with an offset (sendfile keeps the fast
   path), 416 past the end, `Accept-Ranges: bytes` prebuilt into the entry block.

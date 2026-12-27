@@ -2266,10 +2266,12 @@ client that left had read, as nginx counts them, but never more than the body. W
 out, the status says why: `499` the client left first (closed the connection, reset or cancelled
 the stream: RST_STREAM, STOP_SENDING, RESET_STREAM; nginx's "client closed request", which log
 tools and fail2ban filters know), `408` its body stopped arriving for `body_timeout`, `400` it
-broke the body's framing or the protocol on that stream. A `499` and a `408` are what the log
-records, never sent: the client is gone or silent, and the connection is closed (nginx does the
-same). A `400` for a broken chunked body is sent over HTTP/1.1 before the close (0.1.0-alpha.120;
-alpha.119 closed without it); over HTTP/2 and HTTP/3 the stream is reset instead, as RFC 9113
+broke the body's framing or the protocol on that stream. A `499` is what the log records, never
+sent: the client is gone. So is a `408` over HTTP/1.1, where the connection is closed (nginx does
+the same), and over HTTP/2, where the stream is cancelled; over HTTP/3 the `408` is sent, and the
+connection's other requests go on (since 0.1.0-alpha.173; before, nothing ended such an upload there
+but the end of its connection). A `400` for a broken chunked body is sent over HTTP/1.1 before the
+close (0.1.0-alpha.120; alpha.119 closed without it); over HTTP/2 and HTTP/3 the stream is reset instead, as RFC 9113
 8.1.1 and RFC 9114 4.1.2 ask of a malformed request. The application may still have run the
 request: agensio closes its connection to PHP or the origin when the client leaves, but a PHP
 script runs on until it writes output, and on to its end with `ignore_user_abort` set. Over
@@ -5144,7 +5146,7 @@ Every HTTP/3 limit derives from keys you already know:
 | the window a request body gets, and the connection's | `max_body_size`, or the site's own | up to 1 MB |
 | how long a client may send nothing before its connection ends, with a request open or none (`max_idle_timeout`, the shorter of the client's and this) | `idle_timeout`, at least 30 s | 30 s |
 | the longest a handshake may take | `idle_timeout` | 15 s |
-| a body announced but not arriving | `body_timeout` | 60 s |
+| a body announced but not arriving, while PHP or the application waits for it: answered `408`, the client asked to stop, an info line (since 0.1.0-alpha.173) | `body_timeout` | 60 s, checked every 2 s |
 | the QPACK dynamic table a client's encoder may fill (`SETTINGS_QPACK_MAX_TABLE_CAPACITY`) and the field sections that may wait for it (`SETTINGS_QPACK_BLOCKED_STREAMS`) | fixed | 4 KB, 16 streams (each holding at most `max_header_size` of encoded section) |
 | the QPACK dynamic table our answers use on the client's side (`server`, `date`, `content-type` as one index byte each after the first) | fixed, and at most what the client announces | 1 KB; none for a client that announces no table (curl) |
 | the datagram size | 1,200 bytes until the path is probed after the handshake (a padded PING, outside the congestion window; acknowledged, the size is the probe's and the next probe doubles it; lost, the search stops); probed again when the client's address changes | 1,472 bytes over IPv4 and 1,452 over IPv6 on a 1,500-byte path; up to what the client announces (65,527 at most) on loopback or a jumbo-frame network |

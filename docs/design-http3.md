@@ -782,6 +782,20 @@ connection and never by the server, so two refused uploads of 512 KB left the co
 room for a third, and while the stream stayed open the STOP_SENDING went again with every read
 of the body (`tests/h3-body-credit.py`).
 
+A body that stops arriving is bounded by `body_timeout` (since 0.1.0-alpha.173, `Http3Connection::
+answer_body_timeout`). The check that watches answers every 2 s (`on_check`) also looks at a stream
+whose handler waits for the body; when nothing of it has arrived for `body_timeout`, the exchange
+ends, with the memory or the file the body was collected in, and the answer is 408 (RFC 9110
+15.5.9: "the server did not receive a complete request message within the time that it was prepared
+to wait"), then STOP_SENDING(H3_NO_ERROR) as for the other refusals. An answer and not a reset,
+because the request was begun: "When possible, it is RECOMMENDED that servers send an HTTP response
+with an appropriate status code rather than cancelling a request it has already begun processing"
+(RFC 9114 4.1.1). HTTP/2 cancels the stream there. The time is the client's alone: bytes that arrive
+behind a lost packet count, and an application that is slow to take the body, or to answer it, is
+its own `send_timeout`'s and `read_timeout`'s to bound. Until then only the end of the connection
+ended such an upload, and a client puts that off with PINGs: 100 uploads of 1 MB, each a byte short,
+were all open after 25 s with `body_timeout = 3` and held 33 MB (`tests/h3-body-timeout.py`).
+
 The answer is HEADERS (7.2) then DATA frames from the body, FIN on the last; a HEAD or
 304 answer is HEADERS with FIN. 1xx are not sent. The client's RESET_STREAM or
 STOP_SENDING before the answer cancels the exchange (E9) and counts as a reset (the
@@ -1056,7 +1070,7 @@ time) and the same profile load (`profile-transport.txt` and the files before it
 | Key update flood | a key phase flipped repeatedly | a second update before the previous is acknowledged is KEY_UPDATE_ERROR; old keys kept three PTOs | | `h3-attacks.py key-update` |
 | Path validation flood, migration to a victim | packets from spoofed new addresses | passive changes only, one validation at a time, three times the bytes on the new path until validated, PATH_RESPONSE rate-limited, migration to a validated path only | 1 validation in flight | `h3-attacks.py path-flood` |
 | Spoofed stateless reset, Version Negotiation or CONNECTION_CLOSE | tear down a connection from outside | a reset must end in a token we issued (HMAC under the server secret); Version Negotiation answered only for unknown versions and ignored after the handshake; CONNECTION_CLOSE only from a packet that decrypts | | unit tests; the interop runner |
-| Slow handshake, slowloris | a client that dribbles | a connection ends after `max_idle_timeout` (`idle_timeout`, 30 s at least) without a packet, a request open or none (6.9); the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); planned and not built: `body_timeout` between DATA frames (item 2.10) | 30 s, 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it) |
+| Slow handshake, slowloris | a client that dribbles | a connection ends after `max_idle_timeout` (`idle_timeout`, 30 s at least) without a packet, a request open or none (6.9); the handshake finishes within `idle_timeout` of the connection's creation, and of what arrives only a packet that opens restarts the idle timer (alpha.116, audit 2026-10-07, item 2.4; of what is sent the first ack-eliciting packet alone, 6.9); a request body its handler waits for, nothing of the stream arriving for `body_timeout`: 408 and STOP_SENDING, the exchange ended (7.3, 0.1.0-alpha.173, item 2.10; before, PINGs kept such uploads and their memory for as long as the client liked) | 30 s, 15 s, 60 s | `h3-attacks.py handshake-deadline` (alpha.115 kept a half-open connection fed undecryptable packets; a silent control and a new handshake beside it); `h3-body-timeout.py` |
 | 0-RTT replay | a replayed early request | early data refused in phase I (`SSL_set_quic_tls_early_data_enabled` off); later opt-in for GET and HEAD only, with `Early-Data: 1` to upstreams | | unit |
 | Memory as a whole | anything that grows | every buffer belongs to a stream, a connection or the worker and has a cap; the worst case is 6.10; files above `cache.max_file_size` read through sixteen windows a connection at most, freed with their streams (0.1.0-alpha.143: before, one per stream, kept in the pool, 8 MB at 128 streams) | about 10 MB per connection at the defaults (6.10) | the attack suite samples RSS through every run; `h3-attacks.py file-windows`, `file-windows-queue` |
 

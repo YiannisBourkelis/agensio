@@ -358,7 +358,7 @@ upload windows follow the limit too.
 
 `body_timeout` is the longest wait between two reads of a body, not a limit on the whole upload:
 a slow upload that keeps sending is never cut; one that stops for that long fails (HTTP/1.1
-closes the connection, HTTP/2 cancels the stream). A slow application is a different limit:
+closes the connection, HTTP/2 cancels the stream, HTTP/3 answers `408`). A slow application is a different limit:
 `php = { read_timeout }` and `proxy = { read_timeout }`, 504 beyond.
 
 **Check it.**
