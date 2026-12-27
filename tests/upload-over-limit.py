@@ -54,25 +54,18 @@ BIG = 32 << 20
 
 class Seen:
     """What the applications read, by path: the bytes so far, and how the body ended ("complete" or "cut")."""
-    lock = threading.Condition()
+    lock = threading.Lock()
     bytes, ends = {}, {}
 
     @classmethod
     def read(cls, path, n):
         with cls.lock:
             cls.bytes[path] = cls.bytes.get(path, 0) + n
-            cls.lock.notify_all()
 
     @classmethod
     def ended(cls, path, how):
         with cls.lock:
             cls.ends[path] = how
-            cls.lock.notify_all()
-
-    @classmethod
-    def wait(cls, what, seconds=5):
-        with cls.lock:
-            return cls.lock.wait_for(what, seconds)
 
 
 class Application(socketserver.StreamRequestHandler):
@@ -249,6 +242,14 @@ class Http3:
         self.c.close()
 
 
+def running(c, what, seconds=5):
+    """Waits for `what` while the connection runs: a QUIC packet that was lost is sent again only by a client that does."""
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        c.pump(0.02, what)
+    return what()
+
+
 def late(client, port, path, key, times):
     for i in range(times):
         c = client(port)
@@ -256,7 +257,7 @@ def late(client, port, path, key, times):
             Seen.bytes[key] = 0
             c.post(path)
             c.send(LIMIT)
-            if not Seen.wait(lambda: Seen.bytes[key] == LIMIT):
+            if not running(c, lambda: Seen.bytes[key] == LIMIT):
                 return f"time {i + 1}: the application read {Seen.bytes[key]} of {LIMIT} bytes"
             time.sleep(0.02)  # the server's next read of the body is out
             c.send(1024)
@@ -347,7 +348,10 @@ def row(binary, name, client):
                         log.seek(0)
                         return "the server did not come up: " + log.read()[-600:]
                     time.sleep(0.05)
-                fail = part(client, port, path, key, times)
+                try:
+                    fail = part(client, port, path, key, times)
+                except (OSError, AssertionError) as e:  # a connection cut: the server's end, or its report, says more
+                    fail = repr(e)
                 if process.poll() is not None:
                     return f"the server ended with {process.returncode}"
                 time.sleep(1.4)  # what the application still gets; the logs are written once a second
@@ -386,15 +390,9 @@ def main():
     args = ap.parse_args()
     runs = [(name, client) for name in args.rows.split(",") for client in ROWS[name][3]]
 
-    def one(run):
-        try:
-            return row(args.binary, *run)
-        except (OSError, AssertionError) as e:
-            return repr(e)
-
     failed = 0
     with ThreadPoolExecutor(len(runs)) as pool:  # a server each, at the same time
-        for (name, client), fail in zip(runs, pool.map(one, runs)):
+        for (name, client), fail in zip(runs, pool.map(lambda run: row(args.binary, *run), runs)):
             print(f"{'FAIL' if fail else 'ok  '} {name:16} {client.version}{'  ' + fail if fail else ''}", flush=True)
             failed += fail is not None
     print(f"{failed} row(s) failed" if failed else "all rows passed", flush=True)

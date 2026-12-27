@@ -41,6 +41,7 @@ import base64
 from contextlib import contextmanager
 import http.server
 from pathlib import Path
+import random
 import selectors
 import socket
 import ssl
@@ -78,18 +79,22 @@ def login(password):
     return (b"authorization", b"Basic " + base64.b64encode(b"ada:" + password))
 
 
+# Below the ports the kernel gives to a client's socket and to port 0: one of those is taken again by any
+# connection before the server listens on it. Each is given once, to the rows that run side by side too.
+PORTS = iter(random.sample(range(20000, 32000), 2000))
+
+
 def free_port():
     """A port free for both TCP and UDP (the listener takes both)."""
-    while True:
-        with socket.socket() as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            port = tcp.getsockname()[1]
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                try:
-                    udp.bind(("127.0.0.1", port))
-                except OSError:
-                    continue
+    for port in PORTS:
+        with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            try:
+                tcp.bind(("127.0.0.1", port))
+                udp.bind(("127.0.0.1", port))
+            except OSError:
+                continue
             return port
+    raise OSError("no free port")
 
 
 def listening(port):
