@@ -1,0 +1,274 @@
+agensio 0.1.0-alpha.172, http11probe 1cd3c3d (2026-12-23), 2026-12-27 01:07
+  Http11Probe targeting localhost:8080
+
+
+  Test ID                             Verdict    Expected       Status Details
+  ───────────────────────────────────────────────────────────────────────────────────────────────
+  COMP-BASELINE                       PASS       2xx            200    OK  https://www.http-probe.com/docs/baseline
+  RFC9112-2.2-BARE-LF-REQUEST-LINE    WARN       400 or close ( 200    OK  https://www.http-probe.com/docs/line-endings/bare-lf-request-line
+  RFC9112-2.2-BARE-LF-HEADER          WARN       400 or close ( 200    OK  https://www.http-probe.com/docs/line-endings/bare-lf-header
+  RFC9112-5.1-OBS-FOLD                PASS       400 (pass), 2x 400    Bad Request  https://www.http-probe.com/docs/headers/obs-fold
+  RFC9110-5.6.2-SP-BEFORE-COLON       PASS       400            400    Bad Request  https://www.http-probe.com/docs/headers/sp-before-colon
+  RFC9112-3-MULTI-SP-REQUEST-LINE     PASS       400 (pass); 2x 400    Bad Request  https://www.http-probe.com/docs/request-line/multi-sp-request-line
+  RFC9112-7.1-MISSING-HOST            PASS       400            400    Bad Request  https://www.http-probe.com/docs/host-header/missing-host
+  RFC9112-2.3-INVALID-VERSION         PASS       400/505 (pass) 505    HTTP Version Not Supported  https://www.http-probe.com/docs/request-line/invalid-version
+  RFC9112-5-EMPTY-HEADER-NAME         PASS       400 or close;  400    Bad Request  https://www.http-probe.com/docs/headers/empty-header-name
+  RFC9112-3-CR-ONLY-LINE-ENDING       PASS       400 (pass); 50 400    Bad Request  https://www.http-probe.com/docs/line-endings/cr-only-line-ending
+  RFC9112-3-MISSING-TARGET            PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/missing-target
+  RFC9112-3.2-FRAGMENT-IN-TARGET      PASS       400 or 2xx; 40 400    Bad Request  https://www.http-probe.com/docs/request-line/fragment-in-target
+  RFC9112-2.3-HTTP09-REQUEST          PASS       400/close/time 400    Bad Request  https://www.http-probe.com/docs/request-line/http09-request
+  RFC9112-5-INVALID-HEADER-NAME       PASS       400 or close;  400    Bad Request  https://www.http-probe.com/docs/headers/invalid-header-name
+  RFC9112-5-HEADER-NO-COLON           PASS       400 or close;  400    Bad Request  https://www.http-probe.com/docs/headers/header-no-colon
+  RFC9110-5.4-DUPLICATE-HOST          PASS       400            400    Bad Request  https://www.http-probe.com/docs/host-header/duplicate-host
+  RFC9112-6.1-CL-NON-NUMERIC          PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/content-length/cl-non-numeric
+  RFC9112-6.1-CL-PLUS-SIGN            PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/content-length/cl-plus-sign
+  COMP-WHITESPACE-BEFORE-HEADERS      PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/headers/whitespace-before-headers
+  COMP-DUPLICATE-HOST-SAME            PASS       400            400    Bad Request  https://www.http-probe.com/docs/host-header/duplicate-host-same
+  COMP-HOST-WITH-USERINFO             FAIL       400            200    OK  https://www.http-probe.com/docs/host-header/host-with-userinfo
+  COMP-HOST-WITH-PATH                 PASS       400            400    Bad Request  https://www.http-probe.com/docs/host-header/host-with-path
+  COMP-HOST-INVALID-PORT              FAIL       400            200    OK  https://www.http-probe.com/docs/host-header/host-invalid-port
+  COMP-HOST-IPV6                      PASS       2xx (pass); 3x 200    OK  https://www.http-probe.com/docs/host-header/host-ipv6
+  COMP-HOST-UNDERSCORE                PASS       2xx (pass); 40 200    OK  https://www.http-probe.com/docs/host-header/host-underscore
+  COMP-ASTERISK-WITH-GET              PASS       400/404/405/50 400    Bad Request  https://www.http-probe.com/docs/request-line/asterisk-with-get
+  COMP-OPTIONS-STAR                   PASS       2xx, 405 or 50 204    No Content  https://www.http-probe.com/docs/request-line/options-star
+  COMP-UNKNOWN-TE-501                 WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/request-line/unknown-te-501
+  COMP-TE-GZIP-CHUNKED                PASS       501 or the dec 501    Not Implemented  https://www.http-probe.com/docs/request-line/te-gzip-chunked
+  COMP-LEADING-CRLF                   PASS       2xx (pass); 40 200    OK  https://www.http-probe.com/docs/line-endings/leading-crlf
+  COMP-ABSOLUTE-FORM                  PASS       2xx from /echo 200    OK  https://www.http-probe.com/docs/request-line/absolute-form
+  COMP-ABSOLUTE-FORM-SCHEME-CASE      PASS       2xx from /echo 200    OK  https://www.http-probe.com/docs/request-line/absolute-form-scheme-case
+  COMP-ABSOLUTE-FORM-EMPTY-HOST       PASS       400/421 or clo 400    Bad Request  https://www.http-probe.com/docs/request-line/absolute-form-empty-host
+  COMP-METHOD-CASE                    PASS       400/405/501 (p 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/method-case
+  COMP-POST-CL-BODY                   PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/post-cl-body
+  COMP-POST-CL-ZERO                   PASS       2xx            200    OK  https://www.http-probe.com/docs/body/post-cl-zero
+  COMP-GET-CL-ZERO                    PASS       2xx            200    OK  https://www.http-probe.com/docs/body/get-cl-zero
+  COMP-HEAD-CL-ZERO                   PASS       2xx (pass), 40 200    OK  https://www.http-probe.com/docs/body/head-cl-zero
+  COMP-POST-NO-CL-NO-TE               PASS       2xx (pass), 41 200    OK  https://www.http-probe.com/docs/body/post-no-cl-no-te
+  COMP-POST-CL-UNDERSEND              PASS       400/408/close/ TimedOut   https://www.http-probe.com/docs/body/post-cl-undersend
+  COMP-POST-CL-TRUNCATED-EOF          PASS       close, with or ClosedByServer   https://www.http-probe.com/docs/body/post-cl-truncated-eof
+  COMP-CHUNKED-BODY                   PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/chunked-body
+  COMP-CHUNKED-MULTI                  PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/chunked-multi
+  COMP-CHUNKED-EMPTY                  PASS       2xx            200    OK  https://www.http-probe.com/docs/body/chunked-empty
+  COMP-CHUNKED-NO-FINAL               PASS       400/408/close/ TimedOut   https://www.http-probe.com/docs/body/chunked-no-final
+  COMP-METHOD-CONNECT                 PASS       refusal or clo 400    Bad Request  https://www.http-probe.com/docs/request-line/method-connect
+  COMP-EXPECT-UNKNOWN                 PASS       417 or 2xx     417    Expectation Failed  https://www.http-probe.com/docs/headers/expect-unknown
+  COMP-GET-WITH-CL-BODY               WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/body/get-with-cl-body
+  COMP-CHUNKED-EXTENSION              PASS       2xx preferred; 200    OK  https://www.http-probe.com/docs/body/chunked-extension
+  COMP-METHOD-TRACE                   PASS*      405/501 or 2xx 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/method-trace
+  COMP-HOST-EMPTY-VALUE               PASS       400/421 or clo 400    Bad Request  https://www.http-probe.com/docs/host-header/host-empty-value
+  COMP-HOST-EMPTY-ABSOLUTE-FORM       PASS       2xx (pass), 40 200    OK  https://www.http-probe.com/docs/host-header/host-empty-absolute-form
+  COMP-REQUEST-LINE-TAB               PASS       400 (pass); 2x 400    Bad Request  https://www.http-probe.com/docs/request-line/request-line-tab
+  COMP-VERSION-MISSING-MINOR          PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/version-missing-minor
+  COMP-VERSION-LEADING-ZEROS          PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/version-leading-zeros
+  COMP-VERSION-WHITESPACE             PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/version-whitespace
+  COMP-CONNECTION-CLOSE               PASS       2xx that says  200    OK  https://www.http-probe.com/docs/headers/connection-close
+  COMP-CONNECTION-CLOSE-LIST          PASS       2xx that says  200    OK  https://www.http-probe.com/docs/headers/connection-close-list
+  COMP-HTTP10-DEFAULT-CLOSE           PASS       2xx + close    200    OK  https://www.http-probe.com/docs/headers/http10-default-close
+  COMP-HTTP10-NO-HOST                 PASS*      2xx (pass); 40 200    OK  https://www.http-probe.com/docs/host-header/http10-no-host
+  COMP-HTTP12-VERSION                 WARN       2xx answered a 505    HTTP Version Not Supported  https://www.http-probe.com/docs/request-line/http12-version
+  COMP-TRACE-WITH-BODY                PASS*      400/405/413/50 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/trace-with-body
+  COMP-CHUNKED-TRAILER-VALID          PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/chunked-trailer-valid
+  COMP-TRAILER-NOT-MERGED             PASS       2xx, trailer f 200    OK  https://www.http-probe.com/docs/body/trailer-not-merged
+  COMP-CHUNKED-HEX-UPPERCASE          PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/chunked-hex-uppercase
+  COMP-CHUNKED-TE-CASE                PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/body/chunked-te-case
+  COMP-RANGE-POST                     PASS       2xx (Range ign 200    OK  https://www.http-probe.com/docs/body/range-post
+  COMP-HEAD-NO-BODY                   PASS       2xx with no bo 200    OK  https://www.http-probe.com/docs/request-line/head-no-body
+  COMP-HEAD-ERROR-NO-BODY             PASS       400 (or anothe 400    Bad Request  https://www.http-probe.com/docs/request-line/head-error-no-body
+  COMP-UNKNOWN-METHOD                 WARN       501 (pass); 40 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/unknown-method
+  COMP-DATE-HEADER                    PASS       2xx with Date  200    OK  https://www.http-probe.com/docs/headers/date-header
+  COMP-DATE-ON-400                    PASS       400 (or anothe 400    Bad Request  https://www.http-probe.com/docs/headers/date-on-400
+  COMP-DATE-FORMAT                    PASS*      IMF-fixdate fo 200    OK  https://www.http-probe.com/docs/headers/date-format
+  COMP-NO-1XX-HTTP10                  PASS       2xx (pass); 40 200    OK  https://www.http-probe.com/docs/headers/no-1xx-http10
+  COMP-OPTIONS-ALLOW                  PASS       2xx with Allow 204    No Content  https://www.http-probe.com/docs/request-line/options-allow
+  COMP-405-ALLOW                      PASS       405 with Allow 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/405-allow
+  COMP-NO-CL-IN-204                   PASS*      204 without Co 204    No Content  https://www.http-probe.com/docs/content-length/no-cl-in-204
+  COMP-CONTENT-TYPE                   PASS       2xx with Conte 200    OK  https://www.http-probe.com/docs/headers/content-type-presence
+  COMP-VERSION-CASE                   PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/version-case
+  COMP-LONG-URL-OK                    PASS       any status but 200    OK  https://www.http-probe.com/docs/request-line/long-url-ok
+  COMP-SPACE-IN-TARGET                PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/space-in-target
+  COMP-DUPLICATE-CT                   WARN       400 or 2xx     200    OK  https://www.http-probe.com/docs/headers/duplicate-ct
+  COMP-TRACE-SENSITIVE                PASS*      405/501, or 20 405    Method Not Allowed  https://www.http-probe.com/docs/request-line/trace-sensitive
+  COMP-RANGE-INVALID                  PASS*      200 or 416     200    OK  https://www.http-probe.com/docs/body/range-invalid
+  COMP-IUS-NO-DATE                    PASS       2xx            200    OK  https://www.http-probe.com/docs/headers/ius-no-date
+  COMP-ACCEPT-NONSENSE                PASS*      406 or 2xx     200    OK  https://www.http-probe.com/docs/headers/accept-nonsense
+  COMP-POST-UNSUPPORTED-CT            PASS*      415 or 2xx     200    OK  https://www.http-probe.com/docs/body/post-unsupported-ct
+  COMP-OBS-FOLD-ECHO                  PASS       400 (pass), un 400    Bad Request  https://www.http-probe.com/docs/headers/obs-fold-echo
+  COMP-WHITESPACE-BEFORE-HEADERS-ECHO PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/headers/whitespace-before-headers-echo
+  COMP-NUL-IN-VALUE-ECHO              PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/headers/nul-in-value-echo
+  COMP-BARE-CR-IN-VALUE-ECHO          PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/headers/bare-cr-in-value-echo
+  COMP-EMPTY-VALUE-ECHO               PASS       2xx + both fie 200    OK  https://www.http-probe.com/docs/headers/empty-value-echo
+  COMP-REPEATED-FIELD-ECHO            PASS       2xx + both val 200    OK  https://www.http-probe.com/docs/headers/repeated-field-echo
+  COMP-OWS-TRIM-ECHO                  PASS       2xx + the bare 200    OK  https://www.http-probe.com/docs/headers/ows-trim-echo
+  COMP-HTTP10-NO-CHUNKED-RESPONSE     PASS       no Transfer-En 200    OK  https://www.http-probe.com/docs/headers/http10-no-chunked-response
+  COMP-CONNECTION-CLOSE-PIPELINED     PASS       one 2xx respon 200    OK  https://www.http-probe.com/docs/headers/connection-close-pipelined
+  COMP-EXPECT-100-NO-WAIT             PASS       100 Continue o 100    Continue  https://www.http-probe.com/docs/headers/expect-100-no-wait
+  COMP-HEAD-CL-MATCHES-GET            PASS       HEAD Content-L 200    OK  https://www.http-probe.com/docs/content-length/head-cl-matches-get
+  COMP-304-CONTENT-LENGTH             WARN       304 without Co 200    OK  https://www.http-probe.com/docs/content-length/304-content-length
+  COMP-SPLIT-HEADER-SECTION           PASS       2xx, as for th 200    OK  https://www.http-probe.com/docs/line-endings/split-header-section
+  COMP-PIPELINE-BAD-SECOND            PASS       2xx + echo fir 200    OK  https://www.http-probe.com/docs/headers/pipeline-bad-second
+  COMP-UPGRADE-PIPELINE               PASS       all requests a 200    OK  https://www.http-probe.com/docs/headers/upgrade-pipeline
+  COMP-UPGRADE-H2C-HTTP10             PASS       2xx (pass); HT 200    OK  https://www.http-probe.com/docs/headers/upgrade-h2c-http10
+  COMP-BARE-CR-IN-TARGET              PASS       400 or 301 (pa 400    Bad Request  https://www.http-probe.com/docs/request-line/bare-cr-in-target
+  COMP-EXPECT-CASE                    PASS       100 Continue o 100    Continue  https://www.http-probe.com/docs/headers/expect-case
+  SMUG-CL-TE-BOTH                     PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-te-both
+  SMUG-DUPLICATE-CL                   PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/duplicate-cl
+  SMUG-CL-LEADING-ZEROS               PASS       2xx (pass), 40 200    OK  https://www.http-probe.com/docs/smuggling/cl-leading-zeros
+  SMUG-TE-XCHUNKED                    WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-xchunked
+  SMUG-TE-TRAILING-SPACE              PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-trailing-space
+  SMUG-TE-SP-BEFORE-COLON             PASS       400            400    Bad Request  https://www.http-probe.com/docs/smuggling/te-sp-before-colon
+  SMUG-CL-NEGATIVE                    PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-negative
+  SMUG-CLTE-PIPELINE                  PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-pipeline
+  SMUG-TECL-PIPELINE                  PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/tecl-pipeline
+  SMUG-CL-TRAILING-SPACE              PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/smuggling/cl-trailing-space
+  SMUG-TE-DOUBLE-CHUNKED              PASS       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-double-chunked
+  SMUG-CL-EXTRA-LEADING-SP            PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/smuggling/cl-extra-leading-sp
+  SMUG-CL-NO-SPACE                    PASS       2xx with all 1 200    OK  https://www.http-probe.com/docs/smuggling/cl-no-space
+  SMUG-TE-CASE-MISMATCH               PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-case-mismatch
+  SMUG-CL-COMMA-DIFFERENT             PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-comma-different
+  SMUG-TE-NOT-FINAL-CHUNKED           WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-not-final-chunked
+  SMUG-TE-HTTP10                      PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-http10
+  SMUG-CHUNK-BARE-SEMICOLON           WARN       400 or close ( 200    OK  https://www.http-probe.com/docs/smuggling/chunk-bare-semicolon
+  SMUG-CHUNK-EXT-INVALID-TOKEN        WARN       400 or close ( 200    OK  https://www.http-probe.com/docs/smuggling/chunk-ext-invalid-token
+  SMUG-BARE-CR-HEADER-VALUE           PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/bare-cr-header-value
+  SMUG-CL-OCTAL                       PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-octal
+  SMUG-CHUNK-UNDERSCORE               PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-underscore
+  SMUG-TE-EMPTY-VALUE                 WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-empty-value
+  SMUG-TE-LEADING-COMMA               WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-leading-comma
+  SMUG-TE-DUPLICATE-HEADERS           PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-duplicate-headers
+  SMUG-CHUNK-HEX-PREFIX               PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-hex-prefix
+  SMUG-CHUNK-SIZE-PLUS                PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-size-plus
+  SMUG-CHUNK-SIZE-TRAILING-OWS        PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-size-trailing-ows
+  SMUG-CL-HEX-PREFIX                  PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-hex-prefix
+  SMUG-CL-INTERNAL-SPACE              PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-internal-space
+  SMUG-CL-FORMFEED                    PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-formfeed
+  SMUG-CHUNK-LEADING-SP               PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-leading-sp
+  SMUG-CHUNK-SIZE-LEADING-ZEROS       PASS       2xx with the c 200    OK  https://www.http-probe.com/docs/smuggling/chunk-size-leading-zeros
+  SMUG-CHUNK-MISSING-TRAILING-CRLF    PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-missing-trailing-crlf
+  SMUG-CHUNK-EXT-LF                   PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-ext-lf
+  SMUG-CHUNK-SPILL                    PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-spill
+  SMUG-CHUNK-DATA-TERM-XX             PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-data-term-xx
+  SMUG-CHUNK-LF-TERM                  PASS       400 or 2xx     400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-lf-term
+  SMUG-CHUNK-EXT-CTRL                 WARN       400 or close ( 200    OK  https://www.http-probe.com/docs/smuggling/chunk-ext-ctrl
+  SMUG-CHUNK-EXT-CR                   PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-ext-cr
+  SMUG-TE-VTAB                        PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-vtab
+  SMUG-TE-FORMFEED                    PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-formfeed
+  SMUG-TE-NULL                        PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/te-null
+  SMUG-TE-VTAB-NO-CL                  PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-vtab-no-cl
+  SMUG-CHUNK-LF-TRAILER               PASS       400 or 2xx     400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-lf-trailer
+  SMUG-TE-IDENTITY                    WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-identity
+  SMUG-CHUNK-NEGATIVE                 PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-negative
+  SMUG-TRANSFER_ENCODING              PASS*      2xx (pass), 40 200    OK  https://www.http-probe.com/docs/smuggling/transfer-encoding-underscore
+  SMUG-CL-COMMA-SAME                  PASS*      400 or 2xx     400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-comma-same
+  SMUG-CL-COMMA-TRIPLE                PASS*      400 or 2xx     400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-comma-triple
+  SMUG-CHUNKED-WITH-PARAMS            PASS*      400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/chunked-with-params
+  SMUG-EXPECT-100-CL                  PASS*      100 or 2xx (pa 200    OK  https://www.http-probe.com/docs/smuggling/expect-100-cl
+  SMUG-TRAILER-CL                     WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/smuggling/trailer-cl
+  SMUG-TRAILER-TE                     WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/smuggling/trailer-te
+  SMUG-TRAILER-HOST                   WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/smuggling/trailer-host
+  SMUG-TRAILER-AUTH                   WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/smuggling/trailer-auth
+  SMUG-HEAD-CL-BODY                   WARN*      400/405 or 2xx 200    OK  https://www.http-probe.com/docs/smuggling/head-cl-body
+  SMUG-OPTIONS-CL-BODY                WARN*      400/405 or 2xx 204    No Content  https://www.http-probe.com/docs/smuggling/options-cl-body
+  SMUG-CL-UNDERSCORE                  PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-underscore
+  SMUG-CL-NEGATIVE-ZERO               PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/cl-negative-zero
+  SMUG-CL-DOUBLE-ZERO                 PASS       2xx (pass), 40 200    OK  https://www.http-probe.com/docs/smuggling/cl-double-zero
+  SMUG-CL-LEADING-ZEROS-OCTAL         PASS       2xx (pass), 40 200    OK  https://www.http-probe.com/docs/smuggling/cl-leading-zeros-octal
+  SMUG-TE-OBS-FOLD                    WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-obs-fold
+  SMUG-TE-TRAILING-COMMA              WARN       400 or close ( 501    Not Implemented  https://www.http-probe.com/docs/smuggling/te-trailing-comma
+  SMUG-TE-TAB-BEFORE-VALUE            PASS*      400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/te-tab-before-value
+  SMUG-ABSOLUTE-URI-HOST-MISMATCH     PASS*      2xx; 400 or cl 200    OK  https://www.http-probe.com/docs/smuggling/absolute-uri-host-mismatch
+  SMUG-MULTIPLE-HOST-COMMA            PASS       400            400    Bad Request  https://www.http-probe.com/docs/smuggling/multiple-host-comma
+  SMUG-CHUNK-BARE-CR-TERM             PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-bare-cr-term
+  SMUG-TRAILER-CONTENT-TYPE           WARN*      400 or 2xx     200    OK  https://www.http-probe.com/docs/smuggling/trailer-content-type
+  SMUG-CLTE-CONN-CLOSE                PASS       400, or 2xx +  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-conn-close
+  SMUG-TECL-CONN-CLOSE                PASS       400, or 2xx +  400    Bad Request  https://www.http-probe.com/docs/smuggling/tecl-conn-close
+  SMUG-CLTE-DESYNC                    PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-desync
+  SMUG-CLTE-SMUGGLED-GET              PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-get
+  SMUG-CLTE-SMUGGLED-GET-CL-PLUS      PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-cl-plus
+  SMUG-CLTE-SMUGGLED-GET-CL-NON-NUMERIC PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-cl-non-numeric
+  SMUG-CLTE-SMUGGLED-GET-TE-OBS-FOLD  PASS       400, or close  501    Not Implemented  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-te-obs-fold
+  SMUG-CLTE-SMUGGLED-HEAD             PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-head
+  SMUG-CLTE-SMUGGLED-GET-TE-TRAILING-SPACE PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-te-trailing-space
+  SMUG-CLTE-SMUGGLED-GET-TE-LEADING-COMMA PASS       400, or close  501    Not Implemented  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-te-leading-comma
+  SMUG-CLTE-SMUGGLED-GET-TE-CASE-MISMATCH PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/clte-smuggled-get-te-case-mismatch
+  SMUG-TE-DUPLICATE-HEADERS-SMUGGLED-GET PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/te-duplicate-headers-smuggled-get
+  SMUG-TECL-SMUGGLED-GET              PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/tecl-smuggled-get
+  SMUG-DUPLICATE-CL-SMUGGLED-GET      PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/duplicate-cl-smuggled-get
+  SMUG-HEADER-SECTION-SMUGGLED-GET    PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/smuggling/header-section-smuggled-get
+  SMUG-TRAILER-SMUGGLED-GET           PASS       one 2xx (pass) 200    OK  https://www.http-probe.com/docs/smuggling/trailer-smuggled-get
+  SMUG-PIPELINED-BODY-SMUGGLED-GET    PASS       two responses, 200    OK  https://www.http-probe.com/docs/smuggling/pipelined-body-smuggled-get
+  SMUG-REJECTED-BODY-SMUGGLED-GET     PASS       400 or another 400    Bad Request  https://www.http-probe.com/docs/smuggling/rejected-body-smuggled-get
+  SMUG-UPGRADE-CL-BODY                PASS       one 2xx with t 200    OK  https://www.http-probe.com/docs/smuggling/upgrade-cl-body
+  SMUG-GET-CL-PREFIX-DESYNC           PASS*      400, close, or 200    OK  https://www.http-probe.com/docs/smuggling/get-cl-prefix-desync
+  SMUG-TECL-DESYNC                    PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/tecl-desync
+  SMUG-CL0-BODY-POISON                PASS*      2xx for the fi 405    Method Not Allowed  https://www.http-probe.com/docs/smuggling/cl0-body-poison
+  SMUG-GET-CL-BODY-DESYNC             PASS*      400/close/pass 200    OK  https://www.http-probe.com/docs/smuggling/get-cl-body-desync
+  SMUG-OPTIONS-CL-BODY-DESYNC         PASS*      400/close/pass 200    OK  https://www.http-probe.com/docs/smuggling/options-cl-body-desync
+  SMUG-EXPECT-100-CL-DESYNC           PASS*      417/400/close  200    OK  https://www.http-probe.com/docs/smuggling/expect-100-cl-desync
+  SMUG-OPTIONS-TE-OBS-FOLD            PASS       400, or 2xx +  501    Not Implemented  https://www.http-probe.com/docs/smuggling/options-te-obs-fold
+  SMUG-CHUNK-INVALID-SIZE-DESYNC      PASS       400, or close  400    Bad Request  https://www.http-probe.com/docs/smuggling/chunk-invalid-size-desync
+  SMUG-PIPELINE-SAFE                  PASS*      2xx + 2xx + 2x 200    OK  https://www.http-probe.com/docs/smuggling/pipeline-safe
+  MAL-BINARY-GARBAGE                  PASS       400/close/time 400    Bad Request  https://www.http-probe.com/docs/malformed-input/binary-garbage
+  MAL-LONG-URL                        WARN       414; 400, 431  431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/malformed-input/long-url
+  MAL-LONG-HEADER-VALUE               PASS       400/431 or clo 431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/malformed-input/long-header-value
+  MAL-MANY-HEADERS                    PASS       400/431 or clo 431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/malformed-input/many-headers
+  MAL-NUL-IN-URL                      PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/malformed-input/nul-in-url
+  MAL-CONTROL-CHARS-HEADER            PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/malformed-input/control-chars-header
+  MAL-INCOMPLETE-REQUEST              PASS       400/408/close/ TimedOut   https://www.http-probe.com/docs/malformed-input/incomplete-request
+  MAL-EMPTY-REQUEST                   PASS       400/408/close/ TimedOut   https://www.http-probe.com/docs/malformed-input/empty-request
+  MAL-LONG-HEADER-NAME                PASS       400/431 or clo 431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/malformed-input/long-header-name
+  MAL-LONG-METHOD                     WARN       400, 501 or cl 431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/malformed-input/long-method
+  MAL-NON-ASCII-HEADER-NAME           PASS       400 or close;  400    Bad Request  https://www.http-probe.com/docs/malformed-input/non-ascii-header-name
+  MAL-NON-ASCII-URL                   WARN       400 or close;  200    OK  https://www.http-probe.com/docs/malformed-input/non-ascii-url
+  MAL-CL-OVERFLOW                     PASS       400/408/413, c 400    Bad Request  https://www.http-probe.com/docs/malformed-input/cl-overflow
+  MAL-WHITESPACE-ONLY-LINE            PASS       400/close/time 400    Bad Request  https://www.http-probe.com/docs/malformed-input/whitespace-only-line
+  MAL-NUL-IN-HEADER-VALUE             PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/malformed-input/nul-in-header-value
+  MAL-CHUNK-SIZE-OVERFLOW             PASS       400/408/413, c 400    Bad Request  https://www.http-probe.com/docs/malformed-input/chunk-size-overflow
+  MAL-H2-PREFACE                      PASS       400/501/505/cl 505    HTTP Version Not Supported  https://www.http-probe.com/docs/malformed-input/h2-preface
+  MAL-CL-EMPTY                        PASS       400 or close   400    Bad Request  https://www.http-probe.com/docs/malformed-input/cl-empty
+  MAL-CL-TAB-BEFORE-VALUE             PASS       2xx + echo     200    OK  https://www.http-probe.com/docs/malformed-input/cl-tab-before-value
+  MAL-URL-BACKSLASH                   PASS       400 or 2xx/404 400    Bad Request  https://www.http-probe.com/docs/malformed-input/url-backslash
+  MAL-URL-OVERLONG-UTF8               PASS       4xx or close ( 404    Not Found  https://www.http-probe.com/docs/malformed-input/url-overlong-utf8
+  MAL-URL-PERCENT-NULL                PASS       400 or 2xx/404 400    Bad Request  https://www.http-probe.com/docs/malformed-input/url-percent-null
+  MAL-URL-PERCENT-CRLF                PASS       400 or 2xx/404 400    Bad Request  https://www.http-probe.com/docs/malformed-input/url-percent-crlf
+  MAL-CHUNK-EXT-64K                   PASS       400 or 2xx     400    Bad Request  https://www.http-probe.com/docs/malformed-input/chunk-extension-long
+  MAL-RANGE-OVERLAPPING               WARN*      200/206/400/41 200    OK  https://www.http-probe.com/docs/malformed-input/range-overlapping
+  MAL-POST-CL-HUGE-NO-BODY            PASS       400/408/413/cl 413    Content Too Large  https://www.http-probe.com/docs/malformed-input/post-cl-huge-no-body
+  NORM-UNDERSCORE-CL                  PASS       2xx with the n 200    OK  https://www.http-probe.com/docs/normalization/underscore-cl
+  NORM-SP-BEFORE-COLON-CL             PASS       400            400    Bad Request  https://www.http-probe.com/docs/normalization/sp-before-colon-cl
+  NORM-TAB-IN-NAME                    PASS       400 or close ( 400    Bad Request  https://www.http-probe.com/docs/normalization/tab-in-name
+  NORM-CASE-TE                        PASS*      2xx + echo     200    OK  https://www.http-probe.com/docs/normalization/case-te
+  NORM-UNDERSCORE-TE                  PASS       2xx with the n 200    OK  https://www.http-probe.com/docs/normalization/underscore-te
+  CAP-ETAG-304                        WARN*      304            200    OK  https://www.http-probe.com/docs/caching/etag-304
+  CAP-LAST-MODIFIED-304               WARN*      304            200    OK  https://www.http-probe.com/docs/caching/last-modified-304
+  CAP-ETAG-IN-304                     WARN*      304 with ETag  200    OK  https://www.http-probe.com/docs/caching/etag-in-304
+  CAP-INM-PRECEDENCE                  WARN*      304 for If-Non 200    OK  https://www.http-probe.com/docs/caching/inm-precedence
+  CAP-INM-WILDCARD                    WARN*      304            200    OK  https://www.http-probe.com/docs/caching/inm-wildcard
+  CAP-IMS-FUTURE                      WARN*      304 (pass), 20 200    OK  https://www.http-probe.com/docs/caching/ims-future
+  CAP-IMS-INVALID                     PASS*      200            200    OK  https://www.http-probe.com/docs/caching/ims-invalid
+  CAP-INM-UNQUOTED                    WARN*      200            200    OK  https://www.http-probe.com/docs/caching/inm-unquoted
+  CAP-ETAG-WEAK                       WARN*      304 for the ET 200    OK  https://www.http-probe.com/docs/caching/etag-weak
+  CAP-INM-POST                        WARN*      412 (pass); an 200    OK  https://www.http-probe.com/docs/caching/inm-post
+  CAP-IF-RANGE-MISMATCH               WARN*      206, then 200  200    OK  https://www.http-probe.com/docs/caching/if-range-mismatch
+  COOK-ECHO                           PASS*      2xx with the c 200    OK  https://www.http-probe.com/docs/cookies/echo
+  COOK-OVERSIZED                      PASS*      400/431 (rejec 431    Request Header Fields Too Larg...  https://www.http-probe.com/docs/cookies/oversized
+  COOK-EMPTY                          PASS*      2xx or 400     200    OK  https://www.http-probe.com/docs/cookies/empty
+  COOK-NUL                            PASS*      400, or 2xx wi 400    Bad Request  https://www.http-probe.com/docs/cookies/null
+  COOK-CONTROL-CHARS                  PASS*      400, or 2xx wi 400    Bad Request  https://www.http-probe.com/docs/cookies/control-chars
+  COOK-MANY-PAIRS                     PASS*      2xx or 400/431 200    OK  https://www.http-probe.com/docs/cookies/many-pairs
+  COOK-MALFORMED                      PASS*      2xx or 400 (pa 200    OK  https://www.http-probe.com/docs/cookies/malformed
+  COOK-MULTI-HEADER                   PASS*      2xx with both  200    OK  https://www.http-probe.com/docs/cookies/multi-header
+  COOK-PARSED-BASIC                   PASS*      2xx with foo=b 200    OK  https://www.http-probe.com/docs/cookies/parsed-basic
+  COOK-PARSED-MULTI                   PASS*      2xx with a=1,  200    OK  https://www.http-probe.com/docs/cookies/parsed-multi
+  COOK-PARSED-EMPTY-VAL               PASS*      2xx that shows 200    OK  https://www.http-probe.com/docs/cookies/parsed-empty-val
+  COOK-PARSED-SPECIAL                 PASS*      2xx that shows 200    OK  https://www.http-probe.com/docs/cookies/parsed-special
+  WS-UPGRADE-POST                     PASS       !101           200    OK  https://www.http-probe.com/docs/websockets/upgrade-post
+  WS-UPGRADE-MISSING-CONN             PASS       !101           200    OK  https://www.http-probe.com/docs/websockets/upgrade-missing-conn
+  WS-UPGRADE-UNKNOWN                  PASS       !101           200    OK  https://www.http-probe.com/docs/websockets/upgrade-unknown
+  WS-UPGRADE-INVALID-VER              WARN       426 with Upgra 200    OK  https://www.http-probe.com/docs/websockets/upgrade-invalid-ver
+  WS-UPGRADE-HTTP10                   PASS       2xx (pass); 40 200    OK  https://www.http-probe.com/docs/websockets/upgrade-http10
+  ────────────────────────────────────────────────────────────────────────────────
+
+  Score: 204/206 (2 failed, 21 warnings)  55 unscored  (261 tests, 58.2s)
+
+== the server afterwards
+answers 200
+0

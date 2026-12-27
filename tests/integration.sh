@@ -1705,6 +1705,7 @@ check "rewrite rules: what each handler is told, the protections on both paths, 
 # One broken site file never stops the others (design section 26; tests/isolation.sh, its own server).
 check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
   "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
+check "docs/known-vulnerabilities.md is what its list and its history give" "same" "$(python3 -I scripts/known-vulnerabilities.py verify 2>&1 && echo -n same)"
 check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 268 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
 # The key table in parts: whole it is 113,000 characters, which an MCP host cuts or puts into a file (bench/mcp/questions.md).
 refq() { curl -sS --unix-socket $CS -w '\n%{http_code}' "http://control/v1/config/reference?$1" | python3 -c '

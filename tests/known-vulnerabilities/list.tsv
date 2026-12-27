@@ -1,0 +1,537 @@
+# id	server	published	severity	title; written by scripts/known-vulnerabilities.py update
+GHSA-vcm3-56cf-hwwg	Caddy	2026-12-24	medium	servers.timeouts.read_body is not applied to HTTP/3, leaving slow-body uploads unbounded
+GHSA-q34h-28rj-5hjm	Caddy	2026-12-24	medium	Client Request Headers Override Pinned FastCGI `env` Values, Allowing Identity Injection
+GHSA-mwj6-mfrc-8vvq	Caddy	2026-12-24	high	Dot-form request headers bypass Caddy's underscore header filter, enabling CGI/FastCGI/PHP $_SERVER key spoofing
+GHSA-jq3r-fm75-36v3	Caddy	2026-12-24	medium	Windows file_server path authorization bypass via NTFS 8.3 short directory name
+GHSA-c293-7rw2-3gwv	Caddy	2026-12-24	high	Windows path-authz bypass via backslash in the path_regexp matcher (MatchPathRE)
+GHSA-88g7-23pf-hgq3	Caddy	2026-12-24	medium	Caddy escaped exact path matcher overmatch allows authentication bypass
+GHSA-78xx-29qj-496p	Caddy	2026-12-24	high	handle_path and uri strip_prefix may produce non-canonical paths that bypass path-scoped authorization
+CVE-2026-141404	Apache	2026-12-09	important	mod_http2 assertion in stream setup
+CVE-2026-141138	nginx	2026-12-09		Buffer overflow in the ngx_http_mp4_module
+CVE-2026-141135	nginx	2026-12-09		Use-after-free in HTTP/3 with OCSP
+CVE-2026-141133	nginx	2026-12-09		Memory disclosure via $document_root
+CVE-2026-141132	nginx	2026-12-09		Buffer overflow when using underscores_in_headers
+CVE-2026-141128	nginx	2026-12-09		Segmentation fault in TLS 1.3 keepalive connections
+CVE-2026-140065	Apache	2026-12-09	low	mod_ssl per-directory SSLVerifyDepth bypass
+CVE-2026-138785	Apache	2026-12-09	low	mod_http2 race condition in allocator
+CVE-2026-138782	Apache	2026-12-09	important	mod_http2 method pseudo-header NULL pointer dereference
+CVE-2026-137884	Apache	2026-12-09	moderate	mod_http2 mmap() use-after-free
+CVE-2026-137827	Apache	2026-12-09	critical	mod_http2 RCE via host name lookups
+CVE-2026-137663	nginx	2026-12-09		Use-after-free when discarding request body
+CVE-2026-136280	Apache	2026-12-09	moderate	event MPM defer_linger_chain UAF
+CVE-2026-135118	Apache	2026-12-09	low	mod_authnz_ldap incorrect authorization with "AuthLDAPCompareDNOnServer ON" and "Require ldap-dn"
+CVE-2026-130902	Apache	2026-12-09	low	htcacheclean escalation of privileges
+CVE-2026-130807	Apache	2026-12-09	important	mod_ssl UAF in connection shutdown with HTTP/2
+CVE-2026-128881	Apache	2026-12-09	moderate	mod_authn_socache race conditions
+CVE-2026-121991	Apache	2026-12-09	important	mod_ssl: use after free affecting ssl_callback_SSLVerify with per-directory SSLVerifyClient
+CVE-2026-106165	Apache	2026-12-09	moderate	mod_ssl HTTP/2 per-location authentication bypass
+CVE-2026-58577	Apache	2026-12-09	low	mod_http2 Use-After-Free in nghttp2 user_data
+GHSA-78wf-9729-gw78	h2o	2026-12-08	high	HTTP/3 CONNECT-UDP datagrams after FIN can abort a worker
+GHSA-x544-mhr3-x6pm	h2o	2026-12-08	high	Fast CONNECT failures can trigger a Happy Eyeballs timer assertion
+GHSA-wmr3-p9mw-g84h	h2o	2026-12-08	low	Header configuration inheritance can discard security-related headers
+GHSA-vg62-m724-4hqw	h2o	2026-12-08	high	Use-after-free when an HTTP/1 tunnel fails to connect to upstream
+GHSA-vfx2-6xv6-jrrq	h2o	2026-12-08	medium	Unbounded HTTP/2 upstream header blocks can exhaust worker memory
+GHSA-rf8h-2r8j-5vwm	h2o	2026-12-08	medium	Enabling io_uring file I/O can unintentionally enable directory listing
+GHSA-ppvx-vcfm-7cjc	h2o	2026-12-08	high	Underscore headers can shadow trusted headers in mruby Rack environments
+GHSA-pjfg-qx2h-2vw2	h2o	2026-12-08	high	Server-Timing can trigger an assertion on HTTP/1.1 requests with a body
+GHSA-j9jq-p995-mh4h	h2o	2026-12-08	high	TLS 1.2 SNI context switching can bypass client authentication
+GHSA-hv3m-rj3x-c3qw	h2o	2026-12-08	high	Large HTTP/1 headers can exhaust small worker stacks
+GHSA-hjxp-rw89-vq3p	h2o	2026-12-08	high	Long CONNECT authorities can overflow an upstream request buffer
+GHSA-cg3c-j8q5-285m	h2o	2026-12-08	high	Conflicting HTTP/1 upstream response framing can desynchronize downstream responses
+GHSA-c8f9-9f3v-qwmw	h2o	2026-12-08	high	Use-after-free in the proxy piped-body error callback
+GHSA-9w77-6rfq-xh32	h2o	2026-12-08	high	Use-after-free when an mruby response shortcut outlives its outer request
+GHSA-9vhf-h73c-jff7	h2o	2026-12-08	high	TLS 1.2 session resumption can bypass client authentication across listeners
+GHSA-94mq-frrj-r7x5	h2o	2026-12-08	high	Reusing an HTTP/1 upstream connection after an error can mix responses
+GHSA-7vg6-f5pg-mf8h	h2o	2026-12-08	critical	WebSocket upgrades can forward unframed data to an HTTP/1 upstream
+GHSA-77r3-j8rf-h32g	h2o	2026-12-08	high	Late CONNECT-UDP datagrams can dereference a closed socket
+GHSA-765r-cvpx-7rqm	h2o	2026-12-08	high	Heap buffer overflow when constructing PROXY protocol v1 headers
+GHSA-6mf6-h9vf-5cpp	h2o	2026-12-08	high	Non-slash request targets can cause invalid memory access during internal redirects
+GHSA-5w9x-ppq4-vc54	h2o	2026-12-08	high	Proxy path rewriting can escape a configured upstream path prefix
+GHSA-5j6m-jxxx-9h6g	h2o	2026-12-08	high	HTTP/2 requests with Expect and no body can crash the server when Expect is forwarded
+CVE-2026-132779	nginx	2026-11-23		Excessive CPU usage in TLS 1.3 with ssl_early_data
+CVE-2026-125283	nginx	2026-11-18		Buffer overflow when using alias with try_files
+CVE-2026-123640	nginx	2026-11-18		Insufficient validation in stream ssl_preread module
+CVE-2026-123634	nginx	2026-11-18		Use-after-free during response processing in resolver
+CVE-2026-123633	nginx	2026-11-18		Use-after-free in HTTP/2
+CVE-2026-123007	nginx	2026-11-18		Memory corruption in HTTP/2 flow control
+CVE-2026-121810	nginx	2026-11-18		Use-after-free in HTTP/3
+CVE-2026-120993	nginx	2026-11-18		NULL pointer dereference when using PROXY protocol version 2
+CVE-2026-120967	nginx	2026-11-18		SNI bypass when using client certificate validation in stream
+CVE-2026-118899	nginx	2026-11-18		Infinite loop while reading client request body over TLS 1.3
+CVE-2026-113425	nginx	2026-11-18		Use-after-free in mail proxy module
+CVE-2026-119618	Apache	2026-11-11	critical	mod_http2: heap corruption and RCE in assign_headers
+CVE-2026-109163	Apache	2026-11-11	low	mod_vhost_alias 1 byte stack buffer overwrite (after CVE-2026-63292)
+CVE-2026-106023	Apache	2026-11-11	important	mod_md NULL pointer dereference leads to child process crash
+GHSA-r766-rf9f-588h	Caddy	2026-11-04	high	Host and :authority values with dot segments or slashes escape a {host}-based root
+GHSA-jf74-f69g-hcj9	Caddy	2026-11-04	medium	file_server exposes private keys when the data directory falls back to ./caddy
+GHSA-f278-mgc7-46j3	Caddy	2026-11-04	medium	php_fastcgi authorization bypass via dot-segments in the request path
+GHSA-69hv-5jfc-mvmv	Caddy	2026-11-04	medium	rewrite re-decodes {http.matchers.file.remainder}, bypassing path-based deny rules
+GHSA-25cw-38mq-q7m6	Caddy	2026-11-04	medium	file matcher resolves /file/./ to a regular file, bypassing suffix path rules
+GHSA-8628-6j2f-ppm9	h2o	2026-10-23	high	Heap overflow in compressed static-file variant lookup
+CVE-2026-149023	h2o	2026-10-23	high	HTTP/2 Cache-Digest decoding can exhaust H2O server memory
+CVE-2026-149008	h2o	2026-10-23	high	TLS 1.3 upstream hostname verification bypass in H2O reverse proxy
+CVE-2026-55368	h2o	2026-10-23	high	Out-of-bounds writes in H2O access-log formatting
+CVE-2026-55367	h2o	2026-10-23	high	CONNECT-UDP capsule buffering can exhaust H2O server memory
+GHSA-w967-8rw8-5grc	h2o	2026-10-23	medium	HTTP/3 upstream response can crash the H2O proxy client
+GHSA-w2jw-cxmw-937m	h2o	2026-10-23	high	HTTP/3 connection teardown can leave a timer pointing to freed memory
+GHSA-vp77-fwxc-6qjj	h2o	2026-10-23	medium	Forwarded CONNECT data can desynchronize an HTTP/1.1 upstream
+GHSA-vg7p-vv4q-4272	h2o	2026-10-23	high	HTTP/2 reset can trigger use-after-free in a deferred error timer
+GHSA-vfqv-hhqf-j7xr	h2o	2026-10-23	medium	Potential heap overflow in H2O's bundled Brotli encoder
+CVE-2026-97629	nginx	2026-10-14		Session forgery when using TLS session tickets
+CVE-2026-97205	nginx	2026-10-14		Use-after-free when using asynchronous file I/O (AIO)
+CVE-2026-95101	nginx	2026-10-14		Request body injection in HTTP/3
+CVE-2026-93479	nginx	2026-10-14		Buffer overflow in script evaluation
+CVE-2026-15176	nginx	2026-10-14		Buffer overflow when using alias with rewrite
+CVE-2026-55458	Caddy	2026-10-13	low	RFC 7230 §6.1 compliance issue / Hop-by-hop headers that leak through
+CVE-2026-93546	Apache	2026-10-01	moderate	mod_dav_fs namespace overflow
+CVE-2026-79768	Apache	2026-10-01	low	mod_userdir information disclosure
+CVE-2026-73637	Apache	2026-10-01	low	mod_auth_digest DoS attack
+CVE-2026-73636	Apache	2026-10-01	low	mod_auth_digest one-time-nonce replay attack
+CVE-2026-63718	Apache	2026-10-01	low	mod_proxy_uwsgi Transfer-Encoding response smuggling
+CVE-2026-63686	Apache	2026-10-01	low	mod_xml2enc crash on charset conversion failure
+CVE-2026-63292	Apache	2026-10-01	moderate	mod_vhost_alias stack overflow
+CVE-2026-63045	Apache	2026-10-01	low	mod_proxy_ftp PASV address handling
+CVE-2026-59797	Apache	2026-10-01	low	mod_ssl SSLRequire allows .htaccess ap_expr file-function
+CVE-2026-59685	Apache	2026-10-01	moderate	Out-of-Bounds Write in ap_directory_walk() Canonical-Name Rewrite on CASE_BLIND_FILESYSTEM
+CVE-2026-58415	Apache	2026-10-01	low	mod_dav_fs property database read access
+CVE-2026-57941	Apache	2026-10-01	moderate	Apache HTTP Server: mod_http2 use-after-free / wild write via shared session->bbtmp re-entrancy
+CVE-2026-56449	Apache	2026-10-01	low	mod_proxy_html: crash in dump_content
+CVE-2026-56154	Apache	2026-10-01	low	mod_rewrite use-after-free via %{LA-U:HTTP:...}
+CVE-2026-56153	Apache	2026-10-01	low	mod_charset_lite: Heap overflow in finish_partial_char
+CVE-2026-48005	Apache	2026-10-01	low	mod_auth_digest reauthentication attack
+CVE-2026-47360	Apache	2026-10-01	low	mod_session: Session cookie not removed during internal redirect
+CVE-2026-46729	Apache	2026-10-01	low	mod_heartmonitor denial of service
+CVE-2026-42528	Apache	2026-10-01	moderate	mod_dav shared lock overflow
+CVE-2026-42356	Apache	2026-10-01	low	limited RCE for some internal redirects to non-CGI files in CGI directories
+CVE-2026-90439	nginx	2026-09-15		Buffer overflow when using ngx_http_v3_module
+CVE-2026-26081	HAProxy	2026-07-20	medium	HAProxy Community Edition 3.0 through 3.3 before 3.3.3 lacks a length check for the NEW_TOKEN format. HAProxy Enterprise and ALOHA are also affected.
+CVE-2026-26080	HAProxy	2026-07-20	low	HAProxy Community Edition 3.2.x through 3.3.x before 3.3.3 can enter a loop or crash because varint is mishandled. HAProxy Enterprise and ALOHA are also affe...
+CVE-2026-60005	nginx	2026-07-15		Memory disclosure when using ngx_http_slice_module
+CVE-2026-56434	nginx	2026-07-15		Use-after-free when using ngx_http_ssi_module
+CVE-2026-42533	nginx	2026-07-15		Buffer overflow when using map and regex
+GHSA-6365-7ppr-5r92	Caddy	2026-07-10	medium	Connection created for the wrong upstream for forward_auth + reverse_proxy
+CVE-2026-77281	Caddy	2026-07-10	medium	Three vulnerabilities in Caddy v2.11.3: rewrite placeholder re-expansion, unbounded body buffer DoS, and fileHidden case-sensitivity bypass
+CVE-2026-55213	h2o	2026-06-29	high	musl libc stack overflow (QPACK)
+CVE-2026-55204	HAProxy	2026-06-18	high	HAProxy through 3.4.0, fixed in commit 9a6d1fe, contains a null pointer dereference vulnerability in hpack_dht_insert() within src/hpack-tbl.c that fails to...
+CVE-2026-55203	HAProxy	2026-06-18	critical	HAProxy through 3.4.0, fixed in commit 5985276, contains an integer overflow vulnerability in the fcgi_conn structure's drl field that allows buffer misparse...
+CVE-2026-48142	nginx	2026-06-17		Buffer overread in the ngx_http_charset_module
+CVE-2026-42530	nginx	2026-06-17		Use-after-free in HTTP/3
+CVE-2026-42055	nginx	2026-06-17		Buffer overflow in the ngx_http_proxy_v2_module and ngx_http_grpc_module
+CVE-2026-52846	Caddy	2026-06-08	medium	stripHTML template function bypass in github.com/caddyserver/caddy
+CVE-2026-52845	Caddy	2026-06-08	high	FastCGI header normalization bypass in `forward_auth copy_headers`
+CVE-2026-52844	Caddy	2026-06-08	high	Windows `file_server` path authorization bypass via encoded backslash
+CVE-2026-49975	Apache	2026-06-08	moderate	mod_http2 denial of service
+CVE-2026-48913	Apache	2026-06-08	low	mod_http2 memory corruption when file handles exhausted
+CVE-2026-44631	Apache	2026-06-08	low	Heap Underflow in `ap_regname` via Signed Char Overflow
+CVE-2026-44186	Apache	2026-06-08	moderate	Loop in `proxy_ftp_handler` in mod_proxy_ftp
+CVE-2026-44185	Apache	2026-06-08	low	Stack Buffer Over-Read in mod_ssl OCSP `send_request`
+CVE-2026-44119	Apache	2026-06-08	moderate	escalation of privilege through expressions in .htaccess in multiple modules
+CVE-2026-43951	Apache	2026-06-08	moderate	OOB Read in `merge_response_headers` can cause crash
+CVE-2026-42536	Apache	2026-06-08	low	mod_xml2enc heap overflow
+CVE-2026-42535	Apache	2026-06-08	moderate	mod_dav_fs protected directory access
+CVE-2026-34356	Apache	2026-06-08	low	ProxyPassReverseCookieMap buffer overflow
+CVE-2026-34355	Apache	2026-06-08	moderate	mod_proxy_html buffer overflow
+CVE-2026-29170	Apache	2026-06-08	low	mod_proxy_ftp XSS
+CVE-2026-29167	Apache	2026-06-08	low	mod_ldap per-dir use-after-free
+CVE-2026-54340	h2o	2026-06-04	high	HTTP/2 state amplification
+CVE-2026-44453	h2o	2026-05-29	high	musl libc stack overflow
+CVE-2026-44452	h2o	2026-05-29	medium	heap overrun
+CVE-2026-9256	nginx	2026-05-22		Buffer overflow in the ngx_http_rewrite_module
+CVE-2026-45692	Caddy	2026-05-13	medium	Remote Admin Authorization Bypass in `/config` API via Array Index Normalization
+CVE-2026-45135	Caddy	2026-05-13	high	Unsafe Unicode Handling in FastCGI splitPos Allows Execution of Non-PHP Files
+CVE-2026-42946	nginx	2026-05-13		Buffer overread in the ngx_http_scgi_module and ngx_http_uwsgi_module
+CVE-2026-42945	nginx	2026-05-13		Buffer overflow in the ngx_http_rewrite_module
+CVE-2026-42934	nginx	2026-05-13		Buffer overread in the ngx_http_charset_module
+CVE-2026-42926	nginx	2026-05-13		HTTP/2 request injection in the ngx_http_proxy_module
+CVE-2026-40701	nginx	2026-05-13		resolver use-after-free in OCSP
+CVE-2026-40460	nginx	2026-05-13		HTTP/3 address spoofing
+GHSA-wwhq-w58m-w29c	Caddy	2026-05-13	high	Caddy CVE-2026-30852 Fix Bypass
+GHSA-gx7w-56w6-g48x	Caddy	2026-05-13	medium	Remote Admin Authorization Bypass on PKI Endpoints via Prefix-Based Path Matching
+CVE-2026-34059	Apache	2026-05-04	low	Apache HTTP Server: mod_proxy_ajp: Heap Over-Read and memory disclosure in ajp_parse_data()
+CVE-2026-34032	Apache	2026-05-04	low	mod_proxy_ajp: Heap Buffer Over-Read Due to Missing Null-Termination Check (ajp_msg_get_string)
+CVE-2026-33857	Apache	2026-05-04	low	Apache HTTP Server: Off-by-one OOB reads in AJP getter functions
+CVE-2026-33523	Apache	2026-05-04	low	multiple modules: HTTP response splitting forwarding malicious status line
+CVE-2026-33007	Apache	2026-05-04	low	mod_authn_socache crash
+CVE-2026-33006	Apache	2026-05-04	moderate	mod_auth_digest timing attack
+CVE-2026-29169	Apache	2026-05-04	low	mod_dav_lock indirect lock crash
+CVE-2026-29168	Apache	2026-05-04	low	Apache HTTP Server: mod_md unrestricted OCSP response
+CVE-2026-28780	Apache	2026-05-04	low	Apache HTTP Server: buffer overflow in mod_proxy_ajp via ajp_msg_check_header()
+CVE-2026-24072	Apache	2026-05-04	moderate	Apache HTTP Server: mod_rewrite elevation of privileges via ap_expr
+CVE-2026-23918	Apache	2026-05-04	important	Apache HTTP Server: http2: double free and possible RCE on early reset
+CVE-2026-33555	HAProxy	2026-04-13	medium	An issue was discovered in HAProxy before 3.3.6. The HTTP/3 parser does not check that the received body length matches a previously announced content-length...
+CVE-2026-32647	nginx	2026-03-24		Buffer overflow in the ngx_http_mp4_module
+CVE-2026-28755	nginx	2026-03-24		OCSP result bypass in stream
+CVE-2026-28753	nginx	2026-03-24		Injection in auth_http and XCLIENT
+CVE-2026-27784	nginx	2026-03-24		Buffer overflow in the ngx_http_mp4_module
+CVE-2026-27654	nginx	2026-03-24		Buffer overflow in ngx_http_dav_module
+CVE-2026-27651	nginx	2026-03-24		NULL pointer dereference while using CRAM-MD5 or APOP
+CVE-2026-30852	Caddy	2026-03-06	medium	vars_regexp double-expands user input, leaking env vars and files
+CVE-2026-30851	Caddy	2026-03-06	high	Caddy forward_auth copy_headers Does Not Strip Client-Supplied Headers, Allowing Identity Injection and Privilege Escalation
+CVE-2026-27590	Caddy	2026-02-23	high	Unicode case-folding length expansion causes incorrect split_path index (SCRIPT_NAME/PATH_INFO confusion) in FastCGI transport
+CVE-2026-27589	Caddy	2026-02-23	medium	cross-origin config application via local admin API /load (caddy)
+CVE-2026-27588	Caddy	2026-02-23	medium	Caddy: MatchHost becomes case-sensitive for large host lists (>100), enabling host-based route/auth bypass
+CVE-2026-27587	Caddy	2026-02-23	medium	Caddy: MatchPath %xx (escaped-path) branch skips case normalization, enabling path-based route/auth bypass
+CVE-2026-27586	Caddy	2026-02-23	high	mTLS client authentication silently fails open when CA certificate file is missing or malformed
+CVE-2026-27585	Caddy	2026-02-23	medium	Improper sanitization of glob characters in file matcher may lead to bypassing security protections
+CVE-2026-1642	nginx	2026-02-04		SSL upstream injection
+CVE-2025-61684	h2o	2026-01-19	high	QUIC assertion failures
+CVE-2025-66200	Apache	2025-12-04	moderate	Apache HTTP Server: mod_userdir+suexec bypass via AllowOverride FileInfo
+CVE-2025-65082	Apache	2025-12-04	low	Apache HTTP Server: CGI environment variable override
+CVE-2025-59775	Apache	2025-12-04	moderate	Apache HTTP Server: NTLM Leakage on Windows through UNC SSRF
+CVE-2025-58098	Apache	2025-12-04	moderate	Apache HTTP Server: Server Side Includes adds query string to #exec cmd=...
+CVE-2025-55753	Apache	2025-12-04	low	Apache HTTP Server: mod_md (ACME), unintended retry intervals
+CVE-2025-11230	HAProxy	2025-11-19	high	Inefficient algorithm complexity in mjson in HAProxy allows remote attackers to cause a denial of service via specially crafted JSON requests.
+CVE-2025-12642	lighttpd	2025-11-03	medium	lighttpd1.4.80 incorrectly merged trailer fields into headers after http request parsing. This behavior can be exploited to conduct HTTP Header Smuggling att...
+CVE-2025-53859	nginx	2025-08-13		Buffer overread in the ngx_mail_smtp_module
+CVE-2025-8671	h2o	2025-08-13	high	HTTP/2 MadeYouReset DDoS vulnerability
+CVE-2025-54090	Apache	2025-07-23	moderate	Apache HTTP Server: 'RewriteCond expr' always evaluates to true in 2.4.64
+CVE-2025-53020	Apache	2025-07-10	moderate	Apache HTTP Server: HTTP/2 DoS by Memory Increase
+CVE-2025-49812	Apache	2025-07-10	moderate	Apache HTTP Server: mod_ssl TLS upgrade attack
+CVE-2025-49630	Apache	2025-07-10	low	Apache HTTP Server: mod_proxy_http2 denial of service
+CVE-2025-23048	Apache	2025-07-10	moderate	Apache HTTP Server: mod_ssl access control bypass with session resumption
+CVE-2024-47252	Apache	2025-07-10	low	Apache HTTP Server: mod_ssl error log variable escaping
+CVE-2024-43394	Apache	2025-07-10	moderate	Apache HTTP Server: SSRF on Windows due to UNC paths
+CVE-2024-43204	Apache	2025-07-10	low	Apache HTTP Server: SSRF with mod_headers setting Content-Type header
+CVE-2024-42516	Apache	2025-07-10	moderate	Apache HTTP Server: HTTP response splitting
+CVE-2025-23419	nginx	2025-02-05		SSL session reuse vulnerability
+CVE-2024-45403	h2o	2024-10-11	low	assertion failure when HTTP/3 requests are cancelled
+CVE-2024-45397	h2o	2024-10-11	medium	bypassing address-based access control with 0-RTT
+CVE-2024-25622	h2o	2024-10-11	low	headers configuration directive ignored
+CVE-2024-45506	HAProxy	2024-09-04	high	HAProxy 2.9.x before 2.9.10, 3.0.x before 3.0.4, and 3.1.x through 3.1-dev6 allows a remote denial of service for HTTP/2 zero-copy forwarding (h2_send loop)...
+CVE-2024-7347	nginx	2024-08-14		Buffer overread in the ngx_http_mp4_module
+CVE-2024-40898	Apache	2024-07-17	important	Apache HTTP Server: SSRF with mod_rewrite in server/vhost context on Windows
+CVE-2024-40725	Apache	2024-07-17	important	Apache HTTP Server: source code disclosure with handlers configured via AddType
+CVE-2024-39884	Apache	2024-07-03	important	Apache HTTP Server: source code disclosure with handlers configured via AddType
+CVE-2024-39573	Apache	2024-07-01	moderate	Apache HTTP Server: mod_rewrite proxy handler substitution
+CVE-2024-38477	Apache	2024-07-01	important	Apache HTTP Server: Crash resulting in Denial of Service in mod_proxy via a malicious request
+CVE-2024-38476	Apache	2024-07-01	important	Apache HTTP Server may use exploitable/malicious backend application output to run local handlers via internal redirect
+CVE-2024-38475	Apache	2024-07-01	important	Apache HTTP Server weakness in mod_rewrite when first segment of substitution matches filesystem path.
+CVE-2024-38474	Apache	2024-07-01	important	Apache HTTP Server weakness with encoded question marks in backreferences
+CVE-2024-38473	Apache	2024-07-01	moderate	Apache HTTP Server proxy encoding problem
+CVE-2024-38472	Apache	2024-07-01	important	Apache HTTP Server on WIndows UNC SSRF
+CVE-2024-36387	Apache	2024-07-01	low	Apache HTTP Server: DoS by Null pointer in websocket over HTTP/2
+CVE-2024-35200	nginx	2024-05-29		NULL pointer dereference in HTTP/3
+CVE-2024-34161	nginx	2024-05-29		Memory disclosure in HTTP/3
+CVE-2024-32760	nginx	2024-05-29		Buffer overwrite in HTTP/3
+CVE-2024-31079	nginx	2024-05-29		Stack overflow and use-after-free in HTTP/3
+CVE-2024-27316	Apache	2024-04-04	moderate	Apache HTTP Server: HTTP/2 DoS by memory exhaustion on endless continuation frames
+CVE-2024-24795	Apache	2024-04-04	low	Apache HTTP Server: HTTP Response Splitting in multiple modules
+CVE-2023-38709	Apache	2024-04-04	moderate	Apache HTTP Server: HTTP response splitting
+CVE-2024-24990	nginx	2024-02-14		Use-after-free in HTTP/3
+CVE-2024-24989	nginx	2024-02-14		NULL pointer dereference in HTTP/3
+CVE-2023-50247	h2o	2023-12-12	low	QUIC state exhaustion DoS
+CVE-2023-41337	h2o	2023-12-12	medium	TLS session resumption misdirection
+CVE-2023-45539	HAProxy	2023-11-28	high	HAProxy before 2.8.2 accepts # as part of the URI component, which might allow remote attackers to obtain sensitive information or have unspecified other imp...
+CVE-2023-45802	Apache	2023-10-19	moderate	Apache HTTP Server: HTTP/2 stream memory not reclaimed right away on RST
+CVE-2023-43622	Apache	2023-10-19	low	Apache HTTP Server: DoS in HTTP/2 with initial windows size 0
+CVE-2023-31122	Apache	2023-10-19	low	mod_macro buffer over-read
+CVE-2023-44487	h2o	2023-10-10	high	HTTP/2 Rapid Reset
+CVE-2023-40225	HAProxy	2023-08-10	high	HAProxy through 2.0.32, 2.1.x and 2.2.x through 2.2.30, 2.3.x and 2.4.x through 2.4.23, 2.5.x and 2.6.x before 2.6.15, 2.7.x before 2.7.10, and 2.8.x before...
+CVE-2023-30847	h2o	2023-04-27	high	invalid memory read in proxy handler
+CVE-2023-25950	HAProxy	2023-04-11	high	HTTP request/response smuggling vulnerability in HAProxy version 2.7.0, and 2.6.1 to 2.6.7 allows a remote attacker to alter a legitimate user's request. As...
+CVE-2023-0836	HAProxy	2023-03-29	high	An information leak vulnerability was discovered in HAProxy 2.1, 2.2 before 2.2.27, 2.3, 2.4 before 2.4.21, 2.5 before 2.5.11, 2.6 before 2.6.8, 2.7 before 2...
+CVE-2023-0056	HAProxy	2023-03-23	medium	An uncontrolled resource consumption vulnerability was discovered in HAProxy which could crash the service. This issue could allow an authenticated remote at...
+CVE-2023-27522	Apache	2023-03-07	moderate	Apache HTTP Server: mod_proxy_uwsgi HTTP response splitting
+CVE-2023-25690	Apache	2023-03-07	important	HTTP request splitting with mod_rewrite and mod_proxy
+CVE-2023-25725	HAProxy	2023-02-14	critical	HAProxy before 2.7.3 may allow a bypass of access control because HTTP/1 headers are inadvertently lost in some situations, aka "request smuggling." The HTTP...
+CVE-2022-37436	Apache	2023-01-17	moderate	Apache HTTP Server: mod_proxy prior to 2.4.55 allows a backend to trigger HTTP response splitting
+CVE-2022-36760	Apache	2023-01-17	moderate	Apache HTTP Server: mod_proxy_ajp Possible request smuggling
+CVE-2006-20001	Apache	2023-01-17	moderate	mod_dav out of bounds read, or write of zero byte
+CVE-2022-41742	nginx	2022-10-19		Memory disclosure in the ngx_http_mp4_module
+CVE-2022-41741	nginx	2022-10-19		Memory corruption in the ngx_http_mp4_module
+CVE-2022-41556	lighttpd	2022-10-06	high	A resource leak in gw_backend.c in lighttpd 1.4.56 through 1.4.66 could lead to a denial of service (connection-slot exhaustion) after a large amount of anom...
+CVE-2022-37797	lighttpd	2022-09-12	high	In lighttpd 1.4.65, mod_wstunnel does not initialize a handler function pointer if an invalid HTTP request (websocket handshake) is received. It leads to nul...
+CVE-2022-30780	lighttpd	2022-06-11	high	Lighttpd 1.4.56 through 1.4.58 allows a remote attacker to cause a denial of service (CPU consumption from stuck connections) because connection_read_header_...
+CVE-2022-0711	HAProxy	2022-03-02	high	A flaw was found in the way HAProxy processed HTTP responses containing the "Set-Cookie2" header. This flaw could allow an attacker to send crafted HTTP resp...
+CVE-2021-43848	h2o	2022-01-31	medium	Unititialized memory access in HTTP/3 server-side implementation
+CVE-2022-22707	lighttpd	2022-01-06	medium	In lighttpd 1.4.46 through 1.4.63, the mod_extforward_Forwarded function of the mod_extforward plugin has a stack-based buffer overflow (4 bytes representing...
+CVE-2021-40346	HAProxy	2021-09-08	high	An integer overflow exists in HAProxy 2.0 through 2.5 in htx_add_header that can be exploited to perform an HTTP request smuggling attack, allowing an attack...
+CVE-2021-39242	HAProxy	2021-08-17	high	An issue was discovered in HAProxy 2.2 before 2.2.16, 2.3 before 2.3.13, and 2.4 before 2.4.3. It can lead to a situation with an attacker-controlled HTTP Ho...
+CVE-2021-39241	HAProxy	2021-08-17	medium	An issue was discovered in HAProxy 2.0 before 2.0.24, 2.2 before 2.2.16, 2.3 before 2.3.13, and 2.4 before 2.4.3. An HTTP method name may contain a space fol...
+CVE-2021-39240	HAProxy	2021-08-17	high	An issue was discovered in HAProxy 2.2 before 2.2.16, 2.3 before 2.3.13, and 2.4 before 2.4.3. It does not ensure that the scheme and path portions of a URI...
+CVE-2021-31618	Apache	2021-06-01	important	NULL pointer dereference on specially crafted HTTP/2 request
+CVE-2021-30641	Apache	2021-06-01	moderate	Unexpected URL matching with 'MergeSlashes OFF'
+CVE-2021-26691	Apache	2021-06-01	low	mod_session response handling heap overflow
+CVE-2021-26690	Apache	2021-06-01	low	mod_session NULL pointer dereference
+CVE-2021-23017	nginx	2021-06-01		1-byte memory overwrite in resolver
+CVE-2020-35452	Apache	2021-06-01	low	mod_auth_digest possible stack overflow by one nul byte
+CVE-2020-13950	Apache	2021-06-01	low	mod_proxy_http NULL pointer dereference
+CVE-2020-13938	Apache	2021-06-01	moderate	Improper Handling of Insufficient Privileges
+CVE-2019-17567	Apache	2021-06-01	moderate	mod_proxy_wstunnel tunneling of non Upgraded connections
+CVE-2020-11993	Apache	2020-08-07	moderate	Push Diary Crash on Specifically Crafted HTTP/2 Header
+CVE-2020-11985	Apache	2020-08-07	low	IP address spoofing when proxying using mod_remoteip and mod_rewrite
+CVE-2020-11984	Apache	2020-08-07	moderate	mod_proxy_uwsgi buffer overflow
+CVE-2020-9490	Apache	2020-08-07	important	Push Diary Crash on Specifically Crafted HTTP/2 Header
+CVE-2020-11100	HAProxy	2020-04-02	high	In hpack_dht_insert in hpack-tbl.c in the HPACK decoder in HAProxy 1.8 through 2.x before 2.1.4, a remote attacker can write arbitrary bytes around a certain...
+CVE-2020-1934	Apache	2020-04-01	low	mod_proxy_ftp use of uninitialized value
+CVE-2020-1927	Apache	2020-04-01	low	mod_rewrite CWE-601 open redirect
+CVE-2019-19330	HAProxy	2019-11-27	critical	The HTTP/2 implementation in HAProxy before 2.0.10 mishandles headers, as demonstrated by carriage return (CR, ASCII 0xd), line feed (LF, ASCII 0xa), and the...
+CVE-2019-18277	HAProxy	2019-10-23	high	A flaw was found in HAProxy before 2.0.6. In legacy mode, messages featuring a transfer-encoding header missing the "chunked" value were not being correctly...
+CVE-2019-10098	Apache	2019-08-14	low	mod_rewrite potential open redirect
+CVE-2019-10097	Apache	2019-08-14	moderate	CVE-2019-10097 mod_remoteip: Stack buffer overflow and NULL pointer dereference
+CVE-2019-10092	Apache	2019-08-14	low	Limited cross-site scripting in mod_proxy error page
+CVE-2019-10082	Apache	2019-08-14	moderate	mod_http2, read-after-free in h2 connection shutdown
+CVE-2019-10081	Apache	2019-08-14	moderate	mod_http2, memory corruption on early pushes
+CVE-2019-9517	Apache	2019-08-14	moderate	mod_http2, DoS attack by exhausting h2 workers.
+CVE-2019-9516	nginx	2019-08-13		Excessive memory usage in HTTP/2 with zero length headers
+CVE-2019-9513	nginx	2019-08-13		Excessive CPU usage in HTTP/2 with priority changes
+CVE-2019-9511	nginx	2019-08-13		Excessive CPU usage in HTTP/2 with small window updates
+CVE-2019-14241	HAProxy	2019-07-23	high	HAProxy through 2.0.2 allows attackers to cause a denial of service (ha_panic) via vectors related to htx_manage_client_side_cookies in proto_htx.c.
+CVE-2019-11323	HAProxy	2019-05-09	medium	HAProxy before 1.9.7 mishandles a reload with rotated keys, which triggers use of uninitialized, and very predictable, HMAC keys. This is related to an inclu...
+CVE-2019-11072	lighttpd	2019-04-10	critical	lighttpd before 1.4.54 has a signed integer overflow, which might allow remote attackers to cause a denial of service (application crash) or possibly have un...
+CVE-2019-0220	Apache	2019-04-01	low	Apache httpd URL normalization inconsistincy
+CVE-2019-0217	Apache	2019-04-01	important	mod_auth_digest access control bypass
+CVE-2019-0215	Apache	2019-04-01	important	mod_ssl access control bypass
+CVE-2019-0211	Apache	2019-04-01	important	Apache HTTP Server privilege escalation from modules' scripts
+CVE-2019-0197	Apache	2019-04-01	low	mod_http2, possible crash on late upgrade
+CVE-2019-0196	Apache	2019-04-01	low	mod_http2, read-after-free on a string compare
+CVE-2018-20615	HAProxy	2019-03-21	high	An out-of-bounds read issue was discovered in the HTTP/2 protocol decoder in HAProxy 1.8.x and 1.9.x through 1.9.0 which can result in a crash. The processin...
+CVE-2019-0190	Apache	2019-01-22	important	mod_ssl 2.4.37 remote DoS when used with OpenSSL 1.1.1
+CVE-2018-17199	Apache	2019-01-22	low	mod_session_cookie does not respect expiry time
+CVE-2018-17189	Apache	2019-01-22	low	DoS for HTTP/2 connections via slow request bodies
+CVE-2018-20103	HAProxy	2018-12-12	high	An issue was discovered in dns.c in HAProxy through 1.8.14. In the case of a compressed pointer, a crafted packet can trigger infinite recursion by making th...
+CVE-2018-20102	HAProxy	2018-12-12	high	An out-of-bounds read in dns_validate_dns_response in dns.c was discovered in HAProxy through 1.8.14. Due to a missing check when validating DNS responses, r...
+CVE-2018-19052	lighttpd	2018-11-07	high	An issue was discovered in mod_alias_physical_handler in mod_alias.c in lighttpd before 1.4.50. There is potential ../ path traversal of a single directory a...
+CVE-2018-16845	nginx	2018-11-07		Memory disclosure in the ngx_http_mp4_module
+CVE-2018-16844	nginx	2018-11-07		Excessive CPU usage in HTTP/2
+CVE-2018-16843	nginx	2018-11-07		Excessive memory usage in HTTP/2
+CVE-2018-11763	Apache	2018-09-25	low	DoS for HTTP/2 connections by continuous SETTINGS
+CVE-2018-14645	HAProxy	2018-09-21	high	A flaw was discovered in the HPACK decoder of HAProxy, before 1.8.14, that is used for HTTP/2. An out-of-bounds read access in hpack_valid_idx() resulted in...
+CVE-2016-4975	Apache	2018-08-14	moderate	mod_userdir CRLF injection
+CVE-2018-8011	Apache	2018-07-18	moderate	mod_md, DoS via Coredumps on specially crafted requests
+CVE-2018-1333	Apache	2018-07-18	low	DoS for HTTP/2 connections by crafted requests
+CVE-2018-11469	HAProxy	2018-05-25	medium	Incorrect caching of responses to requests including an Authorization header in HAProxy 1.8.0 through 1.8.9 (if cache enabled) allows attackers to achieve in...
+CVE-2018-10184	HAProxy	2018-05-09	high	An issue was discovered in HAProxy before 1.8.8. The incoming H2 frame length was checked against the max_frame_size setting instead of being checked against...
+CVE-2018-1312	Apache	2018-03-21	low	Weak Digest auth nonce generation in mod_auth_digest
+CVE-2018-1303	Apache	2018-03-21	low	Possible out of bound read in mod_cache_socache
+CVE-2018-1302	Apache	2018-03-21	low	Possible write of after free on HTTP/2 stream shutdown
+CVE-2018-1301	Apache	2018-03-21	low	Possible out of bound access after failure in reading the HTTP request
+CVE-2018-1283	Apache	2018-03-21	moderate	Tampering of mod_session data for CGI applications
+CVE-2017-15715	Apache	2018-03-21	low	<FilesMatch> bypass with a trailing newline in the file name
+CVE-2017-15710	Apache	2018-03-21	low	Out of bound write in mod_authnz_ldap when using too small Accept-Language values
+CVE-2017-9798	Apache	2017-09-18	low	Use-after-free when using <Limit > with an unrecognized method in .htaccess ("OptionsBleed")
+CVE-2016-2102	HAProxy	2017-08-22	medium	HAProxy statistics in openstack-tripleo-image-elements are non-authenticated over the network.
+CVE-2017-7529	nginx	2017-07-13		Integer overflow in the range filter
+CVE-2017-9789	Apache	2017-07-11	important	Read after free in mod_http2
+CVE-2017-9788	Apache	2017-07-11	important	Uninitialized memory reflection in mod_auth_digest
+CVE-2017-7679	Apache	2017-06-19	important	mod_mime Buffer Overread
+CVE-2017-7668	Apache	2017-06-19	important	ap_find_token() Buffer Overread
+CVE-2017-7659	Apache	2017-06-19	important	mod_http2 Null Pointer Dereference
+CVE-2017-3169	Apache	2017-06-19	important	mod_ssl Null Pointer Dereference
+CVE-2017-3167	Apache	2017-06-19	important	ap_get_basic_auth_pw() Authentication Bypass
+CVE-2016-8743	Apache	2016-12-20	important	Apache HTTP Request Parsing Whitespace Defects
+CVE-2016-2161	Apache	2016-12-20	low	DoS vulnerability in mod_auth_digest
+CVE-2016-0736	Apache	2016-12-20	low	Padding Oracle in Apache mod_session_crypto
+CVE-2016-8740	Apache	2016-12-04	low	HTTP/2 CONTINUATION denial of service
+CVE-2016-5387	Apache	2016-07-18	n/a	HTTP_PROXY environment variable "httpoxy" mitigation
+CVE-2016-4979	Apache	2016-07-05	important	TLS/SSL X.509 client certificate auth bypass with HTTP/2
+CVE-2016-5360	HAProxy	2016-06-30	high	HAproxy 1.6.x before 1.6.6, when a deny comes from a reqdeny rule, allows remote attackers to cause a denial of service (uninitialized memory access and cras...
+CVE-2016-4450	nginx	2016-06-07		NULL pointer dereference while writing client request body
+CVE-2016-1546	Apache	2016-04-11	low	mod_http2: denial of service by thread starvation
+CVE-2016-0747	nginx	2016-02-15		Insufficient limits of CNAME resolution in resolver
+CVE-2016-0746	nginx	2016-02-15		Use-after-free during CNAME response processing in resolver
+CVE-2016-0742	nginx	2016-02-15		Invalid pointer dereference in resolver
+CVE-2015-3281	HAProxy	2015-07-06	medium	The buffer_slow_realign function in HAProxy 1.5.x before 1.5.14 and 1.6-dev does not properly realign a buffer that is used for pending outgoing data, which...
+CVE-2015-3200	lighttpd	2015-06-09	high	mod_auth in lighttpd before 1.4.36 allows remote attackers to inject arbitrary log entries via a basic HTTP authentication string without a colon character,...
+CVE-2015-3185	Apache	2015-06-09	low	ap_some_auth_required API unusable
+CVE-2015-3183	Apache	2015-06-09	low	HTTP request smuggling attack against chunked request parser
+CVE-2015-0253	Apache	2015-03-05	low	Crash in ErrorDocument 400 handling
+CVE-2015-0228	Apache	2015-02-04	low	mod_lua: Crash in websockets PING handling
+CVE-2014-3556	nginx	2014-12-29		STARTTLS command injection
+CVE-2014-3616	nginx	2014-12-08		SSL session reuse vulnerability
+CVE-2014-3583	Apache	2014-11-12	low	mod_proxy_fcgi out-of-bounds memory read
+CVE-2014-8109	Apache	2014-11-09	low	mod_lua multiple "Require" directive handling is broken
+CVE-2014-6269	HAProxy	2014-09-30	medium	Multiple integer overflows in the http_request_forward_body function in proto_http.c in HAProxy 1.5-dev23 before 1.5.4 allow remote attackers to cause a deni...
+CVE-2014-3581	Apache	2014-09-08	low	mod_cache crash with empty Content-Type header
+CVE-2014-3523	Apache	2014-07-15	important	WinNT MPM denial of service
+CVE-2014-0117	Apache	2014-07-15	moderate	mod_proxy denial of service
+CVE-2014-0231	Apache	2014-07-14	important	mod_cgid denial of service
+CVE-2014-0226	Apache	2014-07-14	moderate	mod_status buffer overflow
+CVE-2014-0118	Apache	2014-07-14	moderate	mod_deflate denial of service
+CVE-2013-4352	Apache	2014-07-14	low	mod_cache crash
+CVE-2014-0088	nginx	2014-04-29		SPDY memory corruption
+CVE-2014-0133	nginx	2014-03-28		SPDY heap buffer overflow
+CVE-2014-0098	Apache	2014-03-17	low	mod_log_config crash
+CVE-2013-6438	Apache	2014-03-17	moderate	mod_dav crash
+CVE-2014-2324	lighttpd	2014-03-14	medium	Multiple directory traversal vulnerabilities in (1) mod_evhost and (2) mod_simple_vhost in lighttpd before 1.4.35 allow remote attackers to read arbitrary fi...
+CVE-2014-2323	lighttpd	2014-03-14	critical	SQL injection vulnerability in mod_mysql_vhost.c in lighttpd before 1.4.35 allows remote attackers to execute arbitrary SQL commands via the host name, relat...
+CVE-2013-4547	nginx	2013-11-23		Request line parsing vulnerability
+CVE-2013-4560	lighttpd	2013-11-20	medium	Use-after-free vulnerability in lighttpd before 1.4.33 allows remote attackers to cause a denial of service (segmentation fault and crash) via unspecified ve...
+CVE-2013-4559	lighttpd	2013-11-20	high	lighttpd before 1.4.33 does not check the return value of the (1) setuid, (2) setgid, or (3) setgroups functions, which might cause lighttpd to run as root i...
+CVE-2013-4508	lighttpd	2013-11-08	high	lighttpd before 1.4.34, when SNI is enabled, configures weak SSL ciphers, which makes it easier for remote attackers to hijack sessions by inserting packets...
+CVE-2013-5704	Apache	2013-10-19	low	HTTP Trailers processing bypass
+CVE-2013-2175	HAProxy	2013-08-19	medium	HAProxy 1.4 before 1.4.24 and 1.5 before 1.5-dev19, when configured to use hdr_ip or other "hdr_*" functions with a negative occurrence count, allows remote...
+CVE-2013-2249	Apache	2013-07-22	moderate	mod_session_dbd session fixation flaw
+CVE-2013-2070	nginx	2013-07-18		Memory disclosure with specially crafted HTTP backend responses
+CVE-2013-2028	nginx	2013-07-18		Stack-based buffer overflow with specially crafted request
+CVE-2013-1896	Apache	2013-05-23	moderate	mod_dav crash
+CVE-2013-1862	Apache	2013-04-19	low	mod_rewrite log escape filtering
+CVE-2013-1912	HAProxy	2013-04-10	medium	Buffer overflow in HAProxy 1.4 through 1.4.22 and 1.5-dev through 1.5-dev17, when HTTP keep-alive is enabled, using HTTP keywords in TCP inspection rules, an...
+CVE-2013-1427	lighttpd	2013-03-21	low	The configuration file for the FastCGI PHP support for lighttpd before 1.4.28 on Debian GNU/Linux creates a socket file with a predictable name in /tmp, whic...
+CVE-2012-4558	Apache	2013-02-18	moderate	XSS in mod_proxy_balancer
+CVE-2012-3499	Apache	2013-02-18	low	XSS due to unescaped hostnames
+CVE-2012-5533	lighttpd	2012-11-24	medium	The http_request_split_value function in request.c in lighttpd before 1.4.32 allows remote attackers to cause a denial of service (infinite loop) via a reque...
+CVE-2012-3502	Apache	2012-08-16	important	Response mixup when using mod_proxy_ajp or mod_proxy_http
+CVE-2011-4963	nginx	2012-07-26		Vulnerabilities with Windows directory aliases
+CVE-2012-2687	Apache	2012-06-13	low	XSS in mod_negotiation when untrusted uploads are supported
+CVE-2012-2942	HAProxy	2012-05-27	medium	Buffer overflow in the trash buffer in the header capture functionality in HAProxy before 1.4.21, when global.tune.bufsize is set to a value greater than the...
+CVE-2012-2089	nginx	2012-04-17		Buffer overflow in the ngx_http_mp4_module
+CVE-2012-1180	nginx	2012-04-17		Memory disclosure with specially crafted backend responses
+CVE-2012-0883	Apache	2012-03-02	low	insecure LD_LIBRARY_PATH handling
+CVE-2012-0053	Apache	2012-01-23	moderate	error responses can expose cookies
+CVE-2011-4317	Apache	2012-01-22	moderate	mod_proxy reverse proxy exposure
+CVE-2012-0031	Apache	2012-01-11	low	scoreboard parent DoS
+CVE-2012-4557	Apache	2012-01-04	low	mod_proxy_ajp remote DoS
+CVE-2011-4362	lighttpd	2011-12-24	medium	Integer signedness error in the base64_decode function in the HTTP authentication functionality (http_auth.c) in lighttpd 1.4 before 1.4.30 and 1.5 before SV...
+CVE-2011-4315	nginx	2011-12-08		Buffer overflow in resolver
+CVE-2012-0021	Apache	2011-11-28	low	mod_log_config crash
+CVE-2011-3607	Apache	2011-11-02	low	mod_setenvif .htaccess privilege escalation
+CVE-2011-3368	Apache	2011-10-05	moderate	mod_proxy reverse proxy exposure
+CVE-2011-3348	Apache	2011-09-14	moderate	mod_proxy_ajp remote DoS
+CVE-2011-3192	Apache	2011-08-20	important	Range header remote DoS
+CVE-2011-0419	Apache	2011-05-10	moderate	apr_fnmatch flaw leads to mod_autoindex remote DoS
+CVE-2010-1623	Apache	2010-10-01	low	apr_bridage_split_line DoS
+CVE-2010-1452	Apache	2010-07-25	low	mod_cache and mod_dav DoS
+CVE-2010-2791	Apache	2010-07-23	important	Timeout detection flaw (mod_proxy_http)
+CVE-2010-2266	nginx	2010-06-14		Vulnerabilities with invalid UTF-8 sequence on Windows
+CVE-2010-2263	nginx	2010-06-14		Vulnerabilities with Windows file default stream
+CVE-2010-2068	Apache	2010-06-09	important	Timeout detection flaw (mod_proxy_http)
+CVE-2010-0425	Apache	2010-03-02	important	mod_isapi module unload flaw
+CVE-2010-0408	Apache	2010-03-02	moderate	mod_proxy_ajp DoS
+CVE-2010-0295	lighttpd	2010-02-03	medium	lighttpd before 1.4.26, and 1.5.x, allocates a buffer for each read operation that occurs for a request, which allows remote attackers to cause a denial of s...
+CVE-2010-0010	Apache	2010-01-27	moderate	mod_proxy overflow on 64-bit systems
+CVE-2009-4487	nginx	2010-01-13		An error log data are not sanitized
+CVE-2010-0434	Apache	2009-12-09	low	Subrequest handling of request headers (mod_headers)
+CVE-2009-3560	Apache	2009-12-02	low	expat DoS
+CVE-2009-3898	nginx	2009-11-24		Directory traversal vulnerability
+CVE-2009-3896	nginx	2009-11-24		Null pointer dereference vulnerability
+CVE-2009-3555	nginx	2009-11-09		The renegotiation vulnerability in SSL protocol
+CVE-2009-2699	Apache	2009-09-23	moderate	Solaris pollset DoS
+CVE-2009-2629	nginx	2009-09-15		Buffer underflow vulnerability
+CVE-2009-3095	Apache	2009-09-03	low	mod_proxy_ftp FTP command injection
+CVE-2009-3094	Apache	2009-09-02	low	mod_proxy_ftp DoS
+CVE-2009-2412	Apache	2009-08-04	low	APR apr_palloc heap overflow
+CVE-2009-1890	Apache	2009-07-02	important	mod_proxy reverse proxy DoS
+CVE-2009-1891	Apache	2009-06-26	low	mod_deflate DoS
+CVE-2009-1955	Apache	2009-06-01	moderate	APR-util XML DoS
+CVE-2009-0023	Apache	2009-06-01	moderate	APR-util heap underwrite
+CVE-2009-1956	Apache	2009-04-24	moderate	APR-util off-by-one overflow
+CVE-2009-1195	Apache	2009-04-22	low	AllowOverride Options handling bypass
+CVE-2009-1191	Apache	2009-04-21	important	mod_proxy_ajp information disclosure
+CVE-2009-3720	Apache	2009-01-17	low	expat DoS
+CVE-2008-4360	lighttpd	2008-10-03	high	mod_userdir in lighttpd before 1.4.20, when a case-insensitive operating system or filesystem is used, performs case-sensitive comparisons on filename compon...
+CVE-2008-4359	lighttpd	2008-10-03	high	lighttpd before 1.4.20 compares URIs to patterns in the (1) url.redirect and (2) url.rewrite configuration settings before performing URL decoding, which mig...
+CVE-2008-4298	lighttpd	2008-09-27	medium	Memory leak in the http_request_parse function in request.c in lighttpd before 1.4.20 allows remote attackers to cause a denial of service (memory consumptio...
+CVE-2008-2939	Apache	2008-08-05	low	mod_proxy_ftp globbing XSS
+CVE-2008-2364	Apache	2008-06-10	moderate	mod_proxy_http DoS
+CVE-2008-1531	lighttpd	2008-03-27	medium	The connection_state_machine function (connections.c) in lighttpd 1.4.19 and earlier, and 1.5.x before 1.5.0, allows remote attackers to cause a denial of se...
+CVE-2008-1270	lighttpd	2008-03-10	medium	mod_userdir in lighttpd 1.4.18 and earlier, when userdir.path is not set, uses a default of $HOME, which might allow remote attackers to read arbitrary files...
+CVE-2008-1111	lighttpd	2008-03-04	medium	mod_cgi in lighttpd 1.4.18 sends the source code of CGI scripts instead of a 500 error when a fork failure occurs, which might allow remote attackers to obta...
+CVE-2008-0983	lighttpd	2008-02-26	medium	lighttpd 1.4.18, and possibly other versions before 1.5.0, does not properly calculate the size of a file descriptor array, which allows remote attackers to...
+CVE-2008-0456	Apache	2008-01-21	low	CRLF injection in mod_negotiation when untrusted uploads are supported
+CVE-2007-6420	Apache	2008-01-09	low	mod_proxy_balancer CSRF
+CVE-2008-0005	Apache	2008-01-08	low	mod_proxy_ftp UTF-7 XSS
+CVE-2007-6422	Apache	2008-01-02	low	mod_proxy_balancer DoS
+CVE-2007-6421	Apache	2008-01-02	low	mod_proxy_balancer XSS
+CVE-2007-6388	Apache	2008-01-02	moderate	mod_status XSS
+CVE-2007-5000	Apache	2007-12-11	moderate	mod_imagemap XSS
+CVE-2007-4727	lighttpd	2007-09-12	medium	Buffer overflow in the fcgi_env_add function in mod_proxy_backend_fastcgi.c in the mod_fastcgi extension in lighttpd before 1.4.18 allows remote attackers to...
+CVE-2007-3950	lighttpd	2007-07-24	medium	lighttpd 1.4.15, when run on 32 bit platforms, allows remote attackers to cause a denial of service (daemon crash) via unspecified vectors involving the use...
+CVE-2007-3949	lighttpd	2007-07-24	high	mod_access.c in lighttpd 1.4.15 ignores trailing / (slash) characters in the URL, which allows remote attackers to bypass url.access-deny settings.
+CVE-2007-3948	lighttpd	2007-07-24	medium	connections.c in lighttpd before 1.4.16 might accept more connections than the configured maximum, which allows remote attackers to cause a denial of service...
+CVE-2007-3947	lighttpd	2007-07-24	medium	request.c in lighttpd 1.4.15 allows remote attackers to cause a denial of service (daemon crash) by sending an HTTP request with duplicate headers, as demons...
+CVE-2007-3946	lighttpd	2007-07-24	medium	mod_auth (http_auth.c) in lighttpd before 1.4.16 allows remote attackers to cause a denial of service (daemon crash) via unspecified vectors involving (1) a...
+CVE-2006-5752	Apache	2007-06-20	moderate	mod_status cross-site scripting
+CVE-2007-3304	Apache	2007-06-19	moderate	Signals to arbitrary processes
+CVE-2007-1863	Apache	2007-06-18	moderate	mod_cache proxy DoS
+CVE-2007-1862	Apache	2007-06-01	moderate	mod_cache information leak
+CVE-2007-1870	lighttpd	2007-04-18	high	lighttpd before 1.4.14 allows attackers to cause a denial of service (crash) via a request to a file whose mtime is 0, which results in a NULL pointer derefe...
+CVE-2007-1869	lighttpd	2007-04-18	medium	lighttpd 1.4.12 and 1.4.13 allows remote attackers to cause a denial of service (cpu and resource consumption) by disconnecting while lighttpd is parsing CRL...
+CVE-2007-3847	Apache	2006-12-10	moderate	mod_proxy crash
+CVE-2006-3747	Apache	2006-07-27	important	mod_rewrite off-by-one error
+CVE-2006-3918	Apache	2006-05-08	moderate	Expect header Cross-Site Scripting
+CVE-2006-0814	lighttpd	2006-03-06	medium	response.c in Lighttpd 1.4.10 and possibly previous versions, when run on Windows, allows remote attackers to read arbitrary source code via requests that co...
+CVE-2006-0760	lighttpd	2006-02-18	low	LightTPD 1.4.8 and earlier, when the web root is on a case-insensitive filesystem, allows remote attackers to bypass URL checks and obtain sensitive informat...
+CVE-2005-3357	Apache	2005-12-12	low	mod_ssl access control DoS
+CVE-2005-3352	Apache	2005-12-12	moderate	mod_imap Referer Cross-Site Scripting
+CVE-2005-2700	Apache	2005-08-30	important	SSLVerifyClient bypass
+CVE-2005-2491	Apache	2005-08-01	low	PCRE overflow
+CVE-2005-2728	Apache	2005-07-07	moderate	Byterange filter DoS
+CVE-2005-2088	Apache	2005-06-11	moderate	HTTP Request Spoofing
+CVE-2005-1268	Apache	2005-06-08	low	Malicious CRL off-by-one
+CVE-2005-0453	lighttpd	2005-02-16	medium	The buffer_urldecode function in Lighttpd 1.3.7 and earlier does not properly handle control characters, which allows remote attackers to obtain the source c...
+CVE-2004-0942	Apache	2004-11-01	important	Memory consumption DoS
+CVE-2004-0940	Apache	2004-10-21	moderate	mod_include overflow
+CVE-2004-0885	Apache	2004-10-01	moderate	SSLCipherSuite bypass
+CVE-2004-0811	Apache	2004-09-18	important	Basic authentication bypass
+CVE-2004-0786	Apache	2004-09-15	critical	IPv6 URI parsing heap overflow
+CVE-2004-0747	Apache	2004-09-15	low	Environment variable expansion flaw
+CVE-2004-0809	Apache	2004-09-12	low	WebDAV remote crash
+CVE-2004-0751	Apache	2004-07-07	low	Malicious SSL proxy can cause crash
+CVE-2004-0748	Apache	2004-07-07	important	SSL connection infinite loop
+CVE-2004-0493	Apache	2004-07-01	important	Header parsing memory leak
+CVE-2004-0488	Apache	2004-05-17	low	FakeBasicAuth overflow
+CVE-2003-0132	Apache	2004-04-02	important	Line feed memory leak DoS
+CVE-2004-1834	Apache	2004-03-20	low	mod_disk_cache stores sensitive headers
+CVE-2004-0174	Apache	2004-03-18	important	listening socket starvation
+CVE-2004-0113	Apache	2004-02-20	important	mod_ssl memory leak
+CVE-2003-0987	Apache	2003-12-18	low	mod_digest nonce checking
+CVE-2003-0789	Apache	2003-10-27	moderate	CGI output information leak
+CVE-2003-0542	Apache	2003-10-27	low	Local configuration regular expression overflow
+CVE-2003-0993	Apache	2003-10-15	important	Allow/Deny parsing on big-endian 64-bit platforms
+CVE-2003-0460	Apache	2003-07-18	important	RotateLogs DoS
+CVE-2003-0254	Apache	2003-07-09	moderate	Remote DoS via IPv6 ftp proxy
+CVE-2003-0253	Apache	2003-07-09	important	Remote DoS with multiple Listen directives
+CVE-2003-0192	Apache	2003-07-09	low	mod_ssl renegotiation issue
+CVE-2004-0492	Apache	2003-06-10	moderate	mod_proxy buffer overflow
+CVE-2003-0245	Apache	2003-05-28	critical	APR remote crash
+CVE-2003-0189	Apache	2003-05-28	important	Basic Authentication DoS
+CVE-2003-0134	Apache	2003-03-31	important	OS2 device name DoS
+CVE-2003-0083	Apache	2003-02-24	low	Filtered escape sequences
+CVE-2003-0020	Apache	2003-02-24	low	Error log escape filtering
+CVE-2003-0017	Apache	2003-01-20	important	Apache can serve unexpected files
+CVE-2003-0016	Apache	2003-01-20	critical	MS-DOS device name filtering
+CVE-2002-0843	Apache	2002-10-03	important	Buffer overflows in ab utility
+CVE-2002-0839	Apache	2002-10-03	important	Shared memory permissions lead to local privilege escalation
+CVE-2002-0840	Apache	2002-10-02	low	Error page XSS using wildcard DNS
+CVE-2002-1593	Apache	2002-09-19	moderate	mod_dav crash
+CVE-2002-0661	Apache	2002-08-09	important	Path vulnerability
+CVE-2002-0654	Apache	2002-08-09	low	Path revealing exposures
+CVE-2002-0392	Apache	2002-06-17	critical	Apache Chunked encoding vulnerability
+CVE-2002-1592	Apache	2002-04-22	low	Warning messages could be displayed to users
+CVE-2001-0730	Apache	2001-09-28	moderate	split-logfile can cause arbitrary log files to be written to
+CVE-2001-0729	Apache	2001-09-28	important	Requests can cause directory listing to be displayed
+CVE-2001-0731	Apache	2001-07-09	important	Multiviews can cause a directory listing to be displayed
+CVE-2000-0913	Apache	2000-09-29	important	Rewrite rules that include references allow access to any file
+CVE-2022-31813	Apache		low	mod_proxy X-Forwarded-For dropped by hop-by-hop mechanism
+CVE-2022-30556	Apache		low	Information Disclosure in mod_lua with websockets
+CVE-2022-30522	Apache		low	mod_sed denial of service
+CVE-2022-29404	Apache		low	Denial of service in mod_lua r:parsebody
+CVE-2022-28615	Apache		low	Read beyond bounds in ap_strcmp_match()
+CVE-2022-28614	Apache		low	read beyond bounds via ap_rwrite()
+CVE-2022-28330	Apache		low	read beyond bounds in mod_isapi
+CVE-2022-26377	Apache		moderate	mod_proxy_ajp: Possible request smuggling
+CVE-2022-23943	Apache		important	mod_sed: Read/write beyond bounds
+CVE-2022-22721	Apache		low	core: Possible buffer overflow with very large or unlimited LimitXMLRequestBody
+CVE-2022-22720	Apache		important	HTTP request smuggling vulnerability in Apache HTTP Server 2.4.52 and earlier
+CVE-2022-22719	Apache		moderate	mod_lua Use of uninitialized value of in r:parsebody
+CVE-2021-44790	Apache		important	Possible buffer overflow when parsing multipart content in mod_lua of Apache HTTP Server 2.4.51 and earlier
+CVE-2021-44224	Apache		moderate	Possible NULL dereference or SSRF in forward proxy configurations in Apache HTTP Server 2.4.51 and earlier
+CVE-2021-42013	Apache		critical	Path Traversal and Remote Code Execution in Apache HTTP Server 2.4.49 and 2.4.50 (incomplete fix of CVE-2021-41773)
+CVE-2021-41773	Apache		critical	Path traversal and file disclosure vulnerability in Apache HTTP Server 2.4.49
+CVE-2021-41524	Apache		moderate	null pointer dereference in h2 fuzzing
+CVE-2021-40438	Apache		important	mod_proxy SSRF
+CVE-2021-39275	Apache		low	ap_escape_quotes buffer overflow
+CVE-2021-36160	Apache		moderate	mod_proxy_uwsgi out of bound read
+CVE-2021-34798	Apache		moderate	NULL pointer dereference in httpd core
+CVE-2021-33193	Apache		moderate	Request splitting via HTTP/2 method injection and mod_proxy
+CVE-2005-2970	Apache		low	Worker MPM memory leak
+CVE-2002-1156	Apache		moderate	CGI scripts source revealed using WebDAV
+CVE-2002-0061	Apache		critical	Win32 Apache Remote command execution
+CVE-2001-1342	Apache		important	Denial of service attack on Win32 and OS2
+CVE-2001-0925	Apache		important	Requests can cause directory listing to be displayed
+CVE-2000-1206	Apache		moderate	Mass virtual hosting security issue
+CVE-2000-1205	Apache		important	Cross-site scripting can reveal private session information
+CVE-2000-1204	Apache		important	Mass virtual hosting can display CGI source
+CVE-2000-0505	Apache		moderate	Requests can cause directory listing to be displayed on NT
+CVE-1999-1199	Apache		important	Multiple header Denial of Service vulnerability

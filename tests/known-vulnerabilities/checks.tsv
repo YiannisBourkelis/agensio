@@ -1,0 +1,49 @@
+# date	agensio	id	result	how	proof; only ever added to: scripts/known-vulnerabilities.py check
+2026-11-19	0.1.0-alpha.150	CVE-2013-2028	safe	read	memory-safety review of 2026-11-19: chunk sizes, `http1/chunked.hpp`, `http1/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2017-7529	safe	read	memory-safety review of 2026-11-19: ranges, `http1/range.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2009-2629	safe	read	memory-safety review of 2026-11-19: the path, `path.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2021-41773	safe	read	memory-safety review of 2026-11-19: the path, `path.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2021-42013	safe	read	memory-safety review of 2026-11-19: the path, `path.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2017-7668	safe	read	memory-safety review of 2026-11-19: bounds of the scanners, `http1/parser.cpp`, `core/refuse.hpp`, `core/access.hpp`, `mime.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2017-7679	safe	read	memory-safety review of 2026-11-19: bounds of the scanners, `http1/parser.cpp`, `core/refuse.hpp`, `core/access.hpp`, `mime.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2022-28615	safe	read	memory-safety review of 2026-11-19: bounds of the scanners, `http1/parser.cpp`, `core/refuse.hpp`, `core/access.hpp`, `mime.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2017-9798	safe	read	memory-safety review of 2026-11-19: `Allow` is made at load and held by the generation
+2026-11-19	0.1.0-alpha.150	CVE-2018-25103	safe	read	memory-safety review of 2026-11-19: `http1/parser.cpp`, `core/forwarded.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2022-22707	safe	read	memory-safety review of 2026-11-19: `http1/parser.cpp`, `core/forwarded.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2021-40346	safe	read	memory-safety review of 2026-11-19: field lengths, `core/headers.hpp`, `http1/parser.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2021-39275	safe	read	memory-safety review of 2026-11-19: escaping appends to a `std::string`, `services/compress.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2022-23943	safe	read	memory-safety review of 2026-11-19: escaping appends to a `std::string`, `services/compress.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2017-9788	safe	read	memory-safety review of 2026-11-19: state of a login, `core/auth.cpp`, `core/stream.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-0217	safe	read	memory-safety review of 2026-11-19: state of a login, `core/auth.cpp`, `core/stream.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2024-34161	safe	read	memory-safety review of 2026-11-19: uninitialised bytes, `quic/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2024-22189	safe	read	memory-safety review of 2026-11-19: `quic/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2023-49295	safe	read	memory-safety review of 2026-11-19: `quic/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2024-1410	safe	read	memory-safety review of 2026-11-19: `quic/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2020-11984	safe	read	memory-safety review of 2026-11-19: lengths of the request built for an origin, `upstream/fcgi.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2022-26377	safe	read	memory-safety review of 2026-11-19: lengths of the request built for an origin, `upstream/fcgi.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-11043	safe	read	memory-safety review of 2026-11-19: the script and its path info, `core/script_split.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2021-36160	safe	read	memory-safety review of 2026-11-19: the script and its path info, `core/script_split.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2022-31813	safe	read	memory-safety review of 2026-11-19: fields named by Connection, `handlers/proxy.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2018-14645	safe	read	memory-safety review of 2026-11-19: HPACK indexes, `http2/hpack.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2020-11100	safe	read	memory-safety review of 2026-11-19: HPACK table size, `http2/hpack.cpp`
+2026-11-19	0.1.0-alpha.150	CVE-2024-27316	safe	read	memory-safety review of 2026-11-19: CONTINUATION frames counted, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2024-27983	safe	read	memory-safety review of 2026-11-19: CONTINUATION frames counted, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2023-44487	safe	read	memory-safety review of 2026-11-19: resets counted, the client's and the server's, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2025-8671	safe	read	memory-safety review of 2026-11-19: resets counted, the client's and the server's, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-9511	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-12-07	0.1.0-alpha.158	CVE-2019-9512	fixed	test	replies queued for a client that reads nothing had no bound (memory-safety review of 2026-11-19, M22): `tests/h2-goaway.py`
+2026-11-19	0.1.0-alpha.150	CVE-2019-9513	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-12-07	0.1.0-alpha.158	CVE-2019-9514	fixed	test	replies queued for a client that reads nothing had no bound (memory-safety review of 2026-11-19, M22): `tests/h2-goaway.py`
+2026-12-07	0.1.0-alpha.158	CVE-2019-9515	fixed	test	replies queued for a client that reads nothing had no bound (memory-safety review of 2026-11-19, M22): `tests/h2-goaway.py`
+2026-11-19	0.1.0-alpha.150	CVE-2019-9516	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-9517	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-9518	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2020-11080	safe	read	memory-safety review of 2026-11-19: frame floods, `http2/connection.hpp`
+2026-11-19	0.1.0-alpha.150	CVE-2019-18801	safe	read	memory-safety review of 2026-11-19: an HTTP/2 request written for an HTTP/1.1 origin, `handlers/proxy.cpp`
+2026-12-27	0.1.0-alpha.172	GHSA-mwj6-mfrc-8vvq	review	test	waits for a decision
+2026-12-27	0.1.0-alpha.172	GHSA-vcm3-56cf-hwwg	review	test	waits for a decision
+2026-12-27	0.1.0-alpha.172	GHSA-q34h-28rj-5hjm	none	read	no key sets a PHP variable, so there is none a client's field could replace
+2026-12-27	0.1.0-alpha.172	GHSA-c293-7rw2-3gwv	none	read	Windows only; agensio is released for Linux
+2026-12-27	0.1.0-alpha.172	GHSA-jq3r-fm75-36v3	none	read	Windows only; agensio is released for Linux
+2026-12-27	0.1.0-alpha.172	tool:http11probe	review	test	204 of 206 scored tests pass, two under review; 21 warnings, [the run](../tests/outside/results/0.1.0-alpha.172-20261227-http11probe.txt)
+2026-12-27	0.1.0-alpha.173	tool:http11probe	fixed	test	206 of 206 scored tests pass, a Host that is not a name and a port refused; 21 warnings, [the run](../tests/outside/results/0.1.0-alpha.173-20261227-http11probe.txt)
