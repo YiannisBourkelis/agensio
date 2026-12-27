@@ -58,6 +58,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/trailers.py "$BIN"
       run upload-over-limit "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" \
         python3 tests/upload-over-limit.py "$BIN"
+      run other-servers-flaws "the requests behind Apache's and nginx's vulnerabilities of 2026-12-09 (CVE-2026-141404, 138782, 58577, 130807, 141128, 137663): DATA on a closed stream after the client's GOAWAY, a long :method behind another field, requests and their resets in one write, broken TLS records under requests at work, key updates under a waiting answer, bodies behind the answer that did not want them; the server lives and answers the requests beside and after them" \
+        python3 tests/other-servers-flaws.py "$BIN"
     else echo "skip the HTTP/3 tests (this binary has no HTTP/3, or python3 no aioquic)"; fi
     run h2-after-reset "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413), five refused by an address rule (403) and five without a length refused when they cross the limit (413) on one connection, in 16 KB and 1 KB frames, each with one answer, one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after; 128 small bodies refused unread leave the connection's window whole and an upload after them is answered, an upload's trailers after its reset are decoded and discarded and the next request uses the field they indexed" \
       python3 tests/h2-after-reset.py "$BIN"

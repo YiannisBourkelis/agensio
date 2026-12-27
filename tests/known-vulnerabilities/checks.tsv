@@ -52,3 +52,23 @@
 2026-12-27	0.1.0-alpha.173	GHSA-88g7-23pf-hgq3	safe	test	an exact rule compares the whole decoded path, and one written with an escape is refused at load: the advisory's addresses and 238,000 random spellings on a site with one open file under a password, nothing protected answered: `tests/path-spellings.py`
 2026-12-27	0.1.0-alpha.173	GHSA-78xx-29qj-496p	review	test	files, `alias` and rewrite rules: none of 475,000 random spellings got past a rule; an application behind `upstream`: waits for a decision
 2026-12-27	0.1.0-alpha.174	GHSA-78xx-29qj-496p	fixed	test	files, `alias` and rewrite rules never had it; behind an `upstream`, Tomcat reads `..;` as a folder up and came past a rule: such an address is answered 400, and the rules read a `;` as Tomcat does: `tests/path-spellings.py`, 297,000 spellings a run, none past a rule; Tomcat 9 and 11 asked by hand
+2026-12-28	0.1.0-alpha.174	CVE-2026-137827	none	read	no reverse DNS lookup of a client anywhere (the only lookups are of ACME's and an archive's host, on threads of their own), and all streams of a connection run on one thread
+2026-12-28	0.1.0-alpha.174	CVE-2026-141135	none	read	no connection is closed to make room for another: a full worker refuses the new one; no OCSP query and no early data, which a handshake would wait for
+2026-12-28	0.1.0-alpha.174	CVE-2026-137663	safe	test	no subrequests; the nearest cases, a body that comes after a refusal, a redirect, a 401 or a fallback inside the site, and a client gone in the middle of it: `tests/other-servers-flaws.py`, release and sanitizer builds
+2026-12-28	0.1.0-alpha.174	CVE-2026-141404	safe	test	DATA on a stream the client or the server had reset, after the client's GOAWAY: the stream gets STREAM_CLOSED, the request beside it its answer: `tests/other-servers-flaws.py`
+2026-12-28	0.1.0-alpha.174	CVE-2026-138782	safe	test	a :method of 8 to 60 KB as second, third or fourth field, in one frame and in five, over HTTP/2 and HTTP/3: 405, or past `max_header_size` 431 or the connection's end: `tests/other-servers-flaws.py`
+2026-12-28	0.1.0-alpha.174	CVE-2026-138785	review	read	a thread's end beside the server's own: waits for a decision
+2026-12-28	0.1.0-alpha.174	CVE-2026-137884	none	read	no file is mapped into memory; a cached file's bytes are held by every answer that sends them (`shared_ptr`)
+2026-12-28	0.1.0-alpha.174	CVE-2026-136280	safe	read	a connection that waits for its client's last bytes holds itself and stays on its own thread, in no list; `tests/last-answer.py` passes on the sanitizer build
+2026-12-28	0.1.0-alpha.174	CVE-2026-130807	safe	test	bytes that are no TLS record, or one that does not open, under six requests at work over HTTP/2 and one over HTTP/1.1: the connection is closed, the server serves on: `tests/other-servers-flaws.py`, release and sanitizer builds
+2026-12-28	0.1.0-alpha.174	CVE-2026-121991	none	read	a client is never asked for a certificate; agensio checks those of origins alone
+2026-12-28	0.1.0-alpha.174	CVE-2026-106165	none	read	a client is never asked for a certificate; agensio checks those of origins alone
+2026-12-28	0.1.0-alpha.174	CVE-2026-140065	none	read	a client is never asked for a certificate; agensio checks those of origins alone
+2026-12-28	0.1.0-alpha.174	CVE-2026-128881	safe	read	each worker has its own cache of verified passwords, no lock and no sharing; the verifier's threads post their result to the worker's loop
+2026-12-28	0.1.0-alpha.174	CVE-2026-58577	safe	test	2,400 requests with their RST_STREAM in the same write, for a file, two applications, an upload and a password: every live request answered, no sanitizer report: `tests/other-servers-flaws.py`
+2026-12-28	0.1.0-alpha.174	CVE-2026-135118	none	read	no LDAP
+2026-12-28	0.1.0-alpha.174	CVE-2026-130902	safe	read	what root removes below an account's directory goes by descriptor and never through a link (`services/tree.*`): `test_tree_remove`, `tests/trash.sh`
+2026-12-28	0.1.0-alpha.174	CVE-2026-141128	safe	test	no handler is saved and put back: each step of the TLS stream carries its own; key updates that ask for one in return under a 24 MB answer nobody reads, and the next request: both answers whole: `tests/other-servers-flaws.py`
+2026-12-28	0.1.0-alpha.174	CVE-2026-141133	safe	read	an address with a NUL is refused before anything uses it (`test_path`, `fuzz_path`, `tests/pseudo-header-bytes.py`), and `root` takes no variables
+2026-12-28	0.1.0-alpha.174	CVE-2026-141132	safe	read	repeated fields are joined in a string that grows, not measured first and copied after; a name with `_` is dropped: `test_fcgi_http_params`, `fuzz_fcgi`
+2026-12-28	0.1.0-alpha.174	CVE-2026-141138	none	read	no mp4 module: a video is a file
