@@ -227,12 +227,18 @@ public:
         maybe_close(s);
     }
 
-    // Every byte and the FIN acknowledged, or our RESET_STREAM acknowledged.
+    // Every byte and the FIN acknowledged, or our RESET_STREAM acknowledged. What has arrived of the
+    // request and nobody read is not wanted now: a request that is all there, or whose answer was reset, is
+    // read no further, so that its stream closes and the client may open another (RFC 9000 3.4, 4.6; RFC
+    // 9114 4.1.1). One still coming under a whole answer is drained as before (pump). Until
+    // 0.1.0-alpha.174 such a stream waited for a read that never came, and after
+    // http2.max_concurrent_streams of them the connection took no more requests (tests/h3-body-credit.py).
     void on_stream_sent(quic::QuicStream& q) {
         H3Stream& s = of(q);
         s.finished = true;
         if (s.kind != H3Stream::Kind::request) return;
         log_request(s);
+        if (!q.fin_delivered && (q.fin_seen || q.reset_sent)) stop_reading(s, err::request_cancelled);
         maybe_close(s);
     }
 

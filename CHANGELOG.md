@@ -21,6 +21,13 @@
   its `Content-Length` says: it was refused, as RFC 9114 4.1.2 asks, and the application was asked all the same,
   without the body. Only with the right user and password, and with the default settings. HTTP/1.1 and HTTP/2 were
   right. Found while fixing the entries above.
+- **An HTTP/3 connection no longer runs out of requests after refused forms.** A visitor may have 128 requests open on
+  one connection (`http2.max_concurrent_streams`), and one more for each that ends. A form or an upload that had
+  arrived whole and was answered without being read never ended on the server's side: a wrong password on a
+  `[[site.auth]]` path, an upload without a declared size just over `max_body_size`, an application that is down with
+  `request_buffering = false`, or a form the visitor cancelled while its password was being checked. After 128 of them
+  that connection could ask nothing more until the browser opened a new one. Other visitors were not affected. Now
+  such a request ends with its answer. HTTP/1.1 and HTTP/2 were right.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

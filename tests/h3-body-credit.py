@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HTTP/3: the connection's credit for request bodies the server never reads.
+"""HTTP/3: the connection's credit, bytes and streams, for request bodies the server never reads.
 
 RFC 9000 4.5: "The receiver MUST use the final size of the stream to account for all bytes sent on
 the stream in its connection-level flow controller", and 3.5: "STREAM frames received after sending
@@ -7,13 +7,16 @@ a STOP_SENDING frame are still counted toward connection and stream flow control
 frames can be discarded upon receipt." A client counts every byte it sent on a stream, up to the
 stream's final size, against the connection's MAX_DATA (4.1); bytes the server drops, or buffers and
 never reads, must still come back in its MAX_DATA, or the client's room for every later request body
-on the connection shrinks for good.
+on the connection shrinks for good. So it is with the streams themselves: a client may open 128 requests,
+and one more for each that closes (4.6: "Implementations might choose to increase limits as streams are
+closed, to keep the number of streams available to peers roughly consistent"); a stream closes when both its
+parts are over (3.4), the request's too.
 
 One single-worker server over QUIC, max_body_size 1 MB, /upload proxied to an origin of the test's own
 that reads the body, /denied refused by an address rule (403) without reading it. Each row runs its
 requests on one connection, then asks for / and uploads 512 KB to /upload, which the origin answers
 200; the client's room under the server's MAX_DATA (aioquic's own count) must be back to at least
-512 KB once the refused requests are over.
+512 KB once the refused requests are over, and every one of their streams given back in MAX_STREAMS.
 - refused-uploads: five POSTs of 512 KB to /denied, each body given to the client at once; the 403
   comes first, the server drains the body for 64 KB and asks the client to stop (STOP_SENDING), and
   the client resets its side with the bytes it sent as the final size.
@@ -24,11 +27,17 @@ requests on one connection, then asks for / and uploads 512 KB to /upload, which
   server, as a client does whose last packets were lost when it gave up (RFC 9000 4.5: the final size
   is what the client sent).
 - small-forms: 128 POSTs of 8 KB to /denied, each body whole with its FIN, as a browser sends a form.
+- wrong-passwords: 140 small forms to /private with a wrong password: each has arrived whole when its 401 is
+  made, and nothing reads it. Before 0.1.0-alpha.174 the 129th was never sent.
+- application-down: eight small forms to /down, streamed to an application that is not there: 502.
+- cancelled-forms: eight POSTs to /slow, whose password takes a fifth of a second to verify, the client asking
+  meanwhile for no answer (STOP_SENDING, RFC 9114 4.1.1): four whole, four whose rest follows after that.
 
 usage: python3 tests/h3-body-credit.py BINARY [--rows a,b]
 Requires aioquic and openssl. Exit 1 on any failed row.
 """
 import argparse
+import base64
 from contextlib import contextmanager
 import http.server
 from pathlib import Path
@@ -61,7 +70,12 @@ def _reset_once(self, error_code):
 QuicStreamSender.reset = _reset_once
 
 LIMIT = 1 << 20
+STREAMS = 128  # the requests a client may have open (http2.max_concurrent_streams, by default)
 H3_REQUEST_CANCELLED = 0x10C
+
+
+def login(password):
+    return (b"authorization", b"Basic " + base64.b64encode(b"ada:" + password))
 
 
 def free_port():
@@ -116,7 +130,11 @@ def server(binary):
                         "-out", str(root / "cert.pem")], check=True, capture_output=True)
         origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
         threading.Thread(target=origin.serve_forever, daemon=True).start()
-        port = free_port()
+        for name, how in (("users", []), ("slow-users", ["--method", "sha512", "--cost", "500000"])):
+            line = subprocess.run([binary, "passwd", *how, "ada"], input="secret\n", check=True, capture_output=True, text=True)
+            (root / name).write_text(line.stdout)
+            (root / name).chmod(0o600)
+        port, nobody = free_port(), free_port()
         (root / "agensio.toml").write_text(
             f'[server]\nworkers = 1\nprotocols = ["h1", "h2", "h3"]\nmax_body_size = "1MB"\n'
             f'pid_file = "{root}/agensio.pid"\n'
@@ -124,7 +142,10 @@ def server(binary):
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{root}/www"\n'
             f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
             f'[[site.location]]\npath = "/upload"\nupstream = "http://127.0.0.1:{origin.server_address[1]}"\n'
-            f'[[site.access]]\npath = "/denied"\nallow = ["192.0.2.1"]\n')
+            f'[[site.location]]\npath = "/down"\nupstream = "http://127.0.0.1:{nobody}"\nproxy = {{ request_buffering = false }}\n'
+            f'[[site.access]]\npath = "/denied"\nallow = ["192.0.2.1"]\n'
+            f'[[site.auth]]\npath = "/private"\nusers = "{root}/users"\n'
+            f'[[site.auth]]\npath = "/slow"\nusers = "{root}/slow-users"\n')
         with (root / "server.log").open("w+") as log:
             process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=log, stderr=subprocess.STDOUT)
             try:
@@ -210,6 +231,10 @@ class Client:
         """The client's room under the server's MAX_DATA, by its own count of what it sent."""
         return self.quic._remote_max_data - self.quic._remote_max_data_used
 
+    def streams_left(self):
+        """The requests the client may still open, by its own count of the server's MAX_STREAMS."""
+        return self.quic._remote_max_streams_bidi - self.quic.get_next_available_stream_id() // 4
+
     def open(self, method, path, extra=(), end_stream=False):
         sid = self.quic.get_next_available_stream_id()
         fields = [(b":method", method.encode()), (b":scheme", b"https"), (b":authority", b"localhost"),
@@ -256,7 +281,8 @@ def settle(c, sids, timeout=10.0):
 
 def finish(c, statuses, want, sids=()):
     """The common end of a row: the refused requests' answers, one STOP_SENDING for each of `sids` (two
-    when one was lost), the room under MAX_DATA, then a GET and a 512 KB upload on the same connection."""
+    when one was lost), the room under MAX_DATA, then a GET and a 512 KB upload on the same connection, and
+    the streams given back (those of the last two may still be on their way)."""
     bad = [s for s in statuses if s != want]
     if bad:
         return False, f"the refused requests were answered {statuses}, not {want}"
@@ -282,7 +308,10 @@ def finish(c, statuses, want, sids=()):
                        f"the client's room under MAX_DATA was {room // 1024} KB before it, {c.credit() // 1024} KB now")
     if room < 512 * 1024:
         return False, f"the client's room under MAX_DATA after the refused requests is {room // 1024} KB"
-    return True, f"room under MAX_DATA {room // 1024} KB after the refused requests; GET and the upload answered 200"
+    if (left := c.streams_left()) < STREAMS - 2:
+        return False, f"the client may open {left} more requests, not {STREAMS}: streams of answered requests stayed open"
+    return True, (f"room under MAX_DATA {room // 1024} KB after the refused requests; GET and the upload answered 200; "
+                  f"room for {left} more requests")
 
 
 def row_refused_uploads(c):
@@ -340,11 +369,50 @@ def row_small_forms(c):
     return finish(c, statuses, 403)
 
 
+def row_wrong_passwords(c):
+    for i in range(STREAMS + 12):
+        sid = c.open("POST", "/private/form", [login(b"no%d" % i)])
+        c.h3.send_data(sid, b"a=1&b=2", end_stream=True)
+        if (got := c.answer(sid, timeout=3.0)) != 401:
+            return False, f"form {i + 1} was {'answered ' + str(got) if got else 'never answered'}, not 401"
+    return finish(c, [], None)
+
+
+def row_application_down(c):
+    statuses = []
+    for _ in range(8):
+        sid = c.open("POST", "/down/form")
+        c.h3.send_data(sid, b"a=1&b=2", end_stream=True)
+        statuses.append(c.answer(sid))
+    return finish(c, statuses, 502)
+
+
+def row_cancelled_forms(c):
+    for i in range(8):
+        whole = i % 2 == 0
+        sid = c.open("POST", "/slow/form", [login(b"no%d" % i)])
+        c.h3.send_data(sid, b"a=1&b=2", end_stream=whole)
+        c.pump(0.03)
+        c.quic.stop_stream(sid, H3_REQUEST_CANCELLED)
+        if not c.pump(5.0, lambda: any(isinstance(e, qe.StreamReset) and e.stream_id == sid for e in c.events)):
+            return False, f"form {i + 1}: STOP_SENDING was not answered with RESET_STREAM (RFC 9000 3.5)"
+        if not whole:
+            c.pump(0.03)
+            st = c.quic._streams.get(sid)
+            if st and st.sender._reset_error_code is None:  # not asked to stop: the rest goes on
+                c.h3.send_data(sid, b"&c=3", end_stream=True)
+        c.pump(0.4)  # the password's verification ends
+    return finish(c, [], None)
+
+
 ROWS = [
     ("refused-uploads", row_refused_uploads),
     ("over-limit", row_over_limit),
     ("cancelled-in-flight", row_cancelled_in_flight),
     ("small-forms", row_small_forms),
+    ("wrong-passwords", row_wrong_passwords),
+    ("application-down", row_application_down),
+    ("cancelled-forms", row_cancelled_forms),
 ]
 
 
