@@ -81,6 +81,7 @@ BAD_HOST = [
     ("an address behind the port", b"GET", b"/", b"localhost:80@evil.test"),
     ("a port that is no number", b"GET", b"/", b"localhost:80x"),
     ("a name in brackets", b"GET", b"/", b"[localhost]"),
+    ("an IPv4 address in brackets", b"GET", b"/", b"[127.0.0.1]"),
 ]
 BAD_VALUES = [
     ("an escape sequence in a field value", b"GET", b"/", None, [(b"x-note", b"a\x1b[31mb")]),

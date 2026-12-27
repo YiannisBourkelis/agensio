@@ -712,8 +712,8 @@ check "strict: OPTIONS * with an unknown Host is 421" "421" "$(printf 'OPTIONS *
 # Host is a name or an address and a port, nothing else (RFC 9110 7.2, RFC 9112 3.2). Until 0.1.0-alpha.172 a name
 # with "@elsewhere" behind its colon, or in brackets, was served as the site's, and PHP or an origin was given it all.
 hostf() { printf 'GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$1" | ncq 127.0.0.1 8099 | head -1 | awk '{print $2}'; }
-check "strict: a Host with userinfo, a port that is no number or a name in brackets is 400; the name with a port, or a colon alone, is served" \
-  "400 400 400 400 400 200 200" "$(echo $(for h in strict.test:@evil.test strict.test:80@evil.test u@strict.test strict.test:80x '[strict.test]' strict.test:8099 strict.test:; do hostf "$h"; done))"
+check "strict: a Host with userinfo, a port that is no number, a name or an IPv4 address in brackets is 400; the name with a port, or a colon alone, is served" \
+  "400 400 400 400 400 400 200 200" "$(echo $(for h in strict.test:@evil.test strict.test:80@evil.test u@strict.test strict.test:80x '[strict.test]' '[127.0.0.1]' strict.test:8099 strict.test:; do hostf "$h"; done))"
 # The absolute-form of a request-target (RFC 9112 3.2.2; 0.1.0-alpha.149, the alpha.148 report's F5:
 # every one was 400): the target's host chooses the site over the Host field, whichever way round, and
 # is what PHP is told (HTTP_HOST); the access log has the origin-form path under it. Userinfo is 400,

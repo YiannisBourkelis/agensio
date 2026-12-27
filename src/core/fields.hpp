@@ -6,6 +6,8 @@
 // (the 2021 HTTP/2-to-HTTP/1.1 smuggling class is exactly a line break in a value).
 #pragma once
 
+#include <asio/error_code.hpp>
+#include <asio/ip/address_v6.hpp>
 #include <string_view>
 
 namespace agensio::fields {
@@ -90,19 +92,30 @@ inline bool valid_target(std::string_view value) noexcept {
     return true;
 }
 
+// What a Host's brackets may hold: an IPv6 address (RFC 3986 3.2.2; of its IPvFuture no version is defined). The
+// characters are looked at first because the parser behind make_address_v6 takes a scope too ("%eth0"), which a URI has
+// not, and stops at a NUL. Out of line: a browser sends a name.
+[[gnu::cold, gnu::noinline]] inline bool valid_ipv6(std::string_view text) noexcept {
+    char buf[46];  // the longest text of one and its end (INET6_ADDRSTRLEN)
+    if (text.size() >= sizeof buf || text.find_first_not_of("0123456789abcdefABCDEF:.") != std::string_view::npos) return false;
+    buf[text.copy(buf, text.size())] = '\0';
+    asio::error_code ec;
+    (void)asio::ip::make_address_v6(buf, ec);
+    return !ec;
+}
+
 // Host and :authority: a name or an address, then a port of digits, which may be empty: uri-host [ ":" port ] (RFC 9110
-// 7.2, RFC 3986 3.2.2 and 3.2.3). No userinfo (RFC 9113 8.3.1, RFC 9114 4.3.1), and brackets hold an IPv6 address alone.
+// 7.2, RFC 3986 3.2.2 and 3.2.3). No userinfo (RFC 9113 8.3.1, RFC 9114 4.3.1), and brackets hold an IPv6 address alone
+// (before 0.1.0-alpha.174 its characters were enough: "[cafe.de]" was served as cafe.de).
 // The router takes the name up to the port and an application the whole value, so what stands behind a name must be a
-// port: until 0.1.0-alpha.172 "shop.test:@evil.test" was served as shop.test and a link built from it led to evil.test.
+// port: before 0.1.0-alpha.173 "shop.test:@evil.test" was served as shop.test and a link built from it led to evil.test.
 // A name is held to the bytes that end a host, a quote or a line; what a name may hold beyond those is the DNS's matter.
 inline bool valid_host(std::string_view value) noexcept {
     std::size_t i = 0;
     if (!value.empty() && value.front() == '[') {
-        for (i = 1; i < value.size() && value[i] != ']'; ++i) {
-            const char c = value[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == ':' || c == '.')) return false;
-        }
-        if (i == value.size() || (++i < value.size() && value[i] != ':')) return false;
+        i = value.find(']');
+        if (i == std::string_view::npos || !valid_ipv6(value.substr(1, i - 1))) return false;
+        if (++i < value.size() && value[i] != ':') return false;
     } else {
         for (; i < value.size() && value[i] != ':'; ++i) {
             const unsigned char c = static_cast<unsigned char>(value[i]);

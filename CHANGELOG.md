@@ -64,6 +64,11 @@
   seconds without a byte (or `idle_timeout` when that is shorter), or after 30 seconds in all, the times nginx uses.
   Nothing to configure. A client that sends for longer than that without looking at the answer still sees the
   connection cut. HTTP/2 and HTTP/3 refuse an upload without closing the connection and did not have this.
+- **Brackets in a `Host` hold an IPv6 address and nothing else** (the test VPS's report on alpha.173, F1). The entry of
+  alpha.173 below said so, but only the characters were looked at: `Host: [127.0.0.1]`, `[abcd]` and `[]` were served
+  by a catch-all site, and `[cafe.de]` by a site named `cafe.de`, whose name has only letters that an address may have.
+  Now they get a `400`, as a name in brackets did already (RFC 3986 3.2.2; over HTTP/2 and HTTP/3 the request is ended
+  as malformed). `[::1]` and `[2001:db8::1]:8443` are served as before. No browser sends the others.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 
