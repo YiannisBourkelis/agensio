@@ -224,6 +224,63 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2026-12-27, the release check of 0.1.0-alpha.173, before the tag, on 51bcb9a7: the eight commits since alpha.172. They
+are the `Host` that is not a name and a port, the field with a dot in its name, `body_timeout` over HTTP/3, the origin
+connection that stays until the write on it is done, whose log and whose address a refused request's line has, and the list
+of other servers' vulnerabilities. No finding. The release build: unit (under umask 0022 and 0002, one after the other),
+integration (1,007 checks), reload (33), pools (29), provision (69), tasks (155), control (35), install (31), trash (28),
+files (30), site-user (30), protection (33), auth (59, in `agensio-devbox:php`), isolation (58) and Pebble (21) pass, and so
+do the installations of Kanboard (10), DokuWiki (23), a WordPress network (27), Uptime Kuma (15), Wagtail (22) and Redmine
+(15), the services under systemd (23) and the two compiled Laravel applications (37). The builds without OpenSSL, without
+libxcrypt, without libbrotli and without libzstd link and pass their unit tests. The sanitizer build (`build-asan`, GCC
+14): unit, integration (1,007), reload (33) and Pebble (21) clean, with `log_path` set and no report written.
+`scripts/tsan-check.sh`, run because the fourth commit changed when an origin connection is freed: unit, integration and
+reload (33) pass and ThreadSanitizer reported nothing (872 s). Not run: `scripts/asan-root-check.sh` (the owner's
+decision: nothing that runs as root changed; the nine root suites passed on the release build), PrestaShop, Magento, and
+the live beds. The release workflow's jobs (`scripts/release-check.sh`, 257 s): packages (Ubuntu 22.04, GCC 12, OpenSSL
+3.0.2) 8, Debian 13 (OpenSSL 3.5.10) 9, Fedora 5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 103 compiler warnings
+on Arch. `scripts/fuzz-all.sh -t 300`, every target (twenty-eight, twenty-four at once, one process each): 0.64 G runs, no
+finding. The first run of the unit tests failed four rows of `test_compress_buffered`: the check's own script had started
+two runs on one tree, and that test's files have fixed names in `bench/tmp/`, so each run overwrote the other's; one after
+the other both pass. The A/B against alpha.172 in the devbox: `bench/ab.sh v0.1.0-alpha.172 -2 -P -A -C -r 3`
+(`ab-20261227-113956.md`) 0.962 to 1.021 over 52 rows. `-3 -r 3` (`ab-20261227-120630.md`): the HTTP/3 rows 0.996, 0.996,
+0.977 and 1.000, the static rows 0.996 to 1.044; the one above 1.03, the plain 100 KB file, read 0.982 in the first run
+and 1.003 measured alone, six rounds (`ab-20261227-121730.md`). The code-layout check (`bench/layout.sh`, eleven copies of
+each binary, the server pinned alone on a core, `layout-20261227-121155.md`): 1.033 and 1.023 of alpha.172's cycles on the
+HTTP/3 rows at ten and sixty-four streams, 1.002 on h2c. The first is above 1.03 with the same instructions (9,156 and
+9,126 a request), so it is the code's layout.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 13.60 M | 683 | clean |
+| fuzz_auth_users | 20.99 M | 499 | clean |
+| fuzz_chunked | 87.08 M | 63 | clean |
+| fuzz_compressed_body | 0.52 M | 606 | clean |
+| fuzz_cron_lines | 9.08 M | 120 | clean |
+| fuzz_dotenv | 1.22 M | 2363 | clean |
+| fuzz_fcgi | 61.51 M | 96 | clean |
+| fuzz_fields | 5.19 M | 588 | clean |
+| fuzz_h2_bodies | 0.03 M | 9831 | clean |
+| fuzz_h2_conn | 0.67 M | 12741 | clean |
+| fuzz_hpack | 2.24 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.35 M | 466 | clean |
+| fuzz_http_head | 56.59 M | 152 | clean |
+| fuzz_json | 6.37 M | 556 | clean |
+| fuzz_linre | 0.06 M | 2638 | clean |
+| fuzz_log_line | 6.09 M | 754 | clean |
+| fuzz_parser | 42.59 M | 303 | clean |
+| fuzz_path | 6.37 M | 291 | clean |
+| fuzz_php_constraint | 12.75 M | 760 | clean |
+| fuzz_qpack | 7.09 M | 646 | clean |
+| fuzz_quic_conn | 0.39 M | 1908 | clean |
+| fuzz_quic_packet | 19.35 M | 217 | clean |
+| fuzz_redirect | 4.62 M | 1242 | clean |
+| fuzz_refuse | 2.12 M | 1179 | clean |
+| fuzz_response_headers | 0.22 M | 5208 | clean |
+| fuzz_rewrite | 0.15 M | 3623 | clean |
+| fuzz_sql_scan | 5.55 M | 158 | clean |
+| fuzz_transport_params | 267.74 M | 211 | clean |
+
 2026-12-26, the release check of 0.1.0-alpha.170, before the tag, on 4fdcefe1: the seventeen commits since
 alpha.169 and one that changes tests alone (the suites, the root and the thread check ran before it, on the same server
 code; integration and the HTTP/3 rows again after it). The seventeen are the HTTP/3 idle timeout (RFC 9000 10.1), its credit

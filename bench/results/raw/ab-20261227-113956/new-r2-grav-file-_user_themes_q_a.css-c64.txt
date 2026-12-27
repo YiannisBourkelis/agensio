@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8077/user/themes/q/a.css
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   175.89us   58.07us   5.41ms   85.34%
+    Req/Sec    91.35k     1.19k   94.01k    79.90%
+  1854086 requests in 5.10s, 2.24GB read
+Requests/sec: 363594.04
+Transfer/sec:    450.43MB
