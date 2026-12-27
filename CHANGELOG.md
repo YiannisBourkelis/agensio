@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.173 (unreleased)
+## 0.1.0-alpha.173 (2026-12-27)
 
 - **Security: a `Host` that is not a name and a port is refused.** `Host: shop.example.com:@evil.example` was served by
   the site `shop.example.com`, because the site was chosen by what stands before the last `:`, and the application got
