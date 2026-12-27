@@ -1177,8 +1177,11 @@ What the research changed, and the owner's answers (2026-10-07), as built:
 - **Whole segments, any capitalisation.** A prefix rule covers `/cp` and `/cp/x`, never
   `/cpanel`; `/CP/` too, since some filesystems and applications ignore case.
 - **The other readings of a path.** A `;parameter` segment, a second decoding and the path
-  after a script are judged as well (Tomcat's `..;/`, double-decoding origins, front
+  after a script are judged as well (Tomcat's `/;/`, double-decoding origins, front
   controllers reading PATH_INFO), only when the path holds the character that makes them differ.
+  Since 0.1.0-alpha.174 (Caddy's GHSA-78xx-29qj-496p asked of agensio): a `..;` is sent to no
+  application, since one that leaves the location's folder and comes back is under no rule's path; a
+  parameter with an escaped `/` in it is judged as an application that drops it before decoding does.
 - **WordPress.** The preset keeps `/wp-admin/admin-ajax.php` open when `/wp-admin` alone is
   restricted; without it ordinary visitors got 403s and the `agensio-auth` jail (now
   `agensio-denied`) banned them.

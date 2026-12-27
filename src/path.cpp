@@ -27,9 +27,10 @@ std::size_t plain_path(std::string_view target) noexcept {
 }
 }  // namespace
 
-bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator, bool* dot_segment) {
+bool normalize_target(std::string_view target, std::string& out, bool* encoded_separator, bool* dot_segment, bool* dot_parameter) {
     if (encoded_separator) *encoded_separator = false;
     if (dot_segment) *dot_segment = false;
+    if (dot_parameter) *dot_parameter = false;
     out.clear();
     if (target.empty() || target[0] != '/') return false;
     if (const std::size_t n = plain_path(target); n != std::string_view::npos) {  // as it is
@@ -82,6 +83,7 @@ bool normalize_target(std::string_view target, std::string& out, bool* encoded_s
             --w;      // and its leading slash
             dir = true;
         } else {
+            if (dot_parameter && out[r] == '.' && (out[r + 1] == ';' || (len > 2 && out[r + 1] == '.' && out[r + 2] == ';'))) *dot_parameter = true;
             out[w++] = '/';
             std::memmove(out.data() + w, out.data() + r, len);
             w += len;

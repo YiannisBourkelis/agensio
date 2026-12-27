@@ -833,7 +833,8 @@ std::string auth_rule_from(const AuthRule& r, const SiteSpec* managed) {
 
 json::Value access_check(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string_view address_text, std::string& error) {
     std::string path;
-    if (raw_path.empty() || !normalize_target(raw_path, path)) {
+    bool encoded = false;
+    if (raw_path.empty() || !normalize_target(raw_path, path, &encoded)) {
         error = "path must be a request path starting with '/', such as /wp-admin/post.php";
         return {};
     }
@@ -847,7 +848,10 @@ json::Value access_check(const Config& cfg, const SiteConfig& site, std::string_
     SiteSpec managed;
     const bool is_managed = read_managed(site_file(cfg, site.server_names.front()), managed);
     std::string scratch;
-    const access::Decision d = access::decide(site, path, [&]() -> const asio::ip::address& { return a; }, scratch);
+    access::Decision d = access::decide(site, path, [&]() -> const asio::ip::address& { return a; }, scratch);
+    const std::string_view sent = raw_path.substr(0, raw_path.find('?'));  // Dispatcher::unusual_address
+    if (std::string read; encoded && !d.refuse() && sent.find(';') != std::string_view::npos && access::read_again(sent, true, true, read))
+        if (const access::Decision r = access::decide(site, read, [&]() -> const asio::ip::address& { return a; }, scratch); r.rule) d = r;
     json::Value v = json::Value::object().set("site", site.server_names.front()).set("path", path).set("address", a.to_string());
     std::string summary;
     if (d.rule) {
@@ -1003,8 +1007,8 @@ void header_fields(json::Value& v, const SiteConfig& site, const HeaderNode* nod
 // request's answer follows one step (docs/design-rewrite.md 8) and no further.
 static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std::string_view raw_path, std::string& error, int depth) {
     std::string path;
-    bool encoded = false, dot_segment = false;
-    if (raw_path.empty() || raw_path.front() != '/' || !normalize_target(raw_path, path, &encoded, &dot_segment)) {
+    bool encoded = false, dot_segment = false, dot_parameter = false;
+    if (raw_path.empty() || raw_path.front() != '/' || !normalize_target(raw_path, path, &encoded, &dot_segment, &dot_parameter)) {
         error = "path must be a request path starting with '/', such as /typo3conf/ext/news/Configuration/setup.typoscript";
         return {};
     }
@@ -1288,6 +1292,16 @@ static json::Value path_check_at(const Config& cfg, const SiteConfig& site, std:
             return loc.alias.empty() ? loc.root + p : loc.alias + p.substr(std::min(p.size(), loc.path.size() - 1));
         };
         if (loc.kind == HandlerKind::proxy) {
+            if (dot_parameter)
+                return finish("bad_request", 400, "400: a '.' or '..' with a ';' (\"..;\", \"..;a=b\") is a folder up to some applications (Tomcat), so an address with one is never sent on (" + describe(loc) + ")");
+            const std::string_view sent = raw_path.substr(0, raw_path.find('?'));  // Dispatcher::unusual_address
+            if (std::string read; encoded && sent.find(';') != std::string_view::npos && access::read_again(sent, true, true, read)) {
+                steps.push(path + ": an application that drops the parameters first reads " + read + ", which refuse, the access rules and the password rules judge too");
+                if (const RefusePattern* p = refuse::decide(site, read, scratch)) {
+                    v.set("refused_by", p->text).set("refused_from", p->preset ? "preset:" + site.app : std::string("site"));
+                    return finish("refused", 404, "404: an application may read " + path + " as " + read + ", which the refuse pattern '" + p->text + "' takes");
+                }
+            }
             set_upstream(v, loc.proxy);
             if (!rewritten) {
                 std::string out;

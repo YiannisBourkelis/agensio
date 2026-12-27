@@ -73,25 +73,21 @@ inline const AuthRule* auth_rule_for(const SiteConfig& site, std::string_view pa
 
 inline bool admits(const AccessRule& r, const asio::ip::address& a) noexcept { return r.any || in_any(r.allow, a); }
 
+// `path` as an application reads it that drops each segment's ";parameter", that decodes it, or both in that order,
+// cleaned into `out`; false when that is no path. In core/other_readings.cpp: hardly a request asks.
+bool read_again(std::string_view path, bool drop_parameters, bool decode, std::string& out);
+
 // The other ways an origin may read the same path, tried only when the path holds the
 // character that makes them differ, so an ordinary path has none: a ";parameter" in a segment
 // (Tomcat and Jetty read "/a/..;/b" as "/b", Orange Tsai 2018), a '%' left after the one
-// decoding (an origin that decodes twice reads "/%2561dmin" as "/admin"), and the part after a
+// decoding (an origin that decodes twice reads "/%2561dmin" as "/admin"), both at once, and the part after a
 // script ("/index.php/cp" reaches the route "/cp" of a front controller that reads PATH_INFO).
 template <typename F>
 void other_readings(std::string_view path, std::string& scratch, F&& each) {
-    if (path.find(';') != std::string_view::npos) {
-        std::string stripped;
-        stripped.reserve(path.size());
-        bool skip = false;
-        for (char c : path) {
-            if (c == '/') skip = false;
-            else if (c == ';') skip = true;
-            if (!skip) stripped.push_back(c);
-        }
-        if (normalize_target(stripped, scratch)) each(std::string_view(scratch));
-    }
-    if (path.find('%') != std::string_view::npos && normalize_target(path, scratch)) each(std::string_view(scratch));
+    const bool parameters = path.find(';') != std::string_view::npos, escapes = path.find('%') != std::string_view::npos;
+    if (parameters && read_again(path, true, false, scratch)) each(std::string_view(scratch));
+    if (escapes && read_again(path, false, true, scratch)) each(std::string_view(scratch));
+    if (parameters && escapes && read_again(path, true, true, scratch)) each(std::string_view(scratch));
     if (const std::size_t end = script_split::php_end(path); end != std::string_view::npos) each(path.substr(end));
 }
 

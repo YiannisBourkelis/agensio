@@ -393,10 +393,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   `..` segment, sent cleaned (alpha.170).
   **Rule: `normalize_target` (`src/path.hpp`, `path.cpp`) is the one reader of an address a visitor sends**, and
   what new code takes a visitor's path from. The dispatcher calls it once per request; its result is
-  `WorkerState::path`, decoded once and never above the root (400 when it would be), with two flags beside it,
-  `encoded_separator` (`%2F`, `%5C`) and `dot_segment` (a `.` or `..` segment in any spelling). Every rule of a
-  site judges that path, so whatever opens, runs, compares or forwards an address uses it too, and never reads
-  `req.target` a second way: two readings of one address are how a protected path is reached by another
+  `WorkerState::path`, decoded once and never above the root (400 when it would be), with three flags beside it,
+  `encoded_separator` (`%2F`, `%5C`), `dot_segment` (a `.` or `..` segment in any spelling), and `dot_parameter` (a
+  `..;` or `.;`, a folder up to Tomcat: 400 where it would go to an application, `Dispatcher::unusual_address`,
+  alpha.174). Every rule of a site judges that path, so whatever opens, runs, compares or forwards an address uses
+  it too, and never reads `req.target` a second way: two readings of one address are how a protected path is reached by another
   spelling (alpha.170: an application behind the proxy took `/a%2Fb/../x` for `/x` where the rules had
   judged `/a/x`). What a target may not hold at all (a space, a control character, since alpha.170 a `#`, RFC 9112
   3.2, and a backslash before the query, RFC 3986 3.3) never reaches it: `fields::valid_target`, asked by the

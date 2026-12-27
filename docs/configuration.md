@@ -2931,11 +2931,22 @@ An address with a backslash in its path is refused too, since a path cannot hold
 `/` in its place, and an application that reads addresses as a browser does takes `/x\..\api/` for `/api/`. `%5C` is a
 backslash that belongs to a name, and in the query a backslash goes on as sent.
 
-How a refused address looks to the client, as any other malformed request does: over HTTP/1.1 the answer `400 Bad
-Request`; over HTTP/2 and HTTP/3 no answer, the request alone is ended with an error code and the connection goes on
-(`PROTOCOL_ERROR`, RFC 9113 8.1.1; `H3_MESSAGE_ERROR`, RFC 9114 4.1.2; curl says `HTTP/2 stream 1 was not closed
-cleanly: PROTOCOL_ERROR`). The access log has it as a `400` over all three (over HTTP/2 since 0.1.0-alpha.172,
-section 8). The error log names the client and the reason over all three (section 8 has the levels).
+An address with a `..;` or a `.;` in it (`/shop/..;/admin`, also with a text after the `;`) is refused where
+it would go to an application behind an `upstream`, with a `400` over every protocol. To the rules of the site
+such a part is a name like any other. Tomcat, and what is built on it, drops a `;` and what follows it in each
+part of an address: it reads `..`, leaves the folder the `upstream` gives it and can come back into it past an
+address or a password rule. No RFC gives `..;` a meaning (RFC 3986 3.3 leaves what a `;` means to the
+application), Java's own standard asks for the `400` (Servlet 6.0, 3.5.2), and Tomcat has that check off by
+default (`rejectSuspiciousURIs`). Before 0.1.0-alpha.174 it was sent on. Any other `;` goes on as sent
+(`/cart;jsessionid=1`, `/login;returnUrl=%2Fhome`), and the rules judge the address with and without what the
+`;` begins, whichever protects more (section 19).
+
+How a refused address (a `#`, a backslash) looks to the client, as any other malformed request does: over
+HTTP/1.1 the answer `400 Bad Request`; over HTTP/2 and HTTP/3 no answer, the request alone is ended with an
+error code and the connection goes on (`PROTOCOL_ERROR`, RFC 9113 8.1.1; `H3_MESSAGE_ERROR`, RFC 9114 4.1.2;
+curl says `HTTP/2 stream 1 was not closed cleanly: PROTOCOL_ERROR`). The access log has it as a `400` over all
+three (over HTTP/2 since 0.1.0-alpha.172, section 8). The error log names the client and the reason over all
+three (section 8 has the levels).
 
 A rule on a path does not take the place of the application's own permission check. An application may give one
 page several addresses, and may read a valid address in a way of its own: `//x/api/users` is the path
@@ -5539,15 +5550,15 @@ nginx's `location =`, Caddy's exact `path` and HAProxy's `path`, which cover the
 forms WordPress's hardening page gives for `wp-login.php`. Before 0.1.0-alpha.59 an exact rule
 here covered the path alone too, and `/wp-login.php/x` reached the login page past it.
 
-**Why it is not a location key.** The rules are checked on the normalised path after the site
-is found and before any location is chosen, so whichever location would serve the request (a
-`.php` suffix location, a proxy, a static file, a `try_files` fallback) is covered. In nginx,
-`allow`/`deny` inside `location /wp-admin/` does not protect `/wp-admin/admin.php`, because the
-`location ~ \.php$` regex wins that request; that trap cannot happen here. The other ways an
-application may read the same path are judged too: a `;parameter` in a segment (Tomcat and
-Jetty read `/x/..;/admin/` as `/admin/`), a percent sign left after decoding (an origin that
-decodes twice), and the path after a script (`/index.php/admin` reaches the route `/admin` of
-a front controller).
+**Why it is not a location key.** The rules are checked on the normalised path after the site is found and
+before any location is chosen, so whichever location would serve the request (a `.php` suffix location, a
+proxy, a static file, a `try_files` fallback) is covered. In nginx, `allow`/`deny` inside `location
+/wp-admin/` does not protect `/wp-admin/admin.php`, because the `location ~ \.php$` regex wins that request;
+that trap cannot happen here. The other ways an application may read the same path are judged too: a
+`;parameter` in a segment (Tomcat reads `/x/;/admin/` as `/x/admin/`, a `;` that hides an escaped slash,
+`/x/;%2Fy/admin/`, included), a percent sign left after decoding (an origin that decodes twice), and the path
+after a script (`/index.php/admin` reaches the route `/admin` of a front controller). A `..;` never reaches an
+application (section 12).
 
 **WordPress.** Its public pages call `/wp-admin/admin-ajax.php` (search, carts, comment
 forms), and the login page loads its styles, scripts and logo from `/wp-admin/css/`,

@@ -47,6 +47,7 @@ struct WorkerState {
     std::string log_path; // the cleaned path a log line is judged by (core/log_exclude.hpp): `path` is the request routed last
     bool encoded_separator = false;  // the target spelled a '/' or '\\' as a percent escape (%2F, %5C): filesystem handlers answer 404
     bool dot_segment = false;  // the target held a "." or ".." segment: an application is sent the cleaned address
+    bool dot_parameter = false;  // it held a "..;" or ".;": never sent to an application (Dispatcher::enter)
     // [[site.rewrite]] (docs/design-rewrite.md 6.3): what a rule made of the request routed now. Once a
     // rule has rewritten it, `path` is the path it is answered by and `query` its query (without the '?',
     // empty for none), `asked_path` the normalised path the client asked for, which the redirect to a

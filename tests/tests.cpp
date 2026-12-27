@@ -199,6 +199,15 @@ static void test_path() {
             bool dots = true;
             CHECK(normalize_target(t, out, nullptr, &dots) && !dots);
         }
+        // One with a parameter is a name here, reported apart: some applications go a folder up at it.
+        for (std::string_view t : {"/a/..;/b", "/..;", "/a/.;x=1", "/a/%2e%2e;/b", "/a/.%2E;v/b", "/a/..%3B/b", "/a/%2E;", "/x/../a/..;/b", "/a%2F..;/b"}) {
+            bool dots = true, parameter = false;
+            CHECK(normalize_target(t, out, nullptr, &dots, &parameter) && parameter && dots == (t == "/x/../a/..;/b") && out.find(';') != std::string::npos);
+        }
+        for (std::string_view t : {"/", "/a;b/c", "/a/..", "/a/...;", "/a/..b;c", "/a/b..;x", "/a/.b;", "/a/;../b", "/a/;", "/a;/../b", "/a?q=/..;/b", "/a%3F..;/b"}) {
+            bool parameter = true;
+            CHECK(normalize_target(t, out, nullptr, nullptr, &parameter) && !parameter);
+        }
     }
     CHECK_EQ(norm("/index.html"), "/index.html");
     CHECK_EQ(norm("/a/b/c"), "/a/b/c");
@@ -15896,6 +15905,18 @@ static void test_rewrite_config() {
     CHECK(v.get("decision") == "proxied" && v.get("upstream_target") == "/raw/x;y?q=1");  // a new spelling: ';' needs no escape in a path
     v = control::path_check(pc, ps, "/raw/x%3By?q=1", perr);
     CHECK(v.get("decision") == "proxied" && v["upstream_target"].is_null() && v["rewrite"].is_null());  // no rule: the target as sent
+    // "..;" and ".;" go to no application, whether a rule wrote the path or not; a file's address may hold one.
+    for (const char* t : {"/raw/..;/x", "/raw/%2e%2e;a=b/x", "/raw/.;/x", "/svc/..;/d"}) {
+        v = control::path_check(pc, ps, t, perr);
+        CHECK(v.get("decision") == "bad_request" && v["status"].num() == 400 && v["upstream"].is_null() && has(std::string(v.get("summary")), "never sent on"));
+    }
+    // An application that drops the parameters first reads "/;%2Fx/private/y" as "/private/y".
+    std::ofstream(dir / "v.toml") << "[[site]]\nserver_name = [\"v.test\"]\nlisten = [\"127.0.0.1:1\"]\napp = \"proxy\"\nupstream = \"http://127.0.0.1:9\"\nrefuse = [\"/private/\"]\n";
+    const Config vc = load_config(dir / "v.toml");
+    v = control::path_check(vc, vc.sites[0], "/;%2Fx/private/y?q=1", perr);
+    CHECK(v.get("decision") == "refused" && v["status"].num() == 404 && v.get("refused_by") == "/private/" && has(steps_of(v), "reads /private/y"));
+    CHECK(control::path_check(vc, vc.sites[0], "/login;returnUrl=%2Fprivate", perr).get("decision") == "proxied");
+    CHECK(control::path_check(pc, ps, "/raw/a..;x/b;v=1", perr).get("decision") == "proxied" && control::path_check(pc, ps, "/nothing/..;/x", perr).get("decision") != "bad_request");
     // Never rewritten: certificate validation, and a path that spells a separator as an escape.
     v = control::path_check(pc, ps, "/.well-known/acme-challenge/2-x/y.jpg", perr);
     CHECK(v["rewrite"].is_null() && has(steps_of(v), "a certificate validation path is never rewritten"));
@@ -19938,6 +19959,11 @@ static void test_access_rules() {
     // The other readings: a ;parameter segment, a second decoding, the path after a script.
     CHECK(decide("/x/..;/admin/", outsider) == "refused" && decide("/x/..;/other/", outsider) == "allowed");
     CHECK(decide("/%61dmin/", outsider) == "refused" && decide("/index.php/admin/x", outsider) == "refused" && decide("/index.php/other", outsider) == "allowed");
+    // A '%', a '?' and a '#' of the decoded path are characters of it in every reading: "/;/admin/x%" was no path
+    // to the second decoding, which a dropped parameter took with it, and a '?' ended the path before what followed.
+    CHECK(decide("/;/admin/x%", outsider) == "refused" && decide("/;/admin/%2e%2e/x", outsider) == "refused" && decide("/%x/%2e%2e/admin", outsider) == "refused");
+    CHECK(decide("/x?/..;/admin", outsider) == "refused" && decide("/x#/..;/admin", outsider) == "refused" && decide("/x?/%2e%2e/admin", outsider) == "refused");
+    CHECK(decide("/x;/%2e%2e/admin", outsider) == "refused" && decide("/x;/%61dmin", outsider) == "allowed" && decide("/x?;/admin", outsider) == "allowed" && decide("/50%;v=1/x", outsider) == "allowed");
     // An address is asked for only when a rule covers the path.
     int asked = 0;
     auto counting = [&]() -> const asio::ip::address& { ++asked; return outsider; };
@@ -20112,6 +20138,10 @@ static void test_access_rules() {
         CHECK(v.get("decision") == "allowed" && v.get("address") == "203.0.113.7" && v.get("summary").starts_with("allowed by /admin"));
         v = access_check(cfg, site, "/x/..;/admin/", "198.51.100.4", err);
         CHECK(v.get("decision") == "refused" && v.get("summary").find("an origin may read") != std::string::npos);
+        // A '/' within a parameter goes with it for an application that drops the parameters first.
+        CHECK(access_check(cfg, site, "/;a=x%2Fy/admin/", "198.51.100.4", err).get("decision") == "refused" &&
+              access_check(cfg, site, "/;a=x%2Fy/admin/", "203.0.113.7", err).get("decision") == "allowed" &&
+              access_check(cfg, site, "/login;returnUrl=%2Fadmin", "198.51.100.4", err).get("decision") == "allowed");
         v = access_check(cfg, site, "/elsewhere", "198.51.100.4", err);
         CHECK(v.get("decision") == "allowed" && v.get("summary") == "allowed: no access rule covers /elsewhere");
         err.clear();

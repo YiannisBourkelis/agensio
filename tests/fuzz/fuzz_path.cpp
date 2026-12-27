@@ -1,4 +1,5 @@
 // libFuzzer target for request-target normalisation and the path policies.
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,17 @@ static bool sent_dot_segment(std::string_view target) {
     return path.find("/./") != std::string::npos || path.find("/../") != std::string::npos;
 }
 
+// A segment of the decoded path that is "." or ".." up to its first ';', which it has.
+static bool dot_parameter(std::string_view path) {
+    for (std::size_t at = 0; at < path.size();) {
+        const std::size_t end = std::min(path.find('/', at), path.size());
+        const std::string_view segment = path.substr(at, end - at), name = segment.substr(0, segment.find(';'));
+        if (name.size() < segment.size() && (name == "." || name == "..")) return true;
+        at = end + 1;
+    }
+    return false;
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     std::string_view target(reinterpret_cast<const char*>(data), size);
     std::string out;
@@ -30,9 +42,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             assert(c >= 0x20 && c != 0x7f);
         // The proxy sends an application the target as the client spelled it unless this is reported.
         std::string again;
-        bool dots = false;
-        assert(agensio::normalize_target(target, again, nullptr, &dots) && again == out);
+        bool dots = false, parameter = false;
+        assert(agensio::normalize_target(target, again, nullptr, &dots, &parameter) && again == out);
         assert(dots || !sent_dot_segment(target));
+        assert(parameter || !dot_parameter(out));  // one that a later ".." took away may be reported too
         (void)agensio::has_hidden_segment(out);
         (void)agensio::windows_path_ok(out);
     }

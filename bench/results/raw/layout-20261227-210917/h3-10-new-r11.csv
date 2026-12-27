@@ -1,0 +1,6 @@
+# started on Sun Dec 27 21:10:58 2026
+
+21275917485,,instructions:u,1667485339,100.00,3.34,insn per cycle
+6373381665,,cycles:u,1667485339,100.00,,
+132998259,,L1-icache-load-misses,1667485339,100.00,,
+19816073440,,de_no_dispatch_per_slot.no_ops_from_frontend:u,1667485339,100.00,,

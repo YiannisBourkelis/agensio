@@ -2,6 +2,18 @@
 
 ## 0.1.0-alpha.174 (unreleased)
 
+- **Security: an address with `..;` no longer gets past a password or an address rule to a Java application.** Tomcat, and
+  what is built on it, drops a `;` and what follows it in each part of an address, so it reads `..;` as `..`, one folder
+  up. With `/shop/` going to `http://127.0.0.1:8080/app/` and a rule on `/shop/secret`, the address
+  `/shop/..;/app/secret/x` was under no rule, and Tomcat answered it with the protected page; `/shop/..;/other/` reached
+  another application on the same Tomcat. Tomcat 9 and 11 were seen to do so. **What changes**: an address with a `..;`
+  or a `.;` gets a `400` where it would go to an application behind an `upstream`. No browser and no ordinary program sends
+  one, and Java's own standard asks for the same answer (Servlet 6.0, 3.5.2). Two rarer forms are closed too: a `;` in an
+  address that also has an escaped `%`, and one that hides an escaped slash (`/shop/;%2Fx/secret/`): the rule on
+  `/shop/secret` now asks for its password there. An ordinary `;` goes on as before (`/cart;jsessionid=1`,
+  `/login;returnUrl=%2Fhome`). Only sites with a Java application behind an `upstream` had this; PHP, Rails, Node and
+  Python do not read a `;` that way. Nothing to configure. Found by checking agensio against Caddy's advisories of
+  2026-12-24 (GHSA-78xx-29qj-496p), whose own mistake agensio did not have.
 - **A too large upload gets its `413` over HTTP/2 and HTTP/3 too, and the application is not blamed for it.** This is
   about an upload that does not say its size and passes `max_body_size` on its way, mostly on a location with
   `request_buffering = false`, where the application is given the upload as it arrives (the default is `true`). Over

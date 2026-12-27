@@ -627,7 +627,7 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
         static_.no_content(s, Router::location(*site, "/").allow);
         return nullptr;
     }
-    if (!normalize_target(req.target, ws.path, &ws.encoded_separator, &ws.dot_segment)) {
+    if (!normalize_target(req.target, ws.path, &ws.encoded_separator, &ws.dot_segment, &ws.dot_parameter)) {
         bad_request(s, router.site(req.host), ws, "the address is no path, leaves the root or has a broken escape");
         return nullptr;
     }
@@ -743,17 +743,14 @@ const LocationConfig* Dispatcher::route(Stream& s, const Router& router, WorkerS
 
 const LocationConfig* Dispatcher::enter(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws) {
     const Request& req = s.request;
-    // A separator spelled as a percent escape (%2F, %5C) never names a file: 404 before any
-    // handler that resolves paths on disk runs, Apache's AllowEncodedSlashes Off (2026-10-02
-    // alpha.45 report: /x%2F..%2Fwp-login.php reached the script). A proxied application
-    // gets the raw target as nginx hands it on, undecoded, and decides itself (GitLab's API
-    // encodes group%2Fproject inside a path segment). One predictable test per request; the
-    // site's encoded_slashes = "allow" (Apache's NoDecode, for a front controller that reads
-    // REQUEST_URI) is read only once the escape was seen.
-    if (ws.encoded_separator && loc.kind != HandlerKind::proxy && !site.encoded_slashes_allow) {
-        static_.error(s, 404, req.keep_alive);
-        return nullptr;
-    }
+    // An escaped separator, or a "..;", in the address: dispatch_notes.cpp says what is made of it here. One predictable
+    // test a request.
+    if (ws.encoded_separator || ws.dot_parameter) [[unlikely]]
+        switch (unusual_address(s, site, loc, ws)) {
+            case AuthOutcome::allowed: break;
+            case AuthOutcome::answered: return nullptr;
+            case AuthOutcome::pending: return &auth_pending();
+        }
     if (!check_method(s, loc, ws)) return nullptr;
     // Static locations answer OPTIONS themselves; an application (FastCGI) gets to see it.
     if (req.method == Method::options && loc.kind == HandlerKind::static_) {
@@ -876,9 +873,7 @@ const LocationConfig* Dispatcher::serve_static(Stream& s, const LocationConfig& 
         case AuthOutcome::answered: return nullptr;
         case AuthOutcome::pending: return &auth_pending();
     }
-    const LocationConfig* next = &Router::location(*site, ws.path);
-    if (!check_method(s, *next, ws)) return nullptr;
-    return next;
+    return enter(s, *site, Router::location(*site, ws.path), ws);
 }
 
 }  // namespace agensio

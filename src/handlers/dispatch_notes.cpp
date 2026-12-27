@@ -4,6 +4,7 @@
 // stay out of dispatch.cpp, whose routing code is on every request's path and moves with what is
 // compiled beside it (2026-12-18: route()'s tail as a call of its own, the same instructions, the h2
 // rows 10 to 14 % more cycles).
+#include "core/access.hpp"
 #include "core/forwarded.hpp"
 #include "core/log_exclude.hpp"
 #include "handlers/dispatch.hpp"
@@ -45,6 +46,37 @@ void Dispatcher::bad_request(Stream& s, const SiteConfig* site, WorkerState& ws,
         log_->info(refused_text(s, site, ws, why, log_text(req.method_name) + " " + log_text(req.target.substr(0, req.target.find('?')))));
     }
     static_.error(s, 400, false);
+}
+
+Dispatcher::AuthOutcome Dispatcher::unusual_address(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws) {
+    if (loc.kind != HandlerKind::proxy) {
+        // A separator spelled as a percent escape (%2F, %5C) never names a file: 404 before any handler that resolves
+        // paths on disk runs, Apache's AllowEncodedSlashes Off (2026-10-02 alpha.45 report: /x%2F..%2Fwp-login.php
+        // reached the script). encoded_slashes = "allow" (Apache's NoDecode) is for a front controller that reads
+        // REQUEST_URI. A "..;" is a name like any other here.
+        if (!ws.encoded_separator || site.encoded_slashes_allow) return AuthOutcome::allowed;
+        static_.error(s, 404, s.request.keep_alive);
+        return AuthOutcome::answered;
+    }
+    // "/shop/..;/app/secret": the rules judged that folder "..;", and an application that drops a segment's parameter
+    // (Tomcat; Servlet 6.0 3.5.2 asks for a 400 and its default is to go on) leaves the folder the location gives it
+    // and comes back past them. No RFC gives "..;" a meaning (RFC 3986 3.3 leaves it to who resolves the address), so
+    // it goes to no application (Caddy's GHSA-78xx-29qj-496p asked of agensio; sent before 0.1.0-alpha.174).
+    if (ws.dot_parameter) {
+        bad_request(s, &site, ws, "a '.' or '..' with a ';' is a folder up to some applications");
+        return AuthOutcome::answered;
+    }
+    // An application gets an escaped separator as sent, as nginx hands it on (GitLab's API writes group%2Fproject).
+    // "/shop/;a=x%2Fy/secret": the rules judged "/shop/;a=x/y/secret", decoded first, and one that drops the parameters
+    // first (Servlet 6.0 3.5.2) reads "/shop/secret", so they judge that too. Not refused for its form: Angular writes
+    // "/login;returnUrl=%2Fdashboard".
+    const std::string_view path = s.request.target.substr(0, s.request.target.find('?'));
+    std::string read;
+    if (path.find(';') == std::string_view::npos || !access::read_again(path, true, true, read)) return AuthOutcome::allowed;
+    read.swap(ws.path);
+    const AuthOutcome outcome = judge(s, site, ws, false);
+    read.swap(ws.path);
+    return outcome;
 }
 
 }  // namespace agensio

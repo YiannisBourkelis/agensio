@@ -103,6 +103,9 @@ private:
                           std::string_view method, std::string_view path, std::string_view asked);
     // refuse, the address rules and the password rules on a path the request was led to (ws.path).
     AuthOutcome judge(Stream& s, const SiteConfig& site, WorkerState& ws, bool preflight);
+    // An address with an escaped separator or a "..;" in it, at the location it leads to (dispatch_notes.cpp: hardly a
+    // request comes here).
+    AuthOutcome unusual_address(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws);
     // [[site.rewrite]], when = "always": the rules asked once; a result is swapped in and judged.
     AuthOutcome rewrite(Stream& s, const SiteConfig& site, WorkerState& ws);
     // The location chosen for ws.path, entered: what route() and a rule's hop check before its

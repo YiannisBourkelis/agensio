@@ -29,12 +29,12 @@ owner before anything else is checked.
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
 | Apache | 305 | 16 | 0 | 0 | 0 | 289 |
-| Caddy | 30 | 0 | 2 | 0 | 3 | 25 |
+| Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
 | h2o | 46 | 2 | 0 | 0 | 0 | 44 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 7 | 0 | 0 | 0 | 77 |
-| **All** | 536 | 29 | 2 | 0 | 3 | 502 |
+| **All** | 536 | 30 | 3 | 0 | 3 | 500 |
 
 ## The outside tools, every run
 
@@ -69,8 +69,8 @@ owner before anything else is checked.
 | 2026-12-24 | Caddy | [GHSA-mwj6-mfrc-8vvq](https://github.com/caddyserver/caddy/security/advisories/GHSA-mwj6-mfrc-8vvq) Dot-form request headers bypass Caddy's underscore header filter, enabling CGI/FastCGI/PHP $\_SERVER key spoofing | high | was affected, fixed | 0.1.0-alpha.173 (2026-12-27, tested), 0.1.0-alpha.172 (2026-12-27, tested) | a field named `X.Real.IP` was `HTTP_X_REAL_IP` to PHP: `test_fcgi_http_params`, the proxy row of the unit tests, and three rows of `tests/integration.sh` |
 | 2026-12-24 | Caddy | [GHSA-jq3r-fm75-36v3](https://github.com/caddyserver/caddy/security/advisories/GHSA-jq3r-fm75-36v3) Windows file\_server path authorization bypass via NTFS 8.3 short directory name | medium | no such feature | 0.1.0-alpha.172 (2026-12-27, code read) | Windows only; agensio is released for Linux |
 | 2026-12-24 | Caddy | [GHSA-c293-7rw2-3gwv](https://github.com/caddyserver/caddy/security/advisories/GHSA-c293-7rw2-3gwv) Windows path-authz bypass via backslash in the path\_regexp matcher (MatchPathRE) | high | no such feature | 0.1.0-alpha.172 (2026-12-27, code read) | Windows only; agensio is released for Linux |
-| 2026-12-24 | Caddy | [GHSA-88g7-23pf-hgq3](https://github.com/caddyserver/caddy/security/advisories/GHSA-88g7-23pf-hgq3) Caddy escaped exact path matcher overmatch allows authentication bypass | medium | not checked |  |  |
-| 2026-12-24 | Caddy | [GHSA-78xx-29qj-496p](https://github.com/caddyserver/caddy/security/advisories/GHSA-78xx-29qj-496p) handle\_path and uri strip\_prefix may produce non-canonical paths that bypass path-scoped authorization | high | not checked |  |  |
+| 2026-12-24 | Caddy | [GHSA-88g7-23pf-hgq3](https://github.com/caddyserver/caddy/security/advisories/GHSA-88g7-23pf-hgq3) Caddy escaped exact path matcher overmatch allows authentication bypass | medium | not affected | 0.1.0-alpha.173 (2026-12-27, tested) | an exact rule compares the whole decoded path, and one written with an escape is refused at load: the advisory's addresses and 238,000 random spellings on a site with one open file under a password, nothing protected answered: `tests/path-spellings.py` |
+| 2026-12-24 | Caddy | [GHSA-78xx-29qj-496p](https://github.com/caddyserver/caddy/security/advisories/GHSA-78xx-29qj-496p) handle\_path and uri strip\_prefix may produce non-canonical paths that bypass path-scoped authorization | high | was affected, fixed | 0.1.0-alpha.174 (2026-12-27, tested), 0.1.0-alpha.173 (2026-12-27, tested) | files, `alias` and rewrite rules never had it; behind an `upstream`, Tomcat reads `..;` as a folder up and came past a rule: such an address is answered 400, and the rules read a `;` as Tomcat does: `tests/path-spellings.py`, 297,000 spellings a run, none past a rule; Tomcat 9 and 11 asked by hand |
 | 2026-12-09 | Apache | [CVE-2026-141404](https://www.cve.org/CVERecord?id=CVE-2026-141404) mod\_http2 assertion in stream setup | important | not checked |  |  |
 | 2026-12-09 | nginx | [CVE-2026-141138](https://www.cve.org/CVERecord?id=CVE-2026-141138) Buffer overflow in the ngx\_http\_mp4\_module |  | not checked |  |  |
 | 2026-12-09 | nginx | [CVE-2026-141135](https://www.cve.org/CVERecord?id=CVE-2026-141135) Use-after-free in HTTP/3 with OCSP |  | not checked |  |  |
