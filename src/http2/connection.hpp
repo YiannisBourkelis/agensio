@@ -700,7 +700,11 @@ private:
             case BlockKind::trailers:
             case BlockKind::discard: {
                 decode_scratch_.clear();
-                const auto r = decoder_.decode(block_, decode_scratch_, live_->max_header_size, [](std::string_view, std::string_view) { return true; });
+                const char* wrong = nullptr;
+                const auto r = decoder_.decode(block_, decode_scratch_, live_->max_header_size, [&](std::string_view n, std::string_view v) {
+                    if (!wrong) wrong = http::trailer_problem(n, v);
+                    return true;
+                });
                 if (r == hpack::Decoder::Result::malformed) return connection_error(ErrorCode::compression_error, "HPACK error in trailers");
                 if (r == hpack::Decoder::Result::too_large) return connection_error(ErrorCode::enhance_your_calm, "trailers over max_header_size");
                 if (block_kind_ == BlockKind::trailers) {
@@ -713,6 +717,7 @@ private:
                     // the writer's list, which sent a blank head from it after the RST_STREAM (the
                     // memory-safety review of 2026-11-19, M23; tests/timeout-regressions.py).
                     if (H2Stream* s = find(id); s && s->state != StreamState::closed) {
+                        if (wrong) return stream_error(*s, ErrorCode::protocol_error, wrong);
                         if (s->state == StreamState::half_closed_local) {
                             close_stream(*s);
                             maybe_finish();

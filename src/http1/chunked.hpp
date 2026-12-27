@@ -12,6 +12,8 @@
 #include <cstring>
 #include <string_view>
 
+#include "core/fields.hpp"
+
 namespace agensio {
 
 // "0\r\n\r\n": the last-chunk line plus the empty trailer section.
@@ -45,6 +47,9 @@ public:
 
     void reset() noexcept { *this = ChunkedDecoder{}; }
     bool done() const noexcept { return state_ == State::complete; }
+    // Every trailer was a field line: a name, a colon, no control character (RFC 9112 7.1.2). Asked of a request,
+    // which is refused for one that was not (2.2); of an application's answer they are dropped whatever they were.
+    bool trailers_valid() const noexcept { return trailers_valid_; }
 
     // Decodes from `in` into out[0, out_cap). Returns when `in` is exhausted, `out` is full,
     // the body is complete, or on error. `consumed` and `produced` are set (not added to).
@@ -113,15 +118,31 @@ public:
                     ++consumed;
                     break;
                 case State::trailer_start:  // beginning of a trailer line, or the final CRLF
-                    if (c == '\r') state_ = State::end_lf;
-                    else if (c == ' ' || c == '\t' || c == '\n') return fail();  // obs-fold / bare LF
-                    else state_ = State::trailer_line;
+                    if (c == '\r') {
+                        state_ = State::end_lf;
+                    } else if (c == ' ' || c == '\t' || c == '\n') {
+                        return fail();  // obs-fold / bare LF
+                    } else {
+                        trailers_valid_ &= fields::is_tchar(c);  // no name before the colon is none either
+                        state_ = State::trailer_name;
+                    }
                     ++consumed;
                     ++line_;
                     break;
-                case State::trailer_line:
-                    if (c == '\r') state_ = State::trailer_lf;
-                    else if (c == '\n') return fail();
+                case State::trailer_name:
+                case State::trailer_value:
+                    if (c == '\r') {
+                        trailers_valid_ &= state_ == State::trailer_value;
+                        state_ = State::trailer_lf;
+                    } else if (c == '\n') {
+                        return fail();
+                    } else if (state_ == State::trailer_value) {
+                        trailers_valid_ &= (c >= 0x20 && c != 0x7f) || c == '\t';
+                    } else if (c == ':') {
+                        state_ = State::trailer_value;
+                    } else {
+                        trailers_valid_ &= fields::is_tchar(c);
+                    }
                     ++consumed;
                     if (++line_ > kMaxTrailers) return fail();
                     break;
@@ -153,7 +174,8 @@ private:
         data_cr,
         data_lf,
         trailer_start,
-        trailer_line,
+        trailer_name,
+        trailer_value,
         trailer_lf,
         end_lf,
         complete,
@@ -175,6 +197,7 @@ private:
     std::uint64_t remaining_ = 0;  // bytes left in the current chunk
     unsigned digits_ = 0;          // hex digits seen in the current size line
     std::size_t line_ = 0;         // bytes of the current extension line / all trailers
+    bool trailers_valid_ = true;
 };
 
 }  // namespace agensio

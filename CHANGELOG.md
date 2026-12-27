@@ -42,6 +42,13 @@
   more body went on to the application, which got 6 bytes for a body of 3, and a second set of trailers was accepted.
   Now the connection is closed with the error `H3_FRAME_UNEXPECTED`, as RFC 9114 4.1 asks. No browser or common client
   sends such a request. HTTP/1.1 and HTTP/2 were right.
+- **A request with broken trailers is refused.** The lines after a body were read and thrown away without a look at
+  them, whatever they held: a `:path`, a name with a space, a line without a colon. No application ever got them, but
+  such a request is not a valid one and was still passed on without them. Now it is refused like one with a broken
+  header: `400` and the connection closed over HTTP/1.1 (RFC 9112 2.2), the request ended as malformed over HTTP/2 and
+  HTTP/3 (RFC 9113 8.1, RFC 9114 4.3). An application that gets the upload as it arrives (`request_buffering = false`)
+  sees it cut short, never as a whole one. Good trailers are accepted and dropped as before, and so are those of an
+  application's answer.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

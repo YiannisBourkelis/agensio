@@ -37,32 +37,6 @@ inline bool next_line(std::string_view buf, std::size_t pos, std::string_view& l
     return true;
 }
 
-inline bool is_tchar(unsigned char c) noexcept {
-    if (c >= 'a' && c <= 'z') return true;
-    if (c >= 'A' && c <= 'Z') return true;
-    if (c >= '0' && c <= '9') return true;
-    switch (c) {
-        case '!':
-        case '#':
-        case '$':
-        case '%':
-        case '&':
-        case '\'':
-        case '*':
-        case '+':
-        case '-':
-        case '.':
-        case '^':
-        case '_':
-        case '`':
-        case '|':
-        case '~':
-            return true;
-        default:
-            return false;
-    }
-}
-
 enum class Absolute { other, done, bad, full };
 
 // The absolute-form of a request-target (RFC 9112 3.2.2), "http://b.test/x?y": a server MUST accept it,
@@ -143,7 +117,7 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
 
     out.method_name = slice(line, 0, sp1);
     for (unsigned char c : out.method_name)
-        if (!is_tchar(c)) return ParseStatus::bad_request;
+        if (!fields::is_tchar(c)) return ParseStatus::bad_request;
     if (!parse_method(out.method_name, out.method)) out.method = Method::other;
 
     out.target = slice(line, sp1 + 1, sp2 - sp1 - 1);
@@ -175,7 +149,7 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
         if (colon == std::string_view::npos || colon == 0) return ParseStatus::bad_request;
         std::string_view name = slice(line, 0, colon);
         for (unsigned char c : name)
-            if (!is_tchar(c)) return ParseStatus::bad_request;  // also rejects whitespace before the colon
+            if (!fields::is_tchar(c)) return ParseStatus::bad_request;  // also rejects whitespace before the colon
         std::string_view value = trim(slice(line, colon + 1));
         if (!out.headers.add(name, value)) return ParseStatus::too_many_headers;
         for (unsigned char c : value)

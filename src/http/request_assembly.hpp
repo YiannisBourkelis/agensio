@@ -105,6 +105,17 @@ inline bool sink_field(RequestSeen& seen, Request& req, std::string& cookie, std
     return true;
 }
 
+// What is wrong with a field of the trailer section, or nullptr: a pseudo-header (RFC 9113 8.1, RFC 9114 4.3), or
+// what no field may be (RFC 9113 8.2, RFC 9114 4.2). Trailers are decoded and dropped, but a request with such a
+// field is malformed, and an intermediary MUST NOT forward it. Until 0.1.0-alpha.174 nothing looked at them.
+[[gnu::cold]] inline const char* trailer_problem(std::string_view n, std::string_view v) noexcept {
+    if (!n.empty() && n.front() == ':') return "pseudo-header in the trailers";
+    if (!fields::valid_name(n)) return "trailer name not a lower-case token";
+    if (!fields::valid_value(v)) return "trailer value with a control character or edge whitespace";
+    if (fields::connection_specific(n) || (n == "te" && v != "trailers")) return "connection-specific field in the trailers";
+    return nullptr;
+}
+
 enum class Assembled {
     ok,
     malformed,           // seen.reason says what; the stream is malformed (RFC 9113 8.1.1, RFC 9114 4.1.2)

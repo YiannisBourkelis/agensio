@@ -571,18 +571,23 @@ private:
         }
     }
 
-    // Trailers are decoded to keep the decoder's state and its acknowledgements in step,
-    // and discarded (the handlers see none).
+    // Trailers are decoded to keep the decoder's state and its acknowledgements in step, held to
+    // the rules for them (http::trailer_problem) and discarded (the handlers see none).
     void decode_trailers(H3Stream& s) {
         std::string& scratch = decode_scratch_;
         scratch.clear();
         std::uint64_t required = 0;
+        const char* wrong = nullptr;
         const auto r = decoder_.decode(s.section, scratch, live_->max_header_size,
-                                       [](std::string_view, std::string_view, qpack::Origin) { return true; }, required);
+                                       [&](std::string_view n, std::string_view v, qpack::Origin) {
+                                           if (!wrong) wrong = http::trailer_problem(n, v);
+                                           return true;
+                                       }, required);
         if (r == qpack::Decoder::Result::blocked) return block(s, required);
         s.section.clear();
         if (r == qpack::Decoder::Result::malformed) return connection_error(err::qpack_decompression_failed, "QPACK error in the trailers");
         if (required) acknowledge_section(s.q.id, required);
+        if (wrong) malformed(s, wrong);
     }
 
     // The rest of the request is not read: a section of it still to come, or waiting for the encoder stream,

@@ -1291,7 +1291,7 @@ private:
         if (body_chunked_) {
             const ChunkedDecoder::Status st = chunked_.decode(avail, used, buf, len, produced);
             body_read_ += produced;
-            if (st == ChunkedDecoder::Status::error) {
+            if (st == ChunkedDecoder::Status::error || !chunked_.trailers_valid()) {  // RFC 9112 2.2; any line was a trailer until 0.1.0-alpha.174
                 ec = make_error_code(BodyError::malformed);
                 return false;
             }

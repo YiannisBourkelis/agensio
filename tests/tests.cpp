@@ -2709,7 +2709,7 @@ static void test_cache_carry() {
 // Feeds `wire` to a fresh decoder in pieces of `step` bytes with an output buffer of
 // `out_cap`; returns the decoded body, or "<error>" / "<incomplete>". `rest` receives the
 // wire bytes the decoder did not consume (a pipelined next request).
-static std::string decode_chunked(std::string_view wire, std::size_t step, std::size_t out_cap, std::string* rest) {
+static std::string decode_chunked(std::string_view wire, std::size_t step, std::size_t out_cap, std::string* rest, bool* trailers_valid = nullptr) {
     ChunkedDecoder d;
     std::string body, out(out_cap, '\0');
     std::size_t pos = 0;
@@ -2722,6 +2722,7 @@ static std::string decode_chunked(std::string_view wire, std::size_t step, std::
         if (st == ChunkedDecoder::Status::error) return "<error>";
         if (st == ChunkedDecoder::Status::done) {
             if (rest) *rest = std::string(wire.substr(pos));
+            if (trailers_valid) *trailers_valid = d.trailers_valid();
             return body;
         }
         if (used == 0 && produced == 0) return "<stuck>";
@@ -2756,6 +2757,15 @@ static void test_chunked() {
     CHECK_EQ(decode_chunked("1\nA\r\n0\r\n\r\n", 1, 8, nullptr), std::string("<error>"));  // bare LF
     CHECK_EQ(decode_chunked("2\r\nabX\n", 1, 8, nullptr), std::string("<error>"));       // data not followed by CRLF
     CHECK_EQ(decode_chunked("0\r\n T: v\r\n\r\n", 1, 8, nullptr), std::string("<error>"));  // obs-fold trailer
+    for (auto [trailers, good] : {std::pair<std::string_view, bool>{"X-Sum: a\tb \xc3\xa9\r\nEmpty:\r\n", true}, {"", true}, {"GET /x HTTP/1.1\r\n", false},
+                                  {"no-colon\r\nx: y\r\n", false}, {": v\r\n", false}, {":path: /x\r\n", false}, {"a b: v\r\n", false},
+                                  {"a : v\r\n", false}, {"a: b\x01\r\n", false}, {"a: b\x7f\r\n", false}, {{"a: b\0c\r\n", 8}, false}})
+        for (std::size_t step : {1, 3, 64}) {  // a trailer is a field line (RFC 9112 7.1.2)
+            bool valid = !good;
+            CHECK_EQ(decode_chunked("1\r\nA\r\n0\r\n" + std::string(trailers) + "\r\n", step, 8, nullptr, &valid), std::string("A"));
+            CHECK_EQ(valid, good);
+        }
+    CHECK_EQ(decode_chunked("0\r\na: b\rc\r\n\r\n", 1, 8, nullptr), std::string("<error>"));  // bare CR
     CHECK_EQ(decode_chunked("11111111111111111\r\n", 1, 8, nullptr), std::string("<error>"));  // 17 hex digits
     CHECK_EQ(decode_chunked(std::string("1;") + std::string(5000, 'x') + "\r\nA\r\n0\r\n\r\n", 64, 8, nullptr),
              std::string("<error>"));  // extension line too long

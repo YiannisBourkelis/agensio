@@ -775,7 +775,9 @@ stream while it is made (`tests/h3-field-sections.py`; until 0.1.0-alpha.174 the
 in the memory the trailers are collected in, and they were decoded with what it left there: a valid request ended
 the connection with QPACK_DECOMPRESSION_FAILED). They end the request: a HEADERS or DATA frame after them is
 H3_FRAME_UNEXPECTED (RFC 9114 4.1; `tests/trailers.py`; until 0.1.0-alpha.174 the DATA went to the application as more of
-the body). A body the handler did not read is
+the body). A pseudo-header among them (4.3) or a field that is malformed anywhere (4.2) resets the
+stream with H3_MESSAGE_ERROR, by HTTP/2's own check (`http::trailer_problem`; until 0.1.0-alpha.174
+nothing looked at them). A body the handler did not read is
 discarded up to 64 KB, then STOP_SENDING(H3_NO_ERROR), the HTTP/2 rule, and nothing more of
 it is read (`Http3Connection::stop_reading`; the 431 and 400 answers and a cancelled answer
 stop reading the same way): what the client sends until its FIN or the RESET_STREAM the

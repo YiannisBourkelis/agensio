@@ -1,0 +1,8 @@
+Running 5s test @ http://127.0.0.1:8080/big.bin
+  4 threads and 16 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     5.22ms    2.77ms  21.49ms   71.93%
+    Req/Sec   747.54     77.02     0.87k    76.50%
+  14928 requests in 5.02s, 145.78GB read
+Requests/sec:   2972.76
+Transfer/sec:     29.03GB

@@ -468,7 +468,11 @@ Applied while decoding, so nothing invalid ever reaches the dispatcher:
   browser sends one per cookie, and a domain with 90 cookies must not get 431 over HTTP/2
   where HTTP/1.1 carries them on one line); 16 KB decoded, crumbs included, and 16 KB
   compressed per block (6.9) bound them instead;
-- trailers are accepted (a HEADERS after DATA with END_STREAM), validated, and dropped.
+- trailers are accepted (a HEADERS after DATA with END_STREAM), validated, and dropped: a
+  pseudo-header there (RFC 9113 8.1), a name or a value no field may have, or a
+  connection-specific field makes the request malformed (`http::trailer_problem`, HTTP/3's
+  too). Until 0.1.0-alpha.174 this sentence was not true of the code: nothing looked at them,
+  and the request went on to the application (`tests/trailers.py`).
 
 A malformed request is a `RST_STREAM(PROTOCOL_ERROR)` plus an error-log line naming the
 remote, the stream and the rule, like `log_bad_request_line` does today, and a `400` in the

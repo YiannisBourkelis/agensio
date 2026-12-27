@@ -10,6 +10,17 @@
 
 namespace agensio::fields {
 
+// A token's character, either case (RFC 9110 5.6.2): a method's, a field name's.
+inline bool is_tchar(unsigned char c) noexcept {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
+    switch (c) {
+        case '!': case '#': case '$': case '%': case '&': case '\'': case '*': case '+': case '-': case '.':
+        case '^': case '_': case '`': case '|': case '~':
+            return true;
+        default: return false;
+    }
+}
+
 // RFC 9110 token characters, lower-case letters only (RFC 9113 8.2.1: an upper-case
 // letter makes the field malformed). A pseudo-header's ':' is handled by the caller.
 inline bool valid_name(std::string_view name) noexcept {
@@ -105,15 +116,8 @@ inline bool valid_host(std::string_view value) noexcept {
 
 // :method: a token (RFC 9110 9.1), either case.
 inline bool valid_method(std::string_view value) noexcept {
-    for (const unsigned char c : value) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) continue;
-        switch (c) {
-            case '!': case '#': case '$': case '%': case '&': case '\'': case '*': case '+': case '-': case '.':
-            case '^': case '_': case '`': case '|': case '~':
-                continue;
-            default: return false;
-        }
-    }
+    for (const unsigned char c : value)
+        if (!is_tchar(c)) return false;
     return true;
 }
 

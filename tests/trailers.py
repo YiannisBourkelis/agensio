@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""A request's trailers, the field lines behind its body: nothing follows them.
+"""A request's trailers, the field lines behind its body: what they may hold, and that nothing follows them.
 
 HTTP/3: "a HEADERS or DATA frame after the trailing HEADERS frame, is considered invalid" and "MUST be treated as
 a connection error of type H3_FRAME_UNEXPECTED" (RFC 9114 4.1). HTTP/2: the trailers end the stream (RFC 9113
 8.1), and a frame after that is a stream error STREAM_CLOSED (5.1). HTTP/1.1: what follows is the next request.
+"Pseudo-header fields MUST NOT appear in trailer sections" (RFC 9114 4.3, RFC 9113 8.1), and a name or a value
+with an invalid character, or a connection-specific field, makes any message malformed (RFC 9114 4.1.2 and 4.2,
+RFC 9113 8.2): a stream error, H3_MESSAGE_ERROR or PROTOCOL_ERROR, and an intermediary "MUST NOT forward" it.
+Over HTTP/1.1 a trailer is a field line (RFC 9112 7.1.2), and a request that "does not match the HTTP-message
+grammar" SHOULD be answered 400 and its connection closed (2.2).
 
 One single-worker server over TLS with the three protocols. Every case below is a POST of three bytes, once to an
 application that gets the body when it is whole and once to one that gets it as it comes (request_buffering =
-false), and once to a path refused with 403 before its body is read. Asserted: what the client gets.
+false), and once to a path refused with 403 before its body is read. Asserted: what the client gets, and that the
+application never saw the end of a request that was refused.
 
 usage: python3 tests/trailers.py BINARY [--protocols h1,h2,h3]
 Requires hyperframe, hpack, aioquic and openssl. Exit 1 on any failed case.
@@ -36,8 +42,10 @@ spec.loader.exec_module(sections)  # an HTTP/3 client that sends its field secti
 credit = sections.credit
 
 GOOD = [(b"x-check", b"abc")]
-UNEXPECTED, CLOSED = "unexpected frame", "stream closed"  # by protocol: REFUSAL below
-REFUSAL = {"h1": {}, "h2": {CLOSED: "stream error 5"}, "h3": {UNEXPECTED: "connection error 0x105"}}
+MALFORMED, UNEXPECTED, CLOSED = "malformed", "unexpected frame", "stream closed"  # by protocol: REFUSAL below
+REFUSAL = {"h1": {MALFORMED: "400, closed"},
+           "h2": {MALFORMED: "stream error 1", CLOSED: "stream error 5"},
+           "h3": {MALFORMED: "stream error 0x10e", UNEXPECTED: "connection error 0x105"}}
 
 # What follows the body, a list of fields being a trailer section and bytes being more body; and the answer over
 # each protocol, 200 when it is a whole and valid request. None: the protocol cannot send it.
@@ -46,16 +54,24 @@ CASES = {
     "empty": ([[]], 200, 200, 200),
     "body after them": ([GOOD, b"b=2"], None, CLOSED, UNEXPECTED),
     "two of them": ([GOOD, GOOD], None, CLOSED, UNEXPECTED),
+    "a pseudo-header": ([[*GOOD, (b":path", b"/other")]], MALFORMED, MALFORMED, MALFORMED),
+    "an upper-case name": ([[(b"X-Check", b"abc")]], 200, MALFORMED, MALFORMED),
+    "a space in a name": ([[(b"x check", b"abc")]], MALFORMED, MALFORMED, MALFORMED),
+    "no name": ([[(b"", b"abc")]], MALFORMED, MALFORMED, MALFORMED),
+    "a NUL in a value": ([[(b"x-check", b"a\0c")]], MALFORMED, MALFORMED, MALFORMED),
+    "a line break in a value": ([[(b"x-check", b"a\nc")]], MALFORMED, MALFORMED, MALFORMED),
+    "a connection field": ([[(b"connection", b"close")]], 200, MALFORMED, MALFORMED),
 }
 
 
 class Application(socketserver.StreamRequestHandler):
-    """Reads a request's body, with a length or chunked, and answers its size."""
+    """Reads a request's body, with a length or chunked, and answers its size; `whole` has the paths of those it saw the end of."""
+    whole = set()
 
     def handle(self):
-        if not self.rfile.readline(65537):
+        if not (first := self.rfile.readline(65537)):
             return  # the request was refused before a byte of it was sent on
-        length = None
+        path, length = first.split(b" ")[1].decode(), None
         while (line := self.rfile.readline(65537)) not in (b"\r\n", b""):
             if m := re.match(rb"(?i)content-length: (\d+)", line):
                 length = int(m[1])
@@ -72,6 +88,7 @@ class Application(socketserver.StreamRequestHandler):
                 total += size
             if length is not None and total < length:
                 return
+            self.whole.add(path)
             self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%d" % (len(b"%d" % total), total))
         except (OSError, ValueError):
             pass
@@ -210,6 +227,8 @@ def judge(protocol, send, port, name, case):
             good = got == REFUSAL[protocol][want] or (kind == "denied" and got.startswith("403"))
         if not good:
             wrong.append(f"/{kind} got {got}{f' {body[:20]!r}' if body and kind != 'denied' else ''}")
+        if want == MALFORMED and path in Application.whole:
+            wrong.append(f"/{kind} went whole to the application")
     return "; ".join(wrong)
 
 
