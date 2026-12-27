@@ -464,7 +464,7 @@ address changes (`http://127.0.0.1:4000/api/rooms/7` becomes
 A proxied prefix takes everything below it, a `.php` path too: `/api/export.php` goes to the
 service, never to the site's PHP (before 0.1.0-alpha.164 PHP ran it or answered 404). The address `/api` without
 the slash is not below `/api/`, so WordPress answers it. If the service answers there too, write
-`path = "/api"`: the folder with its own address, and still not `/apidocs` or `/api-keys` (until
+`path = "/api"`: the folder with its own address, and still not `/apidocs` or `/api-keys` (before
 0.1.0-alpha.168 it took those as well). The site's access rules, passwords and refused paths are
 checked before any location, so they cover `/api/` too.
 

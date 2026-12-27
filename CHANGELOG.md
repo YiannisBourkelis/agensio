@@ -76,6 +76,12 @@
   has `-` in place of the visitor's address, as the error log's other lines about such a path. A request without a
   `Host` and an address that leaves the root (`/../x`) had no line at all; they have one now, over every protocol, at
   level `info`, so at the default level (`warn`) scanners do not fill the log. The answers to the visitor are the same.
+- **The manual corrected** (the same report, F3 to F5; nothing in the server changes). A proxied application does get
+  a visitor's `Proxy` header: the manual said it did not. It is harmless to a program that is spoken to over HTTP, and
+  PHP and CGI scripts, for which it is not, never get it; `proxy = { request_headers = { "Proxy" = "" } }` keeps it from
+  an application that runs CGI scripts itself. Section 8 says why an address with a `#` has its access-log line in the
+  default site's log over HTTP/1.1. And "until 0.1.0-alpha.N" had two meanings: it is "before 0.1.0-alpha.N" now, and
+  N is always the first version with the change. Seven sentences were one version off.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

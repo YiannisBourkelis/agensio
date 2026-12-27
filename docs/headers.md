@@ -244,7 +244,7 @@ is refused at load, and the message names the setting to use:
 | `Content-Type`, `Content-Encoding`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Date`, `Vary` | the representation's own description, prebuilt into cached files and kept consistent with them | the built-in type table (by file extension) and the cache |
 | `Location`, `Refresh` | redirects; a `remove` too, since agensio's own redirects carry them (a directory without its slash, a `[[site.redirect]]` answer) and a 301 without `Location` has no target | `[[site.redirect]]` (`docs/redirects.md`) |
 | `Strict-Transport-Security` in `set` or `default` | sent over HTTPS only, once, with a checked value | `hsts` (`remove` is accepted, to strip an application's own) |
-| `Server` | server-wide and agensio's own, on every answer: a `remove` did nothing (until 0.1.0-alpha.99 it loaded and `path_check` called it removed) | `[server] server_header` (`""` sends none) |
+| `Server` | server-wide and agensio's own, on every answer: a `remove` did nothing (before 0.1.0-alpha.99 it loaded and `path_check` called it removed) | `[server] server_header` (`""` sends none) |
 | `Alt-Svc` | can send browsers to another server for the whole origin | `[server] protocols`, `http3.alt_svc` (`remove` strips an application's own; agensio's stays) |
 | `Set-Cookie`, `Clear-Site-Data`, `Service-Worker-Allowed` | reach beyond the site on a shared host: a cookie for a parent domain, clearing a whole registrable domain's data, lifting a service worker's path limit | the application's |
 | `WWW-Authenticate`, `Proxy-Authenticate`, `Authentication-Info` | the password protocol | `[[site.auth]]` |
@@ -614,7 +614,7 @@ their files). Two mechanisms for one job is what the owner asked to end (2026-12
 (`hashed_names` and `add_headers_hashed`, a day old). Since alpha.161:
 
 - `add_headers`, `hashed_names` and `add_headers_hashed` are refused at load as any unknown key, in a
-  site file or a root additions file (until 0.1.0-alpha.163 with a message of their own naming the rule
+  site file or a root additions file (before 0.1.0-alpha.163 with a message of their own naming the rule
   to write, whose advice on a location left with only its path was wrong at a preset's path). No old
   form is kept, as for every alpha change.
 - The presets' fields are their own rules (4.3).

@@ -69,8 +69,8 @@ tls = "auto"
    (`Retry-After`), every ten seconds at least.
 3. **Issue.** A new P-256 key is made for each certificate, the CA signs it for all the site's
    names, and the key and the chain are written to the storage (2.3). While the CA works on it
-   agensio asks again when the CA says, else once a second, for five minutes at most (a minute until
-   0.1.0-alpha.170). The orders of a server's other sites wait their turn meanwhile.
+   agensio asks again when the CA says, else once a second, for five minutes at most (before
+   0.1.0-alpha.170 one minute). The orders of a server's other sites wait their turn meanwhile.
 4. **Switch.** The server loads the new certificate through the certificate refresh (section 4):
    `certificates refreshed: site example.com: loaded the certificate valid until ...` in the
    error log. New connections get it; connections in flight finish on the old one.
@@ -83,7 +83,7 @@ tls = "auto"
    failure after that doubles the wait, up to a day: 1, 2, 4, 8, 16, 24 hours. A CA that says when to
    come back (`Retry-After`, over a rate limit or for an order it still works on after those five minutes) is
    not asked before that. `cert-renew`, a change of
-   the site's names or of `acme.directory`, and a restart order at once. Until 0.1.0-alpha.167 an
+   the site's names or of `acme.directory`, and a restart order at once. Before 0.1.0-alpha.167 an
    order that could not succeed went out every hour for ever, against [Let's Encrypt's
    advice](https://letsencrypt.org/docs/integration-guide/) of once a day at most, and its [rate
    limits](https://letsencrypt.org/docs/rate-limits/) stop answering for a name after about fifty
@@ -94,7 +94,7 @@ tls = "auto"
    (`acme_renewal_overdue`) with the CA's message, weeks before the certificate expires.
 7. **A stop.** A stop or a restart of the server does not wait for the CA: the order on its way is
    dropped, which is no failure, and the next start places another. Only a lookup of the CA's name
-   that gets no answer can hold it, as long as the system's resolver tries. Until 0.1.0-alpha.168 a
+   that gets no answer can hold it, as long as the system's resolver tries. Before 0.1.0-alpha.168 a
    stop waited for every order that was due, up to minutes with a CA that did not answer, and the
    visitors of the first worker waited with it.
 
@@ -164,7 +164,7 @@ RFC 6125 and OpenSSL 3 read one. Browsers ignore the CN altogether, and so does 
 default (RFC 9525, which replaced RFC 6125): a client that verifies refuses a certificate named
 only by its CN, so give every name in the subjectAltName. The CN still counts here so that a
 self-signed certificate made with `-subj /CN=name` alone serves its site to a client that does
-not verify (`curl -k`). Until 0.1.0-alpha.147 only the first CN was read, a CN written as a BMPString
+not verify (`curl -k`). Before 0.1.0-alpha.147 only the first CN was read, a CN written as a BMPString
 named nothing, and an HTTP/1.1 request on a server without `trusted_proxies` was held to the
 certificate only after something else on its connection had needed the connection's details. `agensio ctl sites` and `agensio ctl site NAME` print the names a certificate
 is served for (`tls.names` for the file, `tls.served.names` for the one in memory). A TLS client asking for a name no site lists is refused

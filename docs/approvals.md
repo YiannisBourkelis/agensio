@@ -42,14 +42,14 @@ beyond undo.
 
 A dry run (`dry_run: true`, `--dry-run`) is never held: it answers as it always did and, when the
 change would go ahead, adds `needs_approval` with the reasons the real change would wait (a refusal
-carries none, since the real change is refused too; until 0.1.0-alpha.128 it carried them). A command that has no dry run (a
+carries none, since the real change is refused too; before 0.1.0-alpha.128 it carried them). A command that has no dry run (a
 password user, the trash, a reveal, a site's disable, enable or delete, a reload) refuses one with
 400 and does nothing; `agensio ctl` refuses `--dry-run` itself on a command that only reads (a reveal,
-a file's read), whose request carries no body (until 0.1.0-alpha.127 it dropped the flag and sent the
+a file's read), whose request carries no body (before 0.1.0-alpha.127 it dropped the flag and sent the
 read, which then waited for approval). A change whose dry run fails (an environment change to a `.env` with a quote
 never closed, a name that is no variable's) is answered at once with that failure and never waits.
 A `site_create` or `site_update` whose dry run is blocked only by what the root helper does in the real run
-(the site's account, its directories) answers `helper_fixes: true` and waits like any other; until
+(the site's account, its directories) answers `helper_fixes: true` and waits like any other; before
 0.1.0-alpha.133 it was answered 409 with root's commands, which the helper would have run itself.
 
 ## 2. Set up an approver
@@ -89,9 +89,9 @@ checked. It asks for the code on the terminal; one code approves exactly the lis
 then runs in the order it was asked for, with its result printed. A secret is not printed: a revealed
 value, a generated password or a credential file's content goes once to whoever asked for it, by
 `approvals_list` with the id (`GET /v1/approvals/ID`), so approving an agent's reveal leaves the value to
-the agent (until 0.1.0-alpha.127 `ctl approve` took it, and the agent was told it was handed out
+the agent (before 0.1.0-alpha.127 `ctl approve` took it, and the agent was told it was handed out
 already). Only the account that asked takes it: another admin account that asks by the id, which the
-list shows every admin, gets a note naming the account, and the audit log records the attempt (until
+list shows every admin, gets a note naming the account, and the audit log records the attempt (before
 0.1.0-alpha.128 any admin account that knew the id took it). The changes approved together stop at
 the first that fails: the ones after it are `skipped`, not run, each saying which change failed, so a
 deploy queued as an install, the switch to it and the deletes of older releases never switches to a

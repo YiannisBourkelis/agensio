@@ -217,14 +217,14 @@ cover (the 421 below), is the Host the application is told (`HTTP_HOST`) and an 
 and begins the access-log line, whose request line is `GET /page HTTP/1.1`. Only `http` and
 `https`; an empty host (`http://:8080/`), userinfo (`http://user@host/`) or an empty path before a
 query (`http://host?q`) is a 400, and HTTP/1.1 still needs a Host field, as in the origin-form
-(0.1.0-alpha.149; an empty host before a port was a 421 until 0.1.0-alpha.150).
+(0.1.0-alpha.149; an empty host with a port was a 421 before 0.1.0-alpha.150).
 
 A Host is a name or an address, then a port if there is one: `example.com`, `example.com:8443`,
 `[2001:db8::1]:8443`. A user name (`example.com:@other.example`), a port that is not a number and
 brackets around anything but an IPv6 address are a 400, on every site and also on a catch-all; over
 HTTP/2 and HTTP/3 the request is ended as malformed (RFC 9112 3.2, RFC 9113 8.3.1, RFC 9114 4.3.1).
-An application is given the Host as the client sent it and may build links from it; until
-0.1.0-alpha.172 such a value was served by the site it begins with, and those links led elsewhere.
+An application is given the Host as the client sent it and may build links from it; before
+0.1.0-alpha.173 such a value was served by the site it begins with, and those links led elsewhere.
 
 A listener **without** a catch-all is strict: a request whose Host no site on it lists
 answers `421 Misdirected Request` with `Cache-Control: no-store` and a constant body.
@@ -267,10 +267,10 @@ there. An HTTP/1.1 request without a Host header stays a 400.
 section 7.4, RFC 6125 matching: the DNS and IP entries of the subjectAltName, a wildcard for
 exactly one leftmost label, and the subject CN only when the subjectAltName holds no DNS name,
 which is how a client's check reads a certificate (every CN, each read as text whatever its
-encoding, since 0.1.0-alpha.147) and what `sites_list` and `site_show` print as `tls.names`; until 0.1.0-alpha.146 the CN counted beside the subjectAltName's names, the listing
+encoding, since 0.1.0-alpha.147) and what `sites_list` and `site_show` print as `tls.names`; before 0.1.0-alpha.146 the CN counted beside the subjectAltName's names, the listing
 left it out, and an IPv6 address in the certificate covered no `Host: [address]`). Whatever sites the listener
 holds, a request whose Host the presented certificate does not name answers `421` (HTTP/1.1,
-HTTP/2 and HTTP/3 alike; until 0.1.0-alpha.147 HTTP/1.1 on a server without `trusted_proxies`
+HTTP/2 and HTTP/3 alike; before 0.1.0-alpha.147 HTTP/1.1 on a server without `trusted_proxies`
 applied it only to the later requests of a connection, after a proxied one), the
 same constant answer as an unknown Host: a connection opened with `b.example`'s
 certificate never serves `a.example`, and a catch-all site on a TLS listener is bounded
@@ -305,7 +305,7 @@ the privilege drop, so no reload ever has to bind a port below 1024, and a chang
 addresses is one edit of the main file and one `systemctl restart agensio`, every site moving
 together. Each key written in the main file opens its addresses at start whether or not a site
 uses them yet, so a site created later (`site_create`) attaches by a reload; a key left out gives
-its built-in default to a site that names none, opened when the first such site does (until
+its built-in default to a site that names none, opened when the first such site does (before
 0.1.0-alpha.121 naming one key opened the other's default too: `[::]:443` on a host with
 `listen_plain` alone, which an unprivileged instance could not bind). The package's main file names
 both. A reload that finds them changed keeps the running addresses and names the keys, as it does
@@ -334,7 +334,7 @@ among them the hand-back is the way, and a site that already lists the address i
 than told to remove its line (the alpha.123 report). Once every site cut off lists it, none is: the
 sites that joined it are told nothing more, and the site with the address alone keeps a note, at
 info, on what a site added later on the server's addresses would meet, which becomes a warning on
-both once such a site is cut off (until 0.1.0-alpha.125 each site that had joined was warned and told
+both once such a site is cut off (before 0.1.0-alpha.125 each site that had joined was warned and told
 to remove the line it was told to add, the alpha.124 report). Whenever no site is cut off, the
 cause's finding is info. A listen address is an IP address, one per
 entry: a host name, or a list written as one value, is refused at load and by `site_create` and
@@ -543,7 +543,7 @@ runs on the site or the previous minute's still runs, keeps its record apart fro
 and is named in the audit log only when its outcome changes; `ctl --scheduled` prints the run's record,
 which systemd keeps in the journal, only for a run that failed, was skipped or changed the outcome, so a
 quiet minute leaves systemd's own lines alone; a skipped run exits 0, so systemd does not record the
-unit as failed for each minute a deploy's task runs (until 0.1.0-alpha.127 it exited 1). `site-service NAME` says whether a
+unit as failed for each minute a deploy's task runs (before 0.1.0-alpha.127 it exited 1). `site-service NAME` says whether a
 scheduler exists before anyone makes another: agensio's timer as installed, any cron line that runs
 `schedule:run` for the site (the account's crontab, `/etc/crontab`, `/etc/cron.d`, named by file and
 line, never by text), and the runs agensio recorded; health warns `site_schedule_duplicate` when two
@@ -928,7 +928,7 @@ Which of these rules are Grav's and which are ours, against its `webserver-confi
 | `*.inc`, `*.bak`, `*~`, `*.log`, `*.sql`, the SQLite endings and the rest of section 4c's list | ours, the same on every PHP preset |
 
 A multisite's sites in `user/env/<host>/` get their themes, plugins, page images and `media/` as the
-main site does. The whole of `user/env/` was refused until 0.1.0-alpha.165, as in Grav's recipe before
+main site does. The whole of `user/env/` was refused before 0.1.0-alpha.165, as in Grav's recipe before
 2.2.4, which found that it left such sites without css and images.
 
 Two things Grav's recipe leaves to the operator stay so here. Media under `user/pages/` is
@@ -1168,7 +1168,7 @@ with the code from their authenticator app (`docs/approvals.md`; `agensio ctl ap
 server, or `approvals_ask` in an MCP client that can ask). What waits names the packages, the site,
 the account, the exact command, and a warning to check each name on pypi.org, since a look-alike
 name is a common way to get malicious code. Typed by you at a terminal, `agensio ctl site-task ...
-pip_install ... --yes` asks for the code at once. Until 0.1.0-alpha.120 the confirmation was a field
+pip_install ... --yes` asks for the code at once. Before 0.1.0-alpha.120 the confirmation was a field
 of the request, which any process of the agent's account could send. `pip_install_requirements`
 waits for nothing: the project's own file names the packages.
 
@@ -1625,7 +1625,7 @@ redirects and the response headers. The last slash decides about the folder's ow
   `handle /svc/*` are `path = "/svc/"` here. No location takes "every name that begins with `/svc`": give
   each folder its own.
 
-Until 0.1.0-alpha.168 a location compared letters too, so `path = "/svc"` took `/svcx`. A site that
+Before 0.1.0-alpha.168 a location compared letters too, so `path = "/svc"` took `/svcx`. A site that
 relied on that needs a location for each folder it meant.
 
 **A location chooses who answers; `refuse` says what is never answered.** What a site never serves is
@@ -1707,7 +1707,7 @@ match = "suffix"
 handler = "fastcgi"                  # run it; "deny" answers 404; "static" sends the source, on purpose
 ```
 
-Until 0.1.0-alpha.165 a location had three more ways to refuse, all gone: `final = true` (nginx's
+Before 0.1.0-alpha.165 a location had three more ways to refuse, all gone: `final = true` (nginx's
 `^~`), `deny_suffixes`, and `handler = "deny"` on an exact or prefix location. Each held for its own
 location alone, so what one refused another served, and `final` on a static location kept the `.php`
 location out, so a script below it was sent as its source. The two keys are unknown keys now, and the
@@ -1853,7 +1853,7 @@ The rules, all of them on purpose:
   directory with `refuse = ["/user/data/"]` beside it loads and serves nothing, every path below it a
   404; `-t`, the error log and health name both lines (`location_refused`), for you to take out the
   one you do not mean. An ending in a location's `allow_suffixes` that `refuse` has too is the same
-  (`ending_refused`). Until 0.1.0-alpha.167 the site did not load. What names one path or one ending
+  (`ending_refused`). Before 0.1.0-alpha.167 the site did not load. What names one path or one ending
   alone is still refused at load when a pattern covers it, naming the pattern and whose it is: an
   exact or a suffix location, a `[[site.redirect]]`, a rewrite rule, and a
   `[[site.response_headers]]` rule for an ending the site refuses.
@@ -1875,7 +1875,7 @@ The rules, all of them on purpose:
   ```
 
   With none left in a directory it goes on to `try_files`' next step, or is a 403, as with no index
-  there. Until 0.1.0-alpha.167 one refused name kept the site from loading. A `/` that hands its
+  there. Before 0.1.0-alpha.167 one refused name kept the site from loading. A `/` that hands its
   index to PHP or CGI itself (`path = "/"`, `handler = "fastcgi"`) takes the first name alone, so
   that one may not be refused.
 
@@ -2002,7 +2002,7 @@ already had; a longer one is cut to the length declared, with a warning, and wha
 that length is read and dropped until it ends. A script that died mid-download is never sent as a
 complete file. A HEAD's answer keeps the length declared; a 204 and a 304 carry none. A
 `Content-Length` that is no number (empty, `abc`, `-1`, past 2^64) declares nothing: the body's own
-length is sent when the answer is whole, else none (chunked over HTTP/1.1). Until 0.1.0-alpha.150 a
+length is sent when the answer is whole, else none (chunked over HTTP/1.1). Before 0.1.0-alpha.151 a
 streaming location sent a whole answer chunked when the value was there but not a number. CGI scripts
 (section 13) the same. On a streaming location (`buffering = false`) an answer counts as whole
 when its end came in the same read as its head: php-fpm's end of request usually does for a script
@@ -2013,8 +2013,11 @@ read of its own, so a streamed CGI script's short answer is a cut body, never a 
 `$_SERVER["HTTP_X_API_KEY"]`, and only fields whose name is made of letters, digits and `-`. PHP
 turns a `.` and a `_` of a name into the same `_` as a `-`, so a visitor's `X.Real.IP` was the
 `HTTP_X_REAL_IP` a proxy in front of the server vouches for (before 0.1.0-alpha.173; a name with
-`_` never passed). `Proxy` is never passed either (httpoxy). CGI scripts and proxied applications
-the same (section 12).
+`_` never passed). `Proxy` is not passed either: as a variable it is `HTTP_PROXY`, which programs
+take for the proxy of their own requests (httpoxy). CGI scripts the same. A proxied application
+gets the fields by the same rule for their names (section 12), and `Proxy` too, since over HTTP a
+field is no variable; one that runs CGI scripts itself can be spared it with
+`proxy = { request_headers = { "Proxy" = "" } }`.
 
 ## 7b. PHP versions
 
@@ -2262,7 +2265,9 @@ The error log has the reason of a `400`. A head that does not parse has its line
 
 What could not be read is written `-`: the second line's request had an address with a `#` and a host that is not a
 name. The line goes to the log of the site its host names, or to the listener's default site's when no host could be
-read. Behind a proxy in `trusted_proxies` it has the visitor's address where the whole head could be read: a `413`, a
+read. Over HTTP/1.1 agensio reads no further than the first thing that is wrong, so behind a broken request line (an
+address with a `#`) the `Host` is not read and the line is the default site's; over HTTP/2 and HTTP/3, where the
+fields are decoded to their end, it is the named site's. Behind a proxy in `trusted_proxies` it has the visitor's address where the whole head could be read: a `413`, a
 request without a `Host` over HTTP/1.1, an address that leaves the root (`/../x`). A head that does not parse, or has
 too many fields, is not believed about its `X-Forwarded-For`: its line has the proxy's address.
 
@@ -2271,9 +2276,9 @@ the default site when the head was too large to be decoded at all. Over HTTP/2 t
 (`ENHANCE_YOUR_CALM`; RFC 9113 10.5.1 leaves that to the server) and the access log has no line: the error log has one,
 at level `info`.
 
-Until 0.1.0-alpha.172 HTTP/2 wrote no line for a malformed request, such a line went to the
+Before 0.1.0-alpha.172 HTTP/2 wrote no line for a malformed request, such a line went to the
 default site's log whatever the host, and behind a trusted proxy it named the client of the request before it on
-the same connection. Until 0.1.0-alpha.173 the `400` and `431` of HTTP/2 and HTTP/3 still went to the default site's
+the same connection. Before 0.1.0-alpha.173 the `400` and `431` of HTTP/2 and HTTP/3 still went to the default site's
 log, as `"-"`.
 
 Every request that reached a site has one line, on HTTP/1.1, HTTP/2 and HTTP/3 alike, however it
@@ -2315,12 +2320,12 @@ back. The number in the line is the time measured, not the setting: all three lo
 every 2 s, so it is ended between `idle_timeout` and 2 s after it and the line of a 6 s timeout may say
 6 or 7.
 That clock starts when there is something to take: with the answer, and in a streamed one again with
-each piece the application gives. Until 0.1.0-alpha.168 it held the time from before the application's
+each piece the application gives. Before 0.1.0-alpha.168 it held the time from before the application's
 silence (over HTTP/1.1 the request's arrival), so a page that took long to make, or a stream that went on after
 a pause longer than `idle_timeout`, could be cut in the middle for a client that was still reading it.
 What counts as progress is a byte the client's side has acknowledged, so a client on a slow network is
-kept as long as bytes arrive there, at any speed. HTTP/1.1 and HTTP/2 counted the server's own writes until
-0.1.0-alpha.169, which says something else: a download that starts fast leaves up to 4 MB in the kernel's
+kept as long as bytes arrive there, at any speed. Before 0.1.0-alpha.169 HTTP/1.1 and HTTP/2
+counted the server's own writes, which says something else: a download that starts fast leaves up to 4 MB in the kernel's
 send buffer, the kernel takes more only once about a third of that has gone out, and a visitor who walked out
 of the wifi was cut after `idle_timeout` with the bytes still arriving (seen at 20, 50 and 100 KB/s). They
 ask the kernel now, where an answer waits, on Linux; on other systems it is still the completed write.
@@ -2882,12 +2887,12 @@ nginx's `proxy_pass` with a URI works; without one the path is untouched. An exa
 suffix location cannot have an `upstream` with a path. The two paths are joined with one slash,
 whichever of them is written with it: with `path = "/svc"` or `"/svc/"` and `upstream = "http://127.0.0.1:3000/v2"`,
 `/svc/x` asks the application for `/v2/x`, and with `path = "/svc"` the bare `/svc` asks for `/v2/`
-(until 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes
+(before 0.1.0-alpha.168 a path without its last slash sent `/v2//x`). The rest of the path goes
 on as the client spelled it when the request carries the prefix as the location writes it, a `%2F` in a name
 included. A request that spells the prefix
 another way (`/%61pi/` for `/api/`, a doubled slash), or has a `.` or `..` segment anywhere in its path, has the rest taken from
 the normalised path, which is decoded, and percent-encoded again: an escaped `?`, `#`, `%`
-or space stays part of the path, and the query goes on as sent. (Until 0.1.0-alpha.159 the
+or space stays part of the path, and the query goes on as sent. (Before 0.1.0-alpha.159 the
 decoded bytes were sent as they were, so `%3F` became the `?` of the origin's request line.)
 
 A path in `upstream` is therefore a folder a visitor's address cannot leave. With
@@ -2899,7 +2904,7 @@ upstream = "http://127.0.0.1:3000/public/"
 ```
 
 `/api/../api/users` asks the application for `/public/users`, as `/api/users` does, whichever way the `..` is
-spelled, and as nginx does. Until 0.1.0-alpha.169 it went on as
+spelled, and as nginx does. Before 0.1.0-alpha.170 it went on as
 `/public/../api/users`, which an application resolves to a page of its own, `/api/users`. The same holds
 for the site's `upstream` when it has a path. `agensio ctl path-check NAME '/api/../api/users'` (MCP
 `path_check`) says what the application is asked for (`upstream_target`), and `agensio ctl site NAME`
@@ -2913,7 +2918,7 @@ asked for that same path, so a `..` never means one page to the rules and anothe
 | the visitor sends | the rules judge | the application is asked for |
 |---|---|---|
 | `/files/../photos/a%20b.jpg?w=200` | `/photos/a b.jpg` | `/photos/a%20b.jpg?w=200` |
-| `/a%2Fb/../users` | `/a/users` | `/a/users` (as sent until 0.1.0-alpha.169) |
+| `/a%2Fb/../users` | `/a/users` | `/a/users` (as sent before 0.1.0-alpha.170) |
 | `/group%2Fproject` | `/group/project` | `/group%2Fproject`: no `..`, so as sent |
 
 The query is never touched. Browsers clean an address before they send it, so this meets only what a program
@@ -2958,7 +2963,7 @@ upstream = "http://127.0.0.1:4000/v3/"   # its own: /v3/ takes the place of /api
 ```
 
 `/page` asks for `/v2/page`, `/events/stream` for `/v2/events/stream` and `/api/users` for
-`/v3/users`. A location of this kind may be exact or a suffix too. (Until 0.1.0-alpha.169 its own path was
+`/v3/users`. A location of this kind may be exact or a suffix too. (Before 0.1.0-alpha.170 its own path was
 taken out, so `/events/stream` asked for `/v2/stream`.)
 
 **What the origin sees**, with no configuration:
@@ -3023,10 +3028,10 @@ becomes `https://example.com/api/x`); without one the origin was asked the path 
 its root is the site's root and only the scheme and host change (`http://127.0.0.1:3000/app/x`
 becomes `https://example.com/app/x`), as nginx's `proxy_redirect default` does. The URI part is a
 folder by whole segments, as a location's path is: `http://127.0.0.1:3000/v1` and `/v1?x=1` are its
-front page and become `https://example.com/api/` and `/api/?x=1` (until 0.1.0-alpha.169 they went out as
+front page and become `https://example.com/api/` and `/api/?x=1` (before 0.1.0-alpha.170 they went out as
 the origin wrote them, an address only the server reaches). Any other address of the origin lies outside
 that folder, so it is not this location's and goes out as the origin wrote it: `/v1x`, `/other`, and the origin's
-own root, `http://127.0.0.1:3000/`, which until 0.1.0-alpha.170 became `https://example.com/api/`. An
+own root, `http://127.0.0.1:3000/`, which before 0.1.0-alpha.171 became `https://example.com/api/`. An
 application that sends the visitor to its own root by an internal address wants its public address told to
 it (the setting often called base URL, `https://example.com/api/` here). Before
 0.1.0-alpha.62 a location without a URI part added its prefix again (`/app/app/x`); a location
@@ -3043,10 +3048,10 @@ it for `send_timeout` (30 s), with none of them received, close the tunnel. A cl
 reading while the application sends to it (a phone that lost its signal) is let go after that, and
 the application sees its connection end; an application that stops reading is let go the same way.
 A side on a slow network is kept as long as bytes arrive there, at any speed (on Linux, where the
-kernel is asked; on other systems, and until 0.1.0-alpha.169 everywhere, one write has to finish
+kernel is asked; on other systems, and before 0.1.0-alpha.169 everywhere, one write has to finish
 within `send_timeout`, the way nginx applies `send_timeout` and `proxy_send_timeout`; section 8 says
 why that cuts a slow client). A quiet tunnel has nothing waiting and is not affected. Each closed
-tunnel is an `info` line in the error log, with the side and the bytes waiting. Until
+tunnel is an `info` line in the error log, with the side and the bytes waiting. Before
 0.1.0-alpha.114 such a write waited as long as the kernel retransmitted, about fifteen minutes,
 holding both connections.
 
@@ -3227,7 +3232,7 @@ What sets a file aside:
   protect it), or a users file of a `[[site.auth]]` rule (19b). An additions file that does
   not load and names no site is named itself. Health's fix for a site set aside by its
   additions file names that file, root's to correct, since no `site_update` writes it
-  (until 0.1.0-alpha.162 it said `site-update`, which renders the managed file alone);
+  (before 0.1.0-alpha.162 it said `site-update`, which renders the managed file alone);
 - a hosting rule its site breaks (section 11: a root others can write into, a socket of
   another account, ...; a credential file readable by others sets nothing aside, the helper
   makes it private). A site is served only by a
@@ -3631,7 +3636,7 @@ to = "https://www.example.org"
 status = 301
 ```
 
-Until 0.1.0-alpha.82 this was the string key `redirect = "https://www.example.org"`, refused now
+Before 0.1.0-alpha.82 this was the string key `redirect = "https://www.example.org"`, refused now
 with the rule to write.
 
 **HSTS.** `hsts = "1y"` sends `Strict-Transport-Security: max-age=31536000` (a year, this host
@@ -3660,7 +3665,7 @@ including ones on other servers; a subdomain without TLS becomes unreachable. Ra
 (`"5m"`, `"1w"`, `"30d"`, `"1y"`, each after the one before ran its whole lifetime); on a managed site
 health's `hsts_ramp` names each next stage ([redirects.md](redirects.md) 4.4). Preload is not
 offered. A `[[site.response_headers]]` rule cannot carry `Strict-Transport-Security` (refused at
-load): until 0.1.0-alpha.75 a location's `add_headers` did, and reached neither the PHP pages nor
+load): before 0.1.0-alpha.75 a location's `add_headers` did, and reached neither the PHP pages nor
 the error answers. A managed
 site sets it with `site_update` `hsts: "1y"` (`agensio ctl site-update NAME --hsts 1y`, `--hsts-subdomains`
 for `includeSubDomains`; at most two years there). Health suggests
@@ -4456,7 +4461,7 @@ hand-written location or root edit is needed:
 ```
 
 `refuse` is the site's list of patterns (section 6b; more on it below): a directory, a file or an
-ending answered 404 whatever exists there, before any location (`rules.private` until
+ending answered 404 whatever exists there, before any location (`rules.private` before
 0.1.0-alpha.165, a list of its own for directories and files, refused since as an unknown field: its
 paths go into `refuse` as they are). `entry_points`
 (PHP presets only) are the only `.php` files that run, with their path-info URLs
@@ -4474,7 +4479,7 @@ directory needs `"/user/data/**/*.php"` in `refuse` beside it, which the answer 
 in the list that `refuse` or the preset answers 404 for (`.sql` on a PHP preset) is taken and stays a
 404: the answer of `site-update` has it in `warnings`, and health says `ending_refused`. `cache` (PHP and static sites) gives directories `Cache-Control: public,
 max-age=N` (0 to a year) on their successful answers: a `[[site.response_headers]]` rule each
-(`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` until
+(`default`, `when = "success"`, marked `# rules: cached`; a location's `add_headers` before
 0.1.0-alpha.161), so a field the application sends stands. A `response_headers` rule of the site's
 naming `Cache-Control` at the same directory is refused, naming both: one of the two says it. A file
 missing there is a `404`: the directory is a location of its own with
@@ -4494,7 +4499,7 @@ give it its lifetime in `response_headers`, which leaves a missing file to the a
 root additions location at a cached directory's path is refused at load as a second one there: use
 `response_headers` for the lifetime there too. A directory `refuse` covers whole, the site's own or
 its preset's (Grav's `logs/`), may be written as a cached one and nothing there is served: the answer
-of the command, `-t`, the error log and health name the two lines (`location_refused`; refused until
+of the command, `-t`, the error log and health name the two lines (`location_refused`; refused before
 0.1.0-alpha.167).
 `immutable: true` (0.1.0-alpha.101) adds
 `immutable` (RFC 8246): while the lifetime lasts a browser's reload asks nothing, which Firefox
@@ -4504,7 +4509,7 @@ that keeps its name would stay old for the whole lifetime; it needs `max_age` ab
 time it holds. An entry takes `path`, `max_age` and `immutable` only; another field is refused,
 naming the nearest (before alpha.101 it was dropped). `front_controller` (a script the site runs:
 one of `entry_points`, one directly in a `script_dirs` directory, or any where every `.php` runs;
-one of `entry_points` alone until 0.1.0-alpha.165) makes a path the site has nothing to serve for (no file, and no directory
+before 0.1.0-alpha.165 one of `entry_points` alone) makes a path the site has nothing to serve for (no file, and no directory
 with an index it serves: a directory whose `index.php` is not an entry point included) reach
 that script with the query string (Kanboard's nice URLs, TYPO3's `/typo3/`). Every rule only
 narrows what the bare preset serves: a refused path cannot be an entry point, at most 128
@@ -4845,7 +4850,7 @@ their authenticator app (`docs/approvals.md`), and what waits shows the change i
 against the file there (for a credential file, its names and each value's length, never a value,
 context lines included), and what the site does with the path (served as a file of what type, or
 RUNS as a script); a `dry_run` of a write or an edit answers the same, `diff` and `site_does`, never
-the texts whole (until 0.1.0-alpha.121 the file there and the new text, each whole: the alpha.120
+the texts whole (before 0.1.0-alpha.121 the file there and the new text, each whole: the alpha.120
 report). What a change replaces or removes goes into `<sites_root>/.history/<domain>/`
 (root's alone, never served): a replaced file by hard link, a deleted file or tree by rename, so
 nothing is copied whatever its size. `site-file-history NAME PATH` lists what is kept, and
@@ -5134,7 +5139,7 @@ applies the rest the same way and says what holds the port (`ss -lunp 'sport = :
 to reload once it is free: in its answer's `next_steps`, not under `restart_needed`, in the error log,
 and as health's `h3_not_bound`. Every reload tries the bind again, so the next one after the port is
 freed opens HTTP/3 with nothing changed on disk. Status's listener carries `h3_waiting` with the bind's
-error in both cases until then. Until 0.1.0-alpha.113 every failed bind was said to be a privileged port
+error in both cases until then. Before 0.1.0-alpha.113 every failed bind was said to be a privileged port
 waiting for a restart (the alpha.112 report).
 
 The sockets ask the kernel for 4 MB receive and send buffers. Linux grants at most
@@ -5303,7 +5308,7 @@ systemctl reload-or-restart agensio-firewall.service                 # and now
 The trial has a file of its own and never touches the kept one. On a host that keeps a ruleset
 already (`agensio-firewall.service` enabled with its file: a new port, or `h3` turned on, renders it
 again), the timer's command is `/usr/sbin/nft -f /etc/agensio/firewall.nft` instead: it goes back to
-the kept table, never to none, so a keep missed for ten minutes leaves the host as it was. Until
+the kept table, never to none, so a keep missed for ten minutes leaves the host as it was. Before
 0.1.0-alpha.112 the trial wrote the kept file and its timer deleted the whole table, the limits kept
 for weeks included (the alpha.111 report). `agensio ctl protection` and the health fixes give the
 right command for the host, and a site change's next steps and health's re-render fixes are this
@@ -5311,7 +5316,7 @@ same trial. Keep works in every state: before or after the timer fired, on a uni
 or one not started yet. `systemctl enable --now` starts nothing on a oneshot that is already active,
 so on a host that kept a ruleset it loaded no new file. A timer that fired is unloaded, and `systemctl
 stop` then exits 5 ("not loaded"), hence the `|| true` (bash, dash and fish 3 and later): keep's steps,
-run each once the one before it succeeded, go on past it (until 0.1.0-alpha.113 they stopped there,
+run each once the one before it succeeded, go on past it (before 0.1.0-alpha.113 they stopped there,
 the alpha.112 report). `--collect` unloads the timer's unit even when its command failed;
 otherwise its name stays taken, and the next trial's `systemd-run` would refuse it with that trial's
 ruleset already loaded.
@@ -5969,7 +5974,7 @@ exclude_paths = ["/checkout", "/account/"]
 | `/checkouts`, `/account` | yes |
 
 The path is judged as `refuse`, `[[site.access]]` and `[[site.auth]]` judge it, cleaned and in any
-capitalisation, because whoever attacks a page chooses how to spell its address (until
+capitalisation, because whoever attacks a page chooses how to spell its address (before
 0.1.0-alpha.170 it was compared as sent, and files ignored the list). A path is written without a
 query: an entry with a `?` is refused at load, and so is `"/"`, for which `enabled = false` is the
 line. Two things pass as they come: an answer the application compressed itself, unless `offload = true`

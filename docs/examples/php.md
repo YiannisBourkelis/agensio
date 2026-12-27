@@ -1676,7 +1676,7 @@ What is easy to get wrong: a `[[site.location]]` at `/wp-content/uploads/` is a 
 site's own and replaces the preset's, with the preset's rules for there: the week's lifetime is
 gone, and a missing file is asked of WordPress unless the location says `try_files = ["$uri",
 "=404"]`. (No script runs there all the same: that is the preset's `refuse`.) Fields
-need no location (`add_headers`, a location's key until 0.1.0-alpha.161, is refused as an unknown
+need no location (`add_headers`, a location's key before 0.1.0-alpha.161, is refused as an unknown
 key).
 
 **Check it.**
