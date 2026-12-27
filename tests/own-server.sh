@@ -70,6 +70,8 @@ if [ "$(uname -s)" = Linux ]; then
     run upload-cut "uploads cut while they go to the application (over max_body_size, reset by the client, the client gone; request_buffering = false and PHP with its defaults), 160 of them, leave the server up and each connection's place given back (tests/upload-cut.py)" \
       python3 tests/upload-cut.py "$BIN"
   else echo "skip the HTTP/2 and HTTP/3 tests (python3-h2 not installed)"; fi
+  run last-answer "the last answer of an HTTP/1.1 connection reaches a client that sends on: a 413, declared or on its way, a 405 whose body passes the limit after it, a 431, 400 and 501, the last of max_requests_per_connection, over plain HTTP and TLS, and 60 curl uploads each; what comes behind it is no request; the connection closed at once for a client that is done, after 5 s without a byte, after 30 s in all (tests/last-answer.py)" \
+    python3 tests/last-answer.py "$BIN"
   run tls-small-records "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout, a client leaving a TLS origin's slow answer, a request head and a tunnel's bytes in one-byte records, bytes behind a GOAWAY, 1 GB through a plain tunnel each way and a flood of TLS key updates leave the server up (tests/tls-small-records.py)" \
     python3 tests/tls-small-records.py "$BIN"
   run site-files "the site's files: every operation as the site's account below its tree, each change approved with a code, a stale file refused, a secret handed out once, the history" \

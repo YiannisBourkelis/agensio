@@ -55,6 +55,15 @@
   with `X-Note: a`. The same for any other header: with `Content-Length : 3` the length counts. Two things stay as they
   were: a visitor's request with such a space is refused with `400`, as the same section asks, and so is a PHP or CGI
   script's answer, with `502` (RFC 3875 6.3 does not allow the space there and asks nothing else of the server).
+- **The `413` of a too large upload is no longer lost over HTTP/1.1.** agensio answered `413` and closed the
+  connection at once, while the visitor was still sending. The visitor's next bytes then met a closed connection, and
+  its system could throw the answer away unread: a "connection reset" in place of "too large". In a test with curl over
+  HTTPS one upload in four ended this way. The same could happen to any last answer of a connection, such as a `431` for
+  too many cookies, or the last one before `max_requests_per_connection`. Now agensio closes in stages, as RFC 9112 9.6
+  describes: it ends its own side after the answer, drops what still comes, and closes when the visitor does, after 5
+  seconds without a byte (or `idle_timeout` when that is shorter), or after 30 seconds in all, the times nginx uses.
+  Nothing to configure. A client that sends for longer than that without looking at the answer still sees the
+  connection cut. HTTP/2 and HTTP/3 refuse an upload without closing the connection and did not have this.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

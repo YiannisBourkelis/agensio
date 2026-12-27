@@ -2686,7 +2686,9 @@ php-fpm reload (2026-09-23: two such pools held 681 MB while the finding stayed 
 
 A site's own `max_body_size = "200MB"` (a site key, next to `root`) bounds its request
 bodies (413 above) and sets the pool's `upload_max_filesize` and `post_max_size`; without
-it the site takes `[server] max_body_size`. The keys `children`, `pm`, `max_requests`,
+it the site takes `[server] max_body_size`. Over HTTP/1.1 the 413 ends the connection: what the visitor is still
+sending is dropped until it closes too, sends nothing for 5 s (`idle_timeout` when that is less) or 30 s have
+passed, so that the answer is not lost to a reset (RFC 9112 9.6). The keys `children`, `pm`, `max_requests`,
 `memory_limit`, `max_execution_time`, `max_input_time` and the site's `max_body_size` are
 also settable through the control plane (`site-create` / `site-update` with `settings`,
 section 15), within the ceilings `[control] site_limits` sets. `open_basedir` and `extra`

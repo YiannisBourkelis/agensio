@@ -233,6 +233,7 @@ public:
         responding_ = false;
         release_upstream();
         const bool keep_alive = stream_->response.keep_alive;
+        const bool client_done = !stream_->request.keep_alive && !stream_->request.has_body;  // its last request, and it is here whole
         log_request();
         if (peer_) {
             // Judged while the upgrade's request is still there: the tunnel's error-log line names
@@ -259,7 +260,8 @@ public:
             if (bpos_ == blen_) bpos_ = blen_ = 0;
         }
         if (!keep_alive) {
-            close();
+            if (client_done) close();
+            else linger();
             return;
         }
         if (body_pending_) {
@@ -294,6 +296,22 @@ public:
             lowest().close(ec);
         }
         if (stream_) stream_->reset();  // none on a connection closed while idle and shed
+    }
+
+    // Closes in stages after the last answer to a client that may still be sending, a body that nobody reads or a
+    // next request (RFC 9112 9.6): closed at once, the kernel answers what comes with a reset, which can take the
+    // answer from the client before it has read it. Our side goes first, and what comes is dropped until the client
+    // closes its own, sends nothing for kLingerQuiet (idle_timeout when that is less) or has had kLingerMost. Until
+    // 0.1.0-alpha.174 every connection was closed at once: one of four curl uploads over TLS lost its 413.
+    [[gnu::cold]] void linger() {
+        linger_ = body_pending_ = true;  // so that nothing that comes is parsed (on_read)
+        consumed_ = in_len_ = bpos_ = blen_ = 0;
+        asio::error_code ec;
+        if constexpr (IsTlsStream<Socket>::value) socket_.shutdown_notify();
+        lowest().shutdown(asio::socket_base::shutdown_send, ec);
+        rearm(std::min<std::chrono::steady_clock::duration>(kLingerQuiet, idle_timeout_));
+        linger_end_ = last_activity_ + kLingerMost - timeout_;
+        linger_read();
     }
 
     // ---- request body: the pull source behind Request::body ----
@@ -469,6 +487,15 @@ private:
         worker_.state.logs.log(sink, worker_.state.now, rec);
     }
     static constexpr std::size_t kDrainChunk = 8192;
+
+    // nginx's lingering_timeout and lingering_time.
+    static constexpr std::chrono::seconds kLingerQuiet{5}, kLingerMost{30};
+
+    [[gnu::cold]] void linger_read() {
+        in_len_ = 0;
+        last_activity_ = std::min(std::chrono::steady_clock::now(), linger_end_);
+        arm_read();  // completes in on_read(), as a client watch's read does that is out already
+    }
 
     auto& lowest() { return socket_.lowest_layer(); }
 
@@ -700,7 +727,10 @@ private:
         // request: kept, and read from in_ by whoever is next. Only a connection waiting for a
         // request head parses them (until 0.1.0-alpha.151 a handler without an exchange and a
         // body being drained did not hold this back, and the body's bytes were parsed as a request).
-        if (upstream_ || responding_ || handler_busy_ || body_pending_) return;
+        if (upstream_ || responding_ || handler_busy_ || body_pending_) {
+            if (linger_) linger_read();
+            return;
+        }
         process();
     }
 
@@ -1235,14 +1265,15 @@ private:
     // handler answers after the read error is dropped (request_gen_). Before 2026-09-27 the
     // connection closed with no answer and the access log said 200. A chunked body whose
     // framing is broken gets 400 the same way, as nginx answers it (0.1.0-alpha.120; alpha.119
-    // logged the 400 and closed without it). When an answer is already on its way, or the
-    // body is being drained after one, closing is all there is.
+    // logged the 400 and closed without it). When an answer is already on its way, closing is all
+    // there is, and when the body is being drained after one, the end of the connection behind it.
     void refuse_body(int status) {
-        if (responding_ || !handler_busy_) {
+        if (responding_) {
             unsent_status_ = status;
             close();
             return;
         }
+        if (!handler_busy_) return linger();
         if constexpr (!IsLocalSocket<Socket>::value)
             if (status == 413) log_body_refused(site_, body_read_, true);
         ++request_gen_;
@@ -1315,7 +1346,7 @@ private:
         if (drain_.empty()) drain_.resize(kDrainChunk);
         auto self = this->shared_from_this();
         read_body(drain_.data(), drain_.size(), [self](std::error_code ec, std::size_t n) {
-            if (ec) return;  // read_body closed the connection
+            if (ec) return;  // read_body ended the connection
             if (n == 0 && !self->body_pending_) {
                 self->compact();
                 self->after_response();
@@ -1441,6 +1472,8 @@ private:
     TunnelWrite tunnel_to_client_, tunnel_to_peer_;
     bool tunnel_timer_ = false;  // the timer waits for a look at a write, or for the idle limit
     bool tunnel_unlogged_ = false;  // the upgrade's path is one the site keeps out of its logs
+    bool linger_ = false;        // the last answer is out and our side closed; what comes is dropped (linger)
+    std::chrono::steady_clock::time_point linger_end_{};  // from here on what comes no longer counts as activity
     std::unique_ptr<Stream> stream_;  // lent by the worker; none while idle and shed (docs/design-proxy-cost.md, step 4)
     ConnectionInfo conn_info_;        // the stream's conn while it is given back
     Http1Writer<Socket, Http1Connection> writer_;  // last: it references socket_ and *this

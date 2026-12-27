@@ -537,7 +537,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the response so keep-alive and pipelining survive. A body refused on its way (over the limit without a
   length) ends the exchange with the application first and is answered after, over every protocol
   (alpha.174; `tests/upload-over-limit.py`): answered first, the exchange's failure became a 502 and the
-  application's fault. Unknown transfer codings get 501,
+  application's fault. After the last answer of a connection whose client may still be sending the close is in
+  stages (alpha.174, RFC 9112 9.6, `Http1Connection::linger`: our side first, what comes dropped until the client
+  closes, 5 s without a byte or 30 s in all; a client whose last request had no body is closed at once;
+  `tests/last-answer.py`): closed at once, a reset took the 413 from one curl upload of four over TLS. Unknown
+  transfer codings get 501,
   unknown expectations 417. HTTP/2 will feed the same interface from DATA frames.
 - **FastCGI** (C1): `handler = "fastcgi"` locations talk to php-fpm over a unix or TCP
   socket. Buffering on by default (whole reply in memory, spilled to an unlinked temp
