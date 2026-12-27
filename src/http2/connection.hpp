@@ -962,6 +962,7 @@ private:
                 dispatcher_.start_auth(ws, worker_.ctx, [self, sp, gen](AuthState::Result result) {
                     --self->auth_waiting_;
                     if (sp->gen != gen || sp->state == StreamState::closed || self->closed_) return;  // reset or closed meanwhile
+                    if (sp->body_refused) return;  // over its limit meanwhile: its 413 is on the way, nobody else is asked
                     sp->stream.auth.result = result;
                     self->dispatch(*sp);
                 });
@@ -1188,7 +1189,20 @@ private:
         if (s->length_known && s->body_received > s->content_length)
             return stream_error(*s, ErrorCode::protocol_error, "more DATA than content-length");
         if (s->body_received > s->body_limit) {
-            if (!s->responded && !s->ready) {
+            // The exchange with the application ends first, then the 413 is written, as over HTTP/1.1
+            // (refuse_body there): the refusal is the server's (RFC 9110 15.5.14), not an invalid answer
+            // of the application's (15.6.3, 502). Until 0.1.0-alpha.174 the 413 came first. The exchange
+            // then failed on its read of the body, put its 502 in the place of a 413 not yet sent, and
+            // counted as a failure of the application; or, with no read out, it went on to the end of
+            // what had been buffered and ended the body there, so that a body cut short looked whole to
+            // the application (RFC 9112 8 has it see the difference). tests/upload-over-limit.py
+            const bool answered = s->responded || s->ready;
+            if (!answered && s->upstream) {
+                s->upstream->reader_gone();
+                s->upstream.reset();
+            }
+            deliver_error(*s, make_error_code(BodyError::too_large));
+            if (!answered) {
                 if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
                     log->warn(body_refused_text(s->site, visitor(s->stream.conn, remote_for(s)), s->body_received, s->body_limit, true));
                 fail_stream(*s, 413);
@@ -1205,7 +1219,6 @@ private:
             s->body_refused = true;
             return_window(*s, static_cast<std::uint32_t>(len), true);
             if (h.flags & flag::end_stream) s->state = StreamState::half_closed_remote;
-            deliver_error(*s, make_error_code(BodyError::too_large));
             return;
         }
         if (len > 0) {

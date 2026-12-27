@@ -421,14 +421,20 @@ private:
                     s.frame_remaining -= take;
                     s.body_received += take;
                     if (s.body_received > s.body_limit) {
-                        // As HTTP/2 does: 413 when nothing was answered yet, then the handler
-                        // learns the body ended in an error (its answer, if any, is dropped).
-                        if (!s.responded) {
-                            if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
-                                log->warn(body_refused_text(s.site, visitor(s.stream.conn, remote_for(s)), s.body_received, s.body_limit, true));
-                            fail_stream(s, 413);
+                        // As HTTP/2 does: the exchange ends first, then the handler's read, then 413 is
+                        // answered (RFC 9110 15.5.14). Until 0.1.0-alpha.174 the 413 came first and the
+                        // exchange then failed on the read: the client had its 413, the access log a 502
+                        // and the application the blame (tests/upload-over-limit.py).
+                        const bool answered = s.responded;
+                        if (!answered && s.upstream) {
+                            s.upstream->reader_gone();
+                            s.upstream.reset();
                         }
-                        return deliver_error(s, make_error_code(BodyError::too_large));
+                        deliver_error(s, make_error_code(BodyError::too_large));
+                        if (answered) return;
+                        if (ErrorLog* log = dispatcher_.error_log(); log && log->enabled(LogLevel::warn))
+                            log->warn(body_refused_text(s.site, visitor(s.stream.conn, remote_for(s)), s.body_received, s.body_limit, true));
+                        return fail_stream(s, 413);
                     }
                     deliver(s, take);
                     continue;

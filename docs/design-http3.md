@@ -782,6 +782,12 @@ connection and never by the server, so two refused uploads of 512 KB left the co
 room for a third, and while the stream stayed open the STOP_SENDING went again with every read
 of the body (`tests/h3-body-credit.py`).
 
+A body without a length that passes `max_body_size` is a 413 with the rest drained as above. Since
+0.1.0-alpha.174 the exchange with the application ends before the 413 is made, as over HTTP/1.1 and HTTP/2
+(`design-http2.md` 6.5). Before, the exchange failed on its read after the answer had gone: the client had the
+413 (RFC 9110 15.5.14), the access log a 502, and the failure counted against the application
+(`tests/upload-over-limit.py`).
+
 A body that stops arriving is bounded by `body_timeout` (since 0.1.0-alpha.173, `Http3Connection::
 answer_body_timeout`). The check that watches answers every 2 s (`on_check`) also looks at a stream
 whose handler waits for the body; when nothing of it has arrived for `body_timeout`, the exchange

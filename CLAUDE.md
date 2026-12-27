@@ -532,7 +532,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   mid-stream for chunked; `server.body_timeout` (60 s) bounds the wait between reads;
   `Expect: 100-continue` is answered on the first read, or with `Connection: close` when
   the handler answers without reading. A body the handler did not read is drained after
-  the response so keep-alive and pipelining survive. Unknown transfer codings get 501,
+  the response so keep-alive and pipelining survive. A body refused on its way (over the limit without a
+  length) ends the exchange with the application first and is answered after, over every protocol
+  (alpha.174; `tests/upload-over-limit.py`): answered first, the exchange's failure became a 502 and the
+  application's fault. Unknown transfer codings get 501,
   unknown expectations 417. HTTP/2 will feed the same interface from DATA frames.
 - **FastCGI** (C1): `handler = "fastcgi"` locations talk to php-fpm over a unix or TCP
   socket. Buffering on by default (whole reply in memory, spilled to an unlinked temp

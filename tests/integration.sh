@@ -4119,6 +4119,17 @@ else
   echo "skip uploads cut on their way (Linux and python3-h2 required; run in the devbox)"
 fi
 
+# An upload without a length that passes max_body_size while the application is given it: 413 over every
+# protocol, and never the application's fault. Before 0.1.0-alpha.174 HTTP/2 answered 502, or the
+# application's 200 to the part it had, and three of them marked a healthy member of a list down.
+if [ "$(uname -s)" = Linux ] && [ $H3 = 1 ] && python3 -c "import h2, aioquic" 2>/dev/null; then
+  python3 tests/upload-over-limit.py "$BIN" > bench/tmp/upload-over-limit.log 2>&1
+  check "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" "all rows passed" "$(tail -1 bench/tmp/upload-over-limit.log)"
+  grep FAIL bench/tmp/upload-over-limit.log || true
+else
+  echo "skip uploads over the limit on their way (Linux, HTTP/3 in this binary, python3-h2 and aioquic required; run in the devbox)"
+fi
+
 # The site's files (F12): list, read, write, edit, mkdir, move, delete, history, restore on a private
 # server without the helper, every change approved with a code (tests/site-files.py).
 if [ "$(uname -s)" = Linux ]; then

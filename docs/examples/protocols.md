@@ -350,9 +350,11 @@ over HTTP/1.1; over HTTP/2 a header block above it closes the connection. More t
 fields is a `431` whatever their size. A body above the site's `max_body_size` (or the server's,
 for a site without one) gets `413`: when the client declares its length, before the application
 sees anything; when it sends the body in chunks without a length, as soon as the body passes
-the limit (over HTTP/1.1 the connection then closes). The error log names the site, the size,
-the client and the limit (`... refused with 413: its max_body_size is 200 MB ...`). On a site
-with its own PHP pool, the same value becomes the pool's `upload_max_filesize` and
+the limit (over HTTP/1.1 the connection then closes). On a location with
+`request_buffering = false` the application has the first part by then, and its connection is
+closed before the end of the body: an upload cut short, not a whole one. The error log names the
+site, the size, the client and the limit (`... refused with 413: its max_body_size is 200 MB ...`).
+On a site with its own PHP pool, the same value becomes the pool's `upload_max_filesize` and
 `post_max_size`, so PHP does not refuse what agensio let through. Over HTTP/2 and HTTP/3 the
 upload windows follow the limit too.
 

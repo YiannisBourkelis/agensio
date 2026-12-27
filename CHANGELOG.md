@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0-alpha.174 (unreleased)
+
+- **A too large upload gets its `413` over HTTP/2 and HTTP/3 too, and the application is not blamed for it.** This is
+  about an upload that does not say its size and passes `max_body_size` on its way, mostly on a location with
+  `request_buffering = false`, where the application is given the upload as it arrives (the default is `true`). Over
+  HTTP/1.1 it was right. Over HTTP/2 the visitor could get `502`, as if the application had failed; over HTTP/3 the
+  visitor got the `413` but the access log had `502`. The error log said that the application had closed the connection,
+  and with a list in `upstream` three such uploads in a row took a healthy member out for ten seconds. Now the
+  connection to the application is closed first, without the end of the upload, and then the visitor gets `413`, which
+  is also what the access log has.
+- **An upload cut at the limit no longer looks whole to the application over HTTP/2.** When the `413` had to wait,
+  behind a large download on the same connection, the application was given the first part of the upload as if it were
+  all of it, and the visitor got the application's answer (`200`) in place of the `413`. The same happened, with the
+  default settings too, while the password of a `[[site.auth]]` path was being checked. Found while fixing the entry
+  above; both are fixed together.
+
 ## 0.1.0-alpha.173 (2026-12-27)
 
 - **Security: a `Host` that is not a name and a port is refused.** `Host: shop.example.com:@evil.example` was served by
