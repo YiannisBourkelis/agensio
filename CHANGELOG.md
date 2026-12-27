@@ -48,6 +48,10 @@
   `a request body of 29.3 KB from 127.0.0.1 refused with 413`. Now this line and the one for an unknown method (`405`)
   have the address the access log has. A site that does not trust the proxy still gets the proxy's address, and a path
   in `access_log_exclude_paths` still `-`.
+- **Two corrections in the manual** (the test VPS's report on alpha.172, F2 and F4), `docs/configuration.md` section 8,
+  no change in the server. The line of a request without a `Host` over HTTP/1.1 has the visitor's address behind a
+  trusted proxy, not the proxy's. And a request head over `max_header_size` over HTTP/2 closes the connection and has no
+  line in the access log; the error log has one at level `info`.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 

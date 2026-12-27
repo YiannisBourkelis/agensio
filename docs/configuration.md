@@ -2254,8 +2254,16 @@ www.example.com:443 203.0.113.7 - - [26/Dec/2026:18:46:27 +0200] "GET /shop HTTP
 
 What could not be read is written `-`: the second line's request had an address with a `#` and a host that is not a
 name. The line goes to the log of the site its host names, or to the listener's default site's when no host could be
-read. Its client is the connection's peer: a malformed head is not believed about its `X-Forwarded-For`; that of a
-`413` is whole and is. Until 0.1.0-alpha.172 HTTP/2 wrote no line for a malformed request, such a line went to the
+read. Behind a proxy in `trusted_proxies` it has the visitor's address where the whole head could be read: a `413`, a
+request without a `Host` over HTTP/1.1, an address that leaves the root (`/../x`). A head that does not parse, or has
+too many fields, is not believed about its `X-Forwarded-For`: its line has the proxy's address.
+
+A head over `max_header_size` is a `431` with a line over HTTP/1.1 and HTTP/3; over HTTP/3 the line is `"-" 431` for
+the default site when the head was too large to be decoded at all. Over HTTP/2 the server closes the connection
+(`ENHANCE_YOUR_CALM`; RFC 9113 10.5.1 leaves that to the server) and the access log has no line: the error log has one,
+at level `info`.
+
+Until 0.1.0-alpha.172 HTTP/2 wrote no line for a malformed request, such a line went to the
 default site's log whatever the host, and behind a trusted proxy it named the client of the request before it on
 the same connection. Until 0.1.0-alpha.173 the `400` and `431` of HTTP/2 and HTTP/3 still went to the default site's
 log, as `"-"`.
