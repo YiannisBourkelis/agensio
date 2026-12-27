@@ -22,16 +22,23 @@ each connection and records every request line it parses.
 - short-streamed: POST /stream announcing 100 bytes, DATA of 10 and the FIN; reset with H3_MESSAGE_ERROR
   at once (the origin, holding a head that announced 100, would otherwise wait for the rest, and the
   client for proxy.read_timeout).
+- excess-password: excess-buffered to a path of [[site.auth]], found while the request's password is being
+  verified, by a client that has not acknowledged the reset when the password is known: nothing reaches the
+  origin (until 0.1.0-alpha.174 the request was passed on then, without its body).
+- cancelled-password: the first 14 of 100 bytes to the same path, then the client's RESET_STREAM, while the
+  password is being verified: nothing reaches the origin (until 0.1.0-alpha.174 it was given the 14 bytes as
+  a whole body).
 - exact: the declared length in two DATA frames, to either location: 200, the origin given the body.
 - no-length: a body without content-length: 200, the origin given its 12 bytes.
-Every row then asks for / on the same connection: a stream error, never the connection's. The four resets
-each have an info line in the error log with the client, the request and the reason (none until
+Every row then asks for / on the same connection: a stream error, never the connection's. The five malformed
+ones each have an info line in the error log with the client, the request and the reason (none until
 0.1.0-alpha.171: the test VPS's report on alpha.170, F2).
 
 usage: python3 tests/h3-content-length.py BINARY [--rows a,b]
 Requires aioquic and openssl. Exit 1 on any failed row.
 """
 import argparse
+import base64
 from contextlib import contextmanager
 from pathlib import Path
 import selectors
@@ -123,6 +130,11 @@ def server(binary):
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                         "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", str(root / "key.pem"),
                         "-out", str(root / "cert.pem")], check=True, capture_output=True)
+        # A hash that takes about 0.2 s to check: what the client sends meanwhile arrives first.
+        (root / "users").write_text("".join(
+            subprocess.run([binary, "passwd", "--method", "sha512", "--cost", "500000", user], input="secret\n",
+                           check=True, capture_output=True, text=True).stdout for user in ("ada", "bob")))
+        (root / "users").chmod(0o600)
         origin = OriginServer(("127.0.0.1", 0), Origin)
         threading.Thread(target=origin.serve_forever, daemon=True).start()
         upstream = f"http://127.0.0.1:{origin.server_address[1]}"
@@ -134,7 +146,8 @@ def server(binary):
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{root}/www"\n'
             f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
             f'[[site.location]]\npath = "/upload"\nupstream = "{upstream}"\n'
-            f'[[site.location]]\npath = "/stream"\nupstream = "{upstream}"\nproxy = {{ request_buffering = false }}\n')
+            f'[[site.location]]\npath = "/stream"\nupstream = "{upstream}"\nproxy = {{ request_buffering = false }}\n'
+            f'[[site.auth]]\npath = "/upload/private"\nusers = "{root}/users"\nrealm = "test"\n')
         global error_log
         error_log = root / "server.log"
         with error_log.open("w+") as log:
@@ -214,6 +227,12 @@ class Client:
                     if t is not None and self.now() >= t:
                         self.quic.handle_timer(self.now())
 
+    def flush_silent(self, seconds):
+        """Sends what waits and takes nothing for `seconds`: the server's frames stay unacknowledged."""
+        for data, addr in self.quic.datagrams_to_send(self.now()):
+            self.sock.sendto(data, addr)
+        time.sleep(seconds)
+
     def connect(self):
         self.quic.connect(self.server, self.now())
         return self.pump(5.0, lambda: any(isinstance(e, qe.HandshakeCompleted) for e in self.events))
@@ -275,13 +294,15 @@ def serves_on(c):
     return None
 
 
-def malformed(c, path, length, frames, end_stream=True, timeout=5.0):
+def malformed(c, path, length, frames, end_stream=True, timeout=5.0, extra=(), silent=0.0):
     """Sends a POST announcing `length` with `frames` as its DATA frames; the outcome, and what the origin
-    parsed meanwhile (given a moment for anything forwarded to arrive)."""
+    parsed meanwhile (given a moment for anything forwarded to arrive). `silent`: flush_silent's seconds."""
     before = len(origin_seen())
-    sid = c.open("POST", path, [(b"content-length", str(length).encode())])
+    sid = c.open("POST", path, [(b"content-length", str(length).encode()), *extra])
     for i, frame in enumerate(frames):
         c.h3.send_data(sid, frame, end_stream=end_stream and i == len(frames) - 1)
+    if silent:
+        c.flush_silent(silent)
     got = c.outcome(sid, timeout)
     c.pump(0.5)
     return got, origin_seen()[before:]
@@ -313,6 +334,30 @@ def row_excess_streamed(c):
 def row_excess_buffered(c):
     got, parsed = malformed(c, "/upload", 5, [b"hello" + bytes(35)])
     return expect_message_error(c, got, parsed, lambda line: True, "POST /upload", "more DATA than content-length")
+
+
+def login(user):
+    """A user of one row alone: a password verified once is remembered."""
+    return b"authorization", b"Basic " + base64.b64encode(user + b":secret")
+
+
+def row_excess_password(c):
+    got, parsed = malformed(c, "/upload/private", 5, [b"hello" + bytes(35)], extra=[login(b"ada")], silent=0.6)
+    return expect_message_error(c, got, parsed, lambda line: True, "POST /upload/private", "more DATA than content-length")
+
+
+def row_cancelled_password(c):
+    before = len(origin_seen())
+    sid = c.open("POST", "/upload/private", [(b"content-length", b"100"), login(b"bob")])
+    c.h3.send_data(sid, b"the first part", end_stream=False)
+    c.pump(0)
+    c.quic.reset_stream(sid, 0x10C)  # H3_REQUEST_CANCELLED
+    c.flush_silent(0.6)
+    c.pump(0.5)
+    if parsed := origin_seen()[before:]:
+        return False, f"the origin was given {parsed}"
+    problem = serves_on(c)
+    return (False, problem) if problem else (True, "nothing of it reached the origin, the connection serves on")
 
 
 def row_short_buffered(c):
@@ -356,6 +401,8 @@ def row_no_length(c):
 ROWS = [
     ("excess-streamed", row_excess_streamed),
     ("excess-buffered", row_excess_buffered),
+    ("excess-password", row_excess_password),
+    ("cancelled-password", row_cancelled_password),
     ("short-buffered", row_short_buffered),
     ("short-streamed", row_short_streamed),
     ("exact", row_exact),
@@ -384,7 +431,7 @@ def main():
                 ok, msg = False, f"exception: {e!r}"
             finally:
                 c.close()
-            print(f"{'ok  ' if ok else 'FAIL'} {name:16} {msg}", flush=True)
+            print(f"{'ok  ' if ok else 'FAIL'} {name:18} {msg}", flush=True)
             failed += not ok
     print(f"{failed} row(s) failed" if failed else "all rows passed", flush=True)
     raise SystemExit(1 if failed else 0)

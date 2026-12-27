@@ -670,6 +670,10 @@ private:
                 auto self = this->shared_from_this();
                 dispatcher_.start_auth(ws, worker_.ctx, [self, sp, gen](AuthState::Result result) {
                     if (sp->gen != gen || self->closed_) return;  // reset or closed meanwhile
+                    // Reset meanwhile, the client's acknowledgement still to come: malformed, which an
+                    // intermediary MUST NOT forward (RFC 9114 4.1.2), or cancelled by the client (4.1.1),
+                    // whose body would look whole to the application (tests/h3-content-length.py).
+                    if (sp->q.reset_due || sp->q.reset_sent) return;
                     sp->stream.auth.result = result;
                     self->dispatch(*sp);
                     self->flush_if_outside();

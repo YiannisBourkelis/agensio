@@ -4267,7 +4267,7 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
     # forwarded (RFC 9114 4.1.2): before 0.1.0-alpha.158 an origin behind a streamed request body read
     # the bytes past the declared length as a request of its own.
     python3 tests/h3-content-length.py "$BIN" > bench/tmp/h3-content-length.log 2>&1
-    check "$p content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed; the declared length in two frames, and a body without one, answered" \
+    check "$p content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed, nor of one found so, or cancelled, while its password is verified; the declared length in two frames, and a body without one, answered" \
       "all rows passed" "$(tail -1 bench/tmp/h3-content-length.log)"
     grep FAIL bench/tmp/h3-content-length.log || true
     # An upload that stops arriving is answered 408 after body_timeout (RFC 9114 4.1.1), as HTTP/1.1

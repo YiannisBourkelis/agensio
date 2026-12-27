@@ -15,6 +15,12 @@
   all of it, and the visitor got the application's answer (`200`) in place of the `413`. The same happened, with the
   default settings too, while the password of a `[[site.auth]]` path was being checked. Found while fixing the entry
   above; both are fixed together.
+- **A request cancelled over HTTP/3 while its password is being checked no longer reaches the application.** When a
+  visitor cancelled an upload to a `[[site.auth]]` path in the moment the password was being checked, the application
+  could be given the part that had arrived as if it were the whole upload. The same for a request with more body than
+  its `Content-Length` says: it was refused, as RFC 9114 4.1.2 asks, and the application was asked all the same,
+  without the body. Only with the right user and password, and with the default settings. HTTP/1.1 and HTTP/2 were
+  right. Found while fixing the entries above.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 
