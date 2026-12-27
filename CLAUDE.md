@@ -130,6 +130,11 @@ plugin's filters, with a README mapping each to `src/control/protection.*` and
   beside the TOML. `tests/examples.sh` (run by the integration suite) loads every recipe with
   `agensio -t` and checks its `ctl` lines, MCP names and links, so a recipe that stops working
   fails the suite.
+- **Every security finding of agensio's own is a row of `docs/security-findings.md`** (the owner, 2026-12-28), under the
+  kind of mistake it was, added in the commit that fixes it: the version, what could happen in plain words, how it was
+  found; no request that shows it, and nothing of a finding that is not fixed yet. Read its first table before building
+  what touches a request's reading, an exchange's end, a thread, root's work or the control plane: each kind has its
+  rule there, and what guards it. Ask of a fix "where else", over the three protocols first.
 - **Third-party bugs are tracked in `docs/third-party-bugs.md`**: a change that works around a bug
   in code agensio does not own (php-fpm, OpenSSL, Asio, the kernel, a hosted application) adds its
   entry there in the same commit: the upstream links and status with the date checked, how it

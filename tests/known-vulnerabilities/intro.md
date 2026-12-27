@@ -23,3 +23,5 @@ tests/outside/run.sh http11probe               # an outside tool: http11probe, h
 A check is good for the version it was made in. Checking an entry again in a later version adds a line, so the
 versions it was checked in all stay on the page. The work stops at the first finding, which is reviewed with the
 owner before anything else is checked.
+
+What agensio itself had, by the kind of mistake, is in [security-findings.md](security-findings.md).

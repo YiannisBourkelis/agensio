@@ -24,6 +24,8 @@ A check is good for the version it was made in. Checking an entry again in a lat
 versions it was checked in all stay on the page. The work stops at the first finding, which is reviewed with the
 owner before anything else is checked.
 
+What agensio itself had, by the kind of mistake, is in [security-findings.md](security-findings.md).
+
 ## Where it stands
 
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |

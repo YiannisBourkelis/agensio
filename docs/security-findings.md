@@ -1,0 +1,281 @@
+# Security findings in agensio, and what they have in common
+
+Every security mistake found in agensio and fixed, by the kind of mistake it was. One mistake is a bug; the same
+kind for the fifth time is a pattern, and a pattern can be guarded against before the sixth. So this page is read
+before something new is built (which kinds does it touch, what is their rule), and written after something is
+fixed (one row).
+
+Its two neighbours: [known-vulnerabilities.md](known-vulnerabilities.md) is the mistakes other web servers
+published and whether agensio has them, and [security-control-plane.md](security-control-plane.md) is the
+protections of the control plane, row by row. Details of each entry here are in `CHANGELOG.md`, under its version.
+
+## The kinds
+
+| | Kind of mistake | Found so far | The rule |
+|---|---|---|---|
+| A | One address, read in two ways | 14 | Whatever opens, runs, compares or forwards an address takes it from `normalize_target`; an address two programs could read differently is refused or sent cleaned |
+| B | A client believed about itself | 6 | Who a client is comes from its connection, or from a proxy the site trusts, never from a field or a log line it can write |
+| C | A file sent or run that the site keeps closed | 11 | What is never answered is said in one place, `refuse`; a script is run or it is 404, never sent as text |
+| D | Memory used after it was given back | 14 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
+| E | One request's data in another request | 6 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy |
+| F | Two threads, one piece of data | 5 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic |
+| G | No limit on what one client can hold | 19 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
+| H | Steps inside steps, without a bound | 3 | A step that can finish at once goes through `bind_inline`; a walk keeps its own list instead of calling itself |
+| I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
+| J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
+| K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
+| L | Root led by what an account can change | 5 | Below a directory an account owns, root walks without following links and changes by descriptor |
+| M | The control plane does more than was agreed | 10 | What waits for a person's code is decided by what the change can do, not by what the request says of itself |
+
+110 in all.
+
+## What they have in common
+
+**Most of the dangerous ones happen when something ends.** A client leaves, a stream is reset, an upload passes its
+limit, a configuration is replaced, the server stops. Eleven of the fourteen in D are such a moment, and so are E3 and
+the places in G that were never given back. Every test and every benchmark walks the normal way through a request; an
+end in the middle of something is walked only by a test written for it.
+
+**A limit is built for one protocol and missing in the next.** HTTP/1.1 had the rule and HTTP/2 or HTTP/3 did not:
+G5, G6, G12, G19, K3, K4, K6 and K10. The protocols share what comes after a request is read, not how it is
+read, so whatever is checked while reading has to be asked three times.
+
+**A kind comes back in a new spelling.** A has come back in release after release, each time for one more way to write an address,
+because the next program to read it (PHP, Tomcat, a file system, fail2ban) has rules of its own. The fixes that
+ended a whole family are the ones that removed the second reading: one function, one split, a refusal.
+
+**No length or number in a request has been found so far to lead the server past a buffer**, by the reviews, the
+sanitizers or the fuzzers (the one read past a buffer, D1, came from a buffer changed under the loop that read it). The
+parsers are where the fuzzers work; what was found lies between the parsers, in who owns what and for how long.
+
+**Other servers have the same shape.** Of the twenty vulnerabilities Apache httpd and nginx published on 2026-12-09,
+ten are memory used after it was given back or two threads on one piece of data (D and F), three are a client
+certificate asked for that another way in steps around (A, C), and three are a wrong length or end of a text. Of Caddy's
+seven advisories of 2026-12-24, agensio had three (one each of A, B and G).
+
+## How they were found
+
+| Way | What it finds best |
+|---|---|
+| **reading** the code on purpose, a review or an audit | D, F, G: the memory-safety review of 2026-11-19 alone gave more than thirty rows here |
+| **test server**: an installed release, tried by somebody who did not write it | A, C, L, M: what a site's administrator meets |
+| **while working** on something beside it | the second case of a mistake just fixed; so a fix ends with the question "where else" |
+| **tool**: a sanitizer, a fuzzer, an outside tester | D when a test walks the right end; F under ThreadSanitizer |
+| **another server's** published vulnerability, asked of agensio | A, B, G: mistakes nobody here had thought of |
+| **incident** on a live host | I: once |
+
+A dash in the lists below means the changelog does not say.
+
+## What guards each kind today, and what does not
+
+| | Guard | Not guarded |
+|---|---|---|
+| A | `tests/path-spellings.py` (300,000 spellings, read as four kinds of application read them), `test_path`, `fuzz_path`, `tests/pseudo-header-bytes.py` | an application whose reading nobody has written down yet |
+| B | `test_fcgi_http_params`, `fuzz_fields`, the proxy rows of `tests/integration.sh` | |
+| C | the spelling table the integration suite plants under every preset, the notices of `agensio -t` | |
+| D | the integration suite on the sanitizer build, `tests/upload-cut.py`, `tests/abandoned-requests.py`, `tests/timeout-regressions.py`, `tests/other-servers-flaws.py`, `fuzz_h2_conn`, `fuzz_quic_conn`, `scripts/asan-root-check.sh` | the server's own stop, under work; the HTTP/1.1 and HTTP/3 connections have no fuzzer of their own |
+| E | rows in `tests/h2-streamed-bodies.py`, `tests/integration.sh`, `tests/provision.sh` | nothing looks for it in general: each row holds one case |
+| F | `scripts/tsan-check.sh`, by hand before a tag that touched what threads share | |
+| G | `tests/h3-attacks.py`, `tests/timeout-regressions.py`, `tests/h3-body-timeout.py`, `tests/h3-body-credit.py` | no list of every limit against every protocol |
+| H | `tests/tls-small-records.py`, one bound in `core/inline_steps.hpp` | |
+| I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
+| J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
+| K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
+| L | `tests/pools.sh`, `tests/provision.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
+| M | `tests/control.sh`, `tests/files.sh` | |
+
+What would close the most, in this order. These are proposals; nothing of them is built or decided:
+
+1. **Stop and reload in the middle of everything**, on the sanitizer build: downloads, uploads, WebSockets, slow
+   applications and control commands at work, then a stop or a reload at a random moment, a few hundred times. It
+   asks D, E and F at the moment where most of their rows happened.
+2. **One table of every limit and check against the three protocols**, and one test that sends the same request over
+   each and expects the same answer. It would have shown the eight rows named above at once.
+3. **A fuzzer for the HTTP/1.1 and one for the HTTP/3 connection**, as HTTP/2 and QUIC have: the client's bytes, its
+   leaving and the clock in any order.
+
+## Adding a row
+
+A security fix adds its row in the same commit: the next number of its kind, the first version that has the fix,
+what could happen in plain words, how it was found. No request that shows it: the test is in `tests/`. The kind's
+number in the first table goes up with it. A finding that is not fixed yet is not written here. When no kind fits,
+that is worth a new one.
+
+## The findings
+
+### A. One address, read in two ways
+
+A rule judged one reading of an address; the file system, a script or an application answered another.
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| A1 | alpha.16 | `x.PHP` and `x.php.` below a closed directory were sent as text | test server |
+| A2 | alpha.45 | The login jail counted one spelling of a login page of at least twelve | test server |
+| A3 | alpha.46 | A slash written `%2F` reached a script past the login jail | test server |
+| A4 | alpha.55 | An address rule on an index file did not hold at its directory | while working |
+| A5 | alpha.59 | A rule on `/wp-login.php` alone did not hold for `/wp-login.php/x`, the same script (Caddy's CVE-2026-27590 and CVE-2026-45135 are its relatives) | test server |
+| A6 | alpha.130 | A login could be left out of the access log, and so of the jail, by its `/index.php` form | test server |
+| A7 | alpha.131 | The login jail missed `/index.php/` with something behind it | test server |
+| A8 | alpha.170 | An address with `..` left the folder of the application that `upstream` names | while working |
+| A9 | alpha.170 | An address with `..` went to an application as sent, where the rules had judged the cleaned one | while working |
+| A10 | alpha.170 | An address with a `#` was one path for the rules and another for the application | while working |
+| A11 | alpha.170 | A backslash in a path, a slash to some applications | while working |
+| A12 | alpha.173 | A `Host` with something behind the port chose the site by its first part and gave the application all of it | tool (Http11Probe) |
+| A13 | alpha.174 | `Host` brackets around something that is no IPv6 address were accepted | test server |
+| A14 | alpha.174 | `..;` is a folder up for Tomcat and was a name for the rules (Caddy's GHSA-78xx-29qj-496p asked of agensio) | another server's |
+
+### B. A client believed about itself
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| B1 | alpha.50 | Any account on the host could write log lines that had an address banned | test server |
+| B2 | alpha.52 | With several `X-Forwarded-For` lines, the client's own was believed | - |
+| B3 | alpha.73 | A client chose the address an application saw, through `X-Real-IP` and the fields of CDNs | reading |
+| B4 | alpha.73 | A trusted proxy could be banned for the whole host by the logins that came through it | - |
+| B5 | alpha.74 | The same as B3 by a name with `_`, which Ruby's servers read as `-` | - |
+| B6 | alpha.173 | The same by a name with a dot, which PHP reads as `_` (Caddy's GHSA-mwj6-mfrc-8vvq asked of agensio) | another server's |
+
+### C. A file sent or run that the site keeps closed
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| C1 | alpha.18 | `.inc` files and editor backups of scripts were sent as text on WordPress | test server |
+| C2 | alpha.53 | Any `.php` of a Drupal site ran, not only those Drupal opens | - |
+| C3 | alpha.54 | A directory answered its `index.php` as text where the preset refuses it by name | while working |
+| C4 | alpha.161 | A directory closed with `handler = "deny"` still ran the scripts in it | while working |
+| C5 | alpha.163 | A location that says only its path took away what the preset refuses there | test server |
+| C6 | alpha.163 | Below a location the site wrote, a `.php` the preset does not run was sent as text | - |
+| C7 | alpha.163 | Drupal's `vendor/` was open where it lies below the served folder, and lists every package | - |
+| C8 | alpha.164 | Next.js on a Node site listened on every address, past the site's rules | - |
+| C9 | alpha.165 | A `.php` location without its `handler` line sent every script as text | reading |
+| C10 | alpha.165 | On a hand-written site, a `.php` that no location runs was sent as text | reading |
+| C11 | alpha.165 | What a preset refuses (logs, database dumps) was open below a location the site wrote | test server |
+
+### D. Memory used after it was given back
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| D1 | alpha.20 | HTTP/2: reading went on past the buffer after the connection had failed | tool (sanitizer) |
+| D2 | alpha.21 | A streamed answer that ended short freed the exchange that was writing it | tool (sanitizer) |
+| D3 | alpha.58 | Two timers outlived what they belong to, at every stop with the root helper | tool (sanitizer) |
+| D4 | alpha.93 | The same for the certificate check's timer, at every stop with TLS | tool (sanitizer) |
+| D5 | alpha.142 | A client that left a script's answer while the script worked on could end the server | while working |
+| D6 | alpha.151 | HTTP/1.1: two reads at once from one client, the second into what the first had given up | reading |
+| D7 | alpha.151 | A reload freed the configuration under HTTP/2 and HTTP/3 requests still at work | reading |
+| D8 | alpha.151 | A directory's index was looked up under a name in memory that had moved | reading |
+| D9 | alpha.151 | HTTP/2: a stream reset while it waited for its turn stayed in the writer's list | reading |
+| D10 | alpha.151 | A TLS connection to an application was freed under a step still on its way | reading |
+| D11 | alpha.151 | A TLS step went on after its socket was closed, whose number another socket may have by then | while working |
+| D12 | alpha.152 | Root read the name of a program to run from a list that was gone | tool (sanitizer) |
+| D13 | alpha.158 | HTTP/2: the end of a request's trailers brought a closed stream back | reading |
+| D14 | alpha.173 | An upload that ended early freed the connection to the application while it was written to | while working |
+
+### E. One request's data in another request
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| E1 | alpha.28 | A request was logged in the access log of another site | - |
+| E2 | alpha.151 | HTTP/3: a new connection could take another's place in the table of connections | reading |
+| E3 | alpha.151 | HTTP/2, HTTP/3: the answer to a cancelled form could reach another request | reading |
+| E4 | alpha.151 | A script could be started with the file name of another request | reading |
+| E5 | alpha.151 | A control command could be run as the command another request had named | reading |
+| E6 | alpha.152 | A signal at the wrong moment gave each question to the root helper the answer of the one before | reading |
+
+### F. Two threads, one piece of data
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| F1 | alpha.152 | A reload that adds an address grew the list of listeners while every worker read it | tool (ThreadSanitizer) |
+| F2 | alpha.152 | A reload that adds a log file did the same to the table of logs | reading |
+| F3 | alpha.152 | A file's compressed copy was put in place while workers read the place | reading |
+| F4 | alpha.152 | With one shared listener, a worker's configuration was read by another while it changed | tool (ThreadSanitizer) |
+| F5 | alpha.158 | Accounts were looked up in a record that all threads share, so a role could be another account's | reading |
+
+### G. No limit on what one client can hold
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| G1 | alpha.46 | One long address cost fail2ban seconds of work | test server |
+| G2 | alpha.56 | HTTP/2: the check for stalled streams could go round for ever and stop a worker | reading |
+| G3 | alpha.114 | A WebSocket whose client had stopped reading was held for ever | incident |
+| G4 | alpha.116 | HTTP/2: a byte now and then held a connection for ever | reading |
+| G5 | alpha.116 | HTTP/3: the same for a handshake that never ends | reading |
+| G6 | alpha.116 | HTTP/3 connections were not counted against the ceiling | reading |
+| G7 | alpha.116 | HTTP/2: a client that reads nothing but goes on sending was never closed | reading |
+| G8 | alpha.140 | Leaving a streamed answer kept its place at the application taken | tool (fuzzer) |
+| G9 | alpha.143 | HTTP/3: large files held 8 MB a connection, past their end | test server |
+| G10 | alpha.150 | A script that sends more than it announced kept its place at the application | while working |
+| G11 | alpha.151 | HTTP/2: the list of streams waiting for their turn grew with every read | while working |
+| G12 | alpha.152 | HTTP/3: header lines refused as too large were kept as they went on coming | reading |
+| G13 | alpha.152 | HTTP/3: handshake data that nobody reads was kept without a bound | reading |
+| G14 | alpha.152 | HTTP/3: a client that acknowledges nothing made the list of sent packets grow | reading |
+| G15 | alpha.152 | HTTP/3: a stream kept all it had received while one byte of it was unread | reading |
+| G16 | alpha.152 | An archive could keep the installer reading one record for ever | reading |
+| G17 | alpha.158 | HTTP/2: answers to a client's control frames piled up behind a write it does not take | reading |
+| G18 | alpha.158 | A download or a certificate order waited for ever for a server that says nothing | reading |
+| G19 | alpha.173 | HTTP/3: an upload that stops was waited for without a limit (Caddy's GHSA-vcm3-56cf-hwwg asked of agensio) | another server's |
+
+### H. Steps inside steps, without a bound
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| H1 | alpha.151 | A body in very small TLS records ended the server | reading |
+| H2 | alpha.158 | A very deep folder of a deleted site ended the root helper | reading |
+| H3 | alpha.169 | The same as H1 in four more places: a busy WebSocket or a very large upload could end the server too | while working |
+
+### I. A call that waits, on a worker
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| I1 | alpha.48 | One phone that lost its network stopped every site for fifteen minutes | incident |
+| I2 | alpha.152 | A special file a site's account can make in its own folder stopped a worker when it was asked for | reading |
+
+### J. An error nobody catches, and the server ends
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| J1 | alpha.140 | A socket path that is too long loaded, and the first request to it ended the server | - |
+| J2 | alpha.158 | Any request to a certain kind of PHP location (`alias` with `.php/` in its path) ended the server | reading |
+| J3 | alpha.158 | Four read commands of the control plane ended it on odd values | reading |
+| J4 | alpha.158 | A control command whose thread fails, or cannot be made, ended it | reading |
+| J5 | alpha.158 | So did a certificate order | reading |
+
+### K. Text that steps out of its field
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| K1 | alpha.108 | A message with a line break was several entries of the error log | test server |
+| K2 | alpha.133 | A file's name could write lines of its own into the text a person approves | test server |
+| K3 | alpha.146 | HTTP/2, HTTP/3: a line break in an address became a line of its own for the application | reading |
+| K4 | alpha.147 | HTTP/2, HTTP/3: control characters HTTP/1.1 refuses reached the application | test server |
+| K5 | alpha.150 | An answer with two ways to say its length, or an empty one, was passed on cut or as whole | test server |
+| K6 | alpha.158 | HTTP/3: a body longer or shorter than it says was passed on | reading |
+| K7 | alpha.158 | A site's PHP limits could add lines to a file that root loads | reading |
+| K8 | alpha.158 | A reason with a line break added entries to the audit log | reading |
+| K9 | alpha.158 | A name given to a tool could add fields to the tool's own request | reading |
+| K10 | alpha.174 | HTTP/2: an upload cut at the limit looked whole to the application | while working |
+
+### L. Root led by what an account can change
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| L1 | alpha.95 | Files that root loads were written with whatever permissions the shell gave them | test server |
+| L2 | alpha.129 | At a start, root opened logs through links | while working |
+| L3 | alpha.152 | At a reload, root changed the owner of a folder behind a link that a site's account had put there | reading |
+| L4 | alpha.156 | A site could be given the server's own account | test server |
+| L5 | alpha.156 | A site without an account ran its tasks as the server's | test server |
+
+### M. The control plane does more than was agreed
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| M1 | alpha.64 | After a restart, another file could have a site's name | test server |
+| M2 | alpha.120 | An agent's word that a person had confirmed was believed | reading |
+| M3 | alpha.125 | The preview of a change showed the fingerprint of a file of passwords | test server |
+| M4 | alpha.126 | A trial run of some commands did the change, without approval | - |
+| M5 | alpha.128 | An approved secret went to whichever administrator asked first | test server |
+| M6 | alpha.133 | An approval's text said that no PHP file was there where nobody had looked | test server |
+| M7 | alpha.133 | A static site over PHP files, which sends them as text, needed no approval | test server |
+| M8 | alpha.136 | The same where the check for such files stopped early | test server |
+| M9 | alpha.167 | A redirect to another domain went through as the site's own, by an alias | while working |
+| M10 | alpha.167 | The same the other way round, by a new site with the old name as its alias | while working |
