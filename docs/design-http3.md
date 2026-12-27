@@ -767,7 +767,10 @@ H3_MESSAGE_ERROR (RFC 9114 4.1.2: each DATA frame judged at its header, so no by
 stream's end once every byte was read; an exchange in flight is ended as for a cancel. Until 0.1.0-alpha.158 this sentence was
 not true of the code: nothing compared them, and an origin behind `request_buffering = false` parsed the bytes past the
 length as a request of its own, the memory-safety review's N6); trailers (a second HEADERS after DATA) are decoded, to keep the QPACK
-state in step, and discarded, as HTTP/2 does. A body the handler did not read is
+state in step, and discarded, as HTTP/2 does, those too that come after the answer, or wait for the encoder
+stream while it is made (`tests/h3-field-sections.py`; until 0.1.0-alpha.174 the answer's head was put together
+in the memory the trailers are collected in, and they were decoded with what it left there: a valid request ended
+the connection with QPACK_DECOMPRESSION_FAILED). A body the handler did not read is
 discarded up to 64 KB, then STOP_SENDING(H3_NO_ERROR), the HTTP/2 rule, and nothing more of
 it is read (`Http3Connection::stop_reading`; the 431 and 400 answers and a cancelled answer
 stop reading the same way): what the client sends until its FIN or the RESET_STREAM the

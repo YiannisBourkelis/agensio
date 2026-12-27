@@ -797,12 +797,12 @@ private:
             if (r.vary) qpack::append_indexed(sec, 59);  // vary: accept-encoding
             sec.append(r.prebuilt_h3);
         } else if (!r.prebuilt_headers.empty()) {
-            encode_text_block(sec, r.prebuilt_headers, s.section);
+            encode_text_block(sec, r.prebuilt_headers, head_scratch_);
         }
         if (const HeaderSet* rules = response_fields::pending(s.stream))  // the site's response_headers
-            response_fields::apply(s.stream, *rules, [&](std::string_view name, std::string_view value) { append_lower(sec, name, value, s.section); });
+            response_fields::apply(s.stream, *rules, [&](std::string_view name, std::string_view value) { append_lower(sec, name, value, head_scratch_); });
         else
-            for (const HeaderField& f : r.headers) append_lower(sec, f.name, f.value, s.section);
+            for (const HeaderField& f : r.headers) append_lower(sec, f.name, f.value, head_scratch_);
         if (const StreamBody* source = source_of(r)) {  // a streamed body's length, when its source declared one (as HTTP/2)
             s.source_sized = source->length(s.source_remaining);
             if (s.source_sized) {
@@ -811,7 +811,7 @@ private:
                 qpack::append_field(sec, "content-length", std::string_view(digits, static_cast<std::size_t>(end - digits)));
             }
         }
-        std::string& px = s.section;  // free at this point: the request's section is long decoded
+        std::string& px = head_scratch_;
         px.clear();
         encoder_.prefix(px);
         out.clear();
@@ -1517,6 +1517,10 @@ private:
     bool ici_due_ = false;            // inserts arrived that no section acknowledged yet
     bool decoder_dirty_ = false;      // the decoder stream has new bytes to send
     std::string decode_scratch_;
+    // build_head's. Never the stream's section, which it was until 0.1.0-alpha.174: an answer may be made before
+    // the request's trailers have come, or while they wait for the encoder stream (RFC 9114 4.1, RFC 9204 2.2.1),
+    // and they were then decoded together with what the answer had left there (tests/h3-field-sections.py).
+    std::string head_scratch_;
     std::string remote_;
     AuthMemo auth_memo_;  // [[site.auth]] (core/stream.hpp)
     std::uint16_t remote_port_ = 0;

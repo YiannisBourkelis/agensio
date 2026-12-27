@@ -28,6 +28,11 @@
   `request_buffering = false`, or a form the visitor cancelled while its password was being checked. After 128 of them
   that connection could ask nothing more until the browser opened a new one. Other visitors were not affected. Now
   such a request ends with its answer. HTTP/1.1 and HTTP/2 were right.
+- **Trailers after the answer no longer end an HTTP/3 connection.** A request may have a few more header lines after its
+  body, its trailers, such as the checksum of an upload. When the server had answered before it read them, for
+  example with a `403` or a `405`, it mixed them up with a part of its own answer, and after a few such requests it
+  closed the whole connection with the error `QPACK error in the trailers`. The request was a valid one (RFC 9114
+  4.1). Browsers send no trailers, and only the connection of the client that sent them was affected. HTTP/2 was right.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 
