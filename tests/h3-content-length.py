@@ -56,26 +56,14 @@ from aioquic.quic import events as qe
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
 
+from ports import free_port
+
 H3_MESSAGE_ERROR = 0x10E
 SMUGGLED = b"GET /smuggled HTTP/1.1\r\nHost: origin\r\n\r\n"
 
 seen = []  # (request line, body) of every request the origin parsed
 seen_lock = threading.Lock()
 error_log = None  # the server's output, its error log among it
-
-
-def free_port():
-    """A port free for both TCP and UDP (the listener takes both)."""
-    while True:
-        with socket.socket() as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            port = tcp.getsockname()[1]
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                try:
-                    udp.bind(("127.0.0.1", port))
-                except OSError:
-                    continue
-            return port
 
 
 def listening(port):

@@ -25,6 +25,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/agensio_tests                 # unit + security regression tests
 tests/integration.sh build/agensio    # live checks over HTTP and HTTPS (generates docroot and cert)
+tests/own-server.sh build/agensio h2-goaway   # one of the tests it runs beside its rows, alone (without a name, all of them)
 cd build && ctest --output-on-failure && cd ..
 ```
 

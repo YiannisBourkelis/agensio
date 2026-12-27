@@ -38,6 +38,8 @@ import time
 
 from aioquic.quic import events as qe
 
+from ports import free_port
+
 spec = importlib.util.spec_from_file_location("credit", Path(__file__).resolve().parent / "h3-body-credit.py")
 credit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(credit)  # its Client: one QUIC connection driven by hand
@@ -88,7 +90,7 @@ def server(binary):
         origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
         origin.daemon_threads = True
         threading.Thread(target=origin.serve_forever, daemon=True).start()
-        port = credit.free_port()
+        port = free_port()
         to = f'upstream = "http://127.0.0.1:{origin.server_address[1]}"\n'
         (root / "agensio.toml").write_text(
             f'[server]\nworkers = 1\nprotocols = ["h1", "h2", "h3"]\nmax_body_size = "16MB"\n'

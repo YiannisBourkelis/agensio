@@ -17,7 +17,7 @@ start() {
   [ -z "${4:-}" ] || touch "$d/ca/hold"
   python3 "$ROOT/tests/acme-ca.py" "$T/ca.pem" "$T/ca.key" "$d/ca" > "$d/ca.port" 2> "$d/ca.err" & echo $! >> "$T/pids"
   for _ in $(seq 1 100); do [ -s "$d/ca.port" ] && break; sleep 0.05; done
-  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  port=$(python3 "$ROOT/tests/ports.py")
   cat > "$d/agensio.toml" <<CFG
 [server]
 workers = 1

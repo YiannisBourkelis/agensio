@@ -16,13 +16,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from ports import free_port
+
 HERE = Path(__file__).resolve().parent
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Server:

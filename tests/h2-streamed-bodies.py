@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+
+from ports import free_port
 """Answers pulled from a source over HTTP/2 (and HTTP/1.1, HTTP/3): whole, in order, and every pull answered.
 
 The test VPS's report on 0.1.0-alpha.138 (F1): answers compressed in pieces arrived corrupt over
@@ -382,12 +384,6 @@ class SlotOrigin(socketserver.BaseRequestHandler):
             pass
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def listening(port):
     with socket.socket() as s:
         s.settimeout(0.1)
@@ -625,8 +621,6 @@ class Server:
                             ("cut", None),
                             ("h3-cut", tls)):
             port = free_port()
-            while port in self.ports.values():
-                port = free_port()
             self.ports[name] = port
             if "slots" in name:
                 sites += f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\n' + slots + (extra or "")
@@ -640,8 +634,6 @@ class Server:
         # An upload streamed to an application that reads it slowly (the request body is not collected
         # first): over HTTP/3 the client keeps the stream's window full the whole time.
         port = free_port()
-        while port in self.ports.values():
-            port = free_port()
         self.ports["h3-upload"] = port
         sites += (f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\n' + tls +
                   f'upstream = "http://127.0.0.1:{self.sink_origin.server_address[1]}"\napp = "proxy"\n'
@@ -680,8 +672,6 @@ class Server:
         big.chmod(0o755)
         for name, extra in (("cgi", ""), ("h3-cgi", tls)):
             self.ports[name] = free_port()
-            while list(self.ports.values()).count(self.ports[name]) > 1:
-                self.ports[name] = free_port()
             sites += (f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.ports[name]}"]\nroot = "{root}/www"\n' + extra +
                       f'[[site.location]]\npath = "/cgi/"\nalias = "{root}/cgi"\ncgi = {{ buffering = false }}\n'
                       f'[[site.location]]\npath = "/cgi-cut/"\nalias = "{root}/cgi"\ncgi = {{ buffering = false, read_timeout = 1 }}\n'

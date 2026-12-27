@@ -4,7 +4,7 @@ aioquic's QUIC connection by hand over its own UDP socket so the suite can do wh
 tool does (update keys, change its port, retire ids, reset streams by the hundred, forge
 packets, send garbage tokens) and assert the server's answer.
 
-Usage: tests/h3-attacks.py BINARY [--retry always|auto] [--port 18443] [--rows a,b,c]
+Usage: tests/h3-attacks.py BINARY [--retry always|auto] [--port N] [--rows a,b,c]
 Each row starts a fresh binary on 127.0.0.1:PORT with the bench docroot and checks its
 stderr for sanitizer reports after bounded shutdown; exit 1 when a row fails.
 handshake-deadline and handshake-authenticated (audit 2.4: fail on alpha.115, pass from
@@ -38,6 +38,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -52,8 +53,11 @@ from aioquic.quic.packet import pull_ack_frame
 from aioquic.quic.packet_builder import QuicPacketBuilder
 from aioquic.tls import Epoch
 
+from ports import free_port
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SERVER = ("127.0.0.1", 18443)
+SERVER = ("127.0.0.1", 18443)  # the port and the directory of a run: main()
+DIR = ""
 LOG = None
 
 
@@ -677,7 +681,7 @@ def half_open_client():
 
 def server_status(args):
     result = subprocess.run([args.binary, "ctl", "status", "--socket",
-                             os.path.join(ROOT, "bench", "tmp", "h3-attacks-control.sock")],
+                             os.path.join(DIR, "control.sock")],
                             check=True, capture_output=True, text=True, timeout=2)
     return json.loads(result.stdout)
 
@@ -1893,11 +1897,10 @@ ROWS = [
 
 
 def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None, slow=False):
-    os.makedirs(os.path.join(ROOT, "bench", "tmp"), exist_ok=True)
-    conf = os.path.join(ROOT, "bench", "tmp", "h3-attacks.toml")
+    conf = os.path.join(DIR, "agensio.toml")
     with open(conf, "w") as f:
         f.write('[server]\nworkers = 1\nprotocols = [%s]\nhttp3 = { retry = "%s" }\n' % ('"h2", "h1", "h3"' if h3 else '"h2", "h1"', retry))
-        f.write('pid_file = "%s/bench/tmp/h3-attacks.pid"\n' % ROOT)
+        f.write('pid_file = "%s/agensio.pid"\n' % DIR)
         if control:
             f.write('idle_timeout = 15\n')
         elif idle:
@@ -1912,8 +1915,7 @@ def write_config(port, retry, h3=True, control=False, ceiling=False, idle=None, 
         if ceiling:
             f.write('[[site]]\nlisten = ["127.0.0.1:%d"]\nroot = "%s/bench/www"\n' % (port + 1, ROOT))
         if control:
-            f.write('[control]\nsocket = "%s/bench/tmp/h3-attacks-control.sock"\n'
-                    'audit = "%s/bench/tmp/h3-attacks-audit.log"\n' % (ROOT, ROOT))
+            f.write('[control]\nsocket = "%s/control.sock"\naudit = "%s/audit.log"\n' % (DIR, DIR))
     return conf
 
 
@@ -1925,7 +1927,7 @@ MEMORY_ROWS = ("oversized-headers", "crypto-after-handshake", "crypto-old-level"
 
 def start_server(binary, port, retry, control=False, ceiling=False, idle=None, slow=False, memory=False):
     conf = write_config(port, retry, control=control, ceiling=ceiling, idle=idle, slow=slow)
-    err = open(os.path.join(ROOT, "bench", "tmp", "h3-attacks.err"), "w")
+    err = open(os.path.join(DIR, "server.err"), "w")
     env = dict(os.environ)
     if memory:
         env["ASAN_OPTIONS"] = env.get("ASAN_OPTIONS", "") + ":detect_stack_use_after_return=0"
@@ -1943,18 +1945,8 @@ def start_server(binary, port, retry, control=False, ceiling=False, idle=None, s
     raise SystemExit("the server did not come up")
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("binary")
-    ap.add_argument("--retry", default="auto", choices=["auto", "always", "never"])
-    ap.add_argument("--port", type=int, default=18443)
-    ap.add_argument("--rows", default="", help="comma-separated rows; handshake-budget is opt-in")
-    args = ap.parse_args()
-    global SERVER
-    SERVER = ("127.0.0.1", args.port)
-    want = set(args.rows.split(",")) if args.rows else None
-    if want and want - {name for name, _ in ROWS}:
-        ap.error("unknown rows: " + ",".join(sorted(want - {name for name, _ in ROWS})))
+def run(args, want):
+    """The rows wanted, one after the other; how many failed."""
     failed = 0
     for name, fn in ROWS:
         if want and name not in want:
@@ -1985,11 +1977,29 @@ def main():
                 except subprocess.TimeoutExpired:
                     p.kill()
                     p.wait(timeout=2)
-        err = open(os.path.join(ROOT, "bench", "tmp", "h3-attacks.err")).read()
+        err = open(os.path.join(DIR, "server.err")).read()
         reports = err.count("Sanitizer") + err.count("runtime error")
         if reports:
             log("FAIL %s sanitizer reports in the server's stderr: %d" % (name, reports))
             failed += 1
+    return failed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("binary")
+    ap.add_argument("--retry", default="auto", choices=["auto", "always", "never"])
+    ap.add_argument("--port", type=int, help="this one and the next; free ones without it")
+    ap.add_argument("--rows", default="", help="comma-separated rows; handshake-budget is opt-in")
+    args = ap.parse_args()
+    global SERVER, DIR
+    args.port = args.port or free_port()
+    SERVER = ("127.0.0.1", args.port)
+    want = set(args.rows.split(",")) if args.rows else None
+    if want and want - {name for name, _ in ROWS}:
+        ap.error("unknown rows: " + ",".join(sorted(want - {name for name, _ in ROWS})))
+    with tempfile.TemporaryDirectory(prefix="agensio-h3-attacks-") as DIR:
+        failed = run(args, want)
     log("%d row(s) failed" % failed if failed else "all rows passed")
     sys.exit(1 if failed else 0)
 

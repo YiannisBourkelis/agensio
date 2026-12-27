@@ -36,6 +36,8 @@ from aioquic.quic.events import StreamReset
 import hpack
 from hyperframe.frame import DataFrame, Frame, GoAwayFrame, HeadersFrame, RstStreamFrame, SettingsFrame
 
+from ports import free_port
+
 spec = importlib.util.spec_from_file_location("sections", Path(__file__).resolve().parent / "h3-field-sections.py")
 sections = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sections)  # an HTTP/3 client that sends its field sections as they are given
@@ -185,7 +187,7 @@ def server(binary):
     with tempfile.TemporaryDirectory(prefix="agensio-trailers-") as directory, socketserver.ThreadingTCPServer(("127.0.0.1", 0), Application) as application:
         application.daemon_threads = True
         threading.Thread(target=application.serve_forever, daemon=True).start()
-        root, port, upstream = Path(directory), credit.free_port(), application.server_address[1]
+        root, port, upstream = Path(directory), free_port(), application.server_address[1]
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
                         "-subj", "/CN=localhost", "-keyout", f"{root}/key.pem", "-out", f"{root}/cert.pem"], check=True, capture_output=True)
         (root / "agensio.toml").write_text(

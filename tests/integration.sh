@@ -17,9 +17,9 @@ printf '<html><body>app shell</body></html>\n' > bench/www/app.html
 mkdir -p bench/tmp/exact/sub; printf '<html><body>sub index</body></html><!-- the exact location -->\n' > bench/tmp/exact/sub/index.html
 
 mkdir -p bench/tmp
-# How long an automatic certificate's order waits (docs/tls.md 2.2; tests/acme-wait.sh, its own servers and CAs): beside the
-# rest of the suite, its row further down.
-tests/acme-wait.sh "$BIN" > bench/tmp/acme-wait.out 2>&1 & ACME_WAIT=$!
+# The tests with a server of their own run beside the rows here; theirs are at the end. In a process group of
+# their own, which the exit below ends with whatever they started.
+set -m; tests/own-server.sh "$BIN" > bench/tmp/own-server.out 2>&1 & OWN=$!; set +m
 # A pattern rule (match = "regex"): Django's form, a plain name and a date that is no hash, written an hour ago (file_settled).
 rm -rf bench/tmp/hashed; mkdir -p bench/tmp/hashed
 for n in app.css app.55e7cbb9ba48.css app.20261219.css; do echo 'body{}' > bench/tmp/hashed/$n; done; touch -d '-1 hour' bench/tmp/hashed/*
@@ -638,7 +638,7 @@ python3 -I tests/tls-origin.py 9131 bench/tmp/certs-wild/cert.pem bench/tmp/cert
 TLSO_PID=$!
 "$BIN" -c bench/tmp/agensio-test.toml >/dev/null 2>bench/tmp/server.err &   # stderr kept: a sanitizer build reports there
 PID=$!
-trap 'kill $PID 2>/dev/null; wait $PID 2>/dev/null; [ -n "$FPM_PID" ] && kill $FPM_PID 2>/dev/null; [ -n "$UP_PID" ] && kill $UP_PID 2>/dev/null; [ -n "$UP2_PID" ] && kill $UP2_PID 2>/dev/null; [ -n "$UP3_PID" ] && kill $UP3_PID 2>/dev/null; kill $TLSO_PID 2>/dev/null; true' EXIT
+trap 'kill -- -$OWN 2>/dev/null; kill $PID 2>/dev/null; wait $PID 2>/dev/null; [ -n "$FPM_PID" ] && kill $FPM_PID 2>/dev/null; [ -n "$UP_PID" ] && kill $UP_PID 2>/dev/null; [ -n "$UP2_PID" ] && kill $UP2_PID 2>/dev/null; [ -n "$UP3_PID" ] && kill $UP3_PID 2>/dev/null; kill $TLSO_PID 2>/dev/null; true' EXIT
 for _ in $(seq 1 50); do nc -z 127.0.0.1 8080 2>/dev/null && nc -z 127.0.0.1 8443 2>/dev/null && break; sleep 0.1; done
 
 fails=0
@@ -676,8 +676,7 @@ copies_check() {  # label url-prefix-of-the-directory directory name-with-extens
   for n in $names; do rm -f "$3/$n"; done
 }
 if command -v sha256sum >/dev/null; then sum() { sha256sum | cut -c1-16; }; else sum() { shasum -a 256 | cut -c1-16; }; fi
-# Debian's netcat-openbsd needs -q to exit after stdin EOF; macOS nc has no -q.
-if nc -h 2>&1 | grep -q -- '-q'; then ncq() { nc -q 1 "$@"; }; else ncq() { nc "$@"; }; fi
+ncq() { python3 tests/ncq.py "$@"; }  # HOST PORT: a request as it stands on stdin, what comes back on stdout
 BIG=$(sum < bench/www/big.bin); CSS=$(sum < bench/www/style.css); IDX=$(sum < bench/www/index.html); IDXLEN=$(stat -c %s bench/www/index.html)
 
 for base in http://127.0.0.1:8080 https://127.0.0.1:8443; do
@@ -1687,27 +1686,6 @@ check "the audit log: the queued change and the approval, by the approver's name
 # application's Gemfile first; the unit is refused for a site without an account of its own.
 check "database_config needs the application first (rt.test); site-unit refuses a site without its own account (rails.test)" "409 yes 409 yes" "$(cpost /v1/sites/rt.test/task '{"task":"database_config","confirm":true,"reason":"t"}') $(grep -q 'Gemfile, which does not exist' bench/tmp/ctl-reply.json && echo yes) $(curl -sS -o bench/tmp/unit.json -w '%{http_code}' --unix-socket $CS http://control/v1/sites/rails.test/unit) $(grep -q 'no account of its own' bench/tmp/unit.json && echo yes)"
 cpost /v1/sites/rails.test/delete '{"confirm":true}' > /dev/null
-# The configuration cookbook (docs/examples.md): every recipe loads with -t, its ctl lines and
-# MCP names exist, its links resolve (tests/examples.sh, which says how).
-check "cookbook: every recipe of docs/examples.md loads and names what exists (tests/examples.sh)" "0" \
-  "$(tests/examples.sh "$BIN" > bench/tmp/examples.out 2>&1; echo $?)"
-# Connections to origins shared by the workers (docs/design-upstream-pool.md; tests/shared-pool.sh, its own server).
-check "shared pool: four workers hold one connection to an origin they ask seldom (tests/shared-pool.sh)" "0" \
-  "$(tests/shared-pool.sh "$BIN" > bench/tmp/shared-pool.out 2>&1; echo $?)"
-# An origin's answer on its way to the client (docs/design-proxy-streaming.md; tests/proxy-streaming.sh, its own server and origin).
-check "proxy answers: every size in every framing, streamed and buffered, over each protocol (tests/proxy-streaming.sh)" "0" \
-  "$(tests/proxy-streaming.sh "$BIN" > bench/tmp/proxy-streaming.out 2>&1; echo $?)"
-# An automatic certificate's order a CA refuses (docs/tls.md 2.2; tests/acme-retry.sh, its own server and a CA that only refuses).
-check "automatic certificates: what an order does when the CA refuses it (tests/acme-retry.sh)" "0" \
-  "$(tests/acme-retry.sh "$BIN" > bench/tmp/acme-retry.out 2>&1; echo $?)"
-wait "$ACME_WAIT"; ACME_WAIT=$?
-check "automatic certificates: a stop ends an order's waits at once, and how long they are is the CA's to say (tests/acme-wait.sh)" "0" "$ACME_WAIT"
-# A path answered as another path (docs/design-rewrite.md; tests/rewrite.sh, its own server, application, scripts and php-fpm).
-check "rewrite rules: what each handler is told, the protections on both paths, the limits, every protocol, a reload (tests/rewrite.sh)" "0" \
-  "$(tests/rewrite.sh "$BIN" > bench/tmp/rewrite.out 2>&1; echo $?)"
-# One broken site file never stops the others (design section 26; tests/isolation.sh, its own server).
-check "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" "0" \
-  "$(tests/isolation.sh "$BIN" > bench/tmp/isolation.out 2>&1; echo $?)"
 check "docs/known-vulnerabilities.md is what its list and its history give" "same" "$(python3 -I scripts/known-vulnerabilities.py verify 2>&1 && echo -n same)"
 check "reference: docs/keys.md is what the binary prints, and the socket serves the table with running values" "same 268 0 restart file" "$(diff -q <("$BIN" keys --markdown) docs/keys.md > /dev/null && echo -n same || echo -n differ; curl -sS --unix-socket $CS http://control/v1/config/reference | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[k for k in d["keys"] if k["key"]=="workers" and k["table"]=="[server]"][0]; print("", len(d["keys"]), w["running"], w["applies"], w["via"])')"
 # The key table in parts: whole it is 113,000 characters, which an MCP host cuts or puts into a file (bench/mcp/questions.md).
@@ -1842,6 +1820,7 @@ check "boundaries: every split of the request line on plain and TLS, 240 keep-al
 # request (and two body reads into one buffer could add their counts past its end). The body must be
 # drained as a body and the next request answered; with a fast first request (no watch) it always was.
 afterbody=$(python3 - <<'PYT'
+from concurrent.futures import ThreadPoolExecutor
 import socket
 def run(ms):
     c = socket.create_connection(("127.0.0.1", 8091)); c.settimeout(3)
@@ -1863,7 +1842,7 @@ def run(ms):
     c.sendall(b"GET /api/json HTTP/1.1\r\nHost: proxy.test\r\n\r\n")
     last = some(1.5); c.close()
     return "ok" if not quiet and last.startswith(b"HTTP/1.1 200 ") else "body-answered=%d next=%s" % (len(quiet), last.split(b"\r\n")[0].decode(errors="replace") or "nothing")
-print("after-slow=%s after-fast=%s" % (run(600), run(5)))
+with ThreadPoolExecutor() as side: print("after-slow=%s after-fast=%s" % tuple(side.map(run, (600, 5))))
 PYT
 )
 check "boundaries: after a slow exchange, a pipelined request's body sent later is drained as a body and the next request answered" "after-slow=ok after-fast=ok" "$afterbody"
@@ -2003,105 +1982,6 @@ sleep 3  # the client reads nothing more: the send buffers fill, the tunnel's ne
 check "a TLS WebSocket client that stops reading (the 2026-10-04 incident): the tunnel's writes wait in the loop instead of sleeping in write(2), a plain request is answered within 3 s meanwhile, and every socket of the server carries O_NONBLOCK" "200 yes all-nonblocking" "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8080/) $(grep -q '^read' bench/tmp/ws/client.log && echo yes) $(bad=0; for f in /proc/$PID/fd/*; do case "$(readlink "$f" 2>/dev/null)" in socket*) grep -qE '^flags:[[:space:]]*[0-7]*[4-7][0-7]{3}$' /proc/$PID/fdinfo/$(basename "$f") || bad=$((bad+1));; esac; done; [ $bad = 0 ] && echo all-nonblocking || echo "$bad blocking")"
 kill $WSC $WSB 2>/dev/null; wait $WSC $WSB 2>/dev/null
 cpost /v1/sites/ws.test/delete '{"confirm":true,"reason":"ws"}' > /dev/null
-# A tunnel write that does not finish within proxy.send_timeout ends the tunnel (the follow-up of
-# the 2026-10-04 incident): before, a client that stopped reading held its connection and the
-# origin's until the kernel gave up, fifteen minutes. A private instance with send_timeout = 2 and an
-# origin with three paths: /flood sends without pause (its client stops reading), /sink never reads
-# (its client sends without pause), /quiet only waits (its client sends four bytes after 5 s): the
-# first two are cut, in each direction (the flood's origin within 10 s, while its client still holds
-# the connection for 14), the quiet one, with nothing waiting to be written, stays.
-mkdir -p bench/tmp/tunnel
-printf '[server]\nworkers = 1\n[log]\naccess = "off"\nerror = "%s/bench/tmp/tunnel/error.log"\nlevel = "info"\n[[site]]\nserver_name = ["tun.test"]\nlisten = ["127.0.0.1:18448"]\napp = "proxy"\nupstream = "http://127.0.0.1:18991"\nproxy = { send_timeout = 2 }\n[[site]]\nserver_name = ["idle.test"]\nlisten = ["127.0.0.1:18449"]\napp = "proxy"\nupstream = "http://127.0.0.1:18991"\nproxy = { tunnel_timeout = 2 }\n' "$ROOT" > bench/tmp/tunnel/agensio.toml
-rm -f bench/tmp/tunnel/error.log
-python3 - > bench/tmp/tunnel/origin.log 2>&1 <<'PYT' &
-import socket, threading, time
-def handle(c):
-    buf = b""
-    while b"\r\n\r\n" not in buf:
-        d = c.recv(4096)
-        if not d: return
-        buf += d
-    path = buf.split(b" ")[1]
-    c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
-    if path == b"/flood":
-        t0 = time.time()
-        try:
-            while True: c.sendall(b"x" * 65536)
-        except OSError:
-            print("flood closed after", "early" if time.time() - t0 < 10 else "late", flush=True)  # its client lets go after 14 s
-    elif path == b"/quiet":
-        while True:
-            d = c.recv(4096)
-            if not d: break
-            print("quiet got", len(d), flush=True)
-    else:
-        time.sleep(60)  # /sink: never reads
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 18991)); s.listen(8)
-while True:
-    c, _ = s.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
-PYT
-TUO=$!
-"$BIN" -c bench/tmp/tunnel/agensio.toml > bench/tmp/tunnel/server.out 2>&1 & TUP=$!
-for _ in $(seq 1 50); do nc -z 127.0.0.1 18448 2>/dev/null && nc -z 127.0.0.1 18991 2>/dev/null && break; sleep 0.1; done
-python3 - > bench/tmp/tunnel/clients.log 2>&1 <<'PYT'
-import socket, threading, time
-def upgrade(path, rcvbuf=None, port=18448, host=b"tun.test"):
-    s = socket.socket()
-    if rcvbuf: s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
-    s.connect(("127.0.0.1", port))
-    s.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: " + host + b"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
-    head = b""
-    while b"\r\n\r\n" not in head:
-        d = s.recv(1)  # byte by byte: nothing past the head is taken
-        if not d: break
-        head += d
-    return s, head.split(b" ")[1] if b" " in head else b"-"
-out = {}
-def flood():  # reads the 101 and stops: the origin's bytes pile up towards it
-    s, code = upgrade(b"/flood", 4096)
-    out["flood"] = code.decode()
-    time.sleep(14)
-def sink():  # sends without pause towards an origin that never reads
-    s, code = upgrade(b"/sink")
-    s.settimeout(0.5)
-    end = time.time() + 14
-    state = "open"
-    while time.time() < end:
-        try:
-            s.send(b"y" * 65536)
-        except socket.timeout:
-            continue
-        except OSError:
-            state = "closed"
-            break
-    out["sink"] = code.decode() + ":" + state
-def quiet():  # nothing either way for 5 s, then four bytes: the tunnel still carries them
-    s, code = upgrade(b"/quiet")
-    time.sleep(5)
-    try:
-        s.sendall(b"ping")
-        out["quiet"] = code.decode() + ":sent"
-    except OSError:
-        out["quiet"] = code.decode() + ":closed"
-    time.sleep(1)
-def idle():  # tunnel_timeout = 2 on its site: nothing moves, so the tunnel ends after 2 s
-    s, code = upgrade(b"/quiet", port=18449, host=b"idle.test")
-    s.settimeout(6)
-    try:
-        out["idle"] = code.decode() + (":closed" if s.recv(16) == b"" else ":data")
-    except socket.timeout:
-        out["idle"] = code.decode() + ":open"
-    except OSError:
-        out["idle"] = code.decode() + ":closed"
-ts = [threading.Thread(target=f) for f in (flood, sink, quiet, idle)]
-for t in ts: t.start()
-for t in ts: t.join()
-print("flood", out.get("flood"), "sink", out.get("sink"), "quiet", out.get("quiet"), "idle", out.get("idle"), flush=True)
-PYT
-check "a tunnel write that does not finish within proxy.send_timeout (2 s) ends the tunnel, toward the client (origin bytes for a client that stopped reading: the origin sees its connection end) and toward the origin (a client's bytes for an origin that never reads), each said in the error log; a quiet tunnel, nothing waiting, still carries bytes after 5 s; tunnel_timeout (2 s) still ends a quiet one" \
-  "flood 101 sink 101:closed quiet 101:sent idle 101:closed|flood closed after early|quiet got 4|yes yes" \
-  "$(cat bench/tmp/tunnel/clients.log)|$(grep -m1 '^flood closed' bench/tmp/tunnel/origin.log)|$(grep -m1 '^quiet got' bench/tmp/tunnel/origin.log)|$(grep -q 'the client took nothing for 2 s, a write of [0-9]* bytes waiting' bench/tmp/tunnel/error.log && echo yes || echo no) $(grep -q 'the origin took nothing for 2 s, a write of [0-9]* bytes waiting' bench/tmp/tunnel/error.log && echo yes || echo no)"
-kill -INT $TUP 2>/dev/null; kill $TUO 2>/dev/null; wait $TUP $TUO 2>/dev/null
 check "encoded_slashes = allow on a site (site_create, then --encoded-slashes deny through ctl): the escape is decoded and looked up, then 404 again; a bad value is refused; site_show says which" "201 200 404 allow 404 deny 400" "$(cpost /v1/sites "{\"domain\":\"es.test\",\"https\":\"none\",\"user\":null,\"app\":\"static\",\"root\":\"$ROOT/bench/www\",\"listen_plain\":\"127.0.0.1:8096\",\"encoded_slashes\":\"allow\",\"confirm\":true,\"reason\":\"es\"}") $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fstyle.css') $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fnothing.css') $(curl -sS --unix-socket $CS http://control/v1/sites/es.test | python3 -c 'import json,sys; print(json.load(sys.stdin)["encoded_slashes"])') $(ctl site-update es.test --encoded-slashes deny --yes --reason es --socket $CS > /dev/null; curl -sS -o /dev/null -w '%{http_code}' -H 'Host: es.test' 'http://127.0.0.1:8096/x%2F..%2Fstyle.css') $(curl -sS --unix-socket $CS http://control/v1/sites/es.test | python3 -c 'import json,sys; print(json.load(sys.stdin)["encoded_slashes"])') $(cpost /v1/sites/es.test '{"encoded_slashes":"maybe","confirm":true}')"
 cpost /v1/sites/es.test/delete '{"confirm":true,"reason":"es"}' > /dev/null
 check "mcp: protection_show is a read-only viewer tool and answers the rendering" "True False 5" "$(python3 - "$BIN" "$ROOT/bench/tmp/control.sock" <<'PYT'
@@ -3920,12 +3800,6 @@ a = get(); time.sleep(2.6); b = get()
 print(a, b)
 PY
 }
-check "idle 2.6 s then a request on the same connection: HTTP/1 plain" "200 200" "$(idle_h1 8080)"
-check "idle 2.6 s then a request on the same connection: HTTP/1 over TLS" "200 200" "$(idle_h1 8443 tls)"
-if python3 -c 'import h2' 2>/dev/null; then
-  check "idle 2.6 s then a request on the same connection: HTTP/2 h2c" "1 1 none open" "$(python3 tests/h2/reload_client.py 8080 / -- sleep 2.6 | awk -F' [|] ' '{print (length($1)>100), (length($2)>100), $3, $4}')"
-  check "idle 2.6 s then a request on the same connection: HTTP/2 over TLS" "1 1 none open" "$(python3 tests/h2/reload_client.py --tls 8443 / -- sleep 2.6 | awk -F' [|] ' '{print (length($1)>100), (length($2)>100), $3, $4}')"
-fi
 # Over TLS the idle connection also gives back the stream's buffers (the staging buffer, OpenSSL's
 # read and write buffers; 0.1.0-alpha.147): a 100 KB answer after the idle spell is whole, and a TLS
 # record of which only the first bytes arrived before the spell is read whole once its rest comes
@@ -3975,169 +3849,20 @@ r.append(get("/")[0])
 print(" ".join(r))
 PY
 }
+# Each waits on a connection of its own, so they wait together.
+IDLE=bench/tmp/idle; mkdir -p $IDLE
+idle_h1 8080 > $IDLE/h1 & idle=$!; idle_h1 8443 tls > $IDLE/h1-tls & idle="$idle $!"; idle_tls > $IDLE/tls & idle="$idle $!"
+python3 tests/h2/reload_client.py 8080 / -- sleep 2.6 > $IDLE/h2c & idle="$idle $!"
+python3 tests/h2/reload_client.py --tls 8443 / -- sleep 2.6 > $IDLE/h2 & idle="$idle $!"
+wait $idle
+check "idle 2.6 s then a request on the same connection: HTTP/1 plain" "200 200" "$(cat $IDLE/h1)"
+check "idle 2.6 s then a request on the same connection: HTTP/1 over TLS" "200 200" "$(cat $IDLE/h1-tls)"
+if python3 -c 'import h2' 2>/dev/null; then
+  check "idle 2.6 s then a request on the same connection: HTTP/2 h2c" "1 1 none open" "$(awk -F' [|] ' '{print (length($1)>100), (length($2)>100), $3, $4}' $IDLE/h2c)"
+  check "idle 2.6 s then a request on the same connection: HTTP/2 over TLS" "1 1 none open" "$(awk -F' [|] ' '{print (length($1)>100), (length($2)>100), $3, $4}' $IDLE/h2)"
+fi
 check "idle over TLS: a 100 KB answer after the spell is whole; half a record before the spell and its rest after are one request; idle again, served again" \
-  "200 200=same 200 200" "$(idle_tls)"
-
-# Audit 2.1/2.2/2.3: private single-worker instances, including the old timeout-loop hang; and the
-# memory-safety review's M23 (trailers on a stream the idle check cut while its bytes were in flight).
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  timeout_rows=h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled,h2-trailers-after-cut
-  # The rows with php-fpm run beside the others: each row has a server of its own.
-  timeout_php='' timeout_php_result=0
-  if [ -n "$PHPFPM" ]; then
-    python3 tests/timeout-regressions.py "$BIN" --rows fastcgi,quiet-then-burst,slow-then-whole > bench/tmp/timeout-regressions-php.log 2>&1 & timeout_php=$!
-  else
-    echo "skip timeout regressions fastcgi, quiet-then-burst, slow-then-whole (php-fpm not installed)"
-  fi
-  python3 tests/timeout-regressions.py "$BIN" --rows fast-then-slow > bench/tmp/timeout-regressions-slow.log 2>&1 & timeout_slow=$!
-  python3 tests/timeout-regressions.py "$BIN" --rows h2-window-held > bench/tmp/timeout-regressions-held.log 2>&1 & timeout_held=$!
-  python3 tests/timeout-regressions.py "$BIN" --rows last-request > bench/tmp/timeout-regressions-last.log 2>&1 & timeout_last=$!
-  python3 tests/timeout-regressions.py "$BIN" --rows tunnel-slow,tunnel-stalled > bench/tmp/timeout-regressions-tunnel.log 2>&1 & timeout_tunnel=$!
-  python3 tests/timeout-regressions.py "$BIN" --rows "$timeout_rows" > bench/tmp/timeout-regressions.log 2>&1
-  timeout_result=$?
-  cat bench/tmp/timeout-regressions.log
-  if [ -n "$timeout_php" ]; then
-    wait "$timeout_php"; timeout_php_result=$?
-    cat bench/tmp/timeout-regressions-php.log
-  fi
-  wait "$timeout_slow"; timeout_slow_result=$?
-  wait "$timeout_held"; timeout_held_result=$?
-  wait "$timeout_last"; timeout_last_result=$?
-  wait "$timeout_tunnel"; timeout_tunnel_result=$?
-  cat bench/tmp/timeout-regressions-slow.log bench/tmp/timeout-regressions-held.log bench/tmp/timeout-regressions-last.log bench/tmp/timeout-regressions-tunnel.log
-  check "a download that starts fast and goes on slowly is whole, over HTTP/1.1 and HTTP/2: its bytes arrive, whatever the server's own writes wait for" "0" "$timeout_slow_result"
-  check "the last answer before max_requests_per_connection's GOAWAY reaches a client that takes it slowly and sends on meanwhile" "0" "$timeout_last_result"
-  check "a tunnel whose client or application takes its bytes slowly stays open past proxy.send_timeout, and one that takes nothing ends after it, tunnel_timeout set or not" "0" "$timeout_tunnel_result"
-  check "an HTTP/2 stream whose window the client holds closed ends after idle_timeout, though the client goes on with another" "0" "$timeout_held_result"
-  check "audit 2.1/2.2/2.3: stalled writers, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" "0" "$timeout_result"
-  [ -z "$timeout_php" ] || check "a script silent past idle_timeout: its answer, streamed or whole, reaches a client that takes 2.5 s to read on, over HTTP/1.1 and HTTP/2" "0" "$timeout_php_result"
-else
-  echo "skip timeout regressions (Linux and python3-h2 required; run in the devbox)"
-fi
-
-# Requests the client abandons (alpha.118 VPS report): one access line each on h1, h2 and h3,
-# 499 / 408 / the status sent, bytes no more than the body; the h3 rows need aioquic.
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/abandoned-requests.py "$BIN" > bench/tmp/abandoned-requests.log 2>&1
-  abandoned_result=$?
-  cat bench/tmp/abandoned-requests.log
-  check "abandoned requests: one access-log line each over HTTP/1.1, HTTP/2 and HTTP/3, 499 before the answer, 408 for a body that stops, the bytes that left" "0" "$abandoned_result"
-else
-  echo "skip abandoned requests (Linux and python3-h2 required; run in the devbox)"
-fi
-
-# Answers pulled from a source over HTTP/2 (the alpha.138 VPS report, F1): compressed in pieces over
-# h2c and TLS they decode to the same bytes, and a WINDOW_UPDATE while a pull waits starts no second read.
-# A client that leaves a streamed answer (fuzz_h2_bodies, alpha.140) gives back the location's slot;
-# over HTTP/1 also from a quiet stream, which waits past idle_timeout (alpha.141). Over HTTP/3 the same
-# streamed answers, where aioquic is installed (alpha.142: before, each was reset). Every streamed answer
-# of a connection is read (alpha.151, docs/design-streamed-reads.md): a hundred quiet ones on one HTTP/2
-# connection and ninety on one HTTP/3 connection each deliver, where eight and sixty-four did and the
-# rest were reset; the rows written for the list those waited in (the review's M21) stay.
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/h2-streamed-bodies.py "$BIN" > bench/tmp/h2-streamed-bodies.log 2>&1
-  h2_streamed_result=$?
-  cat bench/tmp/h2-streamed-bodies.log
-  check "HTTP/2 answers pulled from a source: compressed in pieces over h2c and TLS each decodes to what was sent, ten streamed answers on one connection with a WINDOW_UPDATE in every pause each whole, a client leaving an event stream (reset, closed, HTTP/1, HTTP/1 while the origin is quiet) gives back the slot and the origin's connection, an HTTP/1 stream quiet past idle_timeout goes on, a client leaving a CGI answer whose script runs on leaves the server up, a stream its origin or script leaves quiet past read_timeout is cut with an error-log line naming the key over HTTP/1 and HTTP/2; over HTTP/3 streamed answers whole with their length, a quiet event stream kept past the idle timeout, a client reading nothing holding the server's memory flat, the client's STOP_SENDING or close giving the slot back, the cut reset with H3_REQUEST_CANCELLED and logged, answers compressed in pieces decoding to what was sent; twelve streamed answers reset together leave the connection's later answers whole, also after the idle shed, 300,000 WINDOW_UPDATE frames with a hundred answers quiet leave the server's memory flat, a hundred quiet answers on one connection each deliver and none is reset (ninety over HTTP/3), and the answers that stay end whole after others are reset" "0" "$h2_streamed_result"
-else
-  echo "skip HTTP/2 streamed bodies (Linux and python3-h2 required; run in the devbox)"
-fi
-# Request DATA that reaches the server after its answer and its RST_STREAM (RFC 9113 5.1: minimally
-# processed and discarded): before alpha.158 each frame drew a RST_STREAM(STREAM_CLOSED) and a glitch,
-# and uploads refused in 1 KB frames brought the connection's GOAWAY within one or two retries; a body
-# without a length refused at the limit lost its 413 to the next frame; bodies that ended unread kept
-# their share of the connection's window, and after 1 MB of them no upload went through; trailers
-# after the reset of a released stream closed the connection.
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/h2-after-reset.py "$BIN" > bench/tmp/h2-after-reset.log 2>&1
-  h2_after_reset_result=$?
-  cat bench/tmp/h2-after-reset.log
-  check "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413), five refused by an address rule (403) and five without a length refused when they cross the limit (413) on one connection, in 16 KB and 1 KB frames, each with one answer, one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after; 128 small bodies refused unread leave the connection's window whole and an upload after them is answered, an upload's trailers after its reset are decoded and discarded and the next request uses the field they indexed" "0" "$h2_after_reset_result"
-else
-  echo "skip HTTP/2 DATA after reset (Linux and python3-h2 required; run in the devbox)"
-fi
-# The streams a client opens once an HTTP/2 connection is ending (RFC 9113 6.8, the memory-safety
-# review's M22): before alpha.158 the request cap's GOAWAY waited for the streams in flight and every
-# stream opened meanwhile, and after any GOAWAY, drew a RST_STREAM(REFUSED_STREAM): a browser retried
-# those on the same connection and failed them, a client reading nothing made the server queue a reset
-# for each stream without bound. bench/results/h2-goaway-refusals-20261206-170115.md has nginx and Apache.
-# And past 64 KB of control frames queued behind a write the client does not take the connection closes
-# at once (alpha.158; before, after four idle timeouts).
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/h2-goaway.py "$BIN" > bench/tmp/h2-goaway.log 2>&1
-  h2_goaway_result=$?
-  cat bench/tmp/h2-goaway.log
-  check "HTTP/2 streams after the connection's end: a burst at the request cap gets the GOAWAY (NO_ERROR, naming the cap's stream) before the slow answer and no reset, requests sent one after the other get it after the last answer, streams past the cap and after the glitch budget's GOAWAY or the client's own are ignored (2,000 streams, their bodies' credit given back, their header blocks decoded, their RST_STREAM and WINDOW_UPDATE frames dropped), one GOAWAY and no reset, the answers in flight whole; 78 KB of window updates behind a write the client does not take close the connection at once with an info line" "0 h2 goaway: 6/6 passed" "$h2_goaway_result $(tail -1 bench/tmp/h2-goaway.log)"
-else
-  echo "skip HTTP/2 streams after GOAWAY (Linux and python3-h2 required; run in the devbox)"
-fi
-# The bytes of :method, :path and :authority (RFC 9113 8.2.1 and 10.3, RFC 9114 4.2 and 10.3): an
-# HPACK or QPACK string holds any byte, the request line agensio writes to an origin holds no space
-# and no control character. Before alpha.146 the pseudo-headers were stored unchecked and a line
-# break in a query or in :authority reached a proxied origin as a line of its own. Every other
-# field's value by HTTP/1's rule (RFC 9110 5.5): before alpha.147 a control character other than
-# NUL, CR and LF reached the origin over HTTP/2 and HTTP/3, where HTTP/1 answers 400.
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/pseudo-header-bytes.py "$BIN" > bench/tmp/pseudo-header-bytes.log 2>&1
-  pseudo_result=$?
-  cat bench/tmp/pseudo-header-bytes.log
-  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, an :authority that is not a host and a port, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3 with a line in both logs, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
-else
-  echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
-fi
-# The access-log line of a request refused before it was routed (400, 413, 431): its own client, never
-# the one a trusted proxy named for the request before it on the connection, and its own site's log.
-if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
-  python3 tests/refused-request-log.py "$BIN" > bench/tmp/refused-request-log.log 2>&1
-  refused_result=$?
-  cat bench/tmp/refused-request-log.log
-  check "refused before routing: the access-log line has the right client behind a trusted proxy and goes to the log of the site the request names, over HTTP/1.1, HTTP/2 and HTTP/3" "0 all rows passed" "$refused_result $(tail -1 bench/tmp/refused-request-log.log)"
-else
-  echo "skip refused-request log (Linux and python3-h2 required; run in the devbox)"
-fi
-# A body in very small TLS records, all of them at once (the memory-safety review of 2026-11-19, M16):
-# every read of a record already there completed inside the one before, so a request body or an
-# origin's answer in one-byte records ran the worker's stack out and ended the server. And an origin's
-# TLS connection dropped with a step in flight (M20: a tunnel ended by its timer, an exchange whose
-# client left) is freed behind that step's completion; the sanitizer build tells. And the loops M16's fix
-# left out: a request head, the bytes behind a GOAWAY, a tunnel, TLS key updates (core/inline_steps.hpp).
-if [ "$(uname -s)" = Linux ]; then
-  python3 tests/tls-small-records.py "$BIN" > bench/tmp/tls-small-records.log 2>&1
-  cat bench/tmp/tls-small-records.log
-  check "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout, a client leaving a TLS origin's slow answer, a request head and a tunnel's bytes in one-byte records, bytes behind a GOAWAY, 1 GB through a plain tunnel each way and a flood of TLS key updates leave the server up (tests/tls-small-records.py)" "all rows passed" "$(tail -1 bench/tmp/tls-small-records.log)"
-else
-  echo "skip small TLS records (Linux required; run in the devbox)"
-fi
-
-# An upload that ends while it is being sent to the application: over the limit, reset, the client gone. The
-# connection to the application was freed under a write between two of its steps, which ended the server.
-if [ "$(uname -s)" = Linux ] && python3 -c "import h2" 2>/dev/null; then
-  python3 tests/upload-cut.py "$BIN" > bench/tmp/upload-cut.log 2>&1
-  cat bench/tmp/upload-cut.log
-  check "uploads cut while they go to the application (over max_body_size, reset by the client, the client gone; request_buffering = false and PHP with its defaults), 160 of them, leave the server up and each connection's place given back (tests/upload-cut.py)" "all rows passed" "$(tail -1 bench/tmp/upload-cut.log)"
-else
-  echo "skip uploads cut on their way (Linux and python3-h2 required; run in the devbox)"
-fi
-
-# An upload without a length that passes max_body_size while the application is given it: 413 over every
-# protocol, and never the application's fault. Before 0.1.0-alpha.174 HTTP/2 answered 502, or the
-# application's 200 to the part it had, and three of them marked a healthy member of a list down.
-if [ "$(uname -s)" = Linux ] && [ $H3 = 1 ] && python3 -c "import h2, aioquic" 2>/dev/null; then
-  python3 tests/upload-over-limit.py "$BIN" > bench/tmp/upload-over-limit.log 2>&1
-  check "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" "all rows passed" "$(tail -1 bench/tmp/upload-over-limit.log)"
-  grep FAIL bench/tmp/upload-over-limit.log || true
-else
-  echo "skip uploads over the limit on their way (Linux, HTTP/3 in this binary, python3-h2 and aioquic required; run in the devbox)"
-fi
-
-# The site's files (F12): list, read, write, edit, mkdir, move, delete, history, restore on a private
-# server without the helper, every change approved with a code (tests/site-files.py).
-if [ "$(uname -s)" = Linux ]; then
-  python3 tests/site-files.py "$BIN" > bench/tmp/site-files.log 2>&1
-  files_result=$?
-  cat bench/tmp/site-files.log
-  check "the site's files: every operation as the site's account below its tree, each change approved with a code, a stale file refused, a secret handed out once, the history" "0" "$files_result"
-fi
+  "200 200=same 200 200" "$(cat $IDLE/tls)"
 
 # Conformance: h2spec against both listeners. Every case must pass.
 if command -v h2spec >/dev/null; then
@@ -4252,45 +3977,6 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   check "$p a file emptied while it is sent: the error line's byte is the access log's" "yes" \
     "$([ -n "$SHRINK_CUT" ] && [ "$SHRINK_CUT" = "$SHRINK_LOGGED" ] && echo yes || echo "no: the line says $SHRINK_CUT, the access log $SHRINK_LOGGED")"
   rm -f bench/www/h3-shrink.bin
-  # The attack suite (docs/design-http3.md 9.1) where aioquic is installed (the devbox image).
-  if python3 -c 'import aioquic' 2>/dev/null; then
-    # A row that fails is named with its reason.
-    check "$p attack suite, retry auto"   "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry auto 2>&1 | grep -E '^FAIL |^all rows passed$|Error|did not come up')"
-    check "$p attack suite, retry always" "all rows passed" "$(python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood 2>&1 | grep -E '^FAIL |^all rows passed$|Error|did not come up')"
-    # Request bodies the server never reads still count against the connection's window at the
-    # client (RFC 9000 3.5, 4.5): refused and cancelled uploads must give that credit back. So with the
-    # streams (4.6): before 0.1.0-alpha.174 a form refused by its password kept its stream, and the
-    # connection's 129th request was never sent.
-    python3 tests/h3-body-credit.py "$BIN" > bench/tmp/h3-body-credit.log 2>&1
-    check "$p unread request bodies give the connection's credit back: refused (403, 413) and cancelled uploads, small forms, then a 512 KB upload on the same connection; and its streams: 140 forms with a wrong password, an application down, forms cancelled while their password is verified" \
-      "all rows passed" "$(tail -1 bench/tmp/h3-body-credit.log)"
-    grep FAIL bench/tmp/h3-body-credit.log || true
-    # A request whose content-length differs from the sum of its DATA frames is malformed, and is not
-    # forwarded (RFC 9114 4.1.2): before 0.1.0-alpha.158 an origin behind a streamed request body read
-    # the bytes past the declared length as a request of its own.
-    python3 tests/h3-content-length.py "$BIN" > bench/tmp/h3-content-length.log 2>&1
-    check "$p content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed, nor of one found so, or cancelled, while its password is verified; the declared length in two frames, and a body without one, answered" \
-      "all rows passed" "$(tail -1 bench/tmp/h3-content-length.log)"
-    grep FAIL bench/tmp/h3-content-length.log || true
-    # Trailers that come after the answer are as valid as any (RFC 9114 4.1): before 0.1.0-alpha.174 they
-    # were decoded with what the answer had left in their memory, and ended the connection.
-    python3 tests/h3-field-sections.py "$BIN" > bench/tmp/h3-field-sections.log 2>&1
-    check "$p field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
-      "all rows passed" "$(tail -1 bench/tmp/h3-field-sections.log)"
-    grep FAIL bench/tmp/h3-field-sections.log || true
-    # The trailers end a request (RFC 9114 4.1, RFC 9113 8.1): before 0.1.0-alpha.174 a DATA frame after them
-    # reached the application over HTTP/3 as more of the body, and any line or field passed for a trailer.
-    python3 tests/trailers.py "$BIN" > bench/tmp/trailers.log 2>&1
-    check "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
-      "all cases passed" "$(tail -1 bench/tmp/trailers.log)"
-    grep FAIL bench/tmp/trailers.log || true
-    # An upload that stops arriving is answered 408 after body_timeout (RFC 9114 4.1.1), as HTTP/1.1
-    # closes and HTTP/2 cancels: before 0.1.0-alpha.173 it was held for as long as its connection lived.
-    python3 tests/h3-body-timeout.py "$BIN" > bench/tmp/h3-body-timeout.log 2>&1
-    check "$p body_timeout: uploads that stop, buffered or streamed to the origin, answered 408 and logged so, their connection's other requests answered; slow ones and slow applications not cut" \
-      "all rows passed" "$(tail -1 bench/tmp/h3-body-timeout.log)"
-    grep FAIL bench/tmp/h3-body-timeout.log || true
-  fi
 fi
 
 # ---- request bodies (A3): decoded, limited, drained after the response ----
@@ -5301,4 +4987,8 @@ fifo_release bench/tmp/fifo/www/page.css.br
 kill $FIFO_PID 2>/dev/null; wait $FIFO_PID 2>/dev/null
 rm -rf bench/tmp/fifo/www
 kill $PID; wait $PID 2>/dev/null
+own=0; wait $OWN || own=$?; cat bench/tmp/own-server.out
+[ $own = 0 ] || grep -q '^FAIL ' bench/tmp/own-server.out || echo "FAIL tests/own-server.sh: exit $own" | tee -a bench/tmp/own-server.out
+while IFS= read -r row; do fails=$((fails+1)); failed_names="$failed_names
+  - ${row#FAIL }"; done < <(grep '^FAIL ' bench/tmp/own-server.out)
 [ $fails -eq 0 ] && echo "integration: all passed" || { echo "integration: $fails failure(s):$failed_names"; exit 1; }

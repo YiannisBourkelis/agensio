@@ -46,6 +46,8 @@ import hpack
 from hyperframe.frame import (ContinuationFrame, DataFrame, Frame, GoAwayFrame, HeadersFrame, PingFrame,
                               PriorityFrame, RstStreamFrame, SettingsFrame, WindowUpdateFrame)
 
+from ports import free_port
+
 
 MIB = 1024 * 1024
 RATE = 100 * 1024
@@ -63,12 +65,6 @@ def stop(process):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=2)
-
-
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def wait_ready(process, ready):
@@ -105,8 +101,6 @@ def server(binary, row):
                         "-subj", "/CN=localhost", "-keyout", str(root / "key.pem"),
                         "-out", str(root / "cert.pem")], check=True, capture_output=True)
         plain, tls = free_port(), free_port()
-        while tls == plain:
-            tls = free_port()
         php = None
         process = None
         with (root / "server.log").open("w+") as log, (root / "php.log").open("w+") as php_log:

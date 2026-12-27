@@ -183,6 +183,8 @@ cmake -S . -B build -DAGENSIO_HTTPARENA=ON  # adds the HttpArena benchmark handl
 cmake -S . -B build-notls -G Ninja -DCMAKE_BUILD_TYPE=Release -DAGENSIO_TLS=OFF   # without OpenSSL: no TLS, no passwords
 cmake -S . -B build-nobr -G Ninja -DCMAKE_BUILD_TYPE=Release -DAGENSIO_BROTLI=OFF  # without libbrotli (or -DAGENSIO_ZSTD=OFF): that coding not offered, a configuration naming it refused
 cmake -S . -B build-noauth -G Ninja -DCMAKE_BUILD_TYPE=Release -DXCRYPT_LIBRARY=/nonexistent  # as without libxcrypt: no passwords
+tests/integration.sh build/agensio         # the live checks, in the devbox, about three minutes: its own rows on one server, and beside them the tests that start their own
+tests/own-server.sh build/agensio [NAME]   # those alone, side by side on half the cores (one row a test, its log in bench/tmp/own-server/); a new test with a server of its own is a line there, its ports from tests/ports.py
 (cd build && cpack -G DEB)                 # the .deb (packaging/, tests/package.sh runs it in the root devbox)
 scripts/release-check.sh                   # the release workflow's build jobs on the working tree, each in its image (docker, ~4 min)
 scripts/build-jobs.sh [BUILDS]             # the build jobs the scripts above and below start: a core each, or a free gigabyte each when that is less

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# The tests that start a server of their own, on ports and in folders of their own, side by side: half as many
+# at once as the machine has cores. What a test holds is in its own head. Each is one row here, by its exit code;
+# its output is in bench/tmp/own-server/NAME.log and is printed when it fails, and how long each took is in
+# bench/tmp/own-server/times. tests/integration.sh runs this beside its own rows.
+# usage: tests/own-server.sh BINARY [NAME ...]   (every test without a name)
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+BIN="${1:-build/agensio}"; [ $# = 0 ] || shift; ONLY="$*"
+export OUT=bench/tmp/own-server; rm -rf "$OUT"; mkdir -p "$OUT"
+[ -f bench/www/big.bin ] || bench/gen-www.sh > /dev/null
+[ -f bench/certs/cert.pem ] || bench/certs/gen-cert.sh > /dev/null
+
+run() {  # NAME ROW COMMAND...
+  local name=$1 row=$2; shift 2
+  [ -z "$ONLY" ] || case " $ONLY " in *" $name "*) ;; *) return ;; esac
+  printf '%s' "$row" > "$OUT/$name.row"
+  printf '%s\0' "$name $*" >> "$OUT/commands"
+}
+has() { python3 -c "import $1" 2> /dev/null; }
+printf '[server]\nprotocols = ["h2", "h1", "h3"]\n[[site]]\nlisten = ["127.0.0.1:1"]\nroot = "%s/bench/www"\ntls = { cert = "%s/bench/certs/cert.pem", key = "%s/bench/certs/key.pem" }\n' "$PWD" "$PWD" "$PWD" > "$OUT/h3.toml"
+
+# The longest first, so that none of them starts last.
+if [ "$(uname -s)" = Linux ]; then
+  if has h2; then
+    run timeouts "audit 2.1/2.2/2.3: stalled writers, slow cached TLS, HTTP/2 connections fed bytes of frames past the idle timeout, and trailers on a stream cut meanwhile (M23)" \
+      python3 tests/timeout-regressions.py "$BIN" --rows h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled,h2-trailers-after-cut
+    run h2-streamed-bodies "HTTP/2 answers pulled from a source: compressed in pieces over h2c and TLS each decodes to what was sent, ten streamed answers on one connection with a WINDOW_UPDATE in every pause each whole, a client leaving an event stream (reset, closed, HTTP/1, HTTP/1 while the origin is quiet) gives back the slot and the origin's connection, an HTTP/1 stream quiet past idle_timeout goes on, a client leaving a CGI answer whose script runs on leaves the server up, a stream its origin or script leaves quiet past read_timeout is cut with an error-log line naming the key over HTTP/1 and HTTP/2; over HTTP/3 streamed answers whole with their length, a quiet event stream kept past the idle timeout, a client reading nothing holding the server's memory flat, the client's STOP_SENDING or close giving the slot back, the cut reset with H3_REQUEST_CANCELLED and logged, answers compressed in pieces decoding to what was sent; twelve streamed answers reset together leave the connection's later answers whole, also after the idle shed, 300,000 WINDOW_UPDATE frames with a hundred answers quiet leave the server's memory flat, a hundred quiet answers on one connection each deliver and none is reset (ninety over HTTP/3), and the answers that stay end whole after others are reset" \
+      python3 tests/h2-streamed-bodies.py "$BIN"
+    run abandoned-requests "abandoned requests: one access-log line each over HTTP/1.1, HTTP/2 and HTTP/3, 499 before the answer, 408 for a body that stops, the bytes that left" \
+      python3 tests/abandoned-requests.py "$BIN"
+    run timeouts-tunnel "a tunnel whose client or application takes its bytes slowly stays open past proxy.send_timeout, and one that takes nothing ends after it, tunnel_timeout set or not" \
+      python3 tests/timeout-regressions.py "$BIN" --rows tunnel-slow,tunnel-stalled
+    run timeouts-slow "a download that starts fast and goes on slowly is whole, over HTTP/1.1 and HTTP/2: its bytes arrive, whatever the server's own writes wait for" \
+      python3 tests/timeout-regressions.py "$BIN" --rows fast-then-slow
+    run timeouts-held "an HTTP/2 stream whose window the client holds closed ends after idle_timeout, though the client goes on with another" \
+      python3 tests/timeout-regressions.py "$BIN" --rows h2-window-held
+    run timeouts-last "the last answer before max_requests_per_connection's GOAWAY reaches a client that takes it slowly and sends on meanwhile" \
+      python3 tests/timeout-regressions.py "$BIN" --rows last-request
+    if command -v php-fpm8.4 php-fpm8.3 php-fpm > /dev/null; then
+      run timeouts-php "a script silent past idle_timeout: its answer, streamed or whole, reaches a client that takes 2.5 s to read on, over HTTP/1.1 and HTTP/2" \
+        python3 tests/timeout-regressions.py "$BIN" --rows fastcgi,quiet-then-burst,slow-then-whole
+    else echo "skip the timeouts with a script (php-fpm not installed)"; fi
+    if has aioquic && "$BIN" -t -c "$OUT/h3.toml" > /dev/null 2>&1; then
+      run h3-attacks "h3 attack suite, retry auto" \
+        python3 tests/h3-attacks.py "$BIN" --retry auto
+      run h3-attacks-retry "h3 attack suite, retry always" \
+        python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood
+      run h3-body-timeout "h3 body_timeout: uploads that stop, buffered or streamed to the origin, answered 408 and logged so, their connection's other requests answered; slow ones and slow applications not cut" \
+        python3 tests/h3-body-timeout.py "$BIN"
+      run h3-body-credit "h3 unread request bodies give the connection's credit back: refused (403, 413) and cancelled uploads, small forms, then a 512 KB upload on the same connection; and its streams: 140 forms with a wrong password, an application down, forms cancelled while their password is verified" \
+        python3 tests/h3-body-credit.py "$BIN"
+      run h3-content-length "h3 content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed, nor of one found so, or cancelled, while its password is verified; the declared length in two frames, and a body without one, answered" \
+        python3 tests/h3-content-length.py "$BIN"
+      run h3-field-sections "h3 field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
+        python3 tests/h3-field-sections.py "$BIN"
+      run trailers "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
+        python3 tests/trailers.py "$BIN"
+      run upload-over-limit "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" \
+        python3 tests/upload-over-limit.py "$BIN"
+    else echo "skip the HTTP/3 tests (this binary has no HTTP/3, or python3 no aioquic)"; fi
+    run h2-after-reset "HTTP/2 DATA in flight after the server's answer and reset: five uploads refused at their HEADERS (413), five refused by an address rule (403) and five without a length refused when they cross the limit (413) on one connection, in 16 KB and 1 KB frames, each with one answer, one RST_STREAM(NO_ERROR) and nothing for the frames that follow, no GOAWAY, the connection served after; 128 small bodies refused unread leave the connection's window whole and an upload after them is answered, an upload's trailers after its reset are decoded and discarded and the next request uses the field they indexed" \
+      python3 tests/h2-after-reset.py "$BIN"
+    run h2-goaway "HTTP/2 streams after the connection's end: a burst at the request cap gets the GOAWAY (NO_ERROR, naming the cap's stream) before the slow answer and no reset, requests sent one after the other get it after the last answer, streams past the cap and after the glitch budget's GOAWAY or the client's own are ignored (2,000 streams, their bodies' credit given back, their header blocks decoded, their RST_STREAM and WINDOW_UPDATE frames dropped), one GOAWAY and no reset, the answers in flight whole; 78 KB of window updates behind a write the client does not take close the connection at once with an info line" \
+      python3 tests/h2-goaway.py "$BIN"
+    run pseudo-header-bytes "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, an :authority that is not a host and a port, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3 with a line in both logs, and nothing of it reaches the origin" \
+      python3 tests/pseudo-header-bytes.py "$BIN"
+    run refused-request-log "refused before routing: the access-log line has the right client behind a trusted proxy and goes to the log of the site the request names, over HTTP/1.1, HTTP/2 and HTTP/3" \
+      python3 tests/refused-request-log.py "$BIN"
+    run upload-cut "uploads cut while they go to the application (over max_body_size, reset by the client, the client gone; request_buffering = false and PHP with its defaults), 160 of them, leave the server up and each connection's place given back (tests/upload-cut.py)" \
+      python3 tests/upload-cut.py "$BIN"
+  else echo "skip the HTTP/2 and HTTP/3 tests (python3-h2 not installed)"; fi
+  run tls-small-records "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout, a client leaving a TLS origin's slow answer, a request head and a tunnel's bytes in one-byte records, bytes behind a GOAWAY, 1 GB through a plain tunnel each way and a flood of TLS key updates leave the server up (tests/tls-small-records.py)" \
+    python3 tests/tls-small-records.py "$BIN"
+  run site-files "the site's files: every operation as the site's account below its tree, each change approved with a code, a stale file refused, a secret handed out once, the history" \
+    python3 tests/site-files.py "$BIN"
+else echo "skip the tests that need Linux"; fi
+run acme-wait "automatic certificates: a stop ends an order's waits at once, and how long they are is the CA's to say (tests/acme-wait.sh)" \
+  tests/acme-wait.sh "$BIN"
+run isolation "isolation: a site file that does not load is set aside, the other sites serve (tests/isolation.sh)" \
+  tests/isolation.sh "$BIN"
+run shared-pool "shared pool: four workers hold one connection to an origin they ask seldom (tests/shared-pool.sh)" \
+  tests/shared-pool.sh "$BIN"
+run tunnel-timeout "a tunnel write that does not finish within proxy.send_timeout (2 s) ends the tunnel, toward the client (origin bytes for a client that stopped reading: the origin sees its connection end) and toward the origin (a client's bytes for an origin that never reads), each said in the error log; a quiet tunnel, nothing waiting, still carries bytes after 5 s; tunnel_timeout (2 s) still ends a quiet one (tests/tunnel-timeout.sh)" \
+  tests/tunnel-timeout.sh "$BIN"
+run proxy-streaming "proxy answers: every size in every framing, streamed and buffered, over each protocol (tests/proxy-streaming.sh)" \
+  tests/proxy-streaming.sh "$BIN"
+run rewrite "rewrite rules: what each handler is told, the protections on both paths, the limits, every protocol, a reload (tests/rewrite.sh)" \
+  tests/rewrite.sh "$BIN"
+run acme-retry "automatic certificates: what an order does when the CA refuses it (tests/acme-retry.sh)" \
+  tests/acme-retry.sh "$BIN"
+run examples "cookbook: every recipe of docs/examples.md loads and names what exists (tests/examples.sh)" \
+  tests/examples.sh "$BIN"
+
+one() {  # "NAME COMMAND...": runs it and says how it went
+  # shellcheck disable=SC2086  # the line is its words
+  set -- $1; local name=$1 rc said; shift
+  "$@" > "$OUT/$name.log" 2>&1 < /dev/null; rc=$?
+  echo "$SECONDS $name" >> "$OUT/times"
+  if [ $rc = 0 ]; then said="ok   $(cat "$OUT/$name.row")"; else said="FAIL $(cat "$OUT/$name.row"): exit $rc
+$(grep FAIL "$OUT/$name.log" || tail -n 25 "$OUT/$name.log")"; fi
+  printf '%s\n' "$said"; return $((rc != 0))
+}
+export -f one
+cores=$(nproc 2> /dev/null || sysctl -n hw.ncpu 2> /dev/null || echo 2)
+xargs -0 -n 1 -P $((cores > 3 ? cores / 2 : 1)) bash -c 'one "$0"' < "$OUT/commands"

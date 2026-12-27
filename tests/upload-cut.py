@@ -38,6 +38,8 @@ import h2.errors
 import h2.events
 import h2.exceptions
 
+from ports import free_port
+
 LIMIT = 8 << 20
 PLACES = 4  # proxy.max_connections
 
@@ -143,9 +145,7 @@ class Server:
             a.daemon_threads = True
             threading.Thread(target=a.serve_forever, daemon=True).start()
         proxied, fastcgi = (a.server_address[1] for a in self.applications)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        self.port = free_port()
         (root / "agensio.toml").write_text(
             f'[server]\nworkers = 1\nprotocols = ["h1", "h2c"]\nmax_body_size = "{LIMIT >> 20}MB"\n'
             f'pid_file = "{root}/agensio.pid"\n[log]\naccess = "off"\nerror = "{root}/error.log"\n'

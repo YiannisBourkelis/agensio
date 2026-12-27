@@ -41,7 +41,6 @@ import base64
 from contextlib import contextmanager
 import http.server
 from pathlib import Path
-import random
 import selectors
 import socket
 import ssl
@@ -56,6 +55,8 @@ from aioquic.quic import events as qe
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.stream import QuicStreamSender
+
+from ports import free_port
 
 # aioquic 1.2.0 asserts when a second STOP_SENDING arrives for a stream ("cannot call reset() more
 # than once"), which a lost and repeated frame makes legitimate (RFC 9000 13.3); the rows count the
@@ -77,24 +78,6 @@ H3_REQUEST_CANCELLED = 0x10C
 
 def login(password):
     return (b"authorization", b"Basic " + base64.b64encode(b"ada:" + password))
-
-
-# Below the ports the kernel gives to a client's socket and to port 0: one of those is taken again by any
-# connection before the server listens on it. Each is given once, to the rows that run side by side too.
-PORTS = iter(random.sample(range(20000, 32000), 2000))
-
-
-def free_port():
-    """A port free for both TCP and UDP (the listener takes both)."""
-    for port in PORTS:
-        with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-            try:
-                tcp.bind(("127.0.0.1", port))
-                udp.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
-    raise OSError("no free port")
 
 
 def listening(port):

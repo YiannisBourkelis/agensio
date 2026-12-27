@@ -12,7 +12,7 @@ trap '[ -z "$SRV" ] || kill "$SRV" 2>/dev/null; [ -z "$CA" ] || kill "$CA" 2>/de
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/ca.key" -out "$T/ca.pem" -days 2 -subj /CN=localhost -addext "subjectAltName=DNS:localhost" 2>/dev/null
 python3 "$ROOT/tests/acme-ca.py" "$T/ca.pem" "$T/ca.key" "$T/ca" > "$T/ca.port" 2> "$T/ca.err" & CA=$!
 for _ in $(seq 1 100); do [ -s "$T/ca.port" ] && break; sleep 0.05; done
-PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+PORT=$(python3 "$ROOT/tests/ports.py")
 cat > "$T/agensio.toml" <<CFG
 [server]
 workers = 1

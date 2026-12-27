@@ -33,6 +33,8 @@ import h2.connection
 import h2.errors
 import h2.events
 
+from ports import free_port
+
 BIG = 20 * 1000 * 1000
 SLOW_S = 3.0
 LEAVE_S = 0.6  # past one pool tick (250 ms), so HTTP/1's abort watch is armed (E9)
@@ -82,12 +84,6 @@ class Origin(socketserver.BaseRequestHandler):
             if closed:
                 return
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Type: text/plain\r\n\r\nslow")
-
-
-def free_port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def listening(port):
@@ -214,8 +210,6 @@ class Server:
         oport = self.origin.server_address[1]
         self.plain = free_port()
         self.tls = free_port()
-        while self.tls == self.plain:
-            self.tls = free_port()
         location = f'[[site.location]]\npath = "/slow"\nupstream = "http://127.0.0.1:{oport}"\n'
         (root / "agensio.toml").write_text(
             '[server]\nworkers = 1\nbody_timeout = 1\nprotocols = ["h1", "h2", "h2c", "h3"]\n'

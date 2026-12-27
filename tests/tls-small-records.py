@@ -47,15 +47,11 @@ import threading
 import time
 from pathlib import Path
 
+from ports import free_port
+
 N = 200_000
 GB = 1 << 30
 HEAD = 60_000  # a request head of this size, below the server's max_header_size here
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Tls:

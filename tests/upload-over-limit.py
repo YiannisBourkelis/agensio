@@ -43,6 +43,8 @@ import h2.connection
 import h2.events
 import h2.settings
 
+from ports import free_port
+
 spec = importlib.util.spec_from_file_location("credit", Path(__file__).resolve().parent / "h3-body-credit.py")
 credit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(credit)  # its Client: one QUIC connection driven by hand
@@ -337,7 +339,7 @@ def row(binary, name, client):
             a.daemon_threads, a.key = True, key
             threading.Thread(target=a.serve_forever, daemon=True).start()
         ports = [a.server_address[1] for a in apps]
-        port = credit.free_port()
+        port = free_port()
         (root / "agensio.toml").write_text(config(root, port, ports[:2], ports[2]))
         with (root / "server.log").open("w+") as log:
             process = subprocess.Popen([binary, "-c", f"{root}/agensio.toml"], stdout=log, stderr=subprocess.STDOUT)
