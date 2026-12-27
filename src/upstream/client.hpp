@@ -55,19 +55,6 @@ struct UpstreamConnection {
     UpstreamConnection& operator=(const UpstreamConnection&) = delete;
     Socket socket;
 #ifdef AGENSIO_HAS_TLS
-    // A TLS stream's step in flight (a handshake or a read waiting for the origin's bytes) holds the
-    // stream's address, and closing the socket only queues that step's completion: the stream is
-    // closed here and freed from the loop, behind what the close queued. Until 0.1.0-alpha.151 it
-    // was freed at once, so a connection dropped with such a step out (an exchange cancelled or
-    // timed out, a tunnel ended by its timer) had the completion write into the freed stream. Only
-    // when a connection ends, never per request on a kept one.
-    ~UpstreamConnection() {
-        if (!tls) return;
-        asio::error_code ec;
-        tls->lowest_layer().close(ec);
-        const auto loop = tls->lowest_layer().get_executor();  // before the stream moves: arguments have no order
-        asio::post(loop, [gone = std::move(tls)] {});
-    }
     std::unique_ptr<BasicTlsStream<Socket>> tls;
     Socket& sock() noexcept { return tls ? tls->lowest_layer() : socket; }
     template <class Buffers, class Handler>
@@ -77,6 +64,7 @@ struct UpstreamConnection {
     }
     template <class Buffers, class Handler>
     void async_write(const Buffers& b, Handler&& h) {
+        writing = true;
         if (tls) asio::async_write(*tls, b, std::forward<Handler>(h));
         else asio::async_write(socket, b, std::forward<Handler>(h));
     }
@@ -85,14 +73,30 @@ struct UpstreamConnection {
     template <class Buffers, class Handler>
     void async_read_some(const Buffers& b, Handler&& h) { socket.async_read_some(b, std::forward<Handler>(h)); }
     template <class Buffers, class Handler>
-    void async_write(const Buffers& b, Handler&& h) { asio::async_write(socket, b, std::forward<Handler>(h)); }
+    void async_write(const Buffers& b, Handler&& h) {
+        writing = true;
+        asio::async_write(socket, b, std::forward<Handler>(h));
+    }
 #endif
     int family = 0;        // AF_INET, AF_INET6 or AF_UNIX of a connected socket: what another event loop needs to adopt it
     std::vector<char> in;  // bytes read from the upstream, not yet consumed
     std::size_t in_len = 0;
     bool reused = false;   // came from the idle list (retry candidate on reset)
+    bool writing = false;  // a write is out, or was: its owner clears it when the last one has ended (see Drop)
     std::chrono::steady_clock::time_point released_at{};  // when it went idle; a long-idle one is peeked before reuse
+
+    // How a connection goes, whoever lets go of it. An operation still out holds the connection's address:
+    // a write goes on step by step (Asio sends at most 64 KB in one), a TLS stream's handshake or read
+    // comes back to the stream. Closing the socket only queues what such an operation does next, so a
+    // connection that may have one is closed here and freed from the loop, behind it: the step then finds
+    // the socket closed and ends. Until 0.1.0-alpha.173 this was the TLS stream's alone (0.1.0-alpha.151),
+    // and a plain connection was freed under a write between two of its steps (tests/upload-cut.py). One
+    // that has none out, as every request that was answered, is freed at once.
+    struct Drop {
+        void operator()(UpstreamConnection* c) const;
+    };
 };
+using UpstreamConnectionPtr = std::unique_ptr<UpstreamConnection, UpstreamConnection::Drop>;
 
 class UpstreamRequest;
 struct Config;
@@ -131,10 +135,10 @@ public:
     void acquire(const std::string& key, const UpstreamOptions& opts, bool priority,
                  std::shared_ptr<UpstreamRequest> req);
     // A fresh connection for a retry; the slot stays held.
-    std::unique_ptr<UpstreamConnection> fresh();
+    UpstreamConnectionPtr fresh();
     // Gives the slot back; `conn` (if any and reusable) joins the idle list. Grants the
     // next queued request, priority ones first.
-    void release(const std::string& key, const UpstreamOptions& opts, std::unique_ptr<UpstreamConnection> conn);
+    void release(const std::string& key, const UpstreamOptions& opts, UpstreamConnectionPtr conn);
     // Removes a queued request (its wait expired or it was cancelled).
     void dequeue(const std::string& key, const UpstreamRequest* req) noexcept;
 
@@ -180,7 +184,7 @@ private:
         bool priority = false;
     };
     struct Upstream {
-        std::vector<std::unique_ptr<UpstreamConnection>> idle;
+        std::vector<UpstreamConnectionPtr> idle;
         std::deque<Waiter> queue;
         std::size_t active = 0;
         std::chrono::milliseconds idle_timeout{0};  // of the options that released the last connection; 0 = keep
@@ -198,9 +202,9 @@ private:
     static std::size_t limit_for(const UpstreamOptions& opts, bool priority) noexcept;
     void grant(const std::string& key, const UpstreamOptions& opts, Upstream& u, Waiter w);
     // A connection taken from the store into this worker's loop, nullptr when it holds none alive.
-    std::unique_ptr<UpstreamConnection> adopt(Upstream& u, std::chrono::steady_clock::time_point now);
+    UpstreamConnectionPtr adopt(Upstream& u, std::chrono::steady_clock::time_point now);
     // `conn` out of this worker's loop and into the store; false (and `conn` closed) when it cannot go.
-    bool donate(Upstream& u, std::unique_ptr<UpstreamConnection> conn, std::size_t max_idle, std::chrono::milliseconds idle_timeout);
+    bool donate(Upstream& u, UpstreamConnectionPtr conn, std::size_t max_idle, std::chrono::milliseconds idle_timeout);
 
     void tick();
 
@@ -328,10 +332,10 @@ public:
     asio::io_context& context() noexcept { return pool_.context(); }  // the worker's loop, the exchange's own
     // After a 101: the origin connection, with any bytes that followed the head still in
     // its `in` buffer. The exchange is over; the pool slot was already given back.
-    std::unique_ptr<UpstreamConnection> take_connection() noexcept { return std::move(conn_); }
+    UpstreamConnectionPtr take_connection() noexcept { return std::move(conn_); }
 
     // Called by the pool.
-    void on_slot(std::unique_ptr<UpstreamConnection> conn);
+    void on_slot(UpstreamConnectionPtr conn);
     void on_queue_refused(UpstreamFailure why);
     void on_tick(std::chrono::steady_clock::time_point now);  // fails the exchange when its phase is overdue
     std::size_t watch_index = SIZE_MAX;                       // position in the pool's watch list
@@ -420,7 +424,7 @@ protected:
     void body_into_place(std::uint64_t remaining);
 
     UpstreamOptions options_;
-    std::unique_ptr<UpstreamConnection> conn_;
+    UpstreamConnectionPtr conn_;
     UpstreamResult result_;
     UpstreamBodyInput body_;
     UpstreamPool& pool_;

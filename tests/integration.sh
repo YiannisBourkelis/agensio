@@ -4109,6 +4109,16 @@ else
   echo "skip small TLS records (Linux required; run in the devbox)"
 fi
 
+# An upload that ends while it is being sent to the application: over the limit, reset, the client gone. The
+# connection to the application was freed under a write between two of its steps, which ended the server.
+if [ "$(uname -s)" = Linux ] && python3 -c "import h2" 2>/dev/null; then
+  python3 tests/upload-cut.py "$BIN" > bench/tmp/upload-cut.log 2>&1
+  cat bench/tmp/upload-cut.log
+  check "uploads cut while they go to the application (over max_body_size, reset by the client, the client gone; request_buffering = false and PHP with its defaults), 160 of them, leave the server up and each connection's place given back (tests/upload-cut.py)" "all rows passed" "$(tail -1 bench/tmp/upload-cut.log)"
+else
+  echo "skip uploads cut on their way (Linux and python3-h2 required; run in the devbox)"
+fi
+
 # The site's files (F12): list, read, write, edit, mkdir, move, delete, history, restore on a private
 # server without the helper, every change approved with a code (tests/site-files.py).
 if [ "$(uname -s)" = Linux ]; then

@@ -223,7 +223,20 @@ std::size_t UpstreamPool::limit_for(const UpstreamOptions& opts, bool priority) 
     return opts.max_connections > reserved ? opts.max_connections - reserved : 0;
 }
 
-std::unique_ptr<UpstreamConnection> UpstreamPool::fresh() { return std::make_unique<UpstreamConnection>(ctx_); }
+void UpstreamConnection::Drop::operator()(UpstreamConnection* c) const {
+    std::unique_ptr<UpstreamConnection> gone(c);
+    bool out = gone->writing;
+#ifdef AGENSIO_HAS_TLS
+    out = out || gone->tls;
+#endif
+    if (!out) return;
+    asio::error_code ec;
+    gone->sock().close(ec);
+    const auto loop = gone->sock().get_executor();  // before the connection moves: arguments have no order
+    asio::post(loop, [gone = std::move(gone)] {});
+}
+
+UpstreamConnectionPtr UpstreamPool::fresh() { return UpstreamConnectionPtr(std::make_unique<UpstreamConnection>(ctx_).release()); }
 
 void UpstreamPool::lend_buffer(UpstreamConnection& c) {
     if (c.in.size() >= kReadBuffer) return;
@@ -279,7 +292,7 @@ static bool idle_alive(UpstreamConnection& c) noexcept { return fd_alive(static_
 
 void UpstreamPool::grant(const std::string& key, const UpstreamOptions& opts, Upstream& u, Waiter w) {
     ++u.active;
-    std::unique_ptr<UpstreamConnection> c;
+    UpstreamConnectionPtr c;
     const bool shared = opts.shared_pool && shared_ != nullptr;
     const auto now = (u.idle.empty() && !shared) ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
     if (shared) {
@@ -310,7 +323,7 @@ void UpstreamPool::grant(const std::string& key, const UpstreamOptions& opts, Up
     w.req->on_slot(std::move(c));
 }
 
-std::unique_ptr<UpstreamConnection> UpstreamPool::adopt(Upstream& u, std::chrono::steady_clock::time_point now) {
+UpstreamConnectionPtr UpstreamPool::adopt(Upstream& u, std::chrono::steady_clock::time_point now) {
     SharedPool::Idle got;
     while (shared_->take(*u.store, got, now)) {
         // One that sat for more than a tick is checked before a request is written to it, as a
@@ -338,7 +351,7 @@ std::unique_ptr<UpstreamConnection> UpstreamPool::adopt(Upstream& u, std::chrono
     return nullptr;
 }
 
-bool UpstreamPool::donate(Upstream& u, std::unique_ptr<UpstreamConnection> conn, std::size_t max_idle, std::chrono::milliseconds idle_timeout) {
+bool UpstreamPool::donate(Upstream& u, UpstreamConnectionPtr conn, std::size_t max_idle, std::chrono::milliseconds idle_timeout) {
     SharedPool::Idle out;
     out.family = conn->family;
     out.released_at = conn->released_at;
@@ -360,7 +373,7 @@ bool UpstreamPool::donate(Upstream& u, std::unique_ptr<UpstreamConnection> conn,
     return true;
 }
 
-void UpstreamPool::release(const std::string& key, const UpstreamOptions& opts, std::unique_ptr<UpstreamConnection> conn) {
+void UpstreamPool::release(const std::string& key, const UpstreamOptions& opts, UpstreamConnectionPtr conn) {
     Upstream& u = upstreams_[key];
     if (u.active > 0) --u.active;
     if (conn) take_buffer(*conn);  // kept or not, its read buffer goes back to the worker
@@ -659,7 +672,7 @@ void UpstreamRequest::on_queue_refused(UpstreamFailure why) {
     deliver_head();
 }
 
-void UpstreamRequest::on_slot(std::unique_ptr<UpstreamConnection> conn) {
+void UpstreamRequest::on_slot(UpstreamConnectionPtr conn) {
     if (phase_ != Phase::queued) {  // cancelled or timed out while queued: give the slot back
         pool_.release(address_.pool_key(), options_, std::move(conn));
         return;
@@ -945,6 +958,7 @@ bool UpstreamRequest::body_refused(const std::error_code& ec) {
 }
 
 void UpstreamRequest::body_sent() {
+    conn_->writing = false;
     on_body_sent();
     phase_ = Phase::receiving;
     if (!retry_ok_) {  // no resend possible any more: the head buffer is not needed
@@ -1325,7 +1339,7 @@ void UpstreamRequest::finish_upgraded() {
 }
 
 void UpstreamRequest::release_connection(bool reusable) {
-    std::unique_ptr<UpstreamConnection> c = std::move(conn_);
+    UpstreamConnectionPtr c = std::move(conn_);
     if (c && (!reusable || !options_.keep_conn || c->in_len != 0 || !keep_alive_ok())) {
         asio::error_code ignored;
         if (c->sock().is_open()) c->sock().close(ignored);
@@ -1355,7 +1369,7 @@ bool UpstreamRequest::try_next_address(UpstreamFailure why) {
     const std::size_t next = pool_.pick(*group_, options_, member_, tried_);
     if (next == SIZE_MAX) return false;
     // Give this address's slot and connection back, start again on the next one.
-    std::unique_ptr<UpstreamConnection> c = std::move(conn_);
+    UpstreamConnectionPtr c = std::move(conn_);
     if (c) {
         asio::error_code ignored;
         if (c->sock().is_open()) c->sock().close(ignored);

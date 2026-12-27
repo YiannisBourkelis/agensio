@@ -27,6 +27,13 @@
   moving is not cut, and neither is one whose application takes long to read it or to answer. The error log has a line
   at level `info`: `no progress for 60 s, the request body did not come (body_timeout); answered 408`. HTTP/1.1 and
   HTTP/2 are as before. Found by checking agensio against Caddy's advisories of 2026-12-24.
+- **Security: a visitor who ends an upload early can no longer stop the server.** When a request ended while its body
+  was being sent to the application, the server closed the connection to the application and could go on using it.
+  The process then ended, and every open request of every site with it; the packaged service starts the server again
+  after two seconds. No password is needed for that. It was seen over HTTP/2, which is on by default: for PHP with
+  uploads over 256 KB, and for a proxied application with `request_buffering = false`. Every version up to
+  0.1.0-alpha.172 has this: please update. Now the connection is kept until the server is done with it. Nothing
+  changes in the configuration or in the answers. Found while testing the entry above.
 
 ## 0.1.0-alpha.172 (2026-12-27)
 

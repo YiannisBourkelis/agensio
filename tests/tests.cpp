@@ -7312,7 +7312,7 @@ static void test_proxy() {
         CHECK(pool.spare_buffers() == 1);
         ::close(fds[1]);
         // Bounded, and only whole buffers of the one size.
-        std::vector<std::unique_ptr<UpstreamConnection>> many;
+        std::vector<UpstreamConnectionPtr> many;
         for (std::size_t i = 0; i < UpstreamPool::kSpareBuffers + 8; ++i) {
             many.push_back(pool.fresh());
             pool.lend_buffer(*many.back());
@@ -7326,6 +7326,28 @@ static void test_proxy() {
         CHECK(pool.spare_buffers() == UpstreamPool::kSpareBuffers - 1);
         pool.take_buffer(*big);
         CHECK(big->in.capacity() == 0 && pool.spare_buffers() == UpstreamPool::kSpareBuffers - 1);
+    }
+    // A connection let go between two steps of a write (Asio sends at most 64 KB in one) is closed at once
+    // and stays until the step that is due has found the socket closed. Until 0.1.0-alpha.173 it was freed
+    // under that step.
+    {
+        asio::io_context ctx;
+        UpstreamPool pool(ctx);
+        int fds[2] = {-1, -1};
+        CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+        auto c = pool.fresh();
+        c->socket.assign(asio::generic::stream_protocol(AF_UNIX, SOCK_STREAM), fds[0]);
+        const std::string piece(100'000, 'x');
+        std::size_t sent = 0;
+        asio::error_code ended;
+        c->async_write(asio::buffer(piece), [&](const asio::error_code& ec, std::size_t n) { ended = ec, sent = n; });
+        c.reset();
+        std::string got(piece.size(), '\0');
+        std::size_t len = 0;
+        for (ssize_t n = 0; (n = ::read(fds[1], got.data() + len, got.size() - len)) > 0;) len += static_cast<std::size_t>(n);
+        ctx.run();
+        CHECK(ended && sent == len && len > 0 && len < piece.size());
+        ::close(fds[1]);
     }
     // The store of idle connections that belong to no worker (docs/design-upstream-pool.md 4.1):
     // the newest is taken, an entry is bounded, the oldest is closed beyond the bound and past its

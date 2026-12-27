@@ -587,10 +587,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   acknowledged, `TunnelWrite` over `net/acked_bytes.hpp`, looked at every 2 s only while a write waits). Groups (D4): `upstream = [...]`, round-robin and
   passive health per worker in `UpstreamPool` (`pick`, `mark_failure`, `mark_success`),
   next-member retry only when nothing binding was sent (`try_next_address`). TLS to the
-  origin (D4b): `BasicTlsStream<Socket>` in client mode inside `UpstreamConnection` (closed in the
-  connection's destructor and freed from the loop, behind the completion the close queued: alpha.151, the
-  review's M20, before which a connection dropped with a handshake or a read out had that completion write
-  into the freed stream),
+  origin (D4b): `BasicTlsStream<Socket>` in client mode inside `UpstreamConnection` (**rule**: an origin
+  connection is held by `UpstreamConnectionPtr` alone, whose `Drop` closes one that has TLS or a write out,
+  `writing`, at once and frees it from the loop, behind the step the close queued: alpha.151 for TLS, the
+  review's M20, and every write since alpha.173, before which a request ended between two steps of its
+  body's write, an HTTP/2 upload reset or over its limit, had the next step use the freed socket and ended the
+  server; `tests/upload-cut.py`),
   contexts cached per pool, `https://` and the location's TLS policy in the pool key
   (`UpstreamAddress::pool`, set in `finalize_site`), `proxy.tls = { verify,
   server_name, ca }`; without `server_name` the certificate must name the upstream's address

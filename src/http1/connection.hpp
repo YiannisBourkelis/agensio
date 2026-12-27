@@ -676,7 +676,7 @@ private:
             if (!settle_read(n)) return close();
             // A write to the origin still out (the bytes that came with the request head, sent as the
             // tunnel started, while the client watch's read was pending): its completion sends these.
-            if (!tunnel_peer_writing_) tunnel_write_peer(in_len_);
+            if (!peer_->writing) tunnel_write_peer(in_len_);
             return;
         }
         if (ec) {
@@ -884,7 +884,6 @@ private:
     void start_tunnel(std::uint32_t idle_s, std::uint32_t send_ms) {
         tunnel_ = true;
         body_pending_ = false;
-        tunnel_peer_writing_ = false;
         tunnel_idle_ = std::chrono::seconds(idle_s);
         tunnel_send_limit_ = std::chrono::milliseconds(send_ms);
         last_activity_ = std::chrono::steady_clock::now();
@@ -915,7 +914,6 @@ private:
     // buffer to the origin.
     void tunnel_write_peer(std::size_t n) {
         if (n > in_len_ || n > in_.size()) return close();
-        tunnel_peer_writing_ = true;
         tunnel_peer_sent_ = n;
         tunnel_to_peer_.begin(last_activity_, n);  // the read of these bytes, or the tunnel's start
         auto self = this->shared_from_this();
@@ -923,7 +921,7 @@ private:
                           immediate([self](const asio::error_code& ec, std::size_t) {
                               if (!self->tunnel_) return;
                               if (ec) return self->close();
-                              self->tunnel_peer_writing_ = false;
+                              self->peer_->writing = false;
                               self->tunnel_to_peer_.end();
                               const std::size_t sent = self->tunnel_peer_sent_;
                               const std::size_t rest = self->in_len_ > sent ? self->in_len_ - sent : 0;
@@ -1402,8 +1400,7 @@ private:
     char* parked_buf_ = nullptr;
     std::size_t parked_len_ = 0;
     StreamBody::ReadHandler parked_handler_;
-    bool tunnel_peer_writing_ = false;  // a write to the tunnel's origin is out (tunnel_write_peer)
-    std::size_t tunnel_peer_sent_ = 0;  // the bytes of in_ that write carries
+    std::size_t tunnel_peer_sent_ = 0;  // the bytes of in_ the write to a tunnel's origin carries (tunnel_write_peer)
     bool read_pending_ = false;  // one client read in flight (head, abort watch or tunnel)
     std::size_t read_at_ = 0;    // where that read delivers (in_len_ when it was armed; settle_read reconciles)
     bool responding_ = false;    // the writer is sending the response
@@ -1433,7 +1430,7 @@ private:
     const SiteConfig* site_ = nullptr;       // the current request's site (routing), for its access log line
     unsigned request_gen_ = 0;               // bumps per request and on close; guards late upstream callbacks
     std::shared_ptr<UpstreamRequest> upstream_;  // FastCGI/proxy exchange in flight, cancelled on close
-    std::unique_ptr<UpstreamConnection> peer_;   // the origin side of a tunnel after a 101
+    UpstreamConnectionPtr peer_;   // the origin side of a tunnel after a 101
     bool tunnel_ = false;
     bool client_eof_ = false;
     bool peer_eof_ = false;
