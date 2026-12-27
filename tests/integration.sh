@@ -710,6 +710,11 @@ check "strict: HTTP/1.0 without Host on a listener without catch-all is 421, kee
 check "strict: HTTP/1.1 without Host stays 400" "400" "$(printf 'GET / HTTP/1.1\r\n\r\n' | ncq 127.0.0.1 8099 | head -1 | awk '{print $2}')"
 check "strict: a listener with a catch-all serves unknown Hosts as before" "200" "$(code -H 'Host: evil.example.com' http://127.0.0.1:8080/)"
 check "strict: OPTIONS * with an unknown Host is 421" "421" "$(printf 'OPTIONS * HTTP/1.1\r\nHost: nobody.invalid\r\n\r\n' | ncq 127.0.0.1 8099 | head -1 | awk '{print $2}')"
+# Host is a name or an address and a port, nothing else (RFC 9110 7.2, RFC 9112 3.2). Until 0.1.0-alpha.172 a name
+# with "@elsewhere" behind its colon, or in brackets, was served as the site's, and PHP or an origin was given it all.
+hostf() { printf 'GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$1" | ncq 127.0.0.1 8099 | head -1 | awk '{print $2}'; }
+check "strict: a Host with userinfo, a port that is no number or a name in brackets is 400; the name with a port, or a colon alone, is served" \
+  "400 400 400 400 400 200 200" "$(echo $(for h in strict.test:@evil.test strict.test:80@evil.test u@strict.test strict.test:80x '[strict.test]' strict.test:8099 strict.test:; do hostf "$h"; done))"
 # The absolute-form of a request-target (RFC 9112 3.2.2; 0.1.0-alpha.149, the alpha.148 report's F5:
 # every one was 400): the target's host chooses the site over the Host field, whichever way round, and
 # is what PHP is told (HTTP_HOST); the access log has the origin-form path under it. Userinfo is 400,
@@ -4072,7 +4077,7 @@ if [ "$(uname -s)" = Linux ] && python3 -c 'import h2' 2>/dev/null; then
   python3 tests/pseudo-header-bytes.py "$BIN" > bench/tmp/pseudo-header-bytes.log 2>&1
   pseudo_result=$?
   cat bench/tmp/pseudo-header-bytes.log
-  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3 with a line in both logs, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
+  check "pseudo-header bytes: a space, a control character or a line break in :method, :path or :authority, a '#' in :path or a backslash before its query, an :authority that is not a host and a port, and a control character in any field's value, is a stream error over h2c, HTTP/2 and HTTP/3 with a line in both logs, and nothing of it reaches the origin" "0 all rows passed" "$pseudo_result $(tail -1 bench/tmp/pseudo-header-bytes.log)"
 else
   echo "skip pseudo-header bytes (Linux and python3-h2 required; run in the devbox)"
 fi

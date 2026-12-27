@@ -219,6 +219,13 @@ and begins the access-log line, whose request line is `GET /page HTTP/1.1`. Only
 query (`http://host?q`) is a 400, and HTTP/1.1 still needs a Host field, as in the origin-form
 (0.1.0-alpha.149; an empty host before a port was a 421 until 0.1.0-alpha.150).
 
+A Host is a name or an address, then a port if there is one: `example.com`, `example.com:8443`,
+`[2001:db8::1]:8443`. A user name (`example.com:@other.example`), a port that is not a number and
+brackets around anything but an IPv6 address are a 400, on every site and also on a catch-all; over
+HTTP/2 and HTTP/3 the request is ended as malformed (RFC 9112 3.2, RFC 9113 8.3.1, RFC 9114 4.3.1).
+An application is given the Host as the client sent it and may build links from it; until
+0.1.0-alpha.172 such a value was served by the site it begins with, and those links led elsewhere.
+
 A listener **without** a catch-all is strict: a request whose Host no site on it lists
 answers `421 Misdirected Request` with `Cache-Control: no-store` and a constant body.
 Nothing reaches an application for a name it did not claim, so forged Host headers

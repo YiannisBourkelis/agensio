@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-alpha.173 (unreleased)
+
+- **Security: a `Host` that is not a name and a port is refused.** `Host: shop.example.com:@evil.example` was served by
+  the site `shop.example.com`, because the site was chosen by what stands before the last `:`, and the application got
+  the whole value. An application that builds its links from `Host` then wrote `http://shop.example.com:@evil.example/...`,
+  which a browser opens at `evil.example`: a password-reset mail asked for with such a request led there with its token.
+  Every version up to 0.1.0-alpha.172 has this, over HTTP/1.1, HTTP/2 and HTTP/3, for PHP, CGI and proxied sites. Now
+  the answer is `400` (over HTTP/2 and HTTP/3 the request is ended as malformed), as RFC 9112 3.2 asks: for a user name
+  (`@`), for a port that is not a number and for brackets around anything but an IPv6 address. A port that is a number,
+  or a `:` with nothing after it, is served as before. A test of the server that sends an IPv6 address without its
+  brackets (`Host: ::1`) gets a `400` too; the right form is `[::1]`.
+
 ## 0.1.0-alpha.172 (2026-12-27)
 
 - **Two corrections in the manual** (the test VPS's report on alpha.171), `docs/configuration.md`, no change in the

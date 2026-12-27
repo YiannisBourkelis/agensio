@@ -63,14 +63,6 @@ inline bool is_tchar(unsigned char c) noexcept {
     }
 }
 
-// A Host value's bytes (RFC 9110 7.2: uri-host [ ":" port ]): nothing a path, a quote or markup would
-// take, no whitespace or control character. The same rule for the authority of an absolute-form target.
-inline bool host_bytes_ok(std::string_view v) noexcept {
-    for (unsigned char c : v)
-        if (c <= 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '"' || c == '<' || c == '>') return false;
-    return true;
-}
-
 enum class Absolute { other, done, bad, full };
 
 // The absolute-form of a request-target (RFC 9112 3.2.2), "http://b.test/x?y": a server MUST accept it,
@@ -94,8 +86,7 @@ Absolute absolute_form(Request& out, std::size_t host_index) noexcept {
     else return Absolute::other;
     const std::size_t end = t.find_first_of("/?#");
     const std::string_view authority = slice(t, 0, end == std::string_view::npos ? t.size() : end);
-    if (authority.empty() || authority.front() == ':' || authority.find('@') != std::string_view::npos || !host_bytes_ok(authority))
-        return Absolute::bad;
+    if (authority.empty() || authority.front() == ':' || !fields::valid_host(authority)) return Absolute::bad;
     // No path: the normal form "/" (RFC 9110 4.2.3), the second slash of "//" before the authority, so the
     // target is a view of the request's bytes as every view the parser returns is (fuzz_parser's rule;
     // until 0.1.0-alpha.150 it was a string literal, harmless, and the fuzzer's assertion stopped on it).
@@ -198,7 +189,7 @@ ParseStatus parse_request(std::string_view buf, Request& out) noexcept {
                 if (iequals(name, "host")) {
                     if (seen_host) return ParseStatus::bad_request;  // RFC 9112 3.2: exactly one Host
                     seen_host = true;
-                    if (!host_bytes_ok(value)) return ParseStatus::bad_request;
+                    if (!fields::valid_host(value)) return ParseStatus::bad_request;
                     host_index = out.headers.size() - 1;
                     out.host = value;
                 }

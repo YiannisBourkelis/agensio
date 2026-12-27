@@ -337,6 +337,25 @@ static void test_security_parser() {
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a b\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a/b\r\n\r\n") == ParseStatus::bad_request);
+    // Host is a name or an address, then a port (RFC 9110 7.2, RFC 3986 3.2.2 and 3.2.3), anything else a 400 (RFC 9112
+    // 3.2). Until 0.1.0-alpha.172 "shop.test:@evil.test" chose the site shop.test and was HTTP_HOST as sent, so a link an
+    // application builds from it led to evil.test; and brackets, an IPv6 address's, held any name. One rule for all
+    // three protocols: fields::valid_host is what HTTP/2 and HTTP/3 ask of :authority and host.
+    for (const std::string_view host : {"shop.test:@evil.test", "shop.test:80@evil.test", "user@shop.test", "user:pw@shop.test", "shop.test:80x",
+                                        "shop.test:x", "shop.test:80:90", "shop.test:-1", "::1", "[shop.test]", "[shop.test]evil.test",
+                                        "[::1]evil.test", "[::1]:x", "[::1]@evil.test", "[::1", "[", "[::1]:80:90"}) {
+        const std::string field(host);
+        CHECK(!fields::valid_host(host));
+        CHECK(st("GET / HTTP/1.1\r\nHost: " + field + "\r\n\r\n") == ParseStatus::bad_request);
+        CHECK(st("GET http://" + field + "/ HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::bad_request);
+    }
+    for (const std::string_view host : {"shop.test", "shop.test.", "SHOP.test:8443", "shop.test:", "my_shop.test:80", "127.0.0.1:80", "[::1]", "[::1]:8443",
+                                        "[2001:DB8::a.b]", "[::ffff:192.0.2.1]:80", "xn--mxahbxey0c.test", "m\xc3\xbcller.test"}) {
+        CHECK(fields::valid_host(host));
+        CHECK(st("GET / HTTP/1.1\r\nHost: " + std::string(host) + "\r\n\r\n") == ParseStatus::complete && r.host == host);
+        CHECK(st("GET http://" + std::string(host) + "/ HTTP/1.1\r\nHost: a\r\n\r\n") == ParseStatus::complete && r.host == host);
+    }
+    CHECK(fields::valid_host(""));  // an empty Host is a valid one (RFC 9112 3.2); an empty target host is not
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Fold: 1\r\n continued\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Bare: a\rb\r\n\r\n") == ParseStatus::bad_request);
     CHECK(st("GET / HTTP/1.1\r\nHost: a\r\nX-Ctl: a\x01b\r\n\r\n") == ParseStatus::bad_request);

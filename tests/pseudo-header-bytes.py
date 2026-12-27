@@ -10,6 +10,8 @@ stored unchecked and the target was looked at only up to its "?": a line break i
 :authority reached the origin as a line of its own. On 0.1.0-alpha.145 every row fails.
 A "#" is refused with them since 0.1.0-alpha.170 (RFC 9112 3.2, RFC 9113 8.3.1: no target has a
 fragment), and a backslash in the path (RFC 3986 3.3); on 0.1.0-alpha.169 those three rows fail.
+:authority is a host and a port alone since 0.1.0-alpha.173 (RFC 9113 8.3.1, RFC 9114 4.3.1: no userinfo): before,
+"localhost:@evil.test" was the site localhost and reached the origin as Host; on 0.1.0-alpha.172 BAD_HOST's rows fail.
 
 Every other field's value is held to HTTP/1's rule for a value (RFC 9110 5.5): no control character
 but a tab, no DEL. Until 0.1.0-alpha.147 HTTP/2 and HTTP/3 refused only NUL, CR and LF (RFC 9113
@@ -72,6 +74,13 @@ BAD_AUTHORITY = [
     ("a line break in :authority", b"GET", b"/", b"site.test\r\nX-Injected: yes"),
     ("a line break after a bracketed :authority", b"GET", b"/", b"[::1]\r\nX-Injected: yes"),
     ("a slash in :authority", b"GET", b"/", b"site.test/x"),
+]
+# The certificate's name with something behind it that is no port, and a name in an IPv6 address's brackets.
+BAD_HOST = [
+    ("an address behind the port's colon", b"GET", b"/", b"localhost:@evil.test"),
+    ("an address behind the port", b"GET", b"/", b"localhost:80@evil.test"),
+    ("a port that is no number", b"GET", b"/", b"localhost:80x"),
+    ("a name in brackets", b"GET", b"/", b"[localhost]"),
 ]
 BAD_VALUES = [
     ("an escape sequence in a field value", b"GET", b"/", None, [(b"x-note", b"a\x1b[31mb")]),
@@ -267,10 +276,10 @@ def main():
         else:
             raise SystemExit("the server did not come up (%s/stderr.log)" % TMP)
         failed = 0
-        failed += not run_row("h2c", origin, lambda m, p, a, x=(): h2_request(False, m, p, a, x), "RST_STREAM 1", b"site.test", BAD + BAD_AUTHORITY + BAD_VALUES, H2_SAID)
-        failed += not run_row("h2", origin, lambda m, p, a, x=(): h2_request(True, m, p, a, x), "RST_STREAM 1", b"localhost", BAD + BAD_VALUES, H2_SAID)
+        failed += not run_row("h2c", origin, lambda m, p, a, x=(): h2_request(False, m, p, a, x), "RST_STREAM 1", b"site.test", BAD + BAD_AUTHORITY + BAD_HOST + BAD_VALUES, H2_SAID)
+        failed += not run_row("h2", origin, lambda m, p, a, x=(): h2_request(True, m, p, a, x), "RST_STREAM 1", b"localhost", BAD + BAD_HOST + BAD_VALUES, H2_SAID)
         if HAVE_H3:
-            failed += not run_row("h3", origin, h3_request, "reset 0x%x" % H3_MESSAGE_ERROR, b"localhost", BAD + BAD_VALUES, H3_SAID)
+            failed += not run_row("h3", origin, h3_request, "reset 0x%x" % H3_MESSAGE_ERROR, b"localhost", BAD + BAD_HOST + BAD_VALUES, H3_SAID)
         else:
             print("skip h3       (aioquic not installed)")
     finally:

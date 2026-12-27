@@ -50,7 +50,7 @@ inline bool sink_field(RequestSeen& seen, Request& req, std::string& cookie, std
             if (slot == &seen.path) {
                 if (!fields::valid_target(v)) { seen.bad = true; seen.reason = ":path with whitespace, a control character, a '#' or a backslash before its query"; return true; }
             } else if (slot == &seen.authority) {
-                if (!fields::valid_host(v)) { seen.bad = true; seen.reason = ":authority with whitespace, a control character or a delimiter"; return true; }
+                if (!fields::valid_host(v)) { seen.bad = true; seen.reason = ":authority is not a host and a port"; return true; }
             } else if (slot == &seen.method) {
                 if (!fields::valid_method(v)) { seen.bad = true; seen.reason = ":method not a token"; return true; }
             } else if (!fields::valid_scheme(v)) {
@@ -70,7 +70,7 @@ inline bool sink_field(RequestSeen& seen, Request& req, std::string& cookie, std
         if (!o.static_table) {
             if (!fields::valid_name(n)) { seen.bad = true; seen.reason = "field name not a lower-case token"; return true; }
             if (!fields::valid_value(v)) { seen.bad = true; seen.reason = "field value with a control character or edge whitespace"; return true; }
-            if (n.size() == 4 && n == "host" && !fields::valid_host(v)) { seen.bad = true; seen.reason = "host with whitespace, a control character or a delimiter"; return true; }
+            if (n.size() == 4 && n == "host" && !fields::valid_host(v)) { seen.bad = true; seen.reason = "host field is not a host and a port"; return true; }
         }
         if (fields::connection_specific(n)) { seen.bad = true; seen.reason = "connection-specific field"; return true; }
         if (n == "te" && v != "trailers") { seen.bad = true; seen.reason = "te other than trailers"; return true; }

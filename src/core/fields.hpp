@@ -67,10 +67,27 @@ inline bool valid_target(std::string_view value) noexcept {
     return true;
 }
 
-// :authority and host: no space, no control character, no DEL, and none of the delimiters HTTP/1's Host is refused for.
+// Host and :authority: a name or an address, then a port of digits, which may be empty: uri-host [ ":" port ] (RFC 9110
+// 7.2, RFC 3986 3.2.2 and 3.2.3). No userinfo (RFC 9113 8.3.1, RFC 9114 4.3.1), and brackets hold an IPv6 address alone.
+// The router takes the name up to the port and an application the whole value, so what stands behind a name must be a
+// port: until 0.1.0-alpha.172 "shop.test:@evil.test" was served as shop.test and a link built from it led to evil.test.
+// A name is held to the bytes that end a host, a quote or a line; what a name may hold beyond those is the DNS's matter.
 inline bool valid_host(std::string_view value) noexcept {
-    for (const unsigned char c : value)
-        if (c <= 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '"' || c == '<' || c == '>') return false;
+    std::size_t i = 0;
+    if (!value.empty() && value.front() == '[') {
+        for (i = 1; i < value.size() && value[i] != ']'; ++i) {
+            const char c = value[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == ':' || c == '.')) return false;
+        }
+        if (i == value.size() || (++i < value.size() && value[i] != ':')) return false;
+    } else {
+        for (; i < value.size() && value[i] != ':'; ++i) {
+            const unsigned char c = static_cast<unsigned char>(value[i]);
+            if (c <= 0x20 || c == 0x7f || c == '/' || c == '\\' || c == '"' || c == '<' || c == '>' || c == '@') return false;
+        }
+    }
+    while (++i < value.size())
+        if (value[i] < '0' || value[i] > '9') return false;
     return true;
 }
 
