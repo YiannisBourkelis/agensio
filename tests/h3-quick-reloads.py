@@ -78,7 +78,7 @@ class Server:
         self.configure(True)
         self.log = (root / "server.log").open("w+")
         self.process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=self.log, stderr=subprocess.STDOUT)
-        self.wait_for(lambda: credit.listening(self.port), "the server listens")
+        self.wait_for((root / "agensio.pid").exists, "the server has opened its ports")  # TCP answers before UDP is open
 
     def configure(self, h3):
         more = f'tls = {{ cert = "{self.root}/cert.pem", key = "{self.root}/key.pem" }}\nroot = "{self.root}/www"\nhttp = "off"\n'
