@@ -906,6 +906,10 @@ struct Server::H3Endpoints {
     std::vector<std::unique_ptr<quic::Endpoint<h3::Http3Connection>>> list;
     std::vector<Worker*> owners;         // the worker each endpoint runs on, for settings a reload changes
     std::vector<std::string> addresses;  // the listener each endpoint serves, for the reload's diff
+
+    void share_ports(bool on) {
+        for (auto& e : list) e->share_port(on);
+    }
 };
 
 static quic::RetryMode retry_mode(const Config& cfg) {
@@ -965,6 +969,11 @@ bool Server::open_h3_listener(const Listener& l, const Config& cfg, bool start, 
     const std::size_t count = reuse_port_ ? workers_.size() : 1;
     bool steering = true, gro = true;
     [[maybe_unused]] int rcvbuf = 0, sndbuf = 0;  // the smallest buffers the kernel granted (the note is Linux-only)
+    // The server's own sockets share their port (Endpoint::share_port) for as long as this takes, where the
+    // kernel asks for it: [::]:P beside 0.0.0.0:P without SO_REUSEPORT, and a reload's sockets, which are the
+    // account's, beside root's of the start.
+    const bool shared = start || !reuse_port_;
+    h3_->share_ports(shared);
     using Endpoint = quic::Endpoint<h3::Http3Connection>;
     std::vector<std::unique_ptr<Endpoint>> opened;  // kept only once every worker's socket is bound
     for (std::size_t i = 0; i < count; ++i) {
@@ -993,9 +1002,10 @@ bool Server::open_h3_listener(const Listener& l, const Config& cfg, bool start, 
         });
         std::string why;
         asio::error_code ec;
-        if (!ep->open(asio::ip::udp::endpoint(l.endpoint.address(), l.port), why, reuse_port_, &ec)) {
+        if (!ep->open(asio::ip::udp::endpoint(l.endpoint.address(), l.port), why, reuse_port_, shared, &ec)) {
             error = "cannot bind udp " + l.address + " for h3: " + why;
             if (code) *code = ec.value();
+            h3_->share_ports(false);
             return false;  // the sockets opened so far close with `opened`; none was started
         }
         steering = steering && (!reuse_port_ || ep->steering());
@@ -1021,6 +1031,7 @@ bool Server::open_h3_listener(const Listener& l, const Config& cfg, bool start, 
         h3_->owners.push_back(&w);
         h3_->addresses.push_back(l.address);
     }
+    h3_->share_ports(false);
     std::string note;
     if (count > 1) {
         note += ", " + std::to_string(count) + " workers";

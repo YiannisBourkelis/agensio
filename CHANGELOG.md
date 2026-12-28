@@ -154,6 +154,17 @@
   which did not know them (RFC 9000 5.1.1 asks that they are accepted). Now the new sockets no longer mix with the old
   ones. It was very rare: 0 of 320 quick pairs of reloads in a test, and only on a port above 1023 or a server that keeps
   running as root, since on port 443 HTTP/3 comes back with a restart only. Nothing to configure.
+- **Security: no other account on the machine can open the HTTP/3 port beside agensio.** agensio opened its UDP sockets
+  with an option (`SO_REUSEADDR`) that on Linux lets a program of any other account open the same port and take the
+  packets that come to it. HTTP/3 then stopped there and browsers went on over HTTP/2; nothing could be read or answered in
+  the site's name, since the packets are encrypted. Only a machine with accounts that are not trusted, and only a port such
+  an account may open: above 1023, or any port in a container that allows it. HTTP/1.1 and HTTP/2 never had it: Linux
+  refuses the same for TCP. Now the option is on only while agensio opens its own sockets, and the other program gets
+  "address already in use". A start that finds the UDP port of HTTP/3 held by such a program now stops and names the port,
+  as it does for any other program that holds it; before, both ran side by side. Nothing to configure. **One case is the
+  kernel's to fix**, CVE-2026-146253, a Linux bug of 2026-12-22 that lets another account past this check with any
+  program's UDP port: on such a kernel a site that listens on one named IPv4 address (`listen = ["192.0.2.1:8443"]`)
+  still has it, `[::]` and `0.0.0.0` do not. Debian 13 had no fixed kernel yet on 2026-12-28; take it when it comes.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

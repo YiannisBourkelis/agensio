@@ -9,10 +9,15 @@ left, and the packets of one worker's connections went to another. HTTP/3 stayed
 
 - busy: the workers' threads are held still (ptrace) over both reloads, all but the first worker's, which is the process's
   own and does the reloads. It waits for none of them; let go, each worker gets the packets that name it and answers.
+- beside: two listeners of one port, one within the other ([::] and 127.0.0.1), without SO_REUSEPORT: both are opened at
+  the start, and by a reload that gives one its HTTP/3 back.
 - outlived: HTTP/3 taken away while a request's password is being verified, which keeps its connection until it is done,
   longer than the worker keeps its socket: nothing of the socket is used then (seen on the sanitizer build).
 
-usage: python3 tests/h3-quick-reloads.py BINARY [--rows busy,outlived]
+After each step no other program can open the server's UDP port. Before 0.1.0-alpha.174 the sockets kept SO_REUSEADDR, with
+which Linux lets a program of any account open the same port and take its packets (CWE-605).
+
+usage: python3 tests/h3-quick-reloads.py BINARY [--rows busy,beside,outlived]
 Linux; requires aioquic, openssl and the right to ptrace a child. Exit 1 on any failed row.
 """
 import argparse
@@ -61,8 +66,8 @@ def workers_held(pid):
 
 
 class Server:
-    def __init__(self, binary, root):
-        self.root, self.port = root, free_port()
+    def __init__(self, binary, root, beside):
+        self.root, self.port, self.beside = root, free_port(), beside
         (root / "www").mkdir()
         (root / "www" / "index.html").write_text("hello\n")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=localhost",
@@ -76,12 +81,13 @@ class Server:
         self.wait_for(lambda: credit.listening(self.port), "the server listens")
 
     def configure(self, h3):
+        more = f'tls = {{ cert = "{self.root}/cert.pem", key = "{self.root}/key.pem" }}\nroot = "{self.root}/www"\nhttp = "off"\n'
         (self.root / "next.toml").write_text(
-            f'[server]\nworkers = {WORKERS}\nprotocols = ["h2", "h1"{", " + chr(34) + "h3" + chr(34) if h3 else ""}]\npid_file = "{self.root}/agensio.pid"\n'
+            f'[server]\nworkers = {WORKERS}\nreuse_port = "{"off" if self.beside else "on"}"\nprotocols = ["h2", "h1"{", " + chr(34) + "h3" + chr(34) if h3 else ""}]\npid_file = "{self.root}/agensio.pid"\n'
             f'[log]\naccess = "off"\nerror = "{self.root}/error.log"\nlevel = "info"\n[control]\nsocket = "{self.root}/control.sock"\n'
-            f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.port}"]\nroot = "{self.root}/www"\nhttp = "off"\n'
-            f'tls = {{ cert = "{self.root}/cert.pem", key = "{self.root}/key.pem" }}\n'
-            f'[[site.auth]]\npath = "/private"\nusers = "{self.root}/users"\n')
+            f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.port}"]\n{more}'
+            f'[[site.auth]]\npath = "/private"\nusers = "{self.root}/users"\n'
+            + (f'[[site]]\nserver_name = ["six.localhost"]\nlisten = ["[::]:{self.port}"]\nprotocols = ["h3", "h2", "h1"]\n{more}' if self.beside else ""))
         (self.root / "next.toml").rename(self.root / "agensio.toml")
 
     def said(self):
@@ -128,9 +134,22 @@ def answered(port, worker):
         c.close()
 
 
+def opened_beside(port):
+    """Whether another program can open the server's UDP port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+        return True
+
+
 def wrong(server):
-    """What is wrong with HTTP/3 there: every worker's packets come to it."""
-    for worker in range(WORKERS):
+    """What is wrong with HTTP/3 there: every worker's packets come to it, and to no other program."""
+    if opened_beside(server.port):
+        return "another program can open the UDP port beside the server"
+    for worker in range(1 if server.beside else WORKERS):  # one socket, the first worker's, without SO_REUSEPORT
         by, status = answered(server.port, worker)
         if (by, status) != (worker, 200):
             return f"a packet that names worker {worker} " + ("is not answered" if by is None else f"is answered by worker {by}, the request with {status}")
@@ -146,6 +165,12 @@ def row_busy(server):
         if bad:
             return f"after two reloads: {bad}"
     return None
+
+
+def row_beside(server):
+    server.reload(False)
+    server.reload(True)
+    return "HTTP/3 was not opened again" if "is not served after this reload" in server.said() else wrong(server)
 
 
 def row_outlived(server):
@@ -172,7 +197,7 @@ def row_outlived(server):
     return wrong(server)
 
 
-ROWS = {"busy": row_busy, "outlived": row_outlived}
+ROWS = {"busy": row_busy, "beside": row_beside, "outlived": row_outlived}
 
 
 def main():
@@ -183,7 +208,7 @@ def main():
     failed = 0
     for name in args.rows.split(","):
         with tempfile.TemporaryDirectory(prefix="agensio-h3-quick-") as directory:
-            server = Server(args.binary, Path(directory))
+            server = Server(args.binary, Path(directory), name == "beside")
             try:
                 try:
                     bad = wrong(server)  # and every worker's thread runs by then

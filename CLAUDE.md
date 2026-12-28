@@ -1547,7 +1547,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   SO_REUSEPORT group of the sockets an earlier reload took away, which leave it before their workers close them,
   `Endpoint::leave_group`, alpha.174: the kernel fills the place of a socket that goes with the group's last one, the
   steering program goes by the place, and HTTP/3 stayed dead there when one was still open, in a busy worker or in a
-  CGI child between its fork and its exec; `tests/h3-quick-reloads.py`, which holds the workers' threads). `"h3"` in `protocols` opens it on every TLS listener's port over UDP; with `reuse_port` every
+  CGI child between its fork and its exec; `tests/h3-quick-reloads.py`, which holds the workers' threads; and
+  SO_REUSEADDR only while the server opens sockets, `Endpoint::share_port`, alpha.174: on Linux it lets any account
+  open the same UDP port). `"h3"` in `protocols` opens it on every TLS listener's port over UDP; with `reuse_port` every
   worker has its own socket and a classic BPF program on the group (no privilege) delivers
   each packet to the worker named by the first byte of its destination connection id, the
   worker that issued it, so a connection never changes worker; the kernel's hash is the

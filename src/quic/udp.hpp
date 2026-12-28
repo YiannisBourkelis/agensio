@@ -349,8 +349,10 @@ public:
     // itself. No privilege is needed (classic BPF); where the attach is refused, the
     // hash alone routes every connection to one worker until its address changes.
     // `code`, when given, gets the failed call's error, so the caller can say what it means (a
-    // privileged port, a port another process holds: the alpha.112 report).
-    bool open(const asio::ip::udp::endpoint& ep, std::string& error, bool reuse_port = false, asio::error_code* code = nullptr) {
+    // privileged port, a port another process holds: the alpha.112 report). `shared`: opened with
+    // share_port on, for the caller to switch off once all its sockets are open.
+    bool open(const asio::ip::udp::endpoint& ep, std::string& error, bool reuse_port = false, bool shared = false,
+              asio::error_code* code = nullptr) {
         asio::error_code ec;
         socket_.open(ep.protocol(), ec);
         if (ec) {
@@ -360,8 +362,8 @@ public:
         }
         fd = socket_.native_handle();
         if (ep.protocol() == asio::ip::udp::v6()) socket_.set_option(asio::ip::v6_only(false), ec);  // [::] takes IPv4 too, as the acceptors do
-        int on = 1;
-        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+        const int on = 1;
+        if (shared) share_port(true);
         if (reuse_port) ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
         if (::setsockopt(fd, SOL_UDP, UDP_GRO, &on, sizeof on) != 0) gro_ = false;
         // 4 MB asked for both directions; the kernel grants at most net.core.rmem_max /
@@ -430,12 +432,20 @@ public:
         return false;
 #endif
     }
+    // SO_REUSEADDR: whether another socket that has it too may be opened on this one's port. Linux lets a
+    // program of any account do that with UDP, and hands it packets of ours, so it is on only while the server
+    // opens a socket beside its own; called on any thread while the socket is open.
+    void share_port(bool on) noexcept {
+        const int value = on ? 1 : 0;
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &value, sizeof value);
+    }
     // Out of the group, before the worker closes the socket; called on any thread while it is open. The sockets
     // a later reload opens on the address then make a group of their own, in worker order. Beside a socket still
     // in it (its worker busy, or a child that has just been forked holding a copy) they would join the old one,
     // where the kernel puts the last socket in the place of one that leaves, and the program above would take a
     // connection's packets to another worker than the one that gave out its id (RFC 9000 5.1.1).
     void leave_group() noexcept {
+        share_port(true);
         const int off = 0;
         if (steering_) ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &off, sizeof off);
     }

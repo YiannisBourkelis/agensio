@@ -202,6 +202,25 @@ When asked to check the third-party bugs:
 - **Search terms:** `reset_edge_on_partial_read`, `EPOLLRDHUP`, `done_and_exhausted`,
   `try_speculative_`.
 
+### Linux: another account can open a UDP port that is taken (CVE-2026-146253)
+
+- **Upstream:** CVE-2026-146253, published 2026-12-22 ([Red Hat](https://access.redhat.com/security/cve/CVE-2026-146253),
+  7.8, Important; [Debian](https://security-tracker.debian.org/tracker/CVE-2026-146253)): "udp: only quit inuse scan
+  early on identical SO_REUSEPORT sockets", fixed in 7.4-rc5 (commit `d77700039d09`).
+- **Last checked:** 2026-12-28. **Status:** fixed upstream; Debian 12 and Debian 13 listed as vulnerable without a fixed
+  version, sid fixed. No page read says which stable versions have it.
+- **The bug:** when a UDP socket with `SO_REUSEPORT` is bound, the kernel stops looking for a conflict at the first
+  socket of the same account, also one on another address of the port. A socket of its own there lets an account past
+  a port that belongs to somebody else.
+- **How it showed in agensio:** found while closing the same door on agensio's side (0.1.0-alpha.174, N1 of
+  [security-findings.md](security-findings.md)). On Debian 13's 6.12.122 another account still opened the HTTP/3 port of a
+  server on one named IPv4 address and got its packets, 20 of 20. Refused with `[::]` and `0.0.0.0`, agensio's defaults,
+  and with a named IPv6 address. A program that sets no option at all has it the same way.
+- **How agensio handles it:** it does not, no option of ours changes it. The packets are encrypted, so HTTP/3 stops there
+  and nothing is read. The changelog names it.
+- **When fixed:** nothing to change in agensio; say in this entry which kernel Debian and Ubuntu ship it with.
+- **Search terms:** `udp_lib_lport_inuse`, `SO_REUSEPORT`, CVE-2026-146253.
+
 ### python-h2: any frame after a GOAWAY is a protocol error, an answer the GOAWAY allows included
 
 - **Upstream:** [issue #1181](https://github.com/python-hyper/h2/issues/1181) "Support graceful

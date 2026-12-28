@@ -26,8 +26,9 @@ protections of the control plane, row by row. Details of each entry here are in 
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
 | L | Root led by what an account can change | 7 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account |
 | M | The control plane does more than was agreed | 10 | What waits for a person's code is decided by what the change can do, not by what the request says of itself |
+| N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
 
-116 in all.
+117 in all.
 
 ## What they have in common
 
@@ -83,6 +84,7 @@ A dash in the lists below means the changelog does not say.
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
 | L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
 | M | `tests/control.sh`, `tests/files.sh` | |
+| N | `tests/h3-quick-reloads.py` | |
 
 What would close the most, in this order. These are proposals; nothing of them is built or decided. (The first one of
 2026-12-28, a busy server stopped and reloaded at random moments, is built: `tests/stop-under-work.py` found D15 and
@@ -284,3 +286,9 @@ A rule judged one reading of an address; the file system, a script or an applica
 | M8 | alpha.136 | The same where the check for such files stopped early | test server |
 | M9 | alpha.167 | A redirect to another domain went through as the site's own, by an alias | while working |
 | M10 | alpha.167 | The same the other way round, by a new site with the old name as its alias | while working |
+
+### N. What is the server's alone, open to another account of the machine
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| N1 | alpha.174 | A program of another account could open the UDP port of HTTP/3 too and take its packets (CWE-605); encrypted, so HTTP/3 stopped there and nothing was read | while working |
