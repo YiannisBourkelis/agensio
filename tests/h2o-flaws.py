@@ -139,6 +139,8 @@ class Connection(socketserver.BaseRequestHandler):
             self.file.close()
             self.sock.close()
             return False
+        if kind == "/slow":
+            time.sleep(int(parse_qs(url.query)["ms"][0]) / 1000)
         if chunked:
             while n := int(self.file.readline(), 16):
                 got += len(self.file.read(n))
@@ -167,7 +169,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 class Server:
-    def __init__(self, binary, directory, extra="", stack=0):
+    def __init__(self, binary, directory, extra="", stack=0, more=""):  # more: of the configuration, behind its sites
         self.root, self.port, self.plain = Path(directory), free_port(), free_port()
         root = self.root
         (root / "www" / "d").mkdir(parents=True)
@@ -222,7 +224,8 @@ class Server:
                 f'[[site.response_headers]]\npath = "/in/"\nset = {{ "Permissions-Policy" = "camera=()" }}\n'
                 f'[[site.response_headers]]\npath = "/down/"\nset = {{ "Permissions-Policy" = "camera=()" }}\n'
                 f'[[site]]\nserver_name = ["whole.test"]\n{common.replace("MODE", "redirect")}app = "proxy"\nupstream = "http://{self.app.address}/base"\nproxy = {{ max_connections = {PLACES} }}\n'
-                f'[[site]]\nserver_name = ["*"]\n{common.replace("MODE", "serve")}app = "proxy"\nupstream = {http}\nproxy = {{ max_connections = {PLACES} }}\n')
+                f'[[site]]\nserver_name = ["*"]\n{common.replace("MODE", "serve")}app = "proxy"\nupstream = {http}\nproxy = {{ max_connections = {PLACES} }}\n' +
+                more.replace("@ROOT@", str(root)).replace("@COMMON@", common.replace("MODE", "serve")).replace("@PHP@", php))
         (root / "agensio.toml").write_text(text)
         limit = lambda: stack and resource.setrlimit(resource.RLIMIT_STACK, (stack, stack))
         self.log = (root / "server.log").open("w+")

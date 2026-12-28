@@ -68,6 +68,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/other-servers-flaws.py "$BIN"
       run h2o-flaws "the requests and applications behind h2o's vulnerabilities of 2026-12-08: an application's head, chunk line or trailers without an end, its error in the middle of an upload, WebSockets and uploads to one that is not there, Expect without a body, targets without a slash, 3 MB heads on 512 KB stacks, names of 15,000 bytes, a location's header settings beside its site's, HTTP/3 datagrams: the server lives, each is answered as its RFC says, and every connection to the application is given back" \
         python3 tests/h2o-flaws.py "$BIN"
+      run flaws-2026-11 "the requests behind nginx's, Apache's and Caddy's vulnerabilities of November 2026: an alias folder with try_files (CVE-2026-125283), HTTP/2 windows at their limits (CVE-2026-123007), TLS 1.3 uploads that stop anywhere (CVE-2026-118899), HTTP/2 and HTTP/3 at the ceiling of connections and descriptors (CVE-2026-123633, 121810), no Host (CVE-2026-106023), addresses read twice (GHSA-f278-mgc7-46j3, 69hv-5jfc-mvmv, 25cw-38mq-q7m6): the server lives, each is answered right, and what is closed stays closed" \
+        python3 tests/flaws-2026-11.py "$BIN"
       run no-descriptor "files asked for while the server may open none (its open-file limit lowered below what it holds), over HTTP/1.1, HTTP/2 and HTTP/3: 503 with Retry-After and no-store in place of a 404, a folder's 403, the next step of try_files or a no_file rule; a cached file still served; one line in the error log; everything as before once the limit is raised" \
         python3 tests/no-descriptor.py "$BIN"
     else echo "skip the HTTP/3 tests (this binary has no HTTP/3, or python3 no aioquic)"; fi

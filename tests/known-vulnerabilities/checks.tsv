@@ -99,3 +99,22 @@
 2026-12-28	0.1.0-alpha.174	GHSA-9vhf-h73c-jff7	none	read	no client certificates
 2026-12-28	0.1.0-alpha.174	GHSA-9w77-6rfq-xh32	none	read	no scripts inside the server
 2026-12-28	0.1.0-alpha.174	GHSA-765r-cvpx-7rqm	none	read	the PROXY protocol is neither read nor written
+2026-12-28	0.1.0-alpha.174	CVE-2026-132779	none	read	early data is never switched on (OpenSSL's default), and an HTTP/3 connection takes no 0-RTT
+2026-12-28	0.1.0-alpha.174	CVE-2026-123640	none	read	TLS is never passed through unopened: no stream module, no reading of a ClientHello of its own
+2026-12-28	0.1.0-alpha.174	CVE-2026-120993	none	read	the PROXY protocol is neither read nor written
+2026-12-28	0.1.0-alpha.174	CVE-2026-120967	none	read	no stream module, and a client is never asked for a certificate
+2026-12-28	0.1.0-alpha.174	CVE-2026-113425	none	read	no mail module
+2026-12-28	0.1.0-alpha.174	CVE-2026-109163	none	read	no folder is built from the Host field: a site's `root` takes no variables
+2026-12-28	0.1.0-alpha.174	CVE-2026-119618	none	read	no second thread writes a request's fields: a connection, its streams and its requests to applications belong to one worker's thread
+2026-12-28	0.1.0-alpha.174	CVE-2026-123634	none	read	no request waits for a name: an application's address is an IP address, anything else is refused at load; the only lookups (the CA's host, an archive's, health's own request) run on threads of their own
+2026-12-28	0.1.0-alpha.175	CVE-2026-125283	safe	test	addresses of 0 to 15,000 bytes below `alias` folders with `try_files`, longer and shorter than the location's path, asked and made by rewrite rules: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	CVE-2026-123007	safe	test	windows at 2^31-1 and one more, on a stream, on the connection and by SETTINGS, below zero under an answer, up and down in random steps: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	CVE-2026-118899	safe	test	uploads over TLS 1.3 that stop at 18 places of a record, to files, applications and scripts: no processor used while waiting; another mistake was found here, the request behind a refused upload (docs/security-findings.md E9): `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	CVE-2026-123633	safe	test	connections by the hundred with requests at work, reset and dropped in random order, no connection or descriptor left, on the release and the sanitizer build: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	CVE-2026-121810	safe	test	the same over HTTP/3: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	CVE-2026-106023	safe	test	HTTP/1.0 without a Host, with an empty one and with none that is a name, to every kind of location and redirect: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	GHSA-f278-mgc7-46j3	safe	test	PHP runs the script of the path the rules judged: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	GHSA-69hv-5jfc-mvmv	safe	test	what a rewrite rule makes is judged again and never decoded again: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	GHSA-25cw-38mq-q7m6	safe	test	a file `refuse` covers, with 16 endings such as `/.` and `//` behind it: `tests/flaws-2026-11.py`
+2026-12-28	0.1.0-alpha.175	GHSA-r766-rf9f-588h	safe	read	no folder is built from the Host field: a site's `root` takes no variables; a Host or `:authority` with a slash is refused (`tests/pseudo-header-bytes.py`)
+2026-12-28	0.1.0-alpha.175	GHSA-jf74-f69g-hcj9	safe	read	keys lie below `state_dir`, an absolute path that never comes from the environment or the folder the server is started in
