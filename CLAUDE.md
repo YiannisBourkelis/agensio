@@ -1909,7 +1909,9 @@ What got us there, in order of impact:
    asio re-registers the kevent filter on every non-speculative op. A step that waited on its
    socket ends as a cancelled one when the socket was closed meanwhile (`unless_closed`, alpha.151:
    two operations of one descriptor ready together, the first one's handler closes, and the queued
-   step went on into a buffer given back or to a descriptor number the next socket had taken).
+   step went on into a buffer given back or to a descriptor number the next socket had taken). One read of
+   the socket is out at a time (`pulling_`, alpha.174): a write wants to read when an origin on TLS 1.2 asks for a new
+   handshake, and waits behind the read that is out (`tests/tls-renegotiation.py`).
 3. `SSL_set_read_ahead(1)` (one read per record), no `ERR_clear_error()` before each call
    (only after an error), `SSL_MODE_RELEASE_BUFFERS` not set (2026-11-14: 30 KB less per busy
    connection, 2.3 % more CPU on HTTPS 1 KB).

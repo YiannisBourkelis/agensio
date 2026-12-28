@@ -287,9 +287,14 @@ private:
 
     // WANT_READ: pull ciphertext from the socket into the staging buffer, then retry.
     // WANT_WRITE: wait until the socket is writable, then retry.
+    //
+    // One pull at a time. A write wants to read when an origin on TLS 1.2 asks for a new handshake (RFC 5246
+    // 7.4.1.1), and a read may be out then: the one that comes second waits for the same bytes, behind the
+    // pull, which has staged them when its turn comes. Before 0.1.0-alpha.174 both pulled into the same place,
+    // and nothing passed a WebSocket to such an origin any more.
     template <class Retry>
     void retry_after(int ssl_err, Retry&& retry) {
-        if (ssl_err == SSL_ERROR_WANT_READ) {
+        if (ssl_err == SSL_ERROR_WANT_READ && !pulling_) {
             if (rpos_ == rlen_) {
                 rpos_ = rlen_ = 0;
             } else if (rpos_ > 0) {  // partial data left (should not happen with read-ahead)
@@ -304,14 +309,16 @@ private:
                 complete(std::forward<Retry>(retry), std::error_code(asio::error::message_size));
                 return;
             }
+            pulling_ = true;
             socket_.async_read_some(
                 asio::buffer(rbuf_.get() + rlen_, kReadBufferSize - rlen_),
                 immediate([this, r = std::forward<Retry>(retry)](std::error_code ec, std::size_t n) mutable {
+                    pulling_ = false;
                     rlen_ += n;
                     r(unless_closed(ec));
                 }));
         } else {
-            socket_.async_wait(socket_type::wait_write,
+            socket_.async_wait(ssl_err == SSL_ERROR_WANT_READ ? socket_type::wait_read : socket_type::wait_write,
                                [this, r = std::forward<Retry>(retry)](std::error_code ec) mutable { r(unless_closed(ec)); });
         }
     }
@@ -389,6 +396,7 @@ private:
     std::unique_ptr<char[]> rbuf_;  // ciphertext staging read by the custom BIO
     std::size_t rpos_ = 0;          // consumed
     std::size_t rlen_ = 0;          // filled
+    bool pulling_ = false;          // a read of the socket into rbuf_ is out
 };
 
 using TlsStream = BasicTlsStream<asio::ip::tcp::socket>;

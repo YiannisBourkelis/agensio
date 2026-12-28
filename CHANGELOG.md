@@ -184,6 +184,11 @@
   for php-fpm to take up a site's new pool. Now the server listens first and writes the pid file then, and a signal that
   comes during the start is acted on when the start is done. Nothing to configure. No visitor could cause this. Found
   while testing the entry about the HTTP/3 port above.
+- **A WebSocket to an application behind `https://` goes on when the application asks for a new TLS handshake.** On TLS 1.2
+  an application may ask for one at any time (RFC 5246 7.4.1.1), as one that wants a client certificate for some of its
+  pages does. When the visitor wrote something just then, the WebSocket stayed open and nothing passed it any more, in either
+  direction. Now both go on. Nothing to configure, and TLS 1.3 has no such handshake. No visitor could cause this alone.
+  Found while working on the entry below.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 
