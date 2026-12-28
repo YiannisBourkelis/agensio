@@ -89,6 +89,8 @@ if [ "$(uname -s)" = Linux ]; then
   run site-files "the site's files: every operation as the site's account below its tree, each change approved with a code, a stale file refused, a secret handed out once, the history" \
     python3 tests/site-files.py "$BIN"
 else echo "skip the tests that need Linux"; fi
+run start-signals "a reload (SIGHUP) and a log rotation (SIGUSR1) asked for the moment the pid file names the server: it lives, and does both when its start is done (tests/start-signals.py)" \
+  python3 tests/start-signals.py "$BIN"
 run stop-under-work "a busy server reloaded and stopped at random moments, and stopped with control commands at work: nothing used after it was given back (seen on the sanitizer build), exit code 0, the pid file gone, a cut upload's file gone after the next start (tests/stop-under-work.py)" \
   python3 tests/stop-under-work.py "$BIN"
 run acme-wait "automatic certificates: a stop ends an order's waits at once, and how long they are is the CA's to say (tests/acme-wait.sh)" \

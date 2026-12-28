@@ -1,0 +1,8 @@
+Running 3s test @ http://127.0.0.1:8093/big
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     1.28ms  207.55us   5.80ms   89.12%
+    Req/Sec    12.55k     1.14k   19.25k    96.72%
+  152296 requests in 3.10s, 14.55GB read
+Requests/sec:  49133.75
+Transfer/sec:      4.69GB

@@ -177,6 +177,13 @@
   (Docker, Kubernetes, Headscale) work as before. Nothing to configure. On an older version `upgrade = false` in the
   location's `proxy` table closes it, and WebSockets there with it. The same mistake as Traefik's CVE-2026-88008. Found
   by checking agensio against h2o's GHSA-7vg6-f5pg-mf8h, which it did not have.
+- **A reload or a log rotation in the first moment of a start no longer ends the server.** `systemctl reload agensio` and
+  logrotate send the server a signal, and they find it by its pid file. That file was written a moment before the server
+  listened for these signals. A signal that came in between ended it, and after a reload's signal systemd did not start
+  it again, because it takes that signal for a wanted end. The moment is very short, but longer when the start waits
+  for php-fpm to take up a site's new pool. Now the server listens first and writes the pid file then, and a signal that
+  comes during the start is acted on when the start is done. Nothing to configure. No visitor could cause this. Found
+  while testing the entry about the HTTP/3 port above.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

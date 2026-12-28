@@ -3188,7 +3188,8 @@ lookup ended with SIGABRT, and `-c` on such a file said only that it could not b
 server writes its pid to
 `server.pid_file`, `/run/agensio.pid` by default (`""` disables it), which is how the
 command finds it; `kill -HUP $(cat /run/agensio.pid)` does the same without the
-validation step. What
+validation step. A reload asked for while the server is still starting is done when the start is
+(before 0.1.0-alpha.174 it could end the server). What
 happens in the server, in this order: the file is loaded and checked exactly as `-t`
 does, including the hosting rules; certificates are read and new listen addresses are
 bound; only then does every worker switch to the new configuration, between requests.

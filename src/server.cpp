@@ -1951,10 +1951,18 @@ void Server::run() {
     open_h3();
     prepare_uploads();
     prepare_served_record();
-    write_pid_file();
     // The provisioning helper keeps root for the five operations site creation needs;
     // forked before the drop so that nothing else in this process is ever root again.
     if (cfg_.control.enabled && cfg_.control.provision) provisioner_.start(gen_->cfg, error_log_);
+#ifndef _WIN32
+    // Before the pid file, where `agensio reload` and logrotate learn whom to send these to: one that came between
+    // the two ended the process, and systemd, for which SIGHUP is a clean end, did not start it again (before
+    // 0.1.0-alpha.174). One that comes during the start waits here for the loop. After the helper's fork, which
+    // would otherwise have the handlers too and send the server what is sent to it.
+    asio::signal_set hup(workers_[0]->ctx, SIGHUP);
+    asio::signal_set reopen(workers_[0]->ctx, SIGUSR1);
+#endif
+    write_pid_file();
     drop_privileges();  // ports are bound and logs open: nothing else needs root
     record_served();    // as the server's account, which every reload writes it as
     remove_cut_uploads(uploads_dir_);
@@ -2010,7 +2018,6 @@ void Server::run() {
     // The handlers re-arm themselves and, like the signal sets, live in this frame for
     // as long as the loop runs (a self-owning std::function was a reference cycle the
     // sanitizer reported at exit).
-    asio::signal_set hup(workers_[0]->ctx, SIGHUP);
     std::function<void(const asio::error_code&, int)> on_hup;
     on_hup = [this, &hup, &on_hup](const asio::error_code& ec, int) {
         if (ec) return;
@@ -2022,7 +2029,6 @@ void Server::run() {
     };
     hup.async_wait(on_hup);
     // Log rotation: SIGUSR1 reopens every log file (logrotate's postrotate hook).
-    asio::signal_set reopen(workers_[0]->ctx, SIGUSR1);
     std::function<void(const asio::error_code&, int)> on_reopen;
     on_reopen = [this, &reopen, &on_reopen](const asio::error_code& ec, int) {
         if (ec) return;
