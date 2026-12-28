@@ -357,7 +357,7 @@ def goes_on(c, how, rest):
 
 ENDS = {"close_notify": lambda c: c.seal(b"\x01\0", kind=21), "close_notify, then the end": lambda c: c.seal(b"\x01\0", kind=21), "the end": lambda c: b"",
         "half a record, then the end": lambda c: c.seal(b"x" * 9000)[:4000], "half a head, then the end": lambda c: b"\x17\x03", "a fatal alert": lambda c: c.seal(b"\x02\x28", kind=21),
-        "a record that does not open": lambda c: c.seal(b"x" * 500)[:-1] + b"\0", "a kind that is not there": lambda c: c.seal(b"x", kind=99),
+        "a record that does not open": lambda c: c.seal(b"x" * 500)[:-16] + bytes(16), "a kind that is not there": lambda c: c.seal(b"x", kind=99),
         "zeros alone": lambda c: c.seal(b"", kind=0, padding=400)}  # no content type at all (5.4: unexpected_message)
 
 

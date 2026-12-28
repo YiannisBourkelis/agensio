@@ -120,3 +120,17 @@
 2026-12-28	0.1.0-alpha.175	GHSA-jf74-f69g-hcj9	safe	read	keys lie below `state_dir`, an absolute path that never comes from the environment or the folder the server is started in
 2026-12-28	0.1.0-alpha.175	CVE-2026-55458	fixed	test	fields an application's answer names in `Connection`, and its `Upgrade` over HTTP/1.1, reached the visitor, not in a 101 alone: `tests/connection-fields.py`
 2026-12-29	0.1.0-alpha.175	CVE-2026-95101	safe	test	unknown frames of 0 to 20,000 bytes before, among and behind the DATA frames, whole and byte by byte: none of their bytes reach the application or count against `max_body_size`; an empty one left the request without an answer, a fault of agensio's own, fixed: `tests/h3-unknown-frames.py`
+2026-12-29	0.1.0-alpha.175	GHSA-8628-6j2f-ppm9	safe	test	names of 200 to 255 bytes with and without twins, paths of up to 5,000 bytes, every coding: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-149023	none	test	no Cache-Digest: 32 MB of its frames and fields of 15,000 bytes are passed over and nothing of them is kept: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-149008	safe	test	a trusted certificate for another name or address, over TLS 1.2 and TLS 1.3: 502, the application asked nothing: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-55368	safe	test	fields and addresses of 1 to 15,000 bytes to be escaped, in each of the three formats: every line whole: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-55367	none	test	no CONNECT-UDP: the request is refused over HTTP/2 and HTTP/3 and nothing behind it is kept: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	GHSA-w967-8rw8-5grc	none	read	no HTTP/3 to applications: HTTP/1.1, FastCGI and CGI alone
+2026-12-29	0.1.0-alpha.175	GHSA-w2jw-cxmw-937m	safe	test	HTTP/3 connections by the hundred closed, dropped and silent with requests at work, on the sanitizer build: `tests/flaws-2026-11.py`; a connection leaves the worker's timers when it ends and when it is freed
+2026-12-29	0.1.0-alpha.175	GHSA-vp77-fwxc-6qjj	safe	test	CONNECT is refused, the connection closed and nothing behind it read, as RFC 9931 8 has it; no application is asked: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	GHSA-vg7p-vv4q-4272	safe	test	requests to applications that are not there, reset at any moment around their 502 or 504, on the sanitizer build: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	GHSA-vfqv-hhqf-j7xr	none	read	no Brotli in agensio's source: the system's libbrotli is linked, which its distribution keeps up to date
+2026-12-29	0.1.0-alpha.175	CVE-2026-97629	safe	read	the keys of session tickets are the ones OpenSSL makes with each TLS context; agensio sets none and rotates none; a client is never asked for a certificate, so a session carries no right
+2026-12-29	0.1.0-alpha.175	CVE-2026-97205	none	read	no asynchronous file input and output, no SSI
+2026-12-29	0.1.0-alpha.175	CVE-2026-93479	safe	test	header fields made of $-variables and redirects behind addresses of 1 to 15,000 bytes, and the access log's lines: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-15176	safe	test	`alias` folders behind rewrite rules with addresses of 0 to 15,000 bytes: `tests/flaws-2026-11.py`
