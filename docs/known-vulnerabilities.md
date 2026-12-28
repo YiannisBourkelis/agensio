@@ -32,11 +32,11 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 |---|---|---|---|---|---|---|
 | Apache | 305 | 23 | 2 | 0 | 6 | 274 |
 | Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
-| h2o | 46 | 2 | 0 | 0 | 0 | 44 |
+| h2o | 46 | 3 | 0 | 0 | 0 | 43 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 11 | 0 | 0 | 2 | 71 |
-| **All** | 536 | 41 | 5 | 0 | 11 | 479 |
+| **All** | 536 | 42 | 5 | 0 | 11 | 478 |
 
 ## The outside tools, every run
 
@@ -49,6 +49,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 
 | Published | Server | Vulnerability | Severity | agensio | Checked in | Proof |
 |---|---|---|---|---|---|---|
+| 2026 | other | [CVE-2026-88008](https://www.cve.org/CVERecord?id=CVE-2026-88008)  |  | was affected, fixed | 0.1.0-alpha.174 (2026-12-28, tested) | Traefik: `Upgrade: h2c` was passed on to an application, whose tunnel then passed the site's rules (docs/security-findings.md O1): `tests/upgrade-protocols.py` |
 | 2024 | other | [CVE-2024-27983](https://www.cve.org/CVERecord?id=CVE-2024-27983)  |  | not affected | 0.1.0-alpha.150 (2026-11-19, code read) | memory-safety review of 2026-11-19: CONTINUATION frames counted, `http2/connection.hpp` |
 | 2024 | other | [CVE-2024-22189](https://www.cve.org/CVERecord?id=CVE-2024-22189)  |  | not affected | 0.1.0-alpha.150 (2026-11-19, code read) | memory-safety review of 2026-11-19: `quic/connection.hpp` |
 | 2024 | other | [CVE-2024-1410](https://www.cve.org/CVERecord?id=CVE-2024-1410)  |  | not affected | 0.1.0-alpha.150 (2026-11-19, code read) | memory-safety review of 2026-11-19: `quic/connection.hpp` |
@@ -110,7 +111,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-12-08 | h2o | [GHSA-9w77-6rfq-xh32](https://github.com/h2o/h2o/security/advisories/GHSA-9w77-6rfq-xh32) Use-after-free when an mruby response shortcut outlives its outer request | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-9vhf-h73c-jff7](https://github.com/h2o/h2o/security/advisories/GHSA-9vhf-h73c-jff7) TLS 1.2 session resumption can bypass client authentication across listeners | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-94mq-frrj-r7x5](https://github.com/h2o/h2o/security/advisories/GHSA-94mq-frrj-r7x5) Reusing an HTTP/1 upstream connection after an error can mix responses | high | not checked |  |  |
-| 2026-12-08 | h2o | [GHSA-7vg6-f5pg-mf8h](https://github.com/h2o/h2o/security/advisories/GHSA-7vg6-f5pg-mf8h) WebSocket upgrades can forward unframed data to an HTTP/1 upstream | critical | not checked |  |  |
+| 2026-12-08 | h2o | [GHSA-7vg6-f5pg-mf8h](https://github.com/h2o/h2o/security/advisories/GHSA-7vg6-f5pg-mf8h) WebSocket upgrades can forward unframed data to an HTTP/1 upstream | critical | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | bytes behind an `Upgrade` go on unread only after the application's 101: row declined of `tests/upgrade-protocols.py` |
 | 2026-12-08 | h2o | [GHSA-77r3-j8rf-h32g](https://github.com/h2o/h2o/security/advisories/GHSA-77r3-j8rf-h32g) Late CONNECT-UDP datagrams can dereference a closed socket | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-765r-cvpx-7rqm](https://github.com/h2o/h2o/security/advisories/GHSA-765r-cvpx-7rqm) Heap buffer overflow when constructing PROXY protocol v1 headers | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-6mf6-h9vf-5cpp](https://github.com/h2o/h2o/security/advisories/GHSA-6mf6-h9vf-5cpp) Non-slash request targets can cause invalid memory access during internal redirects | high | not checked |  |  |

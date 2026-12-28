@@ -184,7 +184,7 @@ const std::vector<KeyDef>& key_defs() {
         {"proxy = {}", "hide", "list", "[]", "Response fields removed before the client sees them.", "reload", "site file", "12"},
         {"proxy = {}", "redirects", "enum: rewrite | pass", "rewrite", "Rewrite a Location that points at the origin (its address, or the name given as host) to this site; where the upstream has a path, only one that leads into it.", "reload", "site file", "12"},
         {"proxy = {}", "tls", "table { verify, ca, server_name }", "verify = true", "TLS to the origin: verification, a CA bundle, the SNI name.", "reload", "site file", "12"},
-        {"proxy = {}", "upgrade", "bool", "true", "Let the origin's 101 turn the connection into a tunnel (WebSockets).", "reload", "site file", "12"},
+        {"proxy = {}", "upgrade", "bool", "true", "Let the origin's 101 turn the connection into a tunnel (WebSockets). A request to switch to h2c, h2, HTTP/... or TLS/... is never passed on: the site's rules would not see what is asked for inside.", "reload", "site file", "12"},
         {"proxy = {}", "tunnel_timeout", "seconds", "0 (none)", "Idle timeout of an upgraded tunnel.", "reload", "site file", "12"},
         {"proxy = {}", "read_timeout", "seconds", "60", "Waiting for the origin's answer: 504 beyond.", "reload", "site file", "12"},
         {"proxy = {}", "connect_timeout", "seconds", "5", "Connecting to the origin: 502 beyond.", "reload", "site file", "12"},

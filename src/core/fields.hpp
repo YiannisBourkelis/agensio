@@ -10,6 +10,8 @@
 #include <asio/ip/address_v6.hpp>
 #include <string_view>
 
+#include "core/headers.hpp"
+
 namespace agensio::fields {
 
 // A token's character, either case (RFC 9110 5.6.2): a method's, a field name's.
@@ -155,6 +157,22 @@ inline bool connection_specific(std::string_view name) noexcept {
         case 17: return name == "transfer-encoding";
         default: return false;
     }
+}
+
+// Whether an Upgrade field (RFC 9110 7.8: protocol names, each with a version after a "/" or without one) names a
+// protocol that carries HTTP requests of its own: HTTP itself, h2c and h2 (HTTP/2), or TLS (RFC 2817), with HTTP inside.
+// Behind an application's 101 agensio only copies bytes, so such requests would reach the application past the site's
+// rules, its passwords and its log. Every word of the value is looked at, whatever stands between them: the application
+// may read the list its own way.
+inline bool upgrade_carries_http(std::string_view value) noexcept {
+    while (!value.empty()) {
+        std::size_t n = 0;
+        while (n < value.size() && is_tchar(static_cast<unsigned char>(value[n]))) ++n;
+        for (const std::string_view name : {"h2c", "h2", "http", "tls"})
+            if (Headers::iequals(value.substr(0, n), name)) return true;
+        value.remove_prefix(n < value.size() ? n + 1 : n);
+    }
+    return false;
 }
 
 }  // namespace agensio::fields

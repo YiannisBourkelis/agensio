@@ -355,7 +355,8 @@ proxy = { tunnel_timeout = 3600 }       # optional: close a WebSocket on which n
 **What it does.** A request with `Connection: Upgrade` and an `Upgrade` field (Rocket.Chat's
 `/websocket` and `/sockjs/`) is forwarded as one; when the application answers `101`, the
 connection becomes a tunnel that copies bytes both ways until a side closes. There are no
-`Upgrade` or `Connection` lines to add. A tunnel has no idle limit by default, and
+`Upgrade` or `Connection` lines to add. The site's rules (`refuse`, addresses, passwords) judge the
+request that asks for the tunnel, not what is said inside it. A tunnel has no idle limit by default, and
 `read_timeout` (60 s) applies to ordinary requests only, so a quiet chat is never cut (nginx's
 read timeout dropping idle WebSockets is the usual surprise there). An application that pings
 its clients ends the tunnels of the ones that stopped answering by itself; `tunnel_timeout`

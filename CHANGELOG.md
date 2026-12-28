@@ -165,6 +165,18 @@
   kernel's to fix**, CVE-2026-146253, a Linux bug of 2026-12-22 that lets another account past this check with any
   program's UDP port: on such a kernel a site that listens on one named IPv4 address (`listen = ["192.0.2.1:8443"]`)
   still has it, `[::]` and `0.0.0.0` do not. Debian 13 had no fixed kernel yet on 2026-12-28; take it when it comes.
+- **Security: a visitor can no longer get past a site's rules by asking an application for HTTP/2.** A request may ask
+  to switch the connection to another protocol (`Upgrade`), which is how a WebSocket starts. agensio passed every such
+  request on, and when the application agreed it carried the bytes both ways without reading them, as it must for a
+  WebSocket. With `Upgrade: h2c` the other protocol is HTTP/2, so the visitor could ask the application for any page
+  inside, and `refuse`, the address rules, the passwords and the access log saw nothing of it. **Who had it**: a site
+  that relies on such rules in front of an application that agrees to this switch. Hypercorn (Python) does with its
+  default settings; Apache behind agensio did not; others were not tried. PHP sites never had it. **What changes**: a
+  request to switch to `h2c`, `h2`, `HTTP/...` or `TLS/...` is not passed on, and the request is answered as an ordinary
+  one. That is what RFC 9110 7.8 allows, and RFC 9113 11.2 lists `h2c` as obsolete. WebSockets and every other protocol
+  (Docker, Kubernetes, Headscale) work as before. Nothing to configure. On an older version `upgrade = false` in the
+  location's `proxy` table closes it, and WebSockets there with it. The same mistake as Traefik's CVE-2026-88008. Found
+  by checking agensio against h2o's GHSA-7vg6-f5pg-mf8h, which it did not have.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

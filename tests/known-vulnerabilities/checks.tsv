@@ -76,3 +76,5 @@
 2026-12-28	0.1.0-alpha.174	CVE-2026-130902	fixed	test	a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh`
 2026-12-28	0.1.0-alpha.174	CVE-2016-1247	fixed	test	a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh`
 2026-12-28	0.1.0-alpha.174	CVE-2019-17567	safe	test	a tunnel is made only by the application's 101 to a request that asked for it: row refused of `tests/answer-at-once.py`; the opposite mistake, a 101 without its tunnel, was there (docs/security-findings.md E7)
+2026-12-28	0.1.0-alpha.174	GHSA-7vg6-f5pg-mf8h	safe	test	bytes behind an `Upgrade` go on unread only after the application's 101: row declined of `tests/upgrade-protocols.py`
+2026-12-28	0.1.0-alpha.174	CVE-2026-88008	fixed	test	Traefik: `Upgrade: h2c` was passed on to an application, whose tunnel then passed the site's rules (docs/security-findings.md O1): `tests/upgrade-protocols.py`

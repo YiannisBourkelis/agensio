@@ -115,10 +115,11 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
     out.append(req.method_name).append(" ").append(target).append(" HTTP/1.1\r\n");
     const std::string_view connection = req.headers.get("connection");
     // An Upgrade request (WebSocket): the Upgrade field goes through and the origin gets
-    // "Connection: Upgrade"; a body cannot ride along.
+    // "Connection: Upgrade"; a body cannot ride along. One to a protocol that carries HTTP requests is
+    // ignored, as RFC 9110 7.8 allows, and answered as any other (h2c's token is obsolete, RFC 9113 11.2).
     const std::string_view upgrade = req.headers.get("upgrade");
     const bool upgrading = policy.upgrade && !upgrade.empty() && !req.has_body &&
-                           http::connection_lists(connection, "upgrade");
+                           http::connection_lists(connection, "upgrade") && !fields::upgrade_carries_http(upgrade);
     if (upgrading) out.append("Upgrade: ").append(upgrade).append("\r\n");
     const bool trusted = s.conn.trusted_peer;
     const bool x_forwarded = policy.forwarded == "x-forwarded" || policy.forwarded == "both";

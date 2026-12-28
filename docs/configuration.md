@@ -3069,7 +3069,10 @@ and an `Upgrade` field is forwarded as one, and when the origin answers 101 the 
 becomes a tunnel that copies bytes both ways until a side closes. There is no idle limit on
 a tunnel by default (nginx's 60 s read timeout silently dropping idle WebSockets is the
 usual surprise); `tunnel_timeout = 3600` sets one, `upgrade = false` refuses upgrades
-on a location. What a tunnel does bound is a side that takes nothing: bytes that have waited for
+on a location. One kind is never passed on: a request to switch to HTTP itself, `h2c` or `h2` (HTTP/2), `HTTP/...`, or
+`TLS/...`. Inside such a tunnel a visitor could ask the application for any address, past `refuse`, the address and
+password rules and the access log, so the request is answered as an ordinary one, without the switch (RFC 9110 7.8;
+RFC 9113 11.2 lists `h2c` as obsolete; before 0.1.0-alpha.174 it was passed on). What a tunnel does bound is a side that takes nothing: bytes that have waited for
 it for `send_timeout` (30 s), with none of them received, close the tunnel. A client that stops
 reading while the application sends to it (a phone that lost its signal) is let go after that, and
 the application sees its connection end; an application that stops reading is let go the same way.
@@ -3090,7 +3093,7 @@ holding both connections.
 | `request_headers` | none | fields set toward the origin, `{ "X-Gateway" = "$host" }`; `""` removes (`"X-Real-IP" = ""` stops agensio's own); a field agensio writes itself (`Host`, `X-Forwarded-*`, `Forwarded`) named here replaces agensio's line, sent once |
 | `hide` | none | fields dropped from the origin's answer, `["X-Powered-By"]`; before the response-header rules see it, so a rule's `default` for the field fills its place (14c) |
 | `redirects` | `"rewrite"` | Location pointing at the origin (its address, or the name given as `host`) rewritten to this site, or `"pass"`. Apart from it, on a site whose plain HTTP redirects (`http`, section 14) an `http://` Location naming the site goes out as `https://` |
-| `upgrade` | `true` | forward Upgrade requests and tunnel after a 101 (WebSocket) |
+| `upgrade` | `true` | forward Upgrade requests and tunnel after a 101 (WebSocket); one to `h2c`, `HTTP/...` or `TLS/...` never |
 | `tunnel_timeout` | 0 | seconds a tunnel may stay idle in both directions; 0 = no limit |
 | `buffering` | `true` | collect the whole answer (memory, then a temp file above `buffer_max`) so a slow client never holds the origin; `false` streams with backpressure |
 | `request_buffering` | `true` | collect the request body before connecting; `false` streams it as it arrives |

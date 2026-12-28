@@ -21054,6 +21054,11 @@ static void test_h2_frame_and_settings() {
           !fields::valid_value("\x1f") && fields::valid_value("a\tb") && fields::valid_value("\x80\xff"));
     CHECK(fields::connection_specific("transfer-encoding") && fields::connection_specific("keep-alive") &&
           !fields::connection_specific("te") && !fields::connection_specific("host"));
+    // An Upgrade a proxied application is not asked for, wherever its name stands in the list, and those it is.
+    for (const char* value : {"h2c", "H2C", "h2", "http/2.0", "TLS/1.2, HTTP/1.1", "websocket, h2c", "websocket,h2c", " ,\th2c ", "h2c;x", "\"h2c\"", "a/h2c"})
+        CHECK(fields::upgrade_carries_http(value));
+    for (const char* value : {"", ",", "websocket", "WebSocket, tcp", "SPDY/3.1", "tailscale-control-protocol", "h2cx", "xh2c", "https", "h2-c", "irc/6.9"})
+        CHECK(!fields::upgrade_carries_http(value));
 }
 
 

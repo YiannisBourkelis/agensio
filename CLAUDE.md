@@ -598,7 +598,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`WorkerState::dot_segment`, `normalize_target`'s) goes on as its cleaned path, never as sent, whether the
   upstream has a path (the application resolved it out of that folder) or not (it resolved it to a path the
   site's rules had not judged): `ProxyHandler::upstream_target`, the one writer, `path_check`'s too.
-  Upgrades (D3): the origin's 101 hands its connection to `Http1Connection` (through the handle on the exchange, which a
+  Upgrades (D3; never one to a protocol that carries HTTP requests, `h2c`, `h2`, `HTTP/x`, `TLS/x`, whose tunnel would pass
+  the site's rules: `fields::upgrade_carries_http`, alpha.174, Traefik's CVE-2026-88008, `tests/upgrade-protocols.py`): the origin's 101 hands its connection to `Http1Connection` (through the handle on the exchange, which a
   handler's `start` sets before the exchange begins, its `held`: an answer there at the first read runs `done` inside
   `start`; alpha.174, before which the handle was what `start` returned and such a 101 made no tunnel, its client's bytes
   read as requests; `tests/answer-at-once.py`), which tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the
