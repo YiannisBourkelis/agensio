@@ -33,7 +33,8 @@ protected:
 };
 
 // What the transport knows and application handlers need (FastCGI params, proxy
-// headers). Set once per connection; the views point at connection-owned strings.
+// headers). Set once per connection; the views point at connection-owned strings, but for
+// local_address, the listener's, taken again when a request is the first of a new generation.
 // A connection's last verified login ([[site.auth]]): the exact Authorization value, the user
 // file load it was checked against (an id, never an address a later load could reuse), the user
 // and until when. A browser on a kept-alive connection then costs one comparison per request.

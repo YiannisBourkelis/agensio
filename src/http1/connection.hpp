@@ -775,6 +775,9 @@ private:
         gen_ = worker_.gen;
         listener_ = l;
         live_ = &gen_->cfg;
+        // A view into the listener, which goes with its generation: before 0.1.0-alpha.174 a script was told
+        // the address (SERVER_ADDR) from the one the reload had freed.
+        stream_->conn.local_address = l->address_text;
         // trusted_proxies may have changed (2026-10-07): the peer is judged again, and the
         // last request's forwarded address does not outlive a list that is now empty (the
         // forwarded step, which clears it, runs only while the list has entries).

@@ -16,7 +16,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | A | One address, read in two ways | 14 | Whatever opens, runs, compares or forwards an address takes it from `normalize_target`; an address two programs could read differently is refused or sent cleaned |
 | B | A client believed about itself | 6 | Who a client is comes from its connection, or from a proxy the site trusts, never from a field or a log line it can write |
 | C | A file sent or run that the site keeps closed | 11 | What is never answered is said in one place, `refuse`; a script is run or it is 404, never sent as text |
-| D | Memory used after it was given back | 14 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
+| D | Memory used after it was given back | 15 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
 | E | One request's data in another request | 6 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy |
 | F | Two threads, one piece of data | 5 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic |
 | G | No limit on what one client can hold | 19 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
@@ -27,12 +27,12 @@ protections of the control plane, row by row. Details of each entry here are in 
 | L | Root led by what an account can change | 5 | Below a directory an account owns, root walks without following links and changes by descriptor |
 | M | The control plane does more than was agreed | 10 | What waits for a person's code is decided by what the change can do, not by what the request says of itself |
 
-110 in all.
+111 in all.
 
 ## What they have in common
 
 **Most of the dangerous ones happen when something ends.** A client leaves, a stream is reset, an upload passes its
-limit, a configuration is replaced, the server stops. Eleven of the fourteen in D are such a moment, and so are E3 and
+limit, a configuration is replaced, the server stops. Twelve of the fifteen in D are such a moment, and so are E3 and
 the places in G that were never given back. Every test and every benchmark walks the normal way through a request; an
 end in the middle of something is walked only by a test written for it.
 
@@ -169,6 +169,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | D12 | alpha.152 | Root read the name of a program to run from a list that was gone | tool (sanitizer) |
 | D13 | alpha.158 | HTTP/2: the end of a request's trailers brought a closed stream back | reading |
 | D14 | alpha.173 | An upload that ended early freed the connection to the application while it was written to | while working |
+| D15 | alpha.174 | A script asked over a connection older than a reload was told the server's address from memory the reload had freed | tool (sanitizer) |
 
 ### E. One request's data in another request
 

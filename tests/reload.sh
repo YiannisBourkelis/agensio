@@ -293,6 +293,32 @@ fi
 write_config "$T/v2"
 "$BIN" reload -c "$T/agensio.toml" > /dev/null 2>&1; sleep 0.3
 
+# What a script is told of the server's own address comes from the configuration the request is served with:
+# before 0.1.0-alpha.174 a kept HTTP/1.1 connection went on with the one of its first request, freed by the
+# reload, and 20 of 50 scripts got other bytes for SERVER_ADDR.
+mkdir -p "$T/cgi"; printf '#!/bin/sh\nprintf "Content-Type: text/plain\\r\\n\\r\\n$SERVER_ADDR $SERVER_PORT\\n"\n' > "$T/cgi/addr.cgi"; chmod +x "$T/cgi/addr.cgi"
+addr=$(python3 - "$BIN" "$T" <<'PYT'
+import http.client, subprocess, sys, time
+bin_, t = sys.argv[1:]
+text = open(t + "/agensio.toml").read()
+c, seen = http.client.HTTPConnection("127.0.0.1", 8097, timeout=5), {}
+for n in range(8):
+    open(t + "/agensio.toml", "w").write(text + '[[site.location]]\npath = "/cgi/"\nalias = "%s/cgi"\ncgi = { env = { N = "%d" } }\n' % (t, n))
+    subprocess.run([bin_, "reload", "-c", t + "/agensio.toml"], capture_output=True); time.sleep(0.2)
+    try:
+        for _ in range(5):
+            c.request("GET", "/cgi/addr.cgi"); said = c.getresponse().read()
+            seen[said] = seen.get(said, 0) + 1
+    except (OSError, http.client.HTTPException) as e:
+        seen[repr(e)] = 1
+        break
+print(seen)
+PYT
+)
+check "h1: a script asked over a connection older than the reload is told the server's own address" "{b'127.0.0.1 8097\n': 40}" "$addr"
+write_config "$T/v2"
+"$BIN" reload -c "$T/agensio.toml" > /dev/null 2>&1; sleep 0.3
+
 # A kept HTTP/1 connection takes a shorter idle_timeout from its next request after a reload
 # (alpha.51 VPS report): idle 15 s at boot, a request at T0, a reload to 2 s, a request at
 # T0+4.7 (after the 2 s shed tick armed the timer for the old deadline, T0+15), then idle. The

@@ -94,6 +94,12 @@
   an application that runs CGI scripts itself. Section 8 says why an address with a `#` has its access-log line in the
   default site's log over HTTP/1.1. And "until 0.1.0-alpha.N" had two meanings: it is "before 0.1.0-alpha.N" now, and
   N is always the first version with the change. Seven sentences were one version off.
+- **PHP and CGI scripts are told the right server address after a reload.** `SERVER_ADDR` is the address the request
+  came in at. A connection a browser keeps open noted it once, inside the configuration of that moment, and a reload
+  frees that configuration. A script asked over the same connection after a reload could then get a few bytes of other
+  memory as `SERVER_ADDR`: in a test of ten reloads, 20 answers of 50. A page shows it only when it prints that
+  variable, as `phpinfo()` does. HTTP/1.1 only; HTTP/2 and HTTP/3 were right. Now the address is read again after each
+  reload.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 
