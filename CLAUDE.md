@@ -2087,6 +2087,10 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    error log line carries the same context once per worker per ten seconds. Decided with it: per-address limits are the
    firewall's and fail2ban's, not the server's (`docs/configuration.md` 18); the server owns
    what only it can see (timeouts, protocol budgets, its own descriptor budget).
+   With no descriptor free all the same (alpha.175, `tests/no-descriptor.py`), a file that could not be opened is 503 with
+   `Retry-After`, never what is said of a missing one (`File::no_descriptor`, `StaticHandler::no_descriptor`; RFC 9110 15.6.4;
+   before, a 404 a cache may keep, `try_files`' next step or a `no_file` rule). Rule: a failed `File::open` means "not there"
+   only once `no_descriptor()` has said no.
 
 6. **Host protection rendered, never applied** (2026-10-02, hardening step 2, `src/control/protection.*`,
    `docs/configuration.md` 18, design section 21): `agensio ctl protection` / MCP `protection_show` /

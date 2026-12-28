@@ -5295,6 +5295,13 @@ for the host: smaller to cap memory (an idle HTTP/1 connection costs about 13 KB
 max_connections = 20000   # per worker; 0 = from the open-file limit
 ```
 
+**When no descriptor is free all the same** (a low limit with many workers, since the ceiling is never below 128 a
+worker, a `max_connections` set higher than the limit carries, or the whole system at `fs.file-max`): a file that is not
+in the cache cannot be opened, and is answered `503` with `Retry-After: 1` and `Cache-Control: no-store`, never as a
+missing file (before 0.1.0-alpha.175 it was a `404`, or what `try_files` and the `no_file` rules do where nothing is
+there). Files in the cache are served on. The error log says so once a second at most, per worker, with the file's path:
+raise `LimitNOFILE` (`ulimit -n` for a server started by hand), or lower `max_connections`.
+
 **What the server does not do: per-address limits.** Counting connections or requests per
 client address across workers would cost on the accept path exactly where agensio saves
 its microseconds, and the kernel already keeps that table. Put those limits where each

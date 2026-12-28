@@ -246,7 +246,7 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
             auth_challenge(s, rule);
             return AuthOutcome::answered;
         case AuthState::Result::busy:
-            auth_busy(s);
+            static_.busy(s);
             return AuthOutcome::answered;
         case AuthState::Result::none: break;
     }
@@ -268,7 +268,7 @@ Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site
     // request: each rule it meets is verified once and found in the cache when the request is routed
     // again, so more means the cache lost them in between, and the request does not go round for ever.
     if (!verifier_ || ws.auth_inflight >= 8 || s.auth.verifications >= 4) {
-        auth_busy(s);
+        static_.busy(s);
         return AuthOutcome::answered;
     }
     ++s.auth.verifications;
@@ -361,23 +361,6 @@ void Dispatcher::auth_plain_http(Stream& s) {
                     "<p><center>This page needs a password, which is asked over https only. Open it with https://.</center></p>"
                     "<hr><center>agensio</center></body></html>\n");
     r.scratch.assign("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ");
-    r.scratch.append(std::to_string(r.buffer.size())).append("\r\n");
-    r.prebuilt_headers = r.scratch;
-    r.own_fields = true;  // its no-store (and Retry-After) stand over the site's rules (core/response_fields.hpp)
-    r.content_type = "text/html; charset=utf-8";
-    r.body = MemoryBody{std::string_view(r.buffer)};
-}
-
-// The worker's verifications are all in flight (or the pool's queue is full): try again shortly.
-void Dispatcher::auth_busy(Stream& s) {
-    Response& r = s.response;
-    r.reset();
-    r.status = 503;
-    r.keep_alive = s.request.keep_alive;
-    r.head = s.request.method == Method::head;
-    r.buffer.assign("<!doctype html><html><head><title>503 Service Unavailable</title></head><body><center><h1>503 Service Unavailable</h1>"
-                    "</center><hr><center>agensio</center></body></html>\n");
-    r.scratch.assign("Content-Type: text/html; charset=utf-8\r\nRetry-After: 1\r\nCache-Control: no-store\r\nContent-Length: ");
     r.scratch.append(std::to_string(r.buffer.size())).append("\r\n");
     r.prebuilt_headers = r.scratch;
     r.own_fields = true;  // its no-store (and Retry-After) stand over the site's rules (core/response_fields.hpp)

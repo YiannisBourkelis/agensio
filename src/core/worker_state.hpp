@@ -85,6 +85,7 @@ struct WorkerState {
         std::time_t at = 0;
     };
     std::array<NoticeGate, 8> scheme_noted{};
+    std::time_t no_descriptor_at = 0;  // the second the error log last said that no descriptor was free
     struct AccessLog {
         // Refusals: one line a second; the access log has every 403 with its client, so the
         // ones held back are only counted, and the count is written when the second is over.

@@ -1,6 +1,7 @@
 #include "file.hpp"
 
 #include <algorithm>
+#include <cerrno>
 
 #ifdef _WIN32
 #include <cstdio>
@@ -9,7 +10,6 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #else
-#include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +36,8 @@
 
 namespace agensio {
 
+int File::why(int error) noexcept { return error == EMFILE || error == ENFILE ? kNoDescriptor : -1; }
+
 #ifdef _WIN32
 
 bool stat_path(const char* path, FileInfo& out) noexcept {
@@ -51,8 +53,8 @@ bool stat_path(const char* path, FileInfo& out) noexcept {
 File File::open(const char* path) noexcept {
     File f;
     int fd = -1;
-    if (_sopen_s(&fd, path, _O_RDONLY | _O_BINARY, _SH_DENYNO, 0) != 0) return f;
-    f.fd_ = fd;
+    const errno_t e = _sopen_s(&fd, path, _O_RDONLY | _O_BINARY, _SH_DENYNO, 0);
+    f.fd_ = e == 0 ? fd : why(e);
     return f;
 }
 
@@ -143,6 +145,7 @@ File File::open(const char* path) noexcept {
     // cache: both return the bytes). nginx opens what it serves the same way, for the same reason
     // (ngx_open_and_stat_file: NGX_FILE_RDONLY|NGX_FILE_NONBLOCK).
     f.fd_ = ::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (f.fd_ < 0) f.fd_ = why(errno);
     return f;
 }
 

@@ -2,6 +2,16 @@
 
 ## 0.1.0-alpha.175
 
+- **A file that is there is no longer `404` when the server has no free file descriptor.** Every connection and every open
+  file takes one, and the system allows a server only so many (`LimitNOFILE` in its unit, `ulimit -n` elsewhere). With
+  all of them taken, a file that was not in the cache was answered as if it were not on the disk: `404`, which a browser
+  or a CDN may keep; `403` for a folder; or whatever the site does where nothing is there, the next step of `try_files`
+  or a rewrite rule with `when = "no_file"`. Now the answer is `503` with `Retry-After: 1`, which nothing keeps, and the
+  error log names the file and the limit to raise, once a second at most. Files in the cache are served as before. The
+  package's own unit allows 1,048,576 files, so a server installed from it does not come to this; one started by hand or
+  in a container with a limit of 1,024 can, with some 1,300 visitors at once. RFC 9110 15.6.4 (`503` is for a temporary
+  overload) and 15.5.5 (`404` says there is no such file). Nothing to configure.
+
 ## 0.1.0-alpha.174 (2026-12-28)
 
 - **Security: an address with `..;` no longer gets past a password or an address rule to a Java application.** Tomcat, and

@@ -503,6 +503,7 @@ StaticHandler::Lookup StaticHandler::index_lookup(const LocationConfig& loc, Wor
         ws.fs_path.append(index);
         f = File::open(ws.fs_path.c_str());
         if (!f.is_open() || !f.info(fi) || !fi.is_regular) {
+            if (f.no_descriptor()) return Lookup::no_descriptor;  // the next name only where this one is not there
             f.close();
             continue;
         }
@@ -570,6 +571,7 @@ StaticHandler::Lookup StaticHandler::plain_lookup(Stream& s, const LocationConfi
             return Lookup::responded;
         }
     }
+    if (f.no_descriptor()) return Lookup::no_descriptor;
     f.close();
     return not_found(s, loc, ws, nullptr);  // nothing there, nothing the server can open, no regular file
 }
@@ -588,6 +590,7 @@ StaticHandler::Lookup StaticHandler::try_files_lookup(Stream& s, const LocationC
                 fs_path_of(loc, ws);
                 f = File::open(ws.fs_path.c_str());
                 if (f.is_open() && f.info(fi) && fi.is_regular) return Lookup::found;
+                if (f.no_descriptor()) return Lookup::no_descriptor;
                 f.close();
                 break;
             case TryStep::Kind::uri_dir: {
@@ -659,7 +662,9 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
         File f;
         FileInfo fi;
         if (loc.try_files.empty()) {  // only a directory's index form gets here (check_method)
-            if (index_lookup(loc, ws, f, fi) == Lookup::redirect) return Outcome::redirect;
+            const Lookup r = index_lookup(loc, ws, f, fi);
+            if (r == Lookup::redirect) return Outcome::redirect;
+            if (r == Lookup::no_descriptor) return no_descriptor(s, ws);
             f.close();
             error(s, 405, req.keep_alive, loc.allow);  // its own index, or none: what a POST got before
             return Outcome::done;
@@ -668,6 +673,7 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
             case Lookup::redirect: return Outcome::redirect;
             case Lookup::found: error(s, 405, req.keep_alive, loc.allow); return Outcome::done;
             case Lookup::responded: return Outcome::done;
+            case Lookup::no_descriptor: return no_descriptor(s, ws);
         }
     }
     const std::time_t now = ws.now;
@@ -728,6 +734,8 @@ StaticHandler::Outcome StaticHandler::serve_location(Stream& s, const LocationCo
             return Outcome::done;
         case Lookup::redirect:
             return Outcome::redirect;
+        case Lookup::no_descriptor:
+            return no_descriptor(s, ws);
     }
 
     // Symlink policy: with symlinks = "deny" the resolved file must stay under the root (or alias).

@@ -58,6 +58,9 @@ public:
     bool append(const void* data, std::size_t len) noexcept;
 
     bool is_open() const noexcept { return fd_ >= 0; }
+    // The open failed because no descriptor was free, of the process's or the system's: nothing is known of
+    // the file, not even whether it is there.
+    bool no_descriptor() const noexcept { return fd_ == kNoDescriptor; }
     bool info(FileInfo& out) const noexcept;
 
     // Reads up to len bytes at offset. Returns bytes read, 0 at EOF, -1 on error.
@@ -79,6 +82,9 @@ public:
     int native_handle() const noexcept { return fd_; }
 
 private:
+    static constexpr int kNoDescriptor = -2;
+    static int why(int error) noexcept;  // what fd_ says of an open that failed
+
     int fd_ = -1;
 };
 

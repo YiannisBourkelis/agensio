@@ -74,6 +74,7 @@ inline bool refused_request(const SiteConfig& site, const LocationConfig& owner,
 }
 
 class CopyMaker;
+class ErrorLog;
 
 class StaticHandler {
 public:
@@ -82,6 +83,7 @@ public:
     // The copies of cached files made once (docs/design-compression.md 5), for a site with
     // response_compression on: set by the server when any site has it; null, no copy is asked.
     void set_copy_maker(CopyMaker* maker) noexcept { copies_ = maker; }
+    void set_error_log(ErrorLog* log) noexcept { log_ = log; }
     // A copy's metadata and prebuilt blocks from its file's entry: the file's type, dates and
     // tag with the coding appended ("...-br"), the coding's headers and Vary, Accept-Ranges as a
     // twin has. Called on the copy maker's thread with the copy's bytes in place.
@@ -100,6 +102,8 @@ public:
     RangeOutcome apply_range(Stream& s, std::uint64_t size, std::string_view content_type, std::string_view etag,
                              std::string_view last_modified, std::uint64_t& first, std::uint64_t& length,
                              std::string_view extra = {});
+    // 503 with Retry-After: a request this worker cannot take on now (static_methods.cpp).
+    [[gnu::cold]] static void busy(Stream& s);
     // 204 with an Allow header (OPTIONS).
     void no_content(Stream& s, std::string_view allow);
 
@@ -109,7 +113,7 @@ public:
     static ServedType type_of(const LocationConfig& loc, const WorkerState& ws);
 
 private:
-    enum class Lookup { found, responded, redirect };
+    enum class Lookup { found, responded, redirect, no_descriptor };  // the last: nothing could be opened, whatever is there
 
     Lookup plain_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi);
     Lookup try_files_lookup(Stream& s, const LocationConfig& loc, WorkerState& ws, File& f, FileInfo& fi);
@@ -120,6 +124,9 @@ private:
     // A method the location does not serve on a site with no_file rules (static_methods.cpp): kept
     // out of the GET path's code, compiled apart and cold; nothing for the requests it does not decide.
     [[gnu::cold]] std::optional<Outcome> rules_alone(Stream& s, const LocationConfig& loc, WorkerState& ws);
+
+    // The answer where no descriptor was free to open ws.fs_path, and its line in the error log.
+    [[gnu::cold]] Outcome no_descriptor(Stream& s, WorkerState& ws);
 
     void serve_entry(Stream& s, EntryPtr e);  // takes ownership of the ref; picks a twin by Accept-Encoding
     // The cache guards of a file's 200 or 304: no-store for a file still being written, private behind
@@ -138,6 +145,7 @@ private:
     // The copies of a cached file to make for the site (its brotli and gzip), none when it gets none.
     Codings copies_wanted(const CacheEntry& e, WorkerState& ws, const ServedType& mi, bool settled) const;
     CopyMaker* copies_ = nullptr;
+    ErrorLog* log_ = nullptr;
     void serve_file(Stream& s, File&& f, const FileInfo& fi, const ServedType& type);
     void redirect_slash(Stream& s, WorkerState& ws);
     static bool not_modified(const Request& req, std::string_view etag, std::string_view last_modified) noexcept;

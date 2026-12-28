@@ -46,7 +46,10 @@ public:
     ControlHandler& control() noexcept { return control_; }
     // HTTP-01: /.well-known/acme-challenge/<token> is answered from here before routing.
     void set_acme(AcmeChallenges* challenges) noexcept { acme_ = challenges; }
-    void set_error_log(ErrorLog* log) noexcept { log_ = log; }
+    void set_error_log(ErrorLog* log) noexcept {
+        log_ = log;
+        static_.set_error_log(log);
+    }
     ErrorLog* error_log() const noexcept { return log_; }
 
     StaticHandler& static_handler() noexcept { return static_; }
@@ -98,7 +101,6 @@ private:
     AuthOutcome check_auth(Stream& s, const SiteConfig& site, const AuthRule& rule, WorkerState& ws);
     void auth_challenge(Stream& s, const AuthRule& rule);
     void auth_plain_http(Stream& s);
-    void auth_busy(Stream& s);
     void auth_failed_line(std::string_view client, std::string_view site, std::string_view realm, std::string_view user, std::string_view reason,
                           std::string_view method, std::string_view path, std::string_view asked);
     // refuse, the address rules and the password rules on a path the request was led to (ws.path).
