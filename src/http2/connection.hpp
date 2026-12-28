@@ -44,7 +44,7 @@
 namespace agensio::h2 {
 
 template <class Socket>
-class Http2Connection : public std::enable_shared_from_this<Http2Connection<Socket>>, private BodyOwner, public PeerSource {
+class Http2Connection : public std::enable_shared_from_this<Http2Connection<Socket>>, private BodyOwner, public PeerSource, private Goodbye {
 public:
     using Writer = Http2Writer<Socket, Http2Connection>;
     static constexpr std::uint32_t kMaxFramePayload = 16384;         // what we advertise and accept
@@ -82,6 +82,7 @@ public:
           decoder_(kHeaderTableSize),
           writer_(socket_, *this, worker.ctx, cfg) {
         worker_.connections.fetch_add(1, std::memory_order_relaxed);
+        worker_.goodbyes.insert(this);
         // After ALPN nothing was read yet, and an empty view may hold a null pointer, which
         // memcpy may not be given even for no bytes (UBSan, fuzz_h2_conn 2026-10-12).
         if (!initial.empty() && initial.size() <= in_.size()) {
@@ -93,6 +94,7 @@ public:
     Http2Connection& operator=(const Http2Connection&) = delete;
     ~Http2Connection() override {
         worker_.connections.fetch_sub(1, std::memory_order_relaxed);
+        worker_.goodbyes.erase(this);
         if (idle_counted_) worker_.idle.fetch_sub(1, std::memory_order_relaxed);
         ++worker_.sheds;  // freed buffers: the worker's next trim gives the pages back
     }
@@ -1437,6 +1439,13 @@ private:
         append_goaway(f, last, code, reason.substr(0, 64));
         goaway_sent_ = true;
         writer_.control(f);
+    }
+
+    // The server stops: the GOAWAY alone, at once, so the client knows which requests it can send again (RFC 9113
+    // 6.8: "Endpoints SHOULD always send a GOAWAY frame before closing a connection"). Behind a write the client
+    // has not taken it stays unsent: a stop waits for nothing.
+    [[gnu::cold]] void goodbye() override {
+        if (!closed_ && !goaway_sent_) send_goaway(ErrorCode::no_error, "the server stops");
     }
 
     // A stream above the id our GOAWAY named: never opened, nothing sent on it, its frames ignored.

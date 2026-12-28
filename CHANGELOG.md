@@ -108,6 +108,10 @@
   for nothing. What had arrived of an `agensio ctl upload` that the stop cut is removed at the next start, and an upload
   still on its way no longer shows in the list of uploads. No visitor could cause this. Found by checking agensio against
   Apache's CVE-2026-138785, and by a new test that reloads and stops a busy server again and again.
+- **HTTP/2 clients are told when the server stops.** Each HTTP/2 connection now gets a `GOAWAY` frame before it ends. It
+  names the last request the server took, so the browser knows which later ones it can safely send again, as RFC 9113
+  6.8 asks. Before, the connection just ended; HTTP/3 already said goodbye. A connection in the middle of a large
+  answer that the client has not taken yet still ends without it, because a stop does not wait.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

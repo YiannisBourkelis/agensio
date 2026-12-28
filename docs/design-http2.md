@@ -698,10 +698,11 @@ Preface, our SETTINGS (`HEADER_TABLE_SIZE 4096`, `MAX_CONCURRENT_STREAMS 128`,
 1 MB. `GOAWAY` with the last stream id: when `max_requests_per_connection` streams have
 been opened (nginx's `keepalive_requests`) and when the listener left the configuration
 (H1's retire), once the streams in flight have finished, or at once when the client opens a
-stream before then; at the soft glitch threshold and at shutdown, at once. It names the last
-stream the connection takes (for the cap, the stream that reached it). The deferral is for
-python-h2, the HTTP/2 layer of httpx, which fails on any frame after a GOAWAY, the answer it
-allows included (`docs/third-party-bugs.md`): a client that waits for each answer before the
+stream before then; at the soft glitch threshold and at shutdown, at once (at shutdown since
+0.1.0-alpha.174: `Worker::goodbyes`, before the worker's loop ends; behind a write in flight it
+is not sent, a stop waits for nothing). It names the last stream the connection takes (for the
+cap, the stream that reached it). The deferral is for python-h2, the HTTP/2 layer of httpx,
+which fails on any frame after a GOAWAY, the answer it allows included (`docs/third-party-bugs.md`): a client that waits for each answer before the
 next request never gets a frame after one; nginx sends its GOAWAY when the cap's stream opens.
 Once our GOAWAY is out, a stream the client opens above the id it names is ignored (RFC 9113
 6.8): nothing is sent on it, its header block is decoded (HPACK stays in step) and dropped, its

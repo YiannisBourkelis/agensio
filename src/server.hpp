@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <asio.hpp>
@@ -107,6 +108,14 @@ inline int sni_refused_index() {
 }
 #endif
 
+// A connection that tells its client that the server stops (HTTP/2's GOAWAY; HTTP/3's go out with its endpoint).
+struct Goodbye {
+    virtual void goodbye() = 0;
+
+protected:
+    ~Goodbye() = default;
+};
+
 struct Worker {
     explicit Worker(unsigned id_) : id(id_) {}
     unsigned id;
@@ -114,6 +123,7 @@ struct Worker {
     // destroyed after it, so a connection the io_context destroys at shutdown gives its Stream to a
     // list that is still there.
     StreamSpares streams;
+    std::unordered_set<Goodbye*> goodbyes;  // its connections that say goodbye, each in and out by itself; before ctx too
     asio::io_context ctx{worker_context_config()};  // one thread, Asio's defaults (core/worker_context.hpp says why)
     WorkerState state;
     asio::steady_timer flush_timer{ctx};  // access log buffers, once per second

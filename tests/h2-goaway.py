@@ -47,6 +47,10 @@ body and answers its length).
   behind the stopped write): the connection closes within 5 s, the error log says why, and a new
   connection is served. Before 0.1.0-alpha.158 the control frames had no bound but the stopped write's,
   closed after four idle timeouts (a minute by default).
+- stop: SIGTERM with connections at rest and with one waiting for /slow?ms=4000, over TLS and over h2c: each gets
+  a GOAWAY (NO_ERROR, naming its last stream) and then its end (6.8: "Endpoints SHOULD always send a GOAWAY
+  frame before closing a connection so that the remote peer can know whether a stream has been partially
+  processed or not"). Before 0.1.0-alpha.174 the end came alone.
 
 usage: python3 tests/h2-goaway.py BINARY [--rows a,b]
 Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
@@ -54,8 +58,10 @@ Requires hyperframe, hpack (python3-h2) and openssl. Exit 1 on any failed row.
 import argparse
 from contextlib import contextmanager
 import http.server
+import os
 from pathlib import Path
 import select
+import signal
 import socket
 import ssl
 import subprocess
@@ -123,15 +129,18 @@ def server(binary, extra="", cap=CAP):
         origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
         threading.Thread(target=origin.serve_forever, daemon=True).start()
         upstream = f"http://127.0.0.1:{origin.server_address[1]}"
-        port = free_port()
+        port, plain = free_port(), free_port()
+        (root / "plain").write_text(str(plain))
         (root / "agensio.toml").write_text(
-            f'[server]\nworkers = 1\nprotocols = ["h1", "h2"]\nmax_body_size = "1MB"\n'
+            f'[server]\nworkers = 1\nprotocols = ["h1", "h2", "h2c"]\nmax_body_size = "1MB"\n'
             f'max_requests_per_connection = {cap}\npid_file = "{root}/agensio.pid"\n{extra}'
             f'[log]\naccess = "off"\nlevel = "info"\n'
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{port}"]\nroot = "{root}/www"\n'
             f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
             f'[[site.location]]\npath = "/slow"\nupstream = "{upstream}"\n'
-            f'[[site.location]]\npath = "/upload"\nupstream = "{upstream}"\n')
+            f'[[site.location]]\npath = "/upload"\nupstream = "{upstream}"\n'
+            f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{plain}"]\nroot = "{root}/www"\n'
+            f'[[site.location]]\npath = "/slow"\nupstream = "{upstream}"\n')
         with (root / "server.log").open("w+") as log:
             process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=log, stderr=subprocess.STDOUT)
             try:
@@ -163,16 +172,18 @@ def server(binary, extra="", cap=CAP):
 
 
 class Client:
-    """HTTP/2 over TLS with ALPN h2, frames written by hand (hyperframe, hpack)."""
+    """HTTP/2 over TLS with ALPN h2, or over a plain connection (h2c), frames written by hand (hyperframe, hpack)."""
 
-    def __init__(self, port):
-        raw = socket.create_connection(("127.0.0.1", port), timeout=5)
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        ctx.set_alpn_protocols(["h2"])
-        self.sock = ctx.wrap_socket(raw, server_hostname="localhost")
-        assert self.sock.selected_alpn_protocol() == "h2", "no h2 by ALPN"
+    def __init__(self, port, tls=True):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        if tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            ctx.set_alpn_protocols(["h2"])
+            self.sock = ctx.wrap_socket(self.sock, server_hostname="localhost")
+            assert self.sock.selected_alpn_protocol() == "h2", "no h2 by ALPN"
+        self.pending = self.sock.pending if tls else int  # bytes TLS has read and not handed over: none without it
         self.buf, self.eof = bytearray(), False
         self.enc, self.dec = hpack.Encoder(), hpack.Decoder()
         self.conn_window, self.initial, self.windows = 65535, 65535, {}
@@ -209,7 +220,7 @@ class Client:
                     return out
             if self.eof or time.monotonic() >= end:
                 return out
-            if not self.sock.pending():
+            if not self.pending():
                 ready, _, _ = select.select([self.sock], [], [], max(0.0, end - time.monotonic()))
                 if not ready:
                     continue
@@ -487,9 +498,15 @@ def stalled_control(port, root):
         out += c.headers_frame(post, False)[1]
     start = time.monotonic()
     c.send(bytes(out))
+    # Not a byte is read before the server has decided: read earlier, on a busy machine before it had seen the
+    # requests, they free the write it waits for, and nothing is there to be cut.
+    def decided():
+        return next((l for l in (root / "server.log").read_text(errors="replace").splitlines() if "control frames" in l), None)
+    while not (line := decided()) and time.monotonic() < start + 5:
+        time.sleep(0.05)
     # Now read and drop what comes: the file's bytes in the buffers, then the end of the connection.
     received = 0
-    while not c.eof and time.monotonic() < start + 5:
+    while line and not c.eof and time.monotonic() < start + 10:
         ready, _, _ = select.select([c.sock], [], [], 0.2)
         if not ready and not c.sock.pending():
             continue
@@ -501,20 +518,38 @@ def stalled_control(port, root):
             c.eof = True
         received += len(data)
     ended = time.monotonic() - start
-    time.sleep(0.3)
-    log = (root / "server.log").read_text(errors="replace")
-    line = next((l for l in log.splitlines() if "control frames" in l), None)
-    print(f"  {STALLED_STREAMS} POSTs behind a stopped write: connection {'closed after %.1f s' % ended if c.eof else 'open after 5 s'}, "
+    print(f"  {STALLED_STREAMS} POSTs behind a stopped write: connection {'closed after %.1f s' % ended if c.eof else 'open'}, "
           f"{received / 1e6:.1f} MB read; log: {line or 'no line'}", flush=True)
-    assert c.eof, "the connection was still open 5 s after the control frames passed their bound"
-    assert line, "no error-log line names the control frames queued"
+    assert line, "no error-log line names the control frames queued within 5 s"
+    assert c.eof, "the connection was still open after the control frames passed their bound"
     again = Client(port)
     status, body = again.answer(again.headers(get("/index.html"), True))
     assert status == "200" and body == b"hello\n", f"a new connection was answered {status} {body!r}"
 
 
+def stop(port, root):
+    plain = int((root / "plain").read_text())
+    clients = [(f"{'TLS' if tls else 'h2c'}, {'waiting' if waiting else 'at rest'}", waiting, Client(port if tls else plain, tls))
+               for tls in (True, False) for waiting in (False, True, False)]
+    for _, waiting, c in clients:
+        served_before_cap(c, 2)
+        if waiting:
+            c.headers(get("/slow?ms=4000"), True)
+            c.barrier()
+    os.kill(int((root / "agensio.pid").read_text()), signal.SIGTERM)
+    wrong = []
+    for name, waiting, c in clients:
+        c.read(5)
+        told = describe_goaway(c.goaway)
+        print(f"  {name}: GOAWAY {told}, connection {'closed' if c.eof else 'open'}", flush=True)
+        if told != f"NO_ERROR last {5 if waiting else 3}" or not c.eof:
+            wrong.append(f"{name}: GOAWAY {told}")
+    assert not wrong, "; ".join(wrong)
+
+
 ROWS = {"burst-at-cap": burst_at_cap, "sequential-at-cap": sequential_at_cap, "frames-after-goaway": frames_after_goaway,
-        "after-glitch-goaway": after_glitch_goaway, "client-goaway": client_goaway, "stalled-control": stalled_control}
+        "after-glitch-goaway": after_glitch_goaway, "client-goaway": client_goaway, "stalled-control": stalled_control,
+        "stop": stop}
 # Rows that need a server of their own settings.
 SERVERS = {"stalled-control": {"extra": "http2 = { max_concurrent_streams = 10000 }\n", "cap": 0}}
 

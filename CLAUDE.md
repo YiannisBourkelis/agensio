@@ -1459,7 +1459,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   for time; its release code byte-identical),
   h2spec on both listeners and an h2-library client in `tests/integration.sh`,
   `bench/h2/run.sh` against nginx and Caddy. Rule for every change here: the threat table
-  of the design document and the MCP texts move with it; the h1 rows of the A/B stay flat.
+  of the design document and the MCP texts move with it; the h1 rows of the A/B stay flat. A stop tells
+  every connection with a GOAWAY (`Worker::goodbyes`, alpha.174, RFC 9113 6.8), as HTTP/3's does.
 - **HTTP/3** (phase I, 2026-09-24, `src/quic/` and `src/http3/`, design `docs/design-http3.md`,
   the RFCs in `docs/rfc/`): our own QUIC transport (RFC 9000, 9001, 9002) with OpenSSL 3.5's
   QUIC TLS API for the handshake and its EVP ciphers for the packets, no QUIC library.

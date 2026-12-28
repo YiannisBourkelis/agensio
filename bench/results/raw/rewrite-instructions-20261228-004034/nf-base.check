@@ -1,0 +1,2 @@
+warning: fastcgi upstream unix:/home/yiannis/projects/agensio/bench/tmp/ab-php/fpm.sock (* location '.php'): Connection refused; nothing is listening there
+configuration /home/yiannis/projects/agensio/bench/results/raw/rewrite-instructions-20261228-004034/nf-base.toml is OK (5 site(s))

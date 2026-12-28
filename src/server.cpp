@@ -2505,7 +2505,10 @@ void Server::stop() {
 #endif
     // Posted, not called: what stop_h3 posted to a worker runs first, then its loop ends.
     for (auto& w : workers_)
-        asio::post(w->ctx, [w = w.get()] { w->ctx.stop(); });
+        asio::post(w->ctx, [w = w.get()] {
+            for (auto it = w->goodbyes.begin(); it != w->goodbyes.end();) (*it++)->goodbye();
+            w->ctx.stop();
+        });
 }
 
 // ---- reload ----

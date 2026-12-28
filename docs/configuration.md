@@ -5090,8 +5090,10 @@ attack (Rapid Reset, MadeYouReset, CONTINUATION floods, PING and SETTINGS floods
 frames, window-update dribbles, HPACK bombs; the list is in the design document): 100
 protocol glitches (a `GOAWAY` is sent at 75 so a slightly broken client can reconnect and
 carry on), and 128 streams cancelled before a response within one second, by either
-side. Every `GOAWAY` and `RST_STREAM` the server sends is one line in the error log at
-level info with the client address, the stream id, the error code and the reason.
+side. When the server stops, each connection gets a `GOAWAY` that names the last request taken
+(since 0.1.0-alpha.174), except one whose client has not yet taken what was sent to it. Every
+`GOAWAY` and `RST_STREAM` the server sends is one line in the error log at level info with
+the client address, the stream id, the error code and the reason.
 
 Requests over HTTP/2 are logged as `"GET /path HTTP/2.0"` (`"proto":"HTTP/2.0"` in JSON),
 and PHP sees `SERVER_PROTOCOL=HTTP/2.0`. `agensio ctl status` names the protocols of each
