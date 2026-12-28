@@ -256,6 +256,23 @@ When asked to check the third-party bugs:
 - **Search terms:** `GOAWAY`, `ConnectionTerminated`, `RECV_HEADERS in state ConnectionState.CLOSED`,
   `graceful shutdown`, `is_in_graceful_shutdown`.
 
+### UBSan: with no descriptor free a sound object has an "invalid vptr"
+
+- **Upstream:** LLVM review [D117793](https://reviews.llvm.org/D117793) "Fix for spurious UBSan reports when no file
+  descriptors are available" (2022-01-20), left at "Needs Revision". GCC's libsanitizer is a copy of LLVM's.
+- **Last checked:** 2026-12-28. **Status:** open; seen with Debian 13's GCC 14.2.
+- **The bug:** before it reads an object's type, UBSan asks whether the memory can be read by writing it into a pipe it opens
+  for that (`IsAccessibleMemoryRange`, `sanitizer_posix_libcdep.cpp`). With no descriptor free the pipe fails and the
+  object is reported: "member call on address ... object has invalid vptr".
+- **How it showed in agensio:** the last row of `tests/long-queue.py` on the sanitizer build only (0.1.0-alpha.175), a
+  test that leaves the server without descriptors. A program of ten lines without agensio reports the same.
+- **How agensio handles it:** that test passes over the lines "runtime error: member call on address"; every other report
+  fails it. Nothing of it is in the server, and no release is built with UBSan.
+- **When fixed:** take the exception out of the test. LLVM's current code ends the program when the pipe fails
+  (`CHECK_EQ(0, pipe(fds))`): once GCC has that copy, the tests that take the descriptors away (`long-queue`,
+  `no-descriptor`, `cgi-start-fails`) may end on the sanitizer build and would have to be left out there.
+- **Search terms:** `IsAccessibleMemoryRange`, `EMFILE`, `invalid vptr`.
+
 ## Checked: fixed upstream
 
 - **php-fpm [bug #69860](https://bugs.php.net/bug.php?id=69860)** "php-fpm process accounting is

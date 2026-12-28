@@ -18,6 +18,12 @@
   with the system long fine again. Now a start that fails gives its place back, and the requests that wait for one get
   theirs at once. Only sites with a `handler = "cgi"` location had this; PHP and proxied applications gave their places
   back already. Nothing to configure.
+- **Security: a very long queue for an application no longer ends the server.** Requests beyond `max_connections` wait in a
+  queue, and one that cannot be started hands its place to the next. When none of them could be started, because the
+  server had no free file descriptor, each did so inside the one before it, and with thousands waiting the worker's stack
+  ran out: the server stopped, with every site on it. Only a `queue_depth` raised to many thousands had this (9,000
+  waiting did it, 6,000 did not); the defaults are 1,024 for a proxied application, 64 for PHP and 32 for CGI. Now at most
+  32 such steps run inside one another, as for everything else that finishes at once. Nothing to configure.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

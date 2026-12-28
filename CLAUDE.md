@@ -1898,7 +1898,9 @@ What got us there, in order of impact:
    and the next is posted. Before, each loop had to remember a count, and the tunnel's pumps, the reads after an
    HTTP/2 GOAWAY, an incomplete request head, a spilled body to a TLS origin and the TLS stream's own reads (a
    flood of key updates) had none: a segmentation fault from a remote client, or from a WebSocket carrying
-   85 MB. A new operation takes its handler from `bind_inline`, never `asio::bind_immediate_executor`. The branch
+   85 MB. A new operation takes its handler from `bind_inline`, never `asio::bind_immediate_executor`;
+   a plain call that may lead to itself again, as a queued request whose start fails and hands its place to the next
+   (`UpstreamRequest::use_place`, alpha.175, `tests/long-queue.py`), makes an `InlineStep` of its own. The branch
    that posts is a cold function of its own (`post_step`): inlined into every handler it cost the ten-stream
    HTTP/2 rows 4 to 7 % of their cycles with the same instructions (L1i misses, 15 to 29 a request). The counts
    stay for the turn of the worker's other connections: since alpha.151 also in a request body's reads

@@ -671,15 +671,28 @@ void UpstreamRequest::on_slot(UpstreamConnectionPtr conn) {
     }
     ++attempts_;
     conn_ = std::move(conn);
-    if (conn_->sock().is_open()) {
-        phase_ = Phase::sending;
-        send_on_kept();
-    } else {
-        // Said here, not left to connect(), which CGI has of its own: the place is taken, and a start that fails
-        // gives it back (fail()). Before 0.1.0-alpha.175 a script the system refused a process kept it for good.
-        phase_ = Phase::connecting;
-        connect();
+    // Said here, not left to connect(), which CGI has of its own: the place is taken, and a start that fails
+    // gives it back (fail()). Before 0.1.0-alpha.175 a script the system refused a process kept it for good.
+    phase_ = conn_->sock().is_open() ? Phase::sending : Phase::connecting;
+    if (InlineStep::room()) {
+        use_place();
+        return;
     }
+    // Not from inside too many steps: a kept connection's first read must say at once what it finds.
+    asio::post(pool_.context(), [self = shared_from_this(), use = use_] {
+        if (self->use_ == use && self->conn_) self->use_place();  // not one that ended meanwhile
+    });
+}
+
+// A start that fails at once hands its place to the next in line, whose start may fail as well, one inside the
+// other: a step for each. Before 0.1.0-alpha.175 thousands of them ran the worker's stack out.
+void UpstreamRequest::use_place() {
+    if (phase_ == Phase::sending) {
+        send_on_kept();
+        return;
+    }
+    const InlineStep step;
+    connect();
 }
 
 // A kept connection is read before the request is written to it, not after. What lies there answers no
@@ -691,12 +704,6 @@ void UpstreamRequest::on_slot(UpstreamConnectionPtr conn) {
 // Before 0.1.0-alpha.174 a connection idle for less than a pool tick was written to unseen, and what it held
 // was the next visitor's answer.
 void UpstreamRequest::send_on_kept() {
-    if (!InlineStep::room()) {  // the read must say at once what it finds: not from inside too many steps
-        asio::post(pool_.context(), [self = shared_from_this()] {
-            if (self->phase_ == Phase::sending) self->send_on_kept();
-        });
-        return;
-    }
     const std::uint64_t before = conn_->received();
     looking_ = true;
     read_into_buffer();

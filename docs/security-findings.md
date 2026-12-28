@@ -19,8 +19,8 @@ protections of the control plane, row by row. Details of each entry here are in 
 | D | Memory used after it was given back | 16 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
 | E | One request's data in another request | 8 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins. What lies in a kept connection before a request is written to it answers nobody |
 | F | Two threads, one piece of data | 5 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic |
-| G | No limit on what one client can hold | 20 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
-| H | Steps inside steps, without a bound | 3 | A step that can finish at once goes through `bind_inline`; a walk keeps its own list instead of calling itself |
+| G | No limit on what one client can hold | 21 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
+| H | Steps inside steps, without a bound | 4 | A step that can finish at once goes through `bind_inline`; a plain call that may lead to itself again counts as one (`InlineStep`); a walk keeps its own list instead of calling itself |
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
@@ -78,8 +78,8 @@ A dash in the lists below means the changelog does not say.
 | D | the integration suite on the sanitizer build, `tests/upload-cut.py`, `tests/abandoned-requests.py`, `tests/timeout-regressions.py`, `tests/other-servers-flaws.py`, `tests/stop-under-work.py` (a busy server reloaded and stopped at random moments), `fuzz_h2_conn`, `fuzz_quic_conn`, `scripts/asan-root-check.sh` | the HTTP/1.1 and HTTP/3 connections have no fuzzer of their own |
 | E | `tests/leftover-bytes.py`, `tests/answer-at-once.py`, rows in `tests/h2-streamed-bodies.py`, `tests/integration.sh`, `tests/provision.sh`, the tunnels of `tests/stop-under-work.py` | nothing looks for it in general: each row holds one case |
 | F | `scripts/tsan-check.sh`, by hand before a tag that touched what threads share | |
-| G | `tests/h3-attacks.py`, `tests/timeout-regressions.py`, `tests/h3-body-timeout.py`, `tests/h3-body-credit.py`, `tests/answer-at-once.py` | no list of every limit against every protocol |
-| H | `tests/tls-small-records.py`, one bound in `core/inline_steps.hpp` | |
+| G | `tests/h3-attacks.py`, `tests/timeout-regressions.py`, `tests/h3-body-timeout.py`, `tests/h3-body-credit.py`, `tests/answer-at-once.py`, `tests/cgi-start-fails.py` | no list of every limit against every protocol |
+| H | `tests/tls-small-records.py`, `tests/long-queue.py`, one bound in `core/inline_steps.hpp` | |
 | I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
@@ -222,6 +222,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | G18 | alpha.158 | A download or a certificate order waited for ever for a server that says nothing | reading |
 | G19 | alpha.173 | HTTP/3: an upload that stops was waited for without a limit (Caddy's GHSA-vcm3-56cf-hwwg asked of agensio) | another server's |
 | G20 | alpha.174 | The same as G8 for an answer that was there at once: a client that left it while it was quiet kept its place taken until `read_timeout` | while working |
+| G21 | alpha.175 | A CGI script the system refused to start kept its place; after eight of them the scripts of that worker answered nothing until a restart, though the system was fine again (found with nginx's CVE-2026-123633 and CVE-2026-121810 asked of agensio) | another server's |
 
 ### H. Steps inside steps, without a bound
 
@@ -230,6 +231,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | H1 | alpha.151 | A body in very small TLS records ended the server | reading |
 | H2 | alpha.158 | A very deep folder of a deleted site ended the root helper | reading |
 | H3 | alpha.169 | The same as H1 in four more places: a busy WebSocket or a very large upload could end the server too | while working |
+| H4 | alpha.175 | Thousands of requests waiting for one application could end the server when none of them could be started, for want of a file descriptor; only with a `queue_depth` raised far above its default | while working |
 
 ### I. A call that waits, on a worker
 

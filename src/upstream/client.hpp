@@ -439,7 +439,8 @@ private:
 
     void handshake();  // TLS to the origin, after connect; then send_head
     void quick_ack() noexcept;
-    void send_on_kept();  // on_slot, a kept connection: what lies in it is no answer; then send_head
+    void use_place();     // on_slot: send_on_kept or connect
+    void send_on_kept();  // what lies in a kept connection is no answer; then send_head
     void send_head();
     void send_body_next();
     void body_sent();
