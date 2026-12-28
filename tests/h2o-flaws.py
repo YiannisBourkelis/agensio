@@ -83,6 +83,7 @@ class Application(socketserver.ThreadingTCPServer):
     def __init__(self, fastcgi=False, context=None):
         self.fastcgi, self.context = fastcgi, context
         self.asked, self.sent, self.over = [], 0, threading.Event()  # targets and fields; bytes of an endless answer; its end
+        self.says = None  # what a script answers, head and body, instead of its own
         super().__init__(("127.0.0.1", 0), Connection)
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.address = f"127.0.0.1:{self.server_address[1]}"
@@ -165,7 +166,7 @@ class Connection(socketserver.BaseRequestHandler):
             self.endless(record(6, b"X-A: "), record(6, b"a" * 8192))
         if b"endless-error" in params:
             self.endless(b"", record(7, b"PHP Warning: a\n" * 500))
-        self.sock.sendall(record(6, b"Content-Type: text/plain\r\n\r\napp %d" % got) + record(3, bytes(8)))
+        self.sock.sendall(record(6, self.server.says or b"Content-Type: text/plain\r\n\r\napp %d" % got) + record(3, bytes(8)))
 
 
 class Server:

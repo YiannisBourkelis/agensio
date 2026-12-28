@@ -134,3 +134,24 @@
 2026-12-29	0.1.0-alpha.175	CVE-2026-97205	none	read	no asynchronous file input and output, no SSI
 2026-12-29	0.1.0-alpha.175	CVE-2026-93479	safe	test	header fields made of $-variables and redirects behind addresses of 1 to 15,000 bytes, and the access log's lines: `tests/flaws-2026-10.py`
 2026-12-29	0.1.0-alpha.175	CVE-2026-15176	safe	test	`alias` folders behind rewrite rules with addresses of 0 to 15,000 bytes: `tests/flaws-2026-11.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-93546	none	read	no WebDAV
+2026-12-29	0.1.0-alpha.175	CVE-2026-79768	safe	test	`/./` and other spellings of a folder in an address, in an `alias` folder too: `tests/flaws-2026-11.py`; no folders of the system's users
+2026-12-29	0.1.0-alpha.175	CVE-2026-73637	none	read	no Digest authentication, Basic alone
+2026-12-29	0.1.0-alpha.175	CVE-2026-73636	none	read	no Digest authentication, Basic alone
+2026-12-29	0.1.0-alpha.175	CVE-2026-63718	safe	test	FastCGI and CGI scripts that name a transfer coding or a wrong length, or send bytes that look like another answer: agensio alone frames the answer, and the next request gets its own; a script's `Status: 101` went out as the answer, a fault of agensio's own, fixed: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-63686	none	read	answers are not converted from one character set to another
+2026-12-29	0.1.0-alpha.175	CVE-2026-63292	safe	test	no folder named by the Host; names of 255 to 60,000 bytes to a redirect, a script and an application: the whole name or a refusal: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-63045	none	read	no FTP
+2026-12-29	0.1.0-alpha.175	CVE-2026-59797	none	read	`.htaccess` files are not read when serving, and the configuration has no expressions
+2026-12-29	0.1.0-alpha.175	CVE-2026-59685	none	read	a path is never rewritten to the disk's own spelling of it; agensio is released for Linux
+2026-12-29	0.1.0-alpha.175	CVE-2026-58415	none	read	no WebDAV
+2026-12-29	0.1.0-alpha.175	CVE-2026-57941	safe	test	up to 60 HTTP/2 requests of eight kinds in one write, with resets, SETTINGS and small windows among them, on the sanitizer build too: some 60,000 answers, each the one its request asked for: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-56449	none	read	HTML is not rewritten
+2026-12-29	0.1.0-alpha.175	CVE-2026-56154	none	read	a rewrite rule sees the path alone: no conditions, no variables, no look-ahead
+2026-12-29	0.1.0-alpha.175	CVE-2026-56153	none	read	answers are not converted from one character set to another
+2026-12-29	0.1.0-alpha.175	CVE-2026-48005	none	read	no Digest authentication, Basic alone
+2026-12-29	0.1.0-alpha.175	CVE-2026-47360	safe	test	no sessions; the password that `credentials = "strip"` takes out, on twenty paths that rewrite rules and `try_files` lead into, out of and between: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-46729	none	read	no heartbeats between servers
+2026-12-29	0.1.0-alpha.175	CVE-2026-42528	none	read	no WebDAV
+2026-12-29	0.1.0-alpha.175	CVE-2026-42356	safe	test	from a folder of CGI scripts to an executable file outside it, by a rewrite rule, a missing script and a script's own Location: served as a file, never run: `tests/flaws-2026-10.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-90439	safe	read	a secret of the TLS handshake longer than the 64 bytes kept for it is refused before it is copied; HTTP/3 is built with OpenSSL 3.5.1 or later alone

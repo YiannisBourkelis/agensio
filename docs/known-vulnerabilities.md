@@ -30,13 +30,13 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
-| Apache | 305 | 24 | 2 | 0 | 8 | 271 |
+| Apache | 305 | 30 | 2 | 0 | 22 | 251 |
 | Caddy | 30 | 6 | 4 | 0 | 3 | 17 |
 | h2o | 46 | 18 | 4 | 0 | 12 | 12 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
-| nginx | 84 | 20 | 0 | 0 | 9 | 55 |
-| **All** | 536 | 72 | 10 | 0 | 32 | 422 |
+| nginx | 84 | 21 | 0 | 0 | 9 | 54 |
+| **All** | 536 | 79 | 10 | 0 | 46 | 401 |
 
 ## The outside tools, every run
 
@@ -152,27 +152,27 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-10-14 | nginx | [CVE-2026-93479](https://www.cve.org/CVERecord?id=CVE-2026-93479) Buffer overflow in script evaluation |  | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | header fields made of $-variables and redirects behind addresses of 1 to 15,000 bytes, and the access log's lines: `tests/flaws-2026-10.py` |
 | 2026-10-14 | nginx | [CVE-2026-15176](https://www.cve.org/CVERecord?id=CVE-2026-15176) Buffer overflow when using alias with rewrite |  | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | `alias` folders behind rewrite rules with addresses of 0 to 15,000 bytes: `tests/flaws-2026-11.py` |
 | 2026-10-13 | Caddy | [CVE-2026-55458](https://www.cve.org/CVERecord?id=CVE-2026-55458) RFC 7230 §6.1 compliance issue / Hop-by-hop headers that leak through | low | was affected, fixed | 0.1.0-alpha.175 (2026-12-28, tested) | fields an application's answer names in `Connection`, and its `Upgrade` over HTTP/1.1, reached the visitor, not in a 101 alone: `tests/connection-fields.py` |
-| 2026-10-01 | Apache | [CVE-2026-93546](https://www.cve.org/CVERecord?id=CVE-2026-93546) mod\_dav\_fs namespace overflow | moderate | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-79768](https://www.cve.org/CVERecord?id=CVE-2026-79768) mod\_userdir information disclosure | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-73637](https://www.cve.org/CVERecord?id=CVE-2026-73637) mod\_auth\_digest DoS attack | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-73636](https://www.cve.org/CVERecord?id=CVE-2026-73636) mod\_auth\_digest one-time-nonce replay attack | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-63718](https://www.cve.org/CVERecord?id=CVE-2026-63718) mod\_proxy\_uwsgi Transfer-Encoding response smuggling | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-63686](https://www.cve.org/CVERecord?id=CVE-2026-63686) mod\_xml2enc crash on charset conversion failure | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-63292](https://www.cve.org/CVERecord?id=CVE-2026-63292) mod\_vhost\_alias stack overflow | moderate | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-63045](https://www.cve.org/CVERecord?id=CVE-2026-63045) mod\_proxy\_ftp PASV address handling | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-59797](https://www.cve.org/CVERecord?id=CVE-2026-59797) mod\_ssl SSLRequire allows .htaccess ap\_expr file-function | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-59685](https://www.cve.org/CVERecord?id=CVE-2026-59685) Out-of-Bounds Write in ap\_directory\_walk() Canonical-Name Rewrite on CASE\_BLIND\_FILESYSTEM | moderate | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-58415](https://www.cve.org/CVERecord?id=CVE-2026-58415) mod\_dav\_fs property database read access | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-57941](https://www.cve.org/CVERecord?id=CVE-2026-57941) Apache HTTP Server: mod\_http2 use-after-free / wild write via shared session->bbtmp re-entrancy | moderate | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-56449](https://www.cve.org/CVERecord?id=CVE-2026-56449) mod\_proxy\_html: crash in dump\_content | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-56154](https://www.cve.org/CVERecord?id=CVE-2026-56154) mod\_rewrite use-after-free via %{LA-U:HTTP:...} | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-56153](https://www.cve.org/CVERecord?id=CVE-2026-56153) mod\_charset\_lite: Heap overflow in finish\_partial\_char | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-48005](https://www.cve.org/CVERecord?id=CVE-2026-48005) mod\_auth\_digest reauthentication attack | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-47360](https://www.cve.org/CVERecord?id=CVE-2026-47360) mod\_session: Session cookie not removed during internal redirect | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-46729](https://www.cve.org/CVERecord?id=CVE-2026-46729) mod\_heartmonitor denial of service | low | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-42528](https://www.cve.org/CVERecord?id=CVE-2026-42528) mod\_dav shared lock overflow | moderate | not checked |  |  |
-| 2026-10-01 | Apache | [CVE-2026-42356](https://www.cve.org/CVERecord?id=CVE-2026-42356) limited RCE for some internal redirects to non-CGI files in CGI directories | low | not checked |  |  |
-| 2026-09-15 | nginx | [CVE-2026-90439](https://www.cve.org/CVERecord?id=CVE-2026-90439) Buffer overflow when using ngx\_http\_v3\_module |  | not checked |  |  |
+| 2026-10-01 | Apache | [CVE-2026-93546](https://www.cve.org/CVERecord?id=CVE-2026-93546) mod\_dav\_fs namespace overflow | moderate | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no WebDAV |
+| 2026-10-01 | Apache | [CVE-2026-79768](https://www.cve.org/CVERecord?id=CVE-2026-79768) mod\_userdir information disclosure | low | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | `/./` and other spellings of a folder in an address, in an `alias` folder too: `tests/flaws-2026-11.py`; no folders of the system's users |
+| 2026-10-01 | Apache | [CVE-2026-73637](https://www.cve.org/CVERecord?id=CVE-2026-73637) mod\_auth\_digest DoS attack | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no Digest authentication, Basic alone |
+| 2026-10-01 | Apache | [CVE-2026-73636](https://www.cve.org/CVERecord?id=CVE-2026-73636) mod\_auth\_digest one-time-nonce replay attack | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no Digest authentication, Basic alone |
+| 2026-10-01 | Apache | [CVE-2026-63718](https://www.cve.org/CVERecord?id=CVE-2026-63718) mod\_proxy\_uwsgi Transfer-Encoding response smuggling | low | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | FastCGI and CGI scripts that name a transfer coding or a wrong length, or send bytes that look like another answer: agensio alone frames the answer, and the next request gets its own; a script's `Status: 101` went out as the answer, a fault of agensio's own, fixed: `tests/flaws-2026-10.py` |
+| 2026-10-01 | Apache | [CVE-2026-63686](https://www.cve.org/CVERecord?id=CVE-2026-63686) mod\_xml2enc crash on charset conversion failure | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | answers are not converted from one character set to another |
+| 2026-10-01 | Apache | [CVE-2026-63292](https://www.cve.org/CVERecord?id=CVE-2026-63292) mod\_vhost\_alias stack overflow | moderate | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | no folder named by the Host; names of 255 to 60,000 bytes to a redirect, a script and an application: the whole name or a refusal: `tests/flaws-2026-10.py` |
+| 2026-10-01 | Apache | [CVE-2026-63045](https://www.cve.org/CVERecord?id=CVE-2026-63045) mod\_proxy\_ftp PASV address handling | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no FTP |
+| 2026-10-01 | Apache | [CVE-2026-59797](https://www.cve.org/CVERecord?id=CVE-2026-59797) mod\_ssl SSLRequire allows .htaccess ap\_expr file-function | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | `.htaccess` files are not read when serving, and the configuration has no expressions |
+| 2026-10-01 | Apache | [CVE-2026-59685](https://www.cve.org/CVERecord?id=CVE-2026-59685) Out-of-Bounds Write in ap\_directory\_walk() Canonical-Name Rewrite on CASE\_BLIND\_FILESYSTEM | moderate | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | a path is never rewritten to the disk's own spelling of it; agensio is released for Linux |
+| 2026-10-01 | Apache | [CVE-2026-58415](https://www.cve.org/CVERecord?id=CVE-2026-58415) mod\_dav\_fs property database read access | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no WebDAV |
+| 2026-10-01 | Apache | [CVE-2026-57941](https://www.cve.org/CVERecord?id=CVE-2026-57941) Apache HTTP Server: mod\_http2 use-after-free / wild write via shared session->bbtmp re-entrancy | moderate | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | up to 60 HTTP/2 requests of eight kinds in one write, with resets, SETTINGS and small windows among them, on the sanitizer build too: some 60,000 answers, each the one its request asked for: `tests/flaws-2026-10.py` |
+| 2026-10-01 | Apache | [CVE-2026-56449](https://www.cve.org/CVERecord?id=CVE-2026-56449) mod\_proxy\_html: crash in dump\_content | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | HTML is not rewritten |
+| 2026-10-01 | Apache | [CVE-2026-56154](https://www.cve.org/CVERecord?id=CVE-2026-56154) mod\_rewrite use-after-free via %{LA-U:HTTP:...} | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | a rewrite rule sees the path alone: no conditions, no variables, no look-ahead |
+| 2026-10-01 | Apache | [CVE-2026-56153](https://www.cve.org/CVERecord?id=CVE-2026-56153) mod\_charset\_lite: Heap overflow in finish\_partial\_char | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | answers are not converted from one character set to another |
+| 2026-10-01 | Apache | [CVE-2026-48005](https://www.cve.org/CVERecord?id=CVE-2026-48005) mod\_auth\_digest reauthentication attack | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no Digest authentication, Basic alone |
+| 2026-10-01 | Apache | [CVE-2026-47360](https://www.cve.org/CVERecord?id=CVE-2026-47360) mod\_session: Session cookie not removed during internal redirect | low | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | no sessions; the password that `credentials = "strip"` takes out, on twenty paths that rewrite rules and `try_files` lead into, out of and between: `tests/flaws-2026-10.py` |
+| 2026-10-01 | Apache | [CVE-2026-46729](https://www.cve.org/CVERecord?id=CVE-2026-46729) mod\_heartmonitor denial of service | low | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no heartbeats between servers |
+| 2026-10-01 | Apache | [CVE-2026-42528](https://www.cve.org/CVERecord?id=CVE-2026-42528) mod\_dav shared lock overflow | moderate | no such feature | 0.1.0-alpha.175 (2026-12-29, code read) | no WebDAV |
+| 2026-10-01 | Apache | [CVE-2026-42356](https://www.cve.org/CVERecord?id=CVE-2026-42356) limited RCE for some internal redirects to non-CGI files in CGI directories | low | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | from a folder of CGI scripts to an executable file outside it, by a rewrite rule, a missing script and a script's own Location: served as a file, never run: `tests/flaws-2026-10.py` |
+| 2026-09-15 | nginx | [CVE-2026-90439](https://www.cve.org/CVERecord?id=CVE-2026-90439) Buffer overflow when using ngx\_http\_v3\_module |  | not affected | 0.1.0-alpha.175 (2026-12-29, code read) | a secret of the TLS handshake longer than the 64 bytes kept for it is refused before it is copied; HTTP/3 is built with OpenSSL 3.5.1 or later alone |
 | 2026-07-20 | HAProxy | [CVE-2026-26081](https://www.cve.org/CVERecord?id=CVE-2026-26081) HAProxy Community Edition 3.0 through 3.3 before 3.3.3 lacks a length check for the NEW\_TOKEN format. HAProxy Enterprise and ALOHA are also affected. | medium | not checked |  |  |
 | 2026-07-20 | HAProxy | [CVE-2026-26080](https://www.cve.org/CVERecord?id=CVE-2026-26080) HAProxy Community Edition 3.2.x through 3.3.x before 3.3.3 can enter a loop or crash because varint is mishandled. HAProxy Enterprise and ALOHA are also affe... | low | not checked |  |  |
 | 2026-07-15 | nginx | [CVE-2026-60005](https://www.cve.org/CVERecord?id=CVE-2026-60005) Memory disclosure when using ngx\_http\_slice\_module |  | not checked |  |  |
