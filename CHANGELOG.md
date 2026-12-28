@@ -147,6 +147,13 @@
   when your `socket` stands directly in `/run`: after the update `stat -c %U /run` should say `root`. If it says
   `agensio`, `chown root:root /run` gives it back, and so does the next restart of the machine. Found while working on the
   entry about links above.
+- **HTTP/3 works after two quick reloads.** When one reload took `"h3"` out of `protocols` and the next put it back a moment
+  later, HTTP/3 could stay dead on that port until a restart: browsers went on over HTTP/2, a client that speaks only
+  HTTP/3 got no answer. An old socket could still be open when the new ones were opened, because its worker was busy or a
+  CGI script had just been started, and the system then handed the packets of one worker's visitors to another worker,
+  which did not know them (RFC 9000 5.1.1 asks that they are accepted). Now the new sockets no longer mix with the old
+  ones. It was very rare: 0 of 320 quick pairs of reloads in a test, and only on a port above 1023 or a server that keeps
+  running as root, since on port 443 HTTP/3 comes back with a restart only. Nothing to configure.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

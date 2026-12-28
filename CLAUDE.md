@@ -1543,7 +1543,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   after the privilege drop until a restart, `restart_needed` and health `h3_waits_for_restart`; any other
   cause, a port another process holds, until a reload binds it, the reload's `next_steps` and health
   `h3_not_bound`, never a restart, since a start that cannot bind serves no site, alpha.113; alpha.111:
-  the bind thrown after the switch had ended the server). `"h3"` in `protocols` opens it on every TLS listener's port over UDP; with `reuse_port` every
+  the bind thrown after the switch had ended the server; and never in the
+  SO_REUSEPORT group of the sockets an earlier reload took away, which leave it before their workers close them,
+  `Endpoint::leave_group`, alpha.174: the kernel fills the place of a socket that goes with the group's last one, the
+  steering program goes by the place, and HTTP/3 stayed dead there when one was still open, in a busy worker or in a
+  CGI child between its fork and its exec; `tests/h3-quick-reloads.py`, which holds the workers' threads). `"h3"` in `protocols` opens it on every TLS listener's port over UDP; with `reuse_port` every
   worker has its own socket and a classic BPF program on the group (no privilege) delivers
   each packet to the worker named by the first byte of its destination connection id, the
   worker that issued it, so a connection never changes worker; the kernel's hash is the

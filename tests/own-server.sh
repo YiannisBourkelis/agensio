@@ -58,6 +58,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-content-length.py "$BIN"
       run h3-field-sections "h3 field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
         python3 tests/h3-field-sections.py "$BIN"
+      run h3-quick-reloads "HTTP/3 taken from a listener by one reload and given back by the next while its workers are busy: each worker still gets the packets that name it (tests/h3-quick-reloads.py)" \
+        python3 tests/h3-quick-reloads.py "$BIN"
       run trailers "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
         python3 tests/trailers.py "$BIN"
       run upload-over-limit "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" \

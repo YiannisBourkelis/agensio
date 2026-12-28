@@ -430,6 +430,15 @@ public:
         return false;
 #endif
     }
+    // Out of the group, before the worker closes the socket; called on any thread while it is open. The sockets
+    // a later reload opens on the address then make a group of their own, in worker order. Beside a socket still
+    // in it (its worker busy, or a child that has just been forked holding a copy) they would join the old one,
+    // where the kernel puts the last socket in the place of one that leaves, and the program above would take a
+    // connection's packets to another worker than the one that gave out its id (RFC 9000 5.1.1).
+    void leave_group() noexcept {
+        const int off = 0;
+        if (steering_) ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &off, sizeof off);
+    }
     void start() { wait_read(); }
     void stop() {
         asio::error_code ec;

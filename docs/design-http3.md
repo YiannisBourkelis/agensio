@@ -202,7 +202,7 @@ bench/h3/run.sh, profile.sh, memory rows; bench/quic-interop/ (the interop runne
 
 **Sockets.** On Linux every worker opens its own UDP socket per h3 listener, bound with
 `SO_REUSEPORT` (the group's index is the worker's number, because the workers bind in
-order and a listener's sockets are only ever closed together), `UDP_GRO` on, `IP_PKTINFO`
+order, into a group that holds nothing else: "One group at a time" below), `UDP_GRO` on, `IP_PKTINFO`
 / `IPV6_RECVPKTINFO` so a wildcard bind answers from the address the packet came to,
 `IP_MTU_DISCOVER = IP_PMTUDISC_PROBE` (the DF bit, no kernel fragmentation: 6.7 does path
 MTU discovery), receive and send buffers raised to 4 MB. Elsewhere (macOS, BSD, Windows:
@@ -288,9 +288,24 @@ Initial answers with an id that names itself, so every later packet, including o
 a rebound NAT address, reaches the owner. nginx needs eBPF loaded as root and a map for
 the same; the worker byte makes the map unnecessary. Where the attach fails (a kernel
 without the option, a hardened container), the hash alone routes a connection correctly
-until its address changes, and a packet whose id names another worker is forwarded to it
-(one copy and one post to the owner's loop, only then). The forwarding path also serves
-the single-socket platforms, so there is one code path for a misrouted packet.
+until its address changes. Forwarding a packet whose id names another worker to that worker
+was planned here and not built: every kernel since Linux 4.5 attaches the program, and with
+the workers' order kept (next) no packet is misrouted.
+
+**One group at a time** (0.1.0-alpha.174). The program names a socket by its place in the
+group, and the kernel fills the place of a socket that leaves with the group's last one
+(`reuseport_detach_sock`). A reload that takes HTTP/3 from a listener has each worker close
+its own socket on its own loop, a busy one a little later, and a child that has just been forked
+(a CGI script before its exec) holds a copy of every socket for a moment more. When the next
+reload gave HTTP/3 back before the last of them was gone, the new sockets joined the old group and
+ended out of order: the packets of one worker's connections went to another, against RFC 9000 5.1.1
+(a server MUST accept packets with an id it gave out), and no HTTP/3 handshake there completed until
+a restart, or until HTTP/3 was taken off and given back once more. So the first worker takes the old
+sockets out of their group (`Endpoint::leave_group`: `SO_REUSEPORT` cleared) before the workers close
+them, and the new ones make a group of their own, whatever still holds an old one. Nothing waits. For
+the moment between the two an old socket may get a packet of another worker's connection, which the
+close ends anyway; the workers closing one after the other always did that.
+`tests/h3-quick-reloads.py` holds the workers' threads over both reloads to make it happen.
 
 ### 6.2 Packets, keys and the TLS glue
 

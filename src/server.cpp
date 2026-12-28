@@ -1084,6 +1084,7 @@ void Server::sync_h3(const std::shared_ptr<const Generation>& gen) {
             continue;
         }
         Worker* w = h3_->owners[i];
+        h3_->list[i]->leave_group();
         asio::post(w->ctx, [w, e = std::move(h3_->list[i])]() mutable {
             e->shutdown();
             e->stop();
