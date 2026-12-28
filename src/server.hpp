@@ -205,6 +205,10 @@ public:
     // Binds all listeners and runs until stop() or SIGINT/SIGTERM. Throws on bind errors.
     void run();
     void stop();
+    // After run(), the process's end: nothing is given back piece by piece, since a stop comes in the middle of
+    // everything and what is freed may still be used, by a control command on its thread (a download, a task:
+    // minutes) or by a connection whose last step never ran.
+    [[noreturn]] void end_process() noexcept;
     // SIGHUP / `agensio reload`: loads the configuration file again and, when it is valid
     // and its new listeners bind, switches every worker to it between requests. Requests,
     // upstream exchanges and tunnels in flight finish on the configuration they started
@@ -271,6 +275,7 @@ private:
     // throws (logged) and 503 with Retry-After when no thread takes it. `read`: one of the reads any
     // viewer may ask (logs, health's probes, php, the helper's reads), of which kControlReads run at once;
     // past them the same 503.
+    // Nobody waits for such a thread, a stop neither: it uses this server until the process ends (end_process).
     bool spawn(const char* what, std::function<void()> body);
     template <class Work, class Deliver>
     void off_workers(const char* what, bool read, Work work, Deliver deliver, std::function<void(json::Value)> done);

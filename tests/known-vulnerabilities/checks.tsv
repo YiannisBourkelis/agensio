@@ -72,3 +72,4 @@
 2026-12-28	0.1.0-alpha.174	CVE-2026-141133	safe	read	an address with a NUL is refused before anything uses it (`test_path`, `fuzz_path`, `tests/pseudo-header-bytes.py`), and `root` takes no variables
 2026-12-28	0.1.0-alpha.174	CVE-2026-141132	safe	read	repeated fields are joined in a string that grows, not measured first and copied after; a name with `_` is dropped: `test_fcgi_http_params`, `fuzz_fcgi`
 2026-12-28	0.1.0-alpha.174	CVE-2026-141138	none	read	no mp4 module: a video is a file
+2026-12-28	0.1.0-alpha.174	CVE-2026-138785	fixed	test	a control command's thread went on after the server's own end; a stop now frees nothing under it: `tests/stop-under-work.py` on the sanitizer build, 12 of 12 rounds failed before, none after

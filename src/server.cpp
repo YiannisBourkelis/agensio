@@ -63,6 +63,17 @@
 #include <openssl/x509v3.h>
 #endif
 
+#if defined(__SANITIZE_ADDRESS__)
+#define AGENSIO_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define AGENSIO_ASAN 1
+#endif
+#endif
+#ifdef AGENSIO_ASAN
+#include <sanitizer/lsan_interface.h>
+#endif
+
 namespace agensio {
 
 namespace {
@@ -213,6 +224,23 @@ void Server::prepare_acme(const Config& cfg) {
 Server::~Server() {
     stop();
     remove_pid_file();
+}
+
+void Server::end_process() noexcept {
+    remove_pid_file();
+#ifdef AGENSIO_ASAN
+    __lsan_do_leak_check();  // what a normal exit does, here with the server standing: what it still holds is no leak
+#endif
+    std::_Exit(0);
+}
+
+// What an upload under way when the server last ended has left (ControlHandler::upload_receive).
+static void remove_cut_uploads(const std::string& dir) {
+    std::error_code ec, ignored;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.starts_with('.') && name.ends_with(".part")) std::filesystem::remove(it->path(), ignored);
+    }
 }
 
 // The error log first so startup messages have somewhere to go.
@@ -401,13 +429,6 @@ void Server::drop_privileges() {
 // Not in an AddressSanitizer build: the allocator is the sanitizer's, so glibc's heap has nothing
 // to give back, and malloc_trim walking it crashed the sanitizer server now and then (a SEGV in
 // malloc_trim during tests/reload.sh, 2026-10-08).
-#if defined(__SANITIZE_ADDRESS__)
-#define AGENSIO_ASAN 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define AGENSIO_ASAN 1
-#endif
-#endif
 static void trim_heap() noexcept {
 #if defined(__GLIBC__) && !defined(AGENSIO_ASAN)
     malloc_trim(0);
@@ -1915,6 +1936,7 @@ void Server::run() {
     if (cfg_.control.enabled && cfg_.control.provision) provisioner_.start(gen_->cfg, error_log_);
     drop_privileges();  // ports are bound and logs open: nothing else needs root
     record_served();    // as the server's account, which every reload writes it as
+    remove_cut_uploads(uploads_dir_);
     settle_waiting_certificates();
     // At a start (docs/design-php-versions.md 6.2): every version's pool directory made what the
     // configuration assigns, and the written pools' sockets awaited, before the listeners accept (a
@@ -2470,7 +2492,8 @@ int Server::env_file_state(std::string_view site, std::vector<std::string>& expo
 
 void Server::stop() {
     if (stopping_.exchange(true)) return;
-    provisioner_.stop();
+    // The helper goes with the process: closed here, its socket went away under a command's thread, and its
+    // number to the next connection a worker accepted.
     acme_.stop();
     stop_h3();
 #ifdef ASIO_HAS_LOCAL_SOCKETS

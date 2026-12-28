@@ -1994,7 +1994,8 @@ int main(int argc, char** argv) {
             std::cout << "\n";
         }
         server.run();
-        std::cout << "agensio stopped\n";
+        std::cout << "agensio stopped" << std::endl;
+        server.end_process();
     } catch (const std::exception& e) {
         std::cerr << "fatal: " << e.what() << "\n";
         return 1;

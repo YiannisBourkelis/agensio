@@ -1337,7 +1337,7 @@ void ControlHandler::upload_receive(Stream& s, std::string_view name, std::funct
     auto st = std::make_shared<UploadState>();
     st->name = std::string(name);
     st->final_path = dir + "/" + st->name;
-    st->path = st->final_path + ".part";
+    st->path = dir + "/." + st->name + ".part";  // no upload's name begins with a dot
     st->fd = ::open(st->path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (st->fd < 0) {
         reply(s, 500, json::Value::object().set("error", "cannot create " + st->path + ": " + std::strerror(errno)));

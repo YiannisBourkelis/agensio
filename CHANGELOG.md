@@ -100,6 +100,14 @@
   memory as `SERVER_ADDR`: in a test of ten reloads, 20 answers of 50. A page shows it only when it prints that
   variable, as `phpinfo()` does. HTTP/1.1 only; HTTP/2 and HTTP/3 were right. Now the address is read again after each
   reload.
+- **A stop of the server frees nothing that is still in use.** When agensio was stopped, it gave its memory back piece by
+  piece, while a command of `agensio ctl` or the MCP tools (`health`, `php`, an install) could still be at work, and
+  some connections still used a part that was gone. A busy server could therefore end with a crash instead of a clean
+  exit (5 of 180 stops in a test made for it), which systemd shows as a failed stop; nothing was lost, since the server
+  was ending. Now the process ends as it stands and the system takes everything back at once. As before, a stop waits
+  for nothing. What had arrived of an `agensio ctl upload` that the stop cut is removed at the next start, and an upload
+  still on its way no longer shows in the list of uploads. No visitor could cause this. Found by checking agensio against
+  Apache's CVE-2026-138785, and by a new test that reloads and stops a busy server again and again.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

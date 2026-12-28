@@ -333,6 +333,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the prebuilt 503 of the acceptor's own worker (`acc.owner`), which with a shared acceptor is worker
   0 whoever the connection goes to (before, it copied the target worker's `shared_ptr` while that
   worker could be replacing it), the connection taking its worker's generation at its first request.
+  A stop waits for nothing and frees nothing: after `run()` the process ends as it stands
+  (`Server::end_process`, alpha.174), since a control command's thread and connections still use the
+  server; `tests/stop-under-work.py` stops and reloads a busy one at random moments.
 - **Session**: `std::shared_ptr<Connection>` with `enable_shared_from_this`, handlers as
   lambdas capturing `self`. Receive buffer reused across keep-alive requests; hard cap on
   header size (default 16 KB) and an idle timeout (default 15 s) via `asio::steady_timer`;

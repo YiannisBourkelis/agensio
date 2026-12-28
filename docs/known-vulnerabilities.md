@@ -30,13 +30,13 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
-| Apache | 305 | 23 | 0 | 1 | 6 | 275 |
+| Apache | 305 | 23 | 1 | 0 | 6 | 275 |
 | Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
 | h2o | 46 | 2 | 0 | 0 | 0 | 44 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 11 | 0 | 0 | 2 | 71 |
-| **All** | 536 | 41 | 3 | 1 | 11 | 480 |
+| **All** | 536 | 41 | 4 | 0 | 11 | 480 |
 
 ## The outside tools, every run
 
@@ -80,7 +80,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-12-09 | nginx | [CVE-2026-141132](https://www.cve.org/CVERecord?id=CVE-2026-141132) Buffer overflow when using underscores\_in\_headers |  | not affected | 0.1.0-alpha.174 (2026-12-28, code read) | repeated fields are joined in a string that grows, not measured first and copied after; a name with `_` is dropped: `test_fcgi_http_params`, `fuzz_fcgi` |
 | 2026-12-09 | nginx | [CVE-2026-141128](https://www.cve.org/CVERecord?id=CVE-2026-141128) Segmentation fault in TLS 1.3 keepalive connections |  | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | no handler is saved and put back: each step of the TLS stream carries its own; key updates that ask for one in return under a 24 MB answer nobody reads, and the next request: both answers whole: `tests/other-servers-flaws.py` |
 | 2026-12-09 | Apache | [CVE-2026-140065](https://www.cve.org/CVERecord?id=CVE-2026-140065) mod\_ssl per-directory SSLVerifyDepth bypass | low | no such feature | 0.1.0-alpha.174 (2026-12-28, code read) | a client is never asked for a certificate; agensio checks those of origins alone |
-| 2026-12-09 | Apache | [CVE-2026-138785](https://www.cve.org/CVERecord?id=CVE-2026-138785) mod\_http2 race condition in allocator | low | under review | 0.1.0-alpha.174 (2026-12-28, code read) | a thread's end beside the server's own: waits for a decision |
+| 2026-12-09 | Apache | [CVE-2026-138785](https://www.cve.org/CVERecord?id=CVE-2026-138785) mod\_http2 race condition in allocator | low | was affected, fixed | 0.1.0-alpha.174 (2026-12-28, tested), 0.1.0-alpha.174 (2026-12-28, code read) | a control command's thread went on after the server's own end; a stop now frees nothing under it: `tests/stop-under-work.py` on the sanitizer build, 12 of 12 rounds failed before, none after |
 | 2026-12-09 | Apache | [CVE-2026-138782](https://www.cve.org/CVERecord?id=CVE-2026-138782) mod\_http2 method pseudo-header NULL pointer dereference | important | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | a :method of 8 to 60 KB as second, third or fourth field, in one frame and in five, over HTTP/2 and HTTP/3: 405, or past `max_header_size` 431 or the connection's end: `tests/other-servers-flaws.py` |
 | 2026-12-09 | Apache | [CVE-2026-137884](https://www.cve.org/CVERecord?id=CVE-2026-137884) mod\_http2 mmap() use-after-free | moderate | no such feature | 0.1.0-alpha.174 (2026-12-28, code read) | no file is mapped into memory; a cached file's bytes are held by every answer that sends them (`shared_ptr`) |
 | 2026-12-09 | Apache | [CVE-2026-137827](https://www.cve.org/CVERecord?id=CVE-2026-137827) mod\_http2 RCE via host name lookups | critical | no such feature | 0.1.0-alpha.174 (2026-12-28, code read) | no reverse DNS lookup of a client anywhere (the only lookups are of ACME's and an archive's host, on threads of their own), and all streams of a connection run on one thread |
