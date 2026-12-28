@@ -7,11 +7,13 @@ SO_REUSEPORT group (docs/design-http3.md 6.1). Before 0.1.0-alpha.174 the second
 old one was still open: they joined the same group, the kernel put its last socket in the place of the one that
 left, and the packets of one worker's connections went to another. HTTP/3 stayed dead there until a restart.
 
-The workers' threads are held still (ptrace) over both reloads, all but the first worker's, which is the process's own and
-does the reloads. It waits for none of them; let go, each worker gets the packets that name it and answers.
+- busy: the workers' threads are held still (ptrace) over both reloads, all but the first worker's, which is the process's
+  own and does the reloads. It waits for none of them; let go, each worker gets the packets that name it and answers.
+- outlived: HTTP/3 taken away while a request's password is being verified, which keeps its connection until it is done,
+  longer than the worker keeps its socket: nothing of the socket is used then (seen on the sanitizer build).
 
-usage: python3 tests/h3-quick-reloads.py BINARY
-Linux; requires aioquic, openssl and the right to ptrace a child. Exit 1 on a failure.
+usage: python3 tests/h3-quick-reloads.py BINARY [--rows busy,outlived]
+Linux; requires aioquic, openssl and the right to ptrace a child. Exit 1 on any failed row.
 """
 import argparse
 from contextlib import contextmanager
@@ -65,6 +67,9 @@ class Server:
         (root / "www" / "index.html").write_text("hello\n")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj", "/CN=localhost",
                         "-keyout", str(root / "key.pem"), "-out", str(root / "cert.pem")], check=True, capture_output=True)
+        line = subprocess.run([binary, "passwd", "--method", "sha512", "--cost", "1000000", "ada"], input="secret\n", check=True, capture_output=True, text=True)
+        (root / "users").write_text(line.stdout)
+        (root / "users").chmod(0o600)
         self.configure(True)
         self.log = (root / "server.log").open("w+")
         self.process = subprocess.Popen([binary, "-c", str(root / "agensio.toml")], stdout=self.log, stderr=subprocess.STDOUT)
@@ -75,7 +80,8 @@ class Server:
             f'[server]\nworkers = {WORKERS}\nprotocols = ["h2", "h1"{", " + chr(34) + "h3" + chr(34) if h3 else ""}]\npid_file = "{self.root}/agensio.pid"\n'
             f'[log]\naccess = "off"\nerror = "{self.root}/error.log"\nlevel = "info"\n[control]\nsocket = "{self.root}/control.sock"\n'
             f'[[site]]\nserver_name = ["localhost"]\nlisten = ["127.0.0.1:{self.port}"]\nroot = "{self.root}/www"\nhttp = "off"\n'
-            f'tls = {{ cert = "{self.root}/cert.pem", key = "{self.root}/key.pem" }}\n')
+            f'tls = {{ cert = "{self.root}/cert.pem", key = "{self.root}/key.pem" }}\n'
+            f'[[site.auth]]\npath = "/private"\nusers = "{self.root}/users"\n')
         (self.root / "next.toml").rename(self.root / "agensio.toml")
 
     def said(self):
@@ -142,7 +148,31 @@ def row_busy(server):
     return None
 
 
-ROWS = {"busy": row_busy}
+def row_outlived(server):
+    clients = [credit.Client(server.port) for _ in range(4)]
+    try:
+        for c in clients:
+            assert c.connect(), "no handshake"
+        for n, c in enumerate(clients):
+            c.open("GET", "/private/", [credit.login(b"guess %d" % n)], end_stream=True)
+            c.pump(0)
+        time.sleep(0.02)
+        server.reload(False)
+        for c in clients:
+            c.pump(0.3)
+        if any(c.quic._state.name not in ("DRAINING", "TERMINATED") for c in clients):  # the server's close has come
+            return "a client was not told that HTTP/3 has gone"
+        if all(c.status(0) for c in clients):
+            return "every password was verified before the reload: the row held nothing"
+    finally:
+        for c in clients:
+            c.close()
+    time.sleep(2)  # the last password
+    server.reload(True)
+    return wrong(server)
+
+
+ROWS = {"busy": row_busy, "outlived": row_outlived}
 
 
 def main():
