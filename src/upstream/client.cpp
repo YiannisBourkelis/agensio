@@ -73,6 +73,11 @@ std::string limit_text(UpstreamFailure f, const UpstreamOptions& o, std::string_
     }
 }
 
+std::string bad_status_text(int status) {
+    if (status >= 200 && status <= 599) return {};
+    return ": the script answered Status: " + std::to_string(status) + ", and an answer's status is 200 to 599 (RFC 9110 15)";
+}
+
 // Passive health counts a member that cannot be reached or does not answer as HTTP. Never agensio's
 // own verdict on one exchange: its queue, its temp file, and its head_max. An answer whose head is
 // over the limit came at once and in HTTP, from a member that is up, and every other member would
@@ -1240,6 +1245,7 @@ UpstreamRequest::HeadStatus UpstreamRequest::feed_head(std::string_view bytes, s
     if (hs == HeadStatus::error || length > options_.head_max) {
         head.clear();
         result_.headers.clear();
+        result_.status = status;
         fail(hs == HeadStatus::error ? UpstreamFailure::bad_response_head : UpstreamFailure::head_too_large,
              std::error_code());
         return HeadStatus::error;

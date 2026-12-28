@@ -158,6 +158,7 @@ void CgiHandler::finish(Exchange& x, UpstreamResult& res) {
                 msg += ": the script declared Content-Length " + std::to_string(res.script_declared) + " and sent " +
                        std::to_string(res.script_sent) + " bytes (it ended early, or the length it set is wrong); answered 502";
                 break;
+            case UpstreamFailure::bad_response_head: msg += bad_status_text(res.status); break;
             default: msg += limit_text(res.failure, x.loc->cgi.options, "cgi", "processes of this location"); break;
         }
         log_.error(msg);

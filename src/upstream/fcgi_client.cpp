@@ -27,8 +27,8 @@ UpstreamRequest::HeadStatus FcgiRequest::parse_head(std::string_view in, int& st
     fcgi::CgiHeadInfo head;
     const auto hs = fcgi::parse_cgi_head(in, head, headers);
     if (hs == fcgi::HeadStatus::incomplete) return HeadStatus::incomplete;
-    if (hs == fcgi::HeadStatus::error) return HeadStatus::error;
     status = head.status;
+    if (hs == fcgi::HeadStatus::error) return HeadStatus::error;
     length = head.length;
     return HeadStatus::complete;
 }

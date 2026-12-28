@@ -49,6 +49,16 @@
   `H3_FRAME_UNEXPECTED`; they were passed over. RFC 9114 9 and 7.2.8. Every version with HTTP/3 had this; HTTP/2 has no such
   fault. Nothing to configure. Found asking nginx's CVE-2026-95101 (a part of an unknown frame taken as the request's body),
   which agensio does not have.
+- **Security: a PHP or CGI script can no longer answer with an interim status, `100` to `199`.** Those are what a server
+  says before the answer, never the answer. agensio sent a script's on as if it were one: the visitor's program went on
+  waiting for the real answer, 15 seconds with the default `idle_timeout`. Behind another web server or a proxy that
+  passes a visitor's `Upgrade` on, a script that said `101` did more: the one in front took it for the start of a
+  WebSocket and joined the visitor to agensio directly, so what the visitor asked next passed none of the front's own
+  rules. Seen with nginx and with another agensio in front; it needs a script on the site that says `101`, which a PHP
+  application has no reason to. Now such an answer is a `502` at once, over HTTP/1.1, HTTP/2 and HTTP/3, and the error log
+  names the script and the status it gave. RFC 9110 15.2 and RFC 9113 8.1. Proxied applications were always read rightly.
+  Nothing to configure. Found asking Apache's CVE-2026-63718 (an application's own `Transfer-Encoding` passed on), which
+  agensio does not have.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

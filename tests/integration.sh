@@ -945,6 +945,14 @@ check "php: Status from the script" "201" "$(echo "$H" | awk '/^HTTP/{print $2}'
 check "php: custom and repeated headers passed through" "2 1" "$(echo "$H" | grep -c '^Set-Cookie: ') $(echo "$H" | grep -c '^X-Custom: v')"
 check "php: Location alone means 302" "302 /php/index.php" "$(curl -sSi http://127.0.0.1:8080/php/redirect.php | tr -d '\r' | awk '/^HTTP/{s=$2} /^Location:/{l=$2} END{print s, l}')"
 check "php: http_response_code(404) with body" "404 custom 404" "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/php/status404.php | awk '{print $NF, $1, $2}')"
+# A script gives one answer, the final one; 1xx is what a server sends before it (RFC 9110 15.2). In 0.1.0-alpha.174
+# and before a script's 1xx went out as the answer: the visitor waited for the real one until idle_timeout, and a
+# proxy in front took a 101 for the start of a tunnel.
+once() { curl -sSk -m 4 -o /dev/null -o /dev/null -w '%{http_code}/%{num_connects} ' "$@" 2> /dev/null; }  # status/new connections
+for S in 101 103; do
+  check "php: a script's Status: $S is a 502 at once, whole and streamed, over h1 and h2, and the connection goes on" "502/1 200/0 502/1 200/0 502/1 200/0 yes" \
+    "$(once "http://127.0.0.1:8080/php/status.php?s=$S" http://127.0.0.1:8080/)$(once "http://127.0.0.1:8080/phpstream/status.php?s=$S" http://127.0.0.1:8080/)$(once --http2 "https://127.0.0.1:8443/php/status.php?s=$S" https://127.0.0.1:8443/)$(grep -q "bad_response_head for .*status.php: the script answered Status: $S" bench/tmp/error.log && echo yes)"
+done
 check "php: 3 MB response spilled to a temp file, intact" "$BIGMD5 3145728" "$(curl -sS -o bench/tmp/big.out -w '%{size_download}' http://127.0.0.1:8080/php/big.php | (read n; echo "$(md5sum < bench/tmp/big.out | cut -d' ' -f1) $n"))"
 check "php: HEAD answered without a body" "200 0" "$(curl -sSI -o /dev/null -w '%{http_code} %{size_download}' http://127.0.0.1:8080/php/big.php)"
 # php-fpm runs a script for a HEAD and sends its headers alone, so the collected body is empty and
@@ -4431,6 +4439,8 @@ except OSError:
     "$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-bin/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-stream/noread.cgi 2>/dev/null | tr -d '\n'; echo " ${PIPESTATUS[0]}")|$(grep -c 'noread.cgi closed_early' bench/tmp/error.log)"
   check "cgi: 3 MB output spilled and intact" "3000000" "$(curl -sS $P/cgi-bin/big.cgi | wc -c | tr -d ' ')"
   check "cgi: Status from the script" "404" "$(code $P/cgi-bin/status.cgi)"
+  check "cgi: a script's Status: 101 is a 502 at once, whole and streamed, and the connection goes on" "502/1 404/0 502/1 404/0 yes" \
+    "$(once "$P/cgi-bin/status.cgi?101" $P/cgi-bin/status.cgi)$(once "$P/cgi-stream/status.cgi?101" $P/cgi-bin/status.cgi)$(grep -q 'cgi .*status.cgi bad_response_head: the script answered Status: 101' bench/tmp/error.log && echo yes)"
   check "cgi: the script's own Content-Length holds: shorter is a 502, longer is cut to it (0.1.0-alpha.149)" "502 xxxxx yes" \
     "$(code $P/cgi-bin/wronglen.cgi) $(curl -sS "$P/cgi-bin/wronglen.cgi?long") $(grep -q 'cgi .*wronglen.cgi short_body: the script declared Content-Length 100 and sent 5 bytes' bench/tmp/error.log && echo yes)"
   # Streamed, a script that sends more than it declared: the client gets what was declared, the error log

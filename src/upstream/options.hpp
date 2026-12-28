@@ -175,6 +175,9 @@ bool counts_against_origin(UpstreamFailure f) noexcept;
 // `table` ("cgi", "proxy") with their values; `busy` says what fills the pool ("processes of this
 // location"). Empty for any other failure.
 std::string limit_text(UpstreamFailure f, const UpstreamOptions& o, std::string_view table, std::string_view busy);
+// For the line of a bad_response_head: the status a script gave that no answer may have, or nothing when the
+// head was refused for something else.
+std::string bad_status_text(int status);
 
 // The FastCGI code and its tests use these names.
 using FcgiAddress = UpstreamAddress;

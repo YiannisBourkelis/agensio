@@ -3042,6 +3042,19 @@ static void test_fcgi_codec() {
     CHECK(parse_cgi_head("Content-Type: text/html\r\n", head) == HeadStatus::incomplete);
     CHECK(parse_cgi_head("No colon here\r\n\r\n", head) == HeadStatus::error);
     CHECK(parse_cgi_head("Status: abc\r\n\r\n", head) == HeadStatus::error);
+    // A script gives one answer, the final one: 1xx is the server's interim answer before it (RFC 9110 15.2).
+    // What it said stays readable, for the error log.
+    for (const int code : {0, 99, 100, 101, 103, 199, 600, 999}) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "Status: %03d X\r\n\r\n", code);
+        CHECK(parse_cgi_head(text, head) == HeadStatus::error);
+        CHECK_EQ(head.status, code);
+        CHECK(bad_status_text(code).find("Status: " + std::to_string(code)) != std::string::npos);
+    }
+    for (const int code : {200, 204, 599}) {
+        CHECK(parse_cgi_head("Status: " + std::to_string(code) + "\r\n\r\n", head) == HeadStatus::complete);
+        CHECK(head.status == code && bad_status_text(code).empty());
+    }
     CHECK(parse_cgi_head("X: a\r\n b\r\n\r\n", head) == HeadStatus::error);  // obs-fold
     CHECK(parse_cgi_head("X: a\x01\r\n\r\n", head) == HeadStatus::error);   // control char
 }

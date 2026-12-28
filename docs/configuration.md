@@ -3412,7 +3412,9 @@ variables the FastCGI handler sends (`REQUEST_METHOD`, `SCRIPT_NAME`, `PATH_INFO
 `QUERY_STRING`, `CONTENT_LENGTH`, `REMOTE_ADDR`, `HTTPS`, `HTTP_*` and the rest), the
 location's `env` entries, and a plain `PATH`. The request body is its stdin, its stdout
 is the response (a CGI head with `Status:` or `Location:`, then the body until it exits),
-its stderr goes to the error log. The options are those of section 7 that a process has, with
+its stderr goes to the error log. A `Status:` is `200` to `599`; anything else, also from PHP, is a
+502 whose error-log line names it (`100` to `199` are the server's to say, before an answer: RFC 9110
+15.2). The options are those of section 7 that a process has, with
 these defaults: `max_connections = 8` processes per worker and `queue_depth = 32` waiting
 (more are a 503 with `Retry-After`, `queue_wait` the longest wait and what `Retry-After` says,
 `priority_reserve` the share kept for

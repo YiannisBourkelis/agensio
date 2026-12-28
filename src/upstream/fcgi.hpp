@@ -187,7 +187,7 @@ inline void for_each_param(std::string_view params, F&& f) {
 
 // What a CGI head says besides its fields.
 struct CgiHeadInfo {
-    int status = 200;
+    int status = 200;        // on an error too: one that no answer may have is the error (bad_status_text)
     std::size_t length = 0;  // bytes of the head including the blank line
 };
 
@@ -230,8 +230,11 @@ inline HeadStatus parse_cgi_head(std::string_view in, CgiHeadInfo& out, Headers&
                 if (value[i] < '0' || value[i] > '9') return HeadStatus::error;
                 code = code * 10 + (value[i] - '0');
             }
-            if (code < 100 || code > 599) return HeadStatus::error;
+            // The answer of a script is the final one: 1xx is the server's interim answer before it, with no body
+            // and no end (RFC 9110 15.2, RFC 9113 8.1). Before 0.1.0-alpha.175 one went out as the answer: the
+            // visitor waited for the real one, and a proxy in front opened a tunnel at a script's 101.
             out.status = code;
+            if (code < 200 || code > 599) return HeadStatus::error;
             seen_status = true;
             continue;
         }

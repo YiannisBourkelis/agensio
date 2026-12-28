@@ -313,6 +313,9 @@ void FcgiHandler::log_failure(const Exchange& x, const FcgiResult& res) {
         case FcgiFailure::head_too_large:
             msg += limit_line(res.failure, x.loc->fastcgi);
             break;
+        case FcgiFailure::bad_response_head:
+            msg += bad_status_text(res.status);
+            break;
         case FcgiFailure::read_timeout:
             msg += ": no data for read_timeout; raise fastcgi.read_timeout or fix the slow script";
             break;
