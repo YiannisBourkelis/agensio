@@ -80,3 +80,22 @@
 2026-12-28	0.1.0-alpha.174	CVE-2026-88008	fixed	test	Traefik: `Upgrade: h2c` was passed on to an application, whose tunnel then passed the site's rules (docs/security-findings.md O1): `tests/upgrade-protocols.py`
 2026-12-28	0.1.0-alpha.174	GHSA-94mq-frrj-r7x5	fixed	test	by its title (the advisory was not readable): an exchange that ended in an error never kept its connection; what an application sent beyond its answer was the next visitor's (docs/security-findings.md E8): `tests/leftover-bytes.py`
 2026-12-28	0.1.0-alpha.174	GHSA-cg3c-j8q5-285m	safe	test	by its title: two lengths that disagree, or one that is no number, are a 502; beside a `Transfer-Encoding` the length is dropped and the coding frames the answer: the framing rows of `tests/proxy-streaming.sh`
+2026-12-28	0.1.0-alpha.174	GHSA-vfx2-6xv6-jrrq	safe	test	by its title (the advisory was not readable); no HTTP/2 to applications here, so asked of their HTTP, FastCGI and CGI: a head stops at `head_max` (64 KB), a chunk line at 4 KB, trailers at 8 KB: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-c8f9-9f3v-qwmw	fixed	test	by its title (the advisory was not readable); an upload that ended early freed the connection it was written to (docs/security-findings.md D14, fixed in 0.1.0-alpha.173): `tests/upload-cut.py`; an application that closes or resets in the middle of one: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-5w9x-ppq4-vc54	fixed	test	by its title (the advisory was not readable); `..` left the folder `upstream` names (docs/security-findings.md A8, fixed in 0.1.0-alpha.170): 300,000 spellings in `tests/path-spellings.py`
+2026-12-28	0.1.0-alpha.174	GHSA-vg62-m724-4hqw	safe	test	by its title (the advisory was not readable); WebSockets to an application that refuses, is missing or never answers, the visitor staying or gone: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-x544-mhr3-x6pm	safe	test	by its title (the advisory was not readable); no CONNECT and no second connect raced against the first; one that fails at once (a unix socket that is not there), alone and in a list: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-5j6m-jxxx-9h6g	safe	test	by its title (the advisory was not readable); an application is never sent `Expect`; asked with and without a body over every protocol: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-6mf6-h9vf-5cpp	safe	test	by its title (the advisory was not readable); 18 targets, 5 methods and 5 sites that redirect, rewrite, fall back and forward: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-hv3m-rj3x-c3qw	safe	test	by its title (the advisory was not readable); heads of 3 MB with stacks of 512 KB: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-hjxp-rw89-vq3p	safe	test	by its title (the advisory was not readable); no CONNECT; names of up to 15,000 bytes reach an application whole or not at all: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-wmr3-p9mw-g84h	safe	test	by its title (the advisory was not readable); a location's settings are laid over its site's, field by field: `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-78wf-9729-gw78	none	test	no CONNECT-UDP; an HTTP/3 datagram ends its connection (RFC 9000 12.4): `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-77r3-j8rf-h32g	none	test	no CONNECT-UDP; an HTTP/3 datagram ends its connection (RFC 9000 12.4): `tests/h2o-flaws.py`
+2026-12-28	0.1.0-alpha.174	GHSA-ppvx-vcfm-7cjc	fixed	test	by its title (the advisory was not readable); a name with `_` reached applications that read it as `-` (docs/security-findings.md B5, fixed in 0.1.0-alpha.74), one with a dot before 0.1.0-alpha.173 (B6): `test_fcgi_http_params`
+2026-12-28	0.1.0-alpha.174	GHSA-rf8h-2r8j-5vwm	none	read	no io_uring and no directory listing
+2026-12-28	0.1.0-alpha.174	GHSA-pjfg-qx2h-2vw2	none	read	no `Server-Timing` of its own
+2026-12-28	0.1.0-alpha.174	GHSA-j9jq-p995-mh4h	none	read	no client certificates
+2026-12-28	0.1.0-alpha.174	GHSA-9vhf-h73c-jff7	none	read	no client certificates
+2026-12-28	0.1.0-alpha.174	GHSA-9w77-6rfq-xh32	none	read	no scripts inside the server
+2026-12-28	0.1.0-alpha.174	GHSA-765r-cvpx-7rqm	none	read	the PROXY protocol is neither read nor written
