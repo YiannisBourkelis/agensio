@@ -1,0 +1,7 @@
+# started on Mon Dec 28 13:46:20 2026
+
+5579218518,,instructions:u,3098594201,100.00,2.05,insn per cycle
+2722276627,,cycles:u,3098594201,100.00,,
+89919043,,L1-icache-load-misses,3098594201,100.00,,
+17401527307,,instructions:k,3098594201,100.00,1.26,insn per cycle
+13863313301,,cycles:k,3098594201,100.00,,

@@ -115,13 +115,18 @@ public:
     // before it SSL_free_buffers() freed a read buffer in use when exactly a record's header had
     // arrived, which SSL_has_pending() does not show. The staging buffer is agensio's own.
     bool shed() noexcept {
-        if (rpos_ != rlen_ || SSL_has_pending(ssl_.get()) != 0 || SSL_want_write(ssl_.get())) return false;
+        if (holds_bytes() || SSL_want_write(ssl_.get())) return false;
         rbuf_.reset();
         rpos_ = rlen_ = 0;
         if (tls::free_buffers_safe()) (void)SSL_free_buffers(ssl_.get());
         return true;
     }
     bool holds_staging() const noexcept { return rbuf_ != nullptr; }
+    // Bytes the peer sent wait here, received and not read yet: the socket knows nothing of them.
+    bool holds_bytes() const noexcept { return rpos_ != rlen_ || SSL_has_pending(ssl_.get()) != 0; }
+    // What has come from the peer so far, records in part too. The same after a read that is still out as
+    // before it: nothing has come.
+    std::uint64_t received() const noexcept { return BIO_number_read(rbio_); }
 
     // Gives the session up to be adopted by a stream in another event loop, or freed with
     // SSL_free(). Only after shed() returned true: nothing waits in either buffer. This stream is

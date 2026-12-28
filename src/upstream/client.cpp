@@ -270,14 +270,11 @@ void UpstreamPool::acquire(const std::string& key, const UpstreamOptions& opts, 
     u.queue.push_back(Waiter{std::move(req), priority});
 }
 
-// A kept connection whose peer went away (php-fpm reloaded, an origin closed its idle
-// side) is found out before a request is written to it, with one non-blocking peek: a
-// closed peer reads as 0, an alive one as EAGAIN, and pending bytes on an idle connection
-// are a protocol violation either way. Without this a non-idempotent request (a POST, an
-// upload) on such a connection got 502 closed_early, the retry being for GET/HEAD only;
-// live on 2026-09-20 right after a settings change had reloaded php-fpm. Only a
-// connection idle for longer than a pool tick is peeked: one reused at once cannot have
-// met a reload, and the syscall would cost 5 % on the proxy benchmark (A/B 2026-09-20).
+// A connection of the shared store whose peer went away (an origin closed its idle side) is found here, where
+// another can take its place, with one non-blocking peek: a closed peer reads as 0, an alive one as EAGAIN, and
+// pending bytes on an idle connection are a protocol violation either way. Every kept connection is read by its
+// exchange before a request is written to it (send_on_kept); a peek for each would be one more system call, 6 %
+// of a small proxied request (bench/results/proxy-count-20261228-134452.md).
 static bool fd_alive(int fd) noexcept {
 #ifdef _WIN32
     (void)fd;
@@ -288,13 +285,12 @@ static bool fd_alive(int fd) noexcept {
     return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
 #endif
 }
-static bool idle_alive(UpstreamConnection& c) noexcept { return fd_alive(static_cast<int>(c.sock().native_handle())); }
 
 void UpstreamPool::grant(const std::string& key, const UpstreamOptions& opts, Upstream& u, Waiter w) {
     ++u.active;
     UpstreamConnectionPtr c;
     const bool shared = opts.shared_pool && shared_ != nullptr;
-    const auto now = (u.idle.empty() && !shared) ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
+    const auto now = shared ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (shared) {
         if (!u.store) u.store = &shared_->entry(key);
         // Dense: this worker's requests to the origin come less than kDenseGap apart on average.
@@ -309,14 +305,10 @@ void UpstreamPool::grant(const std::string& key, const UpstreamOptions& opts, Up
         u.dense = u.gap < kDenseGap;
         u.last_grant = now;
     }
-    while (!u.idle.empty()) {
+    if (!u.idle.empty()) {
         c = std::move(u.idle.back());
         u.idle.pop_back();
-        if (now - c->released_at <= kTick || idle_alive(*c)) {
-            c->reused = true;
-            break;
-        }
-        c.reset();  // dead: closed with the object, the next idle one is tried
+        c->reused = true;
     }
     if (!c && shared && u.store->idle() != 0) c = adopt(u, now);  // an empty entry costs this one load
     if (!c) c = fresh();
@@ -681,10 +673,38 @@ void UpstreamRequest::on_slot(UpstreamConnectionPtr conn) {
     conn_ = std::move(conn);
     if (conn_->sock().is_open()) {
         phase_ = Phase::sending;
-        send_head();
+        send_on_kept();
     } else {
         connect();
     }
+}
+
+// A kept connection is read before the request is written to it, not after. What lies there answers no
+// request: what an application sent beyond its last answer's length, or the end of a connection it closed.
+// RFC 9112 9.2: such data MUST NOT be taken as a valid response, and the connection SHOULD be closed; nothing
+// has been written, so any request goes on over a fresh one. A read that finds nothing, as nearly every one,
+// stays out and takes the answer: the same system calls as with the read behind the write.
+//
+// Before 0.1.0-alpha.174 a connection idle for less than a pool tick was written to unseen, and what it held
+// was the next visitor's answer.
+void UpstreamRequest::send_on_kept() {
+    if (!InlineStep::room()) {  // the read must say at once what it finds: not from inside too many steps
+        asio::post(pool_.context(), [self = shared_from_this()] {
+            if (self->phase_ == Phase::sending) self->send_on_kept();
+        });
+        return;
+    }
+    const std::uint64_t before = conn_->received();
+    looking_ = true;
+    read_into_buffer();
+    looking_ = false;
+    if (reading_ && conn_->received() == before) {
+        send_head();
+        return;
+    }
+    leave_connection();
+    conn_ = pool_.fresh();
+    connect();
 }
 
 void UpstreamRequest::cancel() noexcept {
@@ -965,7 +985,14 @@ void UpstreamRequest::body_sent() {
         out_.clear();
         out_.shrink_to_fit();
     }
-    read_more();
+    if (early_) {
+        early_ = false;
+        on_read(early_error_, early_bytes_);
+    } else if (reading_) {
+        arm(options_.read_timeout);
+    } else {
+        read_more();
+    }
 }
 
 void UpstreamRequest::read_more() {
@@ -1004,28 +1031,43 @@ void UpstreamRequest::read_more() {
             return;
         }
     }
+    arm(options_.read_timeout);
+    quick_ack();
+    read_into_buffer();
+}
+
+// A read into the connection's buffer: the head, and what no read below takes.
+void UpstreamRequest::read_into_buffer() {
     if (conn_->in.size() < UpstreamPool::kReadBuffer) pool_.lend_buffer(*conn_);
     if (conn_->in_len == conn_->in.size()) conn_->in.resize(conn_->in.size() * 2);  // one huge record
     reading_ = true;
-    arm(options_.read_timeout);
-    quick_ack();
-    auto self = shared_from_this();
-    auto on_read = [self](const asio::error_code& ec, std::size_t n) {
-        self->reading_ = false;
-        if (self->phase_ != Phase::receiving) return;
-        if (ec) {
-            if (self->try_retry(ec)) return;
-            if (self->output_ended(ec) && self->on_eof()) return;
-            self->fail(UpstreamFailure::closed_early, ec);
-            return;
-        }
-        self->on_data(n);
-    };
-    // The first read after sending is a speculative recv that returns EAGAIN while the
-    // upstream still works; waiting for readiness instead costs an epoll_ctl (asio re-arms
-    // the descriptor for non-speculative ops), the same price. Measured: no difference.
+    // The first read finds nothing while the upstream still works, a speculative recv that returns EAGAIN;
+    // waiting for readiness instead costs an epoll_ctl (asio re-arms the descriptor for non-speculative
+    // ops), the same price. Measured: no difference.
     conn_->async_read_some(asio::buffer(conn_->in.data() + conn_->in_len, conn_->in.size() - conn_->in_len),
-                                  immediate(pool_.context(), on_read));
+                           immediate(pool_.context(), [self = shared_from_this(), use = use_](const asio::error_code& ec, std::size_t n) {
+                               if (use != self->use_) return;  // of a connection this exchange has left
+                               self->reading_ = false;
+                               if (!self->looking_) self->on_read(ec, n);
+                           }));
+}
+
+void UpstreamRequest::on_read(const asio::error_code& ec, std::size_t n) {
+    if (phase_ == Phase::sending || phase_ == Phase::sending_body) {
+        // The answer, or the connection's end, before the body has gone out: taken when it has (body_sent).
+        early_ = true;
+        early_error_ = ec;
+        early_bytes_ = n;
+        return;
+    }
+    if (phase_ != Phase::receiving) return;
+    if (ec) {
+        if (try_retry(ec)) return;
+        if (output_ended(ec) && on_eof()) return;
+        fail(UpstreamFailure::closed_early, ec);
+        return;
+    }
+    on_data(n);
 }
 
 // The origin read into the buffer the client side sends from: no pass through the connection's
@@ -1108,12 +1150,21 @@ void UpstreamRequest::read_into_place() {
 bool UpstreamRequest::try_retry(std::error_code ec) {
     if (!retry_ok_ || attempts_ != 1 || !conn_ || !conn_->reused || result_.head_bytes > 0) return false;
     if (ec != asio::error::eof && ec != asio::error::connection_reset && ec != asio::error::broken_pipe) return false;
-    asio::error_code ignored;
-    conn_->sock().close(ignored);
+    leave_connection();
     conn_ = pool_.fresh();
     ++attempts_;
     connect();
     return true;
+}
+
+// The exchange goes on over another connection. A read still out on this one ends as nobody's.
+void UpstreamRequest::leave_connection() noexcept {
+    ++use_;
+    reading_ = false;
+    early_ = false;
+    asio::error_code ignored;
+    if (conn_ && conn_->sock().is_open()) conn_->sock().close(ignored);
+    conn_.reset();
 }
 
 void UpstreamRequest::on_data(std::size_t n) {
@@ -1340,7 +1391,7 @@ void UpstreamRequest::finish_upgraded() {
 
 void UpstreamRequest::release_connection(bool reusable) {
     UpstreamConnectionPtr c = std::move(conn_);
-    if (c && (!reusable || !options_.keep_conn || c->in_len != 0 || !keep_alive_ok())) {
+    if (c && (!reusable || !options_.keep_conn || c->holds_bytes() || !keep_alive_ok())) {
         asio::error_code ignored;
         if (c->sock().is_open()) c->sock().close(ignored);
         c.reset();
@@ -1369,11 +1420,7 @@ bool UpstreamRequest::try_next_address(UpstreamFailure why) {
     const std::size_t next = pool_.pick(*group_, options_, member_, tried_);
     if (next == SIZE_MAX) return false;
     // Give this address's slot and connection back, start again on the next one.
-    UpstreamConnectionPtr c = std::move(conn_);
-    if (c) {
-        asio::error_code ignored;
-        if (c->sock().is_open()) c->sock().close(ignored);
-    }
+    leave_connection();
     if (phase_ != Phase::queued) pool_.release(address_.pool_key(), options_, nullptr);
     member_ = next;
     address_ = (*group_)[next];

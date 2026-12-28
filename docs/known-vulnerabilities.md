@@ -32,11 +32,11 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 |---|---|---|---|---|---|---|
 | Apache | 305 | 23 | 2 | 0 | 6 | 274 |
 | Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
-| h2o | 46 | 3 | 0 | 0 | 0 | 43 |
+| h2o | 46 | 4 | 1 | 0 | 0 | 41 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 11 | 0 | 0 | 2 | 71 |
-| **All** | 536 | 42 | 5 | 0 | 11 | 478 |
+| **All** | 536 | 43 | 6 | 0 | 11 | 476 |
 
 ## The outside tools, every run
 
@@ -106,11 +106,11 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-12-08 | h2o | [GHSA-j9jq-p995-mh4h](https://github.com/h2o/h2o/security/advisories/GHSA-j9jq-p995-mh4h) TLS 1.2 SNI context switching can bypass client authentication | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-hv3m-rj3x-c3qw](https://github.com/h2o/h2o/security/advisories/GHSA-hv3m-rj3x-c3qw) Large HTTP/1 headers can exhaust small worker stacks | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-hjxp-rw89-vq3p](https://github.com/h2o/h2o/security/advisories/GHSA-hjxp-rw89-vq3p) Long CONNECT authorities can overflow an upstream request buffer | high | not checked |  |  |
-| 2026-12-08 | h2o | [GHSA-cg3c-j8q5-285m](https://github.com/h2o/h2o/security/advisories/GHSA-cg3c-j8q5-285m) Conflicting HTTP/1 upstream response framing can desynchronize downstream responses | high | not checked |  |  |
+| 2026-12-08 | h2o | [GHSA-cg3c-j8q5-285m](https://github.com/h2o/h2o/security/advisories/GHSA-cg3c-j8q5-285m) Conflicting HTTP/1 upstream response framing can desynchronize downstream responses | high | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | by its title: two lengths that disagree, or one that is no number, are a 502; beside a `Transfer-Encoding` the length is dropped and the coding frames the answer: the framing rows of `tests/proxy-streaming.sh` |
 | 2026-12-08 | h2o | [GHSA-c8f9-9f3v-qwmw](https://github.com/h2o/h2o/security/advisories/GHSA-c8f9-9f3v-qwmw) Use-after-free in the proxy piped-body error callback | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-9w77-6rfq-xh32](https://github.com/h2o/h2o/security/advisories/GHSA-9w77-6rfq-xh32) Use-after-free when an mruby response shortcut outlives its outer request | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-9vhf-h73c-jff7](https://github.com/h2o/h2o/security/advisories/GHSA-9vhf-h73c-jff7) TLS 1.2 session resumption can bypass client authentication across listeners | high | not checked |  |  |
-| 2026-12-08 | h2o | [GHSA-94mq-frrj-r7x5](https://github.com/h2o/h2o/security/advisories/GHSA-94mq-frrj-r7x5) Reusing an HTTP/1 upstream connection after an error can mix responses | high | not checked |  |  |
+| 2026-12-08 | h2o | [GHSA-94mq-frrj-r7x5](https://github.com/h2o/h2o/security/advisories/GHSA-94mq-frrj-r7x5) Reusing an HTTP/1 upstream connection after an error can mix responses | high | was affected, fixed | 0.1.0-alpha.174 (2026-12-28, tested) | by its title (the advisory was not readable): an exchange that ended in an error never kept its connection; what an application sent beyond its answer was the next visitor's (docs/security-findings.md E8): `tests/leftover-bytes.py` |
 | 2026-12-08 | h2o | [GHSA-7vg6-f5pg-mf8h](https://github.com/h2o/h2o/security/advisories/GHSA-7vg6-f5pg-mf8h) WebSocket upgrades can forward unframed data to an HTTP/1 upstream | critical | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | bytes behind an `Upgrade` go on unread only after the application's 101: row declined of `tests/upgrade-protocols.py` |
 | 2026-12-08 | h2o | [GHSA-77r3-j8rf-h32g](https://github.com/h2o/h2o/security/advisories/GHSA-77r3-j8rf-h32g) Late CONNECT-UDP datagrams can dereference a closed socket | high | not checked |  |  |
 | 2026-12-08 | h2o | [GHSA-765r-cvpx-7rqm](https://github.com/h2o/h2o/security/advisories/GHSA-765r-cvpx-7rqm) Heap buffer overflow when constructing PROXY protocol v1 headers | high | not checked |  |  |

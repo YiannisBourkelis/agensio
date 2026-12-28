@@ -57,6 +57,8 @@ struct UpstreamConnection {
 #ifdef AGENSIO_HAS_TLS
     std::unique_ptr<BasicTlsStream<Socket>> tls;
     Socket& sock() noexcept { return tls ? tls->lowest_layer() : socket; }
+    bool holds_bytes() const noexcept { return in_len != 0 || (tls && tls->holds_bytes()); }  // more than what was read off it
+    std::uint64_t received() const noexcept { return tls ? tls->received() : 0; }             // the TLS stream's: a read hides a record's part
     template <class Buffers, class Handler>
     void async_read_some(const Buffers& b, Handler&& h) {
         if (tls) tls->async_read_some(b, std::forward<Handler>(h));
@@ -70,6 +72,8 @@ struct UpstreamConnection {
     }
 #else
     Socket& sock() noexcept { return socket; }
+    bool holds_bytes() const noexcept { return in_len != 0; }
+    std::uint64_t received() const noexcept { return 0; }
     template <class Buffers, class Handler>
     void async_read_some(const Buffers& b, Handler&& h) { socket.async_read_some(b, std::forward<Handler>(h)); }
     template <class Buffers, class Handler>
@@ -83,7 +87,7 @@ struct UpstreamConnection {
     std::size_t in_len = 0;
     bool reused = false;   // came from the idle list (retry candidate on reset)
     bool writing = false;  // a write is out, or was: its owner clears it when the last one has ended (see Drop)
-    std::chrono::steady_clock::time_point released_at{};  // when it went idle; a long-idle one is peeked before reuse
+    std::chrono::steady_clock::time_point released_at{};  // when it went idle
 
     // How a connection goes, whoever lets go of it. An operation still out holds the connection's address:
     // a write goes on step by step (Asio sends at most 64 KB in one), a TLS stream's handshake or read
@@ -435,10 +439,14 @@ private:
 
     void handshake();  // TLS to the origin, after connect; then send_head
     void quick_ack() noexcept;
+    void send_on_kept();  // on_slot, a kept connection: what lies in it is no answer; then send_head
     void send_head();
     void send_body_next();
     void body_sent();
     void read_more();
+    void read_into_buffer();
+    void on_read(const asio::error_code& ec, std::size_t n);
+    void leave_connection() noexcept;
     bool whole_as_declared() const noexcept;  // the collected body is what the head's Content-Length says (4.1)
     bool held_to_script_length();  // finish(), a script's whole answer: false when it failed short_body
     void read_direct(std::size_t left);       // into the waiting pull's buffer (4.2)
@@ -493,6 +501,11 @@ private:
     bool sized_ = false;
     bool bodiless_ = false;        // a HEAD's answer, a 204 or 304: nothing for a reader to take
     bool reading_ = false;
+    bool looking_ = false;    // inside send_on_kept(): what the read finds was there before the request
+    unsigned use_ = 0;        // which connection of this exchange's a read belongs to (leave_connection)
+    bool early_ = false;      // a read ended before the request body had gone out: its result, for body_sent()
+    std::error_code early_error_;
+    std::size_t early_bytes_ = 0;
     static constexpr unsigned kInlineReads = 8;  // reads armed in a row before the next goes through the loop (read_more)
     unsigned inline_reads_ = 0;
     bool in_data_ = false;  // inside on_data(): defers read_more() from re-entrant pulls

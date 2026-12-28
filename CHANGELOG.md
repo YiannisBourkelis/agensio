@@ -189,6 +189,22 @@
   pages does. When the visitor wrote something just then, the WebSocket stayed open and nothing passed it any more, in either
   direction. Now both go on. Nothing to configure, and TLS 1.3 has no such handshake. No visitor could cause this alone.
   Found while working on the entry below.
+- **Security: what an application sends beyond its answer is never the next visitor's answer.** agensio keeps its
+  connections to an application and uses each for one visitor after the other. When an application sent more than its
+  answer said, by a wrong `Content-Length` or with a body behind the answer to a `HEAD` request, the rest stayed in the
+  connection, and a visitor whose request went over it within a quarter of a second (behind `https://` also later) got
+  that rest as the answer. **Who had it**: a site with `upstream`, or with a FastCGI application whose connections are
+  kept (`keep_conn`), whose application makes that mistake. A correct application never does, and which ones do is not
+  known. Where a visitor can decide how such a page ends, they could decide what the next one saw. **What changes**:
+  agensio looks at a connection before it writes a request to it. When anything has come since the last answer, the
+  connection is closed and the request goes over a new one, as RFC 9112 9.2 asks. Two more things are right with it: a
+  `POST` sent right after the application had closed its connection, and a request behind an application's stray empty
+  line, were a `502` and are answered now. Nothing to configure. On an older version `proxy = { max_idle = 0 }` avoids it,
+  with a new connection for every request. Requests cost what they did. Found by checking agensio against h2o's
+  GHSA-94mq-frrj-r7x5.
+- **A request that moves on to the next application of a list is answered by it.** With several applications in `upstream`,
+  a `GET` whose application said nothing for `read_timeout` goes to the next one. When agensio already had a connection to
+  that one, the visitor still got a `502`. Found while fixing the entry above.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

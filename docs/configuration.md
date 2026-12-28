@@ -3158,9 +3158,12 @@ The pool is per worker, so an origin sees at most workers x `max_connections` co
 and workers x `max_idle` idle ones (with `pool = "shared"` and little traffic, `max_idle` in the
 store), none of them idle for longer than `idle_timeout`
 (the pool's 250 ms tick closes them, so an origin with a shorter keep-alive timeout, Node's
-5 s, should get `idle_timeout` below it). Before a kept connection that has been idle for longer
-than a pool tick (250 ms) is reused it is peeked once without blocking: a peer that closed it (php-fpm reloaded, an origin's idle timeout)
-is dropped for a fresh connection, so a POST or an upload never meets a dead one. A GET or HEAD whose kept connection turns out dead is
+5 s, should get `idle_timeout` below it). Before a request is written to a kept connection, to an origin or to php-fpm,
+agensio looks at what has come on it since the last answer. An origin that has closed it (php-fpm reloaded, an origin's idle timeout)
+gets the request over a fresh connection, a POST or an upload too. So does one that has sent more than its last answer's
+length says, a wrong `Content-Length` or a body behind a `HEAD`'s answer: those bytes answer nobody's request (RFC 9112 9.2),
+and the connection is closed with them. (In 0.1.0-alpha.173 and before, a connection used again within 250 ms was not looked at, and
+such bytes were the next visitor's answer.) A GET or HEAD whose kept connection is closed just as the request goes out is
 retried once on a fresh one. An origin that is down gives 502, a timeout 504, a full
 queue 503; each is logged with the reason and appears in the JSON access log as
 `upstream`. `agensio -t` connects to every origin once and warns when it cannot, and

@@ -17,7 +17,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | B | A client believed about itself | 6 | Who a client is comes from its connection, or from a proxy the site trusts, never from a field or a log line it can write |
 | C | A file sent or run that the site keeps closed | 11 | What is never answered is said in one place, `refuse`; a script is run or it is 404, never sent as text |
 | D | Memory used after it was given back | 16 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
-| E | One request's data in another request | 7 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins |
+| E | One request's data in another request | 8 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins. What lies in a kept connection before a request is written to it answers nobody |
 | F | Two threads, one piece of data | 5 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic |
 | G | No limit on what one client can hold | 20 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
 | H | Steps inside steps, without a bound | 3 | A step that can finish at once goes through `bind_inline`; a walk keeps its own list instead of calling itself |
@@ -29,7 +29,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
 | O | Requests the site's rules never see | 1 | A connection is handed over unread only to a protocol that carries no HTTP requests |
 
-118 in all.
+119 in all.
 
 ## What they have in common
 
@@ -63,7 +63,7 @@ seven advisories of 2026-12-24, agensio had three (one each of A, B and G).
 | **test server**: an installed release, tried by somebody who did not write it | A, C, L, M: what a site's administrator meets |
 | **while working** on something beside it | the second case of a mistake just fixed; so a fix ends with the question "where else" |
 | **tool**: a sanitizer, a fuzzer, an outside tester | D when a test walks the right end; F under ThreadSanitizer |
-| **another server's** published vulnerability, asked of agensio | A, B, G, O: mistakes nobody here had thought of |
+| **another server's** published vulnerability, asked of agensio | A, B, E, G, O: mistakes nobody here had thought of |
 | **incident** on a live host | I: once |
 
 A dash in the lists below means the changelog does not say.
@@ -76,7 +76,7 @@ A dash in the lists below means the changelog does not say.
 | B | `test_fcgi_http_params`, `fuzz_fields`, the proxy rows of `tests/integration.sh` | |
 | C | the spelling table the integration suite plants under every preset, the notices of `agensio -t` | |
 | D | the integration suite on the sanitizer build, `tests/upload-cut.py`, `tests/abandoned-requests.py`, `tests/timeout-regressions.py`, `tests/other-servers-flaws.py`, `tests/stop-under-work.py` (a busy server reloaded and stopped at random moments), `fuzz_h2_conn`, `fuzz_quic_conn`, `scripts/asan-root-check.sh` | the HTTP/1.1 and HTTP/3 connections have no fuzzer of their own |
-| E | `tests/answer-at-once.py`, rows in `tests/h2-streamed-bodies.py`, `tests/integration.sh`, `tests/provision.sh`, the tunnels of `tests/stop-under-work.py` | nothing looks for it in general: each row holds one case |
+| E | `tests/leftover-bytes.py`, `tests/answer-at-once.py`, rows in `tests/h2-streamed-bodies.py`, `tests/integration.sh`, `tests/provision.sh`, the tunnels of `tests/stop-under-work.py` | nothing looks for it in general: each row holds one case |
 | F | `scripts/tsan-check.sh`, by hand before a tag that touched what threads share | |
 | G | `tests/h3-attacks.py`, `tests/timeout-regressions.py`, `tests/h3-body-timeout.py`, `tests/h3-body-credit.py`, `tests/answer-at-once.py` | no list of every limit against every protocol |
 | H | `tests/tls-small-records.py`, one bound in `core/inline_steps.hpp` | |
@@ -186,6 +186,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | E5 | alpha.151 | A control command could be run as the command another request had named | reading |
 | E6 | alpha.152 | A signal at the wrong moment gave each question to the root helper the answer of the one before | reading |
 | E7 | alpha.174 | A WebSocket the application agreed to at once was not joined to it, and its bytes were read as new requests (Apache's CVE-2019-17567 is the opposite: a connection joined that nobody had agreed to) | while working |
+| E8 | alpha.174 | What an application sent beyond its answer's length was the answer to the next visitor's request on that connection, mostly when it came within a quarter of a second (CWE-444, RFC 9112 9.2; h2o's GHSA-94mq-frrj-r7x5 is a relative) | another server's |
 
 ### F. Two threads, one piece of data
 

@@ -13,13 +13,14 @@ once, about two times in 360. Before 0.1.0-alpha.174 the connection did not know
   and its place in the pool (max_connections) is free. RFC 9113 8.7, RFC 9114 4.1.1: a cancelled request is not
   worked on further.
 
-Every row has an application of its own. Asked for /arm it answers, and a moment later it sends the answer to the
-next request on that connection, before the request: so that answer is always there at the first read.
+Every row has an application of its own, on a unix socket, where a connection is there at once. A few lines of C, loaded
+into the server (LD_PRELOAD), let each send to one end only when its answer has come: so it is always there at the first read.
 
 usage: python3 tests/answer-at-once.py BINARY [--rows a,b]
-Requires python3-h2, openssl; left-h3 aioquic. Exit 1 on any failed row.
+Requires python3-h2, openssl, cc; left-h3 aioquic. Exit 1 on any failed row.
 """
 import argparse
+import os
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
@@ -44,6 +45,27 @@ STREAM = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encodi
 NO_TUNNEL = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno"
 SECOND = b"GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n"  # bytes of the tunnel that would do as a request
 
+WAITS = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+static ssize_t after(int fd, ssize_t sent) {
+    struct sockaddr_un peer;
+    socklen_t size = sizeof peer;
+    struct pollfd answer = {fd, POLLIN, 0};
+    if (sent > 0 && getpeername(fd, (struct sockaddr*)&peer, &size) == 0 && peer.sun_family == AF_UNIX) poll(&answer, 1, 1000);
+    return sent;
+}
+ssize_t sendmsg(int fd, const struct msghdr* m, int flags) {
+    return after(fd, ((ssize_t(*)(int, const struct msghdr*, int))dlsym(RTLD_NEXT, "sendmsg"))(fd, m, flags));
+}
+ssize_t send(int fd, const void* bytes, size_t size, int flags) {
+    return after(fd, ((ssize_t(*)(int, const void*, size_t, int))dlsym(RTLD_NEXT, "send"))(fd, bytes, size, flags));
+}
+"""
+
 
 def head(sock):
     got = b""
@@ -55,29 +77,26 @@ def head(sock):
     return got
 
 
-class Application(socketserver.ThreadingTCPServer):
+class Application(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
-    def __init__(self, row):
+    def __init__(self, row, path):
         self.row, self.ended, self.asked = row, threading.Event(), []  # ended: the server closed the stream's connection
-        super().__init__(("127.0.0.1", 0), Connection)
+        super().__init__(str(path), Connection)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
 
 class Connection(socketserver.BaseRequestHandler):
     def handle(self):
         sock, row = self.request, self.server.row
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         while request := head(sock):
             self.server.asked.append(request)
-            sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-            if b"/arm " not in request.split(b"\r\n")[0]:
+            if self.server.ended.is_set():  # the request after the client that left
+                sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                 continue
-            time.sleep(0.02)
             tunnel = row.startswith("tunnel")
             sock.sendall(NO_TUNNEL if row == "refused" else
                          b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n" if tunnel else STREAM)
-            self.server.asked.append(head(sock))
             if row == "refused":
                 continue
             if row == "quiet":
@@ -108,15 +127,7 @@ class Rows:
     def __init__(self, plain, tls, applications):
         self.plain, self.tls, self.applications = plain, tls, applications
 
-    def arm(self, row):
-        """The application's next answer is on its way to a connection the server keeps."""
-        with ask(self.plain, f"/{row}/arm", b"Connection: close\r\n") as s:
-            answer = head(s)
-        assert answer.startswith(b"HTTP/1.1 200 "), answer
-        time.sleep(0.06)  # there now, and the connection not idle long enough to be looked at before its use (250 ms)
-
     def tunnel(self, row="tunnel"):
-        self.arm(row)
         with ask(self.tls if row == "tunnel-tls" else self.plain, f"/{row}/x", b"Connection: Upgrade\r\nUpgrade: echo\r\n", row == "tunnel-tls") as s:
             if not (answer := head(s)).startswith(b"HTTP/1.1 101 "):
                 return f"no 101: {answer!r}"
@@ -133,7 +144,6 @@ class Rows:
         return self.tunnel("tunnel-tls")
 
     def refused(self):
-        self.arm("refused")
         with ask(self.plain, "/refused/x", b"Connection: Upgrade\r\nUpgrade: echo\r\n") as s:
             answer = head(s) + s.recv(2)
             if not answer.startswith(b"HTTP/1.1 200 "):
@@ -146,7 +156,6 @@ class Rows:
         return None
 
     def quiet(self):
-        self.arm("quiet")
         with ask(self.plain, "/quiet/x") as s:
             start, got = time.monotonic(), b""
             s.settimeout(IDLE * 2 + 3)
@@ -163,7 +172,6 @@ class Rows:
         return None if answer.startswith(b"HTTP/1.1 200 ") else f"the next request: {answer[:40]!r}"
 
     def left_h1(self):
-        self.arm("left-h1")
         with ask(self.plain, "/left-h1/x") as s:
             got = head(s)
             while b"data: one" not in got:
@@ -174,7 +182,6 @@ class Rows:
         c = streamed.H2(self.plain)
         try:
             c.get("/index.html")  # the connection is there and past its settings
-            self.arm("left-h2")
             sid, seen = c.conn.get_next_available_stream_id(), False
             c.conn.send_headers(sid, [(":method", "GET"), (":scheme", "http"), (":authority", "localhost"), (":path", "/left-h2/x")], end_stream=True)
             c.flush()
@@ -189,7 +196,6 @@ class Rows:
     def left_h3(self):
         c = streamed.H3(self.tls)
         try:
-            self.arm("left-h3")
             st, sid = c.request("/left-h3/x")
             if not c.pump(4, lambda: len(st["body"]) > 0):
                 return "no event: " + streamed.h3_text(st)
@@ -213,13 +219,17 @@ def main():
     if streamed.QuicConnection is None and "left-h3" in rows:
         rows.remove("left-h3")
         print("left-h3: skip (aioquic is not installed)")
-    applications = {row: Application(row) for row in rows}
     with tempfile.TemporaryDirectory(prefix="agensio-at-once-") as directory:
         root, plain, tls = Path(directory), free_port(), free_port()
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1", "-subj",
                         "/CN=localhost", "-keyout", root / "key.pem", "-out", root / "cert.pem"], check=True, capture_output=True)
         (root / "index.html").write_text("page\n")
-        locations = "".join(f'[[site.location]]\npath = "/{row}/"\nupstream = "http://127.0.0.1:{a.server_address[1]}"\n'
+        (root / "waits.c").write_text(WAITS)
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", root / "waits.so", root / "waits.c", "-ldl"], check=True)
+        environment = {**os.environ, "LD_PRELOAD": str(root / "waits.so"),
+                       "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"}
+        applications = {row: Application(row, root / f"{row}.sock") for row in rows}
+        locations = "".join(f'[[site.location]]\npath = "/{row}/"\nupstream = "unix:{a.server_address}"\n'
                             'proxy = { buffering = false, max_connections = 1, queue_wait = 1 }\n' for row, a in applications.items())
         locations += '[[site.access]]\npath = "/refused/closed/"\nallow = ["192.0.2.1"]\n'
         protocols = '"h1", "h2", "h2c"' + (', "h3"' if "left-h3" in rows else "")
@@ -228,7 +238,7 @@ def main():
             f'[server]\nworkers = 1\nidle_timeout = {IDLE}\nprotocols = [{protocols}]\nstate_dir = "{root}/state"\n[log]\naccess = "off"\nlevel = "info"\n' +
             site % (plain, "") + site % (tls, f'tls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'))
         with (root / "log").open("w+") as log:
-            server = subprocess.Popen([args.binary, "-c", root / "agensio.toml"], stdout=log, stderr=subprocess.STDOUT)
+            server = subprocess.Popen([args.binary, "-c", root / "agensio.toml"], stdout=log, stderr=subprocess.STDOUT, env=environment)
             end = time.monotonic() + 10
             while not (streamed.listening(plain) and streamed.listening(tls)):
                 assert server.poll() is None and time.monotonic() < end, (root / "log").read_text()

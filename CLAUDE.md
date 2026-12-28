@@ -578,7 +578,12 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   streaming pull source); each derived class only encodes its request and decodes its
   response (`FcgiRequest`, `HttpRequest`). The HTTP client frames the body it sends
   (Content-Length or chunked), decodes Content-Length, chunked and close-delimited
-  bodies, skips 1xx, and keeps the connection when the origin allows. `ProxyHandler`
+  bodies, skips 1xx, and keeps the connection when the origin allows. What lies in a kept connection before a request is written to it answers nobody (RFC 9112
+  9.2; alpha.174, FastCGI's too, `tests/leftover-bytes.py`): one that ends its answer with more unread is not kept
+  (`release_connection`), and the next exchange's first read is started before its write, not after it
+  (`UpstreamRequest::send_on_kept`), the same system calls; one that finds something at once closes the connection for a fresh
+  one (a peek before every write was 6 % of a small request). A read belongs to the connection it was started on (`use_`,
+  `leave_connection`), and one that ends before the body is out waits for `body_sent`. `ProxyHandler`
   builds the forwarded head (hop-by-hop stripped, Host through, X-Forwarded-For/Proto/
   Host, `X-Real-IP` with the believed client; a client's own address fields dropped, a CDN's
   passed from trusted proxies only, and every field whose name is not letters, digits and `-` dropped
