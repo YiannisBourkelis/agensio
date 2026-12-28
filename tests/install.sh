@@ -49,7 +49,7 @@ listen = ["127.0.0.1:18298"]
 root = "$T/pub"
 tls = { cert = "$T/certs/cert.pem", key = "$T/certs/key.pem" }
 CFG
-start() { "$BIN" -c $T/agensio.toml >> $T/server.out 2>&1 & for _ in $(seq 1 50); do [ -S $T/run/control.sock ] && break; sleep 0.1; done; sleep 0.2; }
+start() { rm -f $T/run/control.sock; "$BIN" -c $T/agensio.toml >> $T/server.out 2>&1 & for _ in $(seq 1 50); do [ -S $T/run/control.sock ] && break; sleep 0.1; done; sleep 0.2; }   # $T/run is root's here, so the account leaves its socket there at a stop
 stop() { kill "$(cat $T/agensio.pid)" 2>/dev/null; sleep 0.3; }
 start
 CS=$T/run/control.sock

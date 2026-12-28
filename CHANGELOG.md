@@ -136,6 +136,17 @@
   visitor left a quiet stream, over any protocol, its connection to the application and its place in `max_connections`
   could stay taken until `read_timeout`. Nothing to configure. Every version before this one has them. Found by the test
   that reloads and stops a busy server again and again.
+- **Security: the folder of the control socket stays whose it is.** At a start agensio gave the folder its control socket
+  stands in to its own account, `agensio`, whatever folder that was. With the default, `/run/agensio/control.sock`, that is
+  right: `/run/agensio` is agensio's own. With `socket = "/run/agensio.sock"` in `[control]` it was the system's `/run`:
+  somebody who had broken into the server process could then replace the files root and other services keep there. No
+  visitor could cause it, and only a configuration that names such a place had it. Now a folder that is already there
+  keeps its owner and its mode; only one that agensio makes itself becomes its account's. A folder that other accounts can
+  change, such as `/tmp`, gets a line in the error log, because one of them could put its own socket there while agensio is
+  stopped. In a folder of root's the socket file stays after a stop and the next start replaces it. **What to do**, only
+  when your `socket` stands directly in `/run`: after the update `stat -c %U /run` should say `root`. If it says
+  `agensio`, `chown root:root /run` gives it back, and so does the next restart of the machine. Found while working on the
+  entry about links above.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

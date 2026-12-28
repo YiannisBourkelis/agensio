@@ -2159,7 +2159,10 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    with its `below`): the path walked by descriptor, a link followed only in a folder root alone can change, a file
    a regular one with one name, owner and mode set on the descriptor. Where only a path will do (the control
    socket), `lchown` and `fchmodat(AT_SYMLINK_NOFOLLOW)`. What can wait for the privilege drop is done after it, as
-   the account. `tests/start-links.sh` (root devbox) plants a link at every such place of a start.
+   the account. The control socket's folder may be one of the system's (`socket = "/run/agensio.sock"`), so
+   `Server::open_control` gives it to the account only when it makes it; one that is there keeps its owner and mode
+   (L7), and in one of root's the socket file stays after a stop. `tests/start-links.sh` (root devbox) plants a link
+   at every such place of a start.
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

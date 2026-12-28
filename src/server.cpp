@@ -846,15 +846,23 @@ void Server::open_control() {
     server_uid_ = have_user ? static_cast<long>(uid) : static_cast<long>(::geteuid());
     control_groups_ = resolve_control_groups(cfg_);
 
-    // The directory is part of the boundary: owned by the server, never world-writable, so
-    // no site user can replace the socket path. The socket itself is 0660 for the admin
-    // group when that is the only group, otherwise 0666: every connection is gated by its
-    // peer credentials regardless, the file mode is the second line.
-    const std::filesystem::path path = cfg_.control.socket;
+    // The directory is part of the boundary: made here it is the server's and never world-writable, so
+    // no site user can replace the socket path. One that is there stays whose it is, since it may be
+    // the system's: before 0.1.0-alpha.174 `socket = "/run/agensio.sock"` gave the account all of /run.
+    // The socket itself is 0660 for the admin group when that is the only group, otherwise 0666: every
+    // connection is gated by its peer credentials regardless, the file mode is the second line.
+    const std::filesystem::path path = cfg_.control.socket, folder = path.parent_path();
     std::string why;
-    const rootpath::Fd dir = rootpath::prepare_dir(path.parent_path(), account_after_drop(cfg_), 0755, why);
+    std::error_code ignored;
+    const rootpath::Fd dir = std::filesystem::is_directory(folder, ignored) ? rootpath::open_dir(folder, false, why)
+                                                                            : rootpath::prepare_dir(folder, account_after_drop(cfg_), 0755, why);
     if (!dir) throw std::runtime_error("control: " + why);
     if (!why.empty()) error_log_.warn("control: " + why);
+    struct stat st {};
+    if (::fstat(dir.get(), &st) == 0 && ((st.st_mode & S_IWOTH) != 0 || (st.st_uid != 0 && static_cast<long>(st.st_uid) != server_uid_)))
+        error_log_.warn("control: an account other than root and the server's can change " + folder.string() +
+                        ", and could put a socket of its own there while the server is stopped: give the socket a folder of its own, as "
+                        "/run/agensio/control.sock has (docs/configuration.md 15)");
     ::unlink(path.c_str());
     control_acceptor_ = std::make_unique<asio::local::stream_protocol::acceptor>(workers_[0]->ctx);
     control_acceptor_->open();

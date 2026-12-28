@@ -294,7 +294,7 @@ check "requirements: --ignore-requirements installs it, facts.php naming the dec
 # php-fpm before the listeners accept, so the first request is answered; a start that finds them in step
 # changes nothing.
 srv_stop() { local p; p=$(cat $T/agensio.pid); kill -TERM $p; for _ in $(seq 1 100); do kill -0 $p 2>/dev/null || break; sleep 0.1; done; }
-srv_start() { "$BIN" -c $T/agensio.toml > $T/server.out 2>&1 & for _ in $(seq 1 100); do [ -S $CS ] && break; sleep 0.1; done; }
+srv_start() { "$BIN" -c $T/agensio.toml > $T/server.out 2>&1 & for _ in $(seq 1 100); do curl -s -o /dev/null http://127.0.0.1:18198/ && break; sleep 0.1; done; }   # an answer: the start's own work, the pools', is done
 # Where a site file the server's account writes may put its log (docs/configuration.md 8c, security row
 # 59): sites.d is that account's, so a compromised server writes what it likes there, and the start opens
 # every log as root. A file written as agensio naming a log outside sites/ is set aside at the reload and

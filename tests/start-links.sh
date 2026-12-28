@@ -3,7 +3,8 @@
 # the devbox: agensio starts as root and prepares uploads/, .server/, the certificates and the control socket's folder
 # for its account, below <state_dir>, which is that account's. Whoever holds the account can put a link there, and
 # root must not follow it: what the link names keeps its owner, its mode and its bytes. A link in a folder that only
-# root can change is the administrator's and is followed.
+# root can change is the administrator's and is followed. A folder that was there before is not given to the account:
+# the control socket's may be one of the system's.
 #   docker run --rm --init --user root -v "$PWD:$PWD" -w "$PWD" agensio-devbox tests/start-links.sh build/agensio
 set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
@@ -92,6 +93,14 @@ check "a link in place of the ACME account's key: refused, the file it names unc
 
 fresh linkrun; SOCKET=$T/state/run/control.sock; conf; as ln -s "$T/victim" "$T/state/run"; code=$(run); SOCKET=
 check "a link in place of the control socket's folder: refused, nothing changed behind it" "ended $same said" "$code $(victim) $(says "$T/state/run: $link")"
+
+# A folder of the system for the socket: started twice, since the account cannot remove the socket there at a stop.
+for kept in "root 755" "root 1777" "daemon 755"; do
+  fresh "sys${kept/ /}"; mkdir "$T/run"; chown "${kept% *}" "$T/run"; chmod "${kept#* }" "$T/run"
+  SOCKET=$T/run/agensio.sock; conf; run > /dev/null; run > "$T/code"; SOCKET=
+  check "the control socket directly in a folder that was there ($kept): it stays so, and the server says when others can change it" \
+    "200 $kept, agensio 666, $([ "$kept" = "root 755" ] && echo 0 || echo 1)" "$(cat "$T/code") $(own "$T/run"), $SOCKET_IS, $(grep -c 'an account other than' "$T/log")"
+done
 
 fresh linkpid; conf "pid_file = \"$T/state/agensio.pid\""; as ln -s "$T/victim/file" "$T/state/agensio.pid"; code=$(run)
 check "a link in place of a pid file in the account's folder: nothing written through it, the server says so and serves" "200 $same said" \

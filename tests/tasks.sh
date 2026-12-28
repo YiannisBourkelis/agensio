@@ -168,8 +168,8 @@ CFG
 }
 write_config ''
 # LEAK must never reach a task: the environment is built, not inherited.
-start() { LEAK=from-the-server "$BIN" -c $T/agensio.toml >> $T/server.out 2>&1 & for _ in $(seq 1 50); do [ -S $T/run/control.sock ] && break; sleep 0.1; done; sleep 0.2; }
-stop() { kill "$(cat $T/agensio.pid)" 2>/dev/null; for _ in $(seq 1 50); do [ -S $T/run/control.sock ] || break; sleep 0.1; done; sleep 0.3; }
+start() { rm -f $T/run/control.sock; LEAK=from-the-server "$BIN" -c $T/agensio.toml >> $T/server.out 2>&1 & for _ in $(seq 1 50); do [ -S $T/run/control.sock ] && break; sleep 0.1; done; sleep 0.2; }   # $T/run is root's here, so the account leaves its socket there at a stop
+stop() { local p; p=$(cat $T/agensio.pid); kill "$p" 2>/dev/null; for _ in $(seq 1 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; sleep 0.3; }
 start
 CS=$T/run/control.sock
 source "$(dirname "$0")/approve-lib.sh"; gated_setup "$BIN" $T/agensio.toml $CS

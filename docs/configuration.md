@@ -2679,8 +2679,8 @@ somebody with that account's rights had put there could lead root anywhere. What
 | `uploads/`, `.server/` | an error-log line; the server runs, uploads are off | mount the disk there |
 | `<user>/` | that site's pool is not written again; the one it has keeps running | mount the disk there |
 
-The same holds for the control socket's directory and for a `pid_file`, when they are in a directory that an account
-other than root can change. `find /var/lib/agensio -maxdepth 3 -type l` shows the links there are.
+The same holds for the control socket's directory (section 15) and for a `pid_file`, when they are in a directory that an
+account other than root can change. `find /var/lib/agensio -maxdepth 3 -type l` shows the links there are.
 
 Pool keys in `php = { ... }`, all optional:
 
@@ -3549,7 +3549,7 @@ What happens:
 |---|---|---|
 | `email` | required | The account contact. The CA sends expiry warnings there; it never appears in a certificate. |
 | `directory` | Let's Encrypt production | The CA's directory URL. Staging: `https://acme-staging-v02.api.letsencrypt.org/directory`; any RFC 8555 CA (ZeroSSL, Buypass, Google, a private step-ca or Pebble) works. |
-| `storage` | `<state_dir>/acme` | Where the account key and the certificates live: `account.key`, then `<first server_name>/key.pem` (0600) and `<first server_name>/fullchain.pem`. Started as root with `server.user`, the tree is handed to that user so renewals work after the privilege drop. For another disk name its folder here: a link in `<state_dir>` is not followed (section 11). |
+| `storage` | `<state_dir>/acme` | Where the account key and the certificates live: `account.key`, then `<first server_name>/key.pem` (0600) and `<first server_name>/fullchain.pem`. Started as root with `server.user`, the tree is handed to that user so renewals work after the privilege drop: name a folder that holds nothing else. For another disk name its folder here: a link in `<state_dir>` is not followed (section 11). |
 | `ca` | system trust store | A PEM file to trust for the directory's own TLS; only for private CAs and tests. |
 
 ### HTTPS only
@@ -4402,8 +4402,13 @@ gid the kernel reports for the process at the other end, whatever the file mode 
 `root` and the account in `server.user` are admins. Members of the `admins` group are
 admins, members of `operators` may reload, purge and read logs, members of `viewers` may
 only read. Anyone else is disconnected at accept and the attempt goes to the audit log
-with its uid. The socket's directory is created by the server, owned by it and never
-writable by others, so a site user cannot replace the socket path. With only `admins`
+with its uid. The socket's directory is created by the server at a start, as its own account's and
+`0755`, so a site user cannot replace the socket path. One that is there already keeps its owner and
+its mode (before 0.1.0-alpha.174 it was given to the server's account, `/run` too for
+`socket = "/run/agensio.sock"`); when an account other than root and the server's can change it, as
+`/tmp`, the error log says so at a start: that account could put a socket of its own there while the
+server is stopped. In a directory of root's the socket file stays after a stop, and the next start
+replaces it. With only `admins`
 configured the socket file is `0660` for that group; with several groups it is `0666`
 and the credentials alone decide.
 
