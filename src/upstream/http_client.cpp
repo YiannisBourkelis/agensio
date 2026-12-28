@@ -61,9 +61,8 @@ UpstreamRequest::HeadStatus HttpRequest::parse_head(std::string_view in, int& st
 // connection survives it. Returns false when a 1xx interim response was skipped.
 bool HttpRequest::on_head_complete() {
     const int status = result_.status;
-    const std::string_view connection = result_.headers.get("connection");
-    if (http::connection_lists(connection, "close")) keep_alive_ = false;
-    else if (http::connection_lists(connection, "keep-alive")) keep_alive_ = true;
+    if (http::connection_lists(result_.headers, "close")) keep_alive_ = false;
+    else if (http::connection_lists(result_.headers, "keep-alive")) keep_alive_ = true;
     if (status >= 100 && status < 200 && status != 101) {  // interim: the real head follows
         reset_head();
         return false;

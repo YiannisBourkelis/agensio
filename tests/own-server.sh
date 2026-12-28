@@ -62,6 +62,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-quick-reloads.py "$BIN"
       run trailers "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
         python3 tests/trailers.py "$BIN"
+      run connection-fields "what belongs to one connection (Connection and every field it names, on one line or two, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade; RFC 9110 7.6.1) does not cross the proxy: an application's answer, whole and streamed, over HTTP/1.1, HTTP/2 and HTTP/3, a visitor's request; Upgrade stays in a 101, whose tunnel works, and a 426 (tests/connection-fields.py)" \
+        python3 tests/connection-fields.py "$BIN"
       run upload-over-limit "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" \
         python3 tests/upload-over-limit.py "$BIN"
       run other-servers-flaws "the requests behind Apache's and nginx's vulnerabilities of 2026-12-09 (CVE-2026-141404, 138782, 58577, 130807, 141128, 137663): DATA on a closed stream after the client's GOAWAY, a long :method behind another field, requests and their resets in one write, broken TLS records under requests at work, key updates under a waiting answer, bodies behind the answer that did not want them; the server lives and answers the requests beside and after them" \

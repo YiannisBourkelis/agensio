@@ -33,6 +33,13 @@
   machine: behind uploads of 2 MB to a redirected address three of four next requests were lost, behind those of 20 KB one
   in 400. Every version had this; HTTP/2 and HTTP/3 did not. RFC 9112 9.3 (the server reads the whole body or closes the
   connection) and 9.3.2 (answers in the order of the requests). Nothing to configure.
+- **What an application says about its own connection no longer reaches the visitor.** Some header fields are meant for the
+  next program alone: `Connection`, every field that `Connection` names, and `Keep-Alive`, `Proxy-Connection`, `TE`,
+  `Trailer`, `Transfer-Encoding` and `Upgrade`. RFC 9110 7.6.1 has a proxy take them out. agensio did so for requests; from
+  an answer it took only some, so an Apache behind it that says `Connection: Upgrade` and `Upgrade: h2,h2c` had its `Upgrade`
+  passed on over HTTP/1.1, and a field an application names in `Connection` was passed on over every protocol. `Upgrade`
+  still goes on where it is the answer's meaning: a `101`, as every WebSocket has, and a `426`. A visitor's request with two
+  `Connection` lines has both read now, not the first alone. Nothing to configure. Asked with Caddy's CVE-2026-55458.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

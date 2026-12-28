@@ -6950,7 +6950,11 @@ static void test_proxy() {
     CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nX: a\x01\r\n\r\n", h) == HeadStatus::error);
     CHECK(http::connection_lists("close", "close") && http::connection_lists("keep-alive, X-Custom", "x-custom") &&
           !http::connection_lists("keep-alive", "close"));
-    CHECK(http::is_hop_by_hop("Transfer-Encoding") && http::is_hop_by_hop("connection") && !http::is_hop_by_hop("Host"));
+    for (const char* name : {"Connection", "keep-alive", "Proxy-Connection", "TE", "Trailer", "Transfer-Encoding", "upgrade", "Content-Length"}) CHECK(http::is_hop_by_hop(name));
+    for (const char* name : {"Host", "", "ET", "Trailed", "Connections", "Content-Lengths", "Content-Type"}) CHECK(!http::is_hop_by_hop(name));
+    CHECK(http::parse_response_head("HTTP/1.1 200 OK\r\nConnection: Keep-Alive ,X-A,, \r\nX-A: 1\r\nconnection: x-b\r\nX-B: 1\r\nX-C: 1\r\n\r\n", h) == HeadStatus::complete);
+    const http::HopFields hop(h.headers);  // both lines are one list (RFC 9110 5.3, 7.6.1)
+    CHECK(hop.has("X-A") && hop.has("x-b") && hop.has("Keep-Alive") && !hop.has("X-C"));
 
     const fs::path dir = fs::temp_directory_path() / ("agensio-proxy-" + std::to_string(::getpid()));
     fs::create_directories(dir / "www");

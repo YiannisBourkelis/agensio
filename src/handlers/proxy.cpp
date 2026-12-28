@@ -113,13 +113,12 @@ static void append_lines(std::string& out, const Headers& headers, std::string_v
 bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_view target, const UpstreamConfig& policy) {
     const Request& req = s.request;
     out.append(req.method_name).append(" ").append(target).append(" HTTP/1.1\r\n");
-    const std::string_view connection = req.headers.get("connection");
     // An Upgrade request (WebSocket): the Upgrade field goes through and the origin gets
     // "Connection: Upgrade"; a body cannot ride along. One to a protocol that carries HTTP requests is
     // ignored, as RFC 9110 7.8 allows, and answered as any other (h2c's token is obsolete, RFC 9113 11.2).
     const std::string_view upgrade = req.headers.get("upgrade");
     const bool upgrading = policy.upgrade && !upgrade.empty() && !req.has_body &&
-                           http::connection_lists(connection, "upgrade") && !fields::upgrade_carries_http(upgrade);
+                           http::connection_lists(req.headers, "upgrade") && !fields::upgrade_carries_http(upgrade);
     if (upgrading) out.append("Upgrade: ").append(upgrade).append("\r\n");
     const bool trusted = s.conn.trusted_peer;
     const bool x_forwarded = policy.forwarded == "x-forwarded" || policy.forwarded == "both";
@@ -138,10 +137,9 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
     // from the application, which then answers plain and agensio compresses, under its guard and with
     // the site's codings. Only on a site that compresses; one test per field when it is on.
     const bool offload = s.site_compression && static_cast<const CompressionConfig*>(s.site_compression)->offload;
+    const http::HopFields hop(req.headers);
     for (const HeaderField& h : req.headers) {
-        if (http::is_hop_by_hop(h.name) || Headers::iequals(h.name, "expect") ||
-            (!connection.empty() && http::connection_lists(connection, h.name)))
-            continue;
+        if (hop.has(h.name) || Headers::iequals(h.name, "expect")) continue;
         // A name an application may read as another one never reaches the origin: Rack and Puma read Client_IP as
         // HTTP_CLIENT_IP (Rails' IpSpoofAttackError: a 500 on every page, alpha.73 report) and X_Remote_User as the
         // field forward_user writes, PHP Client.IP too, around the dashed names agensio guards.

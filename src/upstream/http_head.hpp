@@ -86,10 +86,15 @@ inline HeadStatus parse_response_head(std::string_view in, ResponseHead& out) no
 // Hop-by-hop fields never forwarded in either direction (RFC 9110 section 7.6.1), plus
 // the ones the framing layer owns.
 inline bool is_hop_by_hop(std::string_view name) noexcept {
-    for (const char* h : {"connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
-                          "upgrade", "content-length"})
-        if (Headers::iequals(name, h)) return true;
-    return false;
+    switch (name.size()) {
+        case 2: return Headers::iequals(name, "te");
+        case 7: return Headers::iequals(name, "upgrade") || Headers::iequals(name, "trailer");
+        case 10: return Headers::iequals(name, "connection") || Headers::iequals(name, "keep-alive");
+        case 14: return Headers::iequals(name, "content-length");
+        case 16: return Headers::iequals(name, "proxy-connection");
+        case 17: return Headers::iequals(name, "transfer-encoding");
+        default: return false;
+    }
 }
 
 // True when `list` (a Connection field value) names `name` as a connection option.
@@ -106,5 +111,27 @@ inline bool connection_lists(std::string_view list, std::string_view name) noexc
     }
     return false;
 }
+
+// The same asked of a message: its Connection lines are one list (RFC 9110 5.3).
+inline bool connection_lists(const Headers& headers, std::string_view name) noexcept {
+    for (const HeaderField& h : headers)
+        if (Headers::iequals(h.name, "connection") && connection_lists(h.value, name)) return true;
+    return false;
+}
+
+// Which fields of a message stay on the connection it came by (RFC 9110 7.6.1): those above, and those its
+// Connection names, looked for only when it says more than the usual "keep-alive" or "close".
+class HopFields {
+public:
+    explicit HopFields(const Headers& headers) noexcept : headers_(headers) {
+        for (const HeaderField& h : headers)
+            if (Headers::iequals(h.name, "connection") && !Headers::iequals(h.value, "keep-alive") && !Headers::iequals(h.value, "close")) named_ = true;
+    }
+    bool has(std::string_view name) const noexcept { return is_hop_by_hop(name) || (named_ && connection_lists(headers_, name)); }
+
+private:
+    const Headers& headers_;
+    bool named_ = false;
+};
 
 }  // namespace agensio::http

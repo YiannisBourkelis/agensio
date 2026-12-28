@@ -595,7 +595,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   body collection, result to Response). Response-head parser in
   `src/upstream/http_head.hpp` (fuzzed). Gate: `bench/ab.sh <ref> -P`. Header policy
   (D2, `proxy = { host, forwarded, request_headers, hide, redirects }`, site table as defaults):
-  Host passed through, X-Forwarded-* replaced from untrusted peers and appended behind
+  Host passed through, what belongs to one connection taken out both ways (`http::HopFields`, RFC 9110 7.6.1: the
+  known fields and those any `Connection` line names; `Upgrade` stays in a 101 and a 426; alpha.175,
+  `tests/connection-fields.py`), X-Forwarded-* replaced from untrusted peers and appended behind
   `trusted_proxies`, RFC 7239 on request, `$`-variables in configured fields, hidden
   response fields, origin-pointing Location rewritten (behind an upstream with a path only one that leads into
   it, never the origin's own root, alpha.171); see `docs/configuration.md` 12. An upstream's

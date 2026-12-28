@@ -3044,8 +3044,10 @@ taken out, so `/events/stream` asked for `/v2/stream`.)
 nothing is silently reset by a nested table, which is nginx's best-known
 `proxy_set_header` trap.
 
-**What the client sees.** The origin's status and fields, except framing and connection
-ones, `Server` and `Date` (agensio's own), and whatever `hide = [...]` lists. A chunked
+**What the client sees.** The origin's status and fields, except the framing, what belongs to the
+connection between agensio and the origin (`Connection` and every field it names, `Keep-Alive`,
+`Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`; RFC 9110 7.6.1), `Server` and `Date`
+(agensio's own), and whatever `hide = [...]` lists. `Upgrade` stays in a `101` (a WebSocket) and a `426`. A chunked
 origin body is re-framed with a Content-Length when buffered, passed on as chunked when
 streaming. A `Location` that points at the origin's own address is rewritten to this site
 (`redirects = "pass"` leaves it alone): with a URI part the URI part becomes the location's

@@ -14,6 +14,7 @@
 #include "core/site_notices.hpp"
 #include "core/strings.hpp"
 #include "response.hpp"
+#include "upstream/http_head.hpp"
 
 namespace agensio {
 
@@ -271,13 +272,18 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
     // The application's Content-Length is the body's on a GET (written below from what was
     // collected) and the GET's length on a HEAD, kept when it is a number (RFC 9110 8.6).
     std::string_view app_length;
+    // What the application said of its own connection stays there. Upgrade alone goes on where it is what the answer
+    // says, in a 101 and a 426 (RFC 9110 7.8, 15.5.22), named by a Connection of ours. Before 0.1.0-alpha.175 only
+    // Connection, Keep-Alive and Transfer-Encoding were taken out, and no field that Connection names.
+    const http::HopFields hop(res.headers);
+    const bool upgrade = res.upgraded || (res.status == 426 && res.headers.contains("upgrade"));
     for (const HeaderField& h : res.headers) {
         if (Headers::iequals(h.name, "content-length")) {
             if (ca.head && !h.value.empty() && h.value.find_first_not_of("0123456789") == std::string_view::npos) app_length = h.value;
             continue;
         }
-        if (Headers::iequals(h.name, "transfer-encoding") || Headers::iequals(h.name, "connection") ||
-            Headers::iequals(h.name, "keep-alive") || Headers::iequals(h.name, "server") || Headers::iequals(h.name, "date"))
+        if (Headers::iequals(h.name, "server") || Headers::iequals(h.name, "date") ||
+            (hop.has(h.name) && !(upgrade && Headers::iequals(h.name, "upgrade"))))
             continue;
         // A field the proxy hides is gone before anything looks at it: no rule's default takes it for
         // the application's copy (before 2026-10-18 a hidden field and a default on it sent neither),
@@ -326,8 +332,7 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
         }
         r.scratch.append(h.name).append(": ").append(h.value).append("\r\n");
     }
-    // 101: the writer adds no framing (no body) and the client needs the switch confirmed.
-    if (res.upgraded) r.scratch.append("Connection: upgrade\r\n");
+    if (upgrade) r.scratch.append("Connection: upgrade\r\n");
     if (rules) response_fields::append_upstream(r.scratch, *rules, guarded, seen);
     if (guarded) r.scratch.append("Cache-Control: private").append(kept.empty() ? "" : ", ").append(kept).append("\r\n");
     if (vary && !vary_seen) r.scratch.append("Vary: Accept-Encoding\r\n");

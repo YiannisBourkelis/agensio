@@ -31,12 +31,12 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
 | Apache | 305 | 24 | 2 | 0 | 8 | 271 |
-| Caddy | 30 | 6 | 3 | 0 | 3 | 18 |
+| Caddy | 30 | 6 | 4 | 0 | 3 | 17 |
 | h2o | 46 | 12 | 4 | 0 | 8 | 22 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 16 | 0 | 0 | 8 | 60 |
-| **All** | 536 | 62 | 9 | 0 | 27 | 438 |
+| **All** | 536 | 62 | 10 | 0 | 27 | 437 |
 
 ## The outside tools, every run
 
@@ -151,7 +151,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-10-14 | nginx | [CVE-2026-95101](https://www.cve.org/CVERecord?id=CVE-2026-95101) Request body injection in HTTP/3 |  | not checked |  |  |
 | 2026-10-14 | nginx | [CVE-2026-93479](https://www.cve.org/CVERecord?id=CVE-2026-93479) Buffer overflow in script evaluation |  | not checked |  |  |
 | 2026-10-14 | nginx | [CVE-2026-15176](https://www.cve.org/CVERecord?id=CVE-2026-15176) Buffer overflow when using alias with rewrite |  | not checked |  |  |
-| 2026-10-13 | Caddy | [CVE-2026-55458](https://www.cve.org/CVERecord?id=CVE-2026-55458) RFC 7230 §6.1 compliance issue / Hop-by-hop headers that leak through | low | not checked |  |  |
+| 2026-10-13 | Caddy | [CVE-2026-55458](https://www.cve.org/CVERecord?id=CVE-2026-55458) RFC 7230 §6.1 compliance issue / Hop-by-hop headers that leak through | low | was affected, fixed | 0.1.0-alpha.175 (2026-12-28, tested) | fields an application's answer names in `Connection`, and its `Upgrade` over HTTP/1.1, reached the visitor, not in a 101 alone: `tests/connection-fields.py` |
 | 2026-10-01 | Apache | [CVE-2026-93546](https://www.cve.org/CVERecord?id=CVE-2026-93546) mod\_dav\_fs namespace overflow | moderate | not checked |  |  |
 | 2026-10-01 | Apache | [CVE-2026-79768](https://www.cve.org/CVERecord?id=CVE-2026-79768) mod\_userdir information disclosure | low | not checked |  |  |
 | 2026-10-01 | Apache | [CVE-2026-73637](https://www.cve.org/CVERecord?id=CVE-2026-73637) mod\_auth\_digest DoS attack | low | not checked |  |  |
