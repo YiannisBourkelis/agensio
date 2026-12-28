@@ -30,13 +30,13 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
-| Apache | 305 | 23 | 1 | 0 | 6 | 275 |
+| Apache | 305 | 22 | 2 | 0 | 6 | 275 |
 | Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
 | h2o | 46 | 2 | 0 | 0 | 0 | 44 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 11 | 0 | 0 | 2 | 71 |
-| **All** | 536 | 41 | 4 | 0 | 11 | 480 |
+| **All** | 536 | 40 | 5 | 0 | 11 | 480 |
 
 ## The outside tools, every run
 
@@ -61,6 +61,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2019 | other | [CVE-2019-9514](https://www.cve.org/CVERecord?id=CVE-2019-9514)  |  | was affected, fixed | 0.1.0-alpha.158 (2026-12-07, tested) | replies queued for a client that reads nothing had no bound (memory-safety review of 2026-11-19, M22): `tests/h2-goaway.py` |
 | 2019 | other | [CVE-2019-9512](https://www.cve.org/CVERecord?id=CVE-2019-9512)  |  | was affected, fixed | 0.1.0-alpha.158 (2026-12-07, tested) | replies queued for a client that reads nothing had no bound (memory-safety review of 2026-11-19, M22): `tests/h2-goaway.py` |
 | 2018 | other | [CVE-2018-25103](https://www.cve.org/CVERecord?id=CVE-2018-25103)  |  | not affected | 0.1.0-alpha.150 (2026-11-19, code read) | memory-safety review of 2026-11-19: `http1/parser.cpp`, `core/forwarded.hpp` |
+| 2016 | other | [CVE-2016-1247](https://www.cve.org/CVERecord?id=CVE-2016-1247)  |  | was affected, fixed | 0.1.0-alpha.174 (2026-12-28, tested) | a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh` |
 
 ## 2026
 
@@ -87,7 +88,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-12-09 | nginx | [CVE-2026-137663](https://www.cve.org/CVERecord?id=CVE-2026-137663) Use-after-free when discarding request body |  | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | no subrequests; the nearest cases, a body that comes after a refusal, a redirect, a 401 or a fallback inside the site, and a client gone in the middle of it: `tests/other-servers-flaws.py`, release and sanitizer builds |
 | 2026-12-09 | Apache | [CVE-2026-136280](https://www.cve.org/CVERecord?id=CVE-2026-136280) event MPM defer\_linger\_chain UAF | moderate | not affected | 0.1.0-alpha.174 (2026-12-28, code read) | a connection that waits for its client's last bytes holds itself and stays on its own thread, in no list; `tests/last-answer.py` passes on the sanitizer build |
 | 2026-12-09 | Apache | [CVE-2026-135118](https://www.cve.org/CVERecord?id=CVE-2026-135118) mod\_authnz\_ldap incorrect authorization with "AuthLDAPCompareDNOnServer ON" and "Require ldap-dn" | low | no such feature | 0.1.0-alpha.174 (2026-12-28, code read) | no LDAP |
-| 2026-12-09 | Apache | [CVE-2026-130902](https://www.cve.org/CVERecord?id=CVE-2026-130902) htcacheclean escalation of privileges | low | not affected | 0.1.0-alpha.174 (2026-12-28, code read) | what root removes below an account's directory goes by descriptor and never through a link (`services/tree.*`): `test_tree_remove`, `tests/trash.sh` |
+| 2026-12-09 | Apache | [CVE-2026-130902](https://www.cve.org/CVERecord?id=CVE-2026-130902) htcacheclean escalation of privileges | low | was affected, fixed | 0.1.0-alpha.174 (2026-12-28, tested), 0.1.0-alpha.174 (2026-12-28, code read) | a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh` |
 | 2026-12-09 | Apache | [CVE-2026-130807](https://www.cve.org/CVERecord?id=CVE-2026-130807) mod\_ssl UAF in connection shutdown with HTTP/2 | important | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | bytes that are no TLS record, or one that does not open, under six requests at work over HTTP/2 and one over HTTP/1.1: the connection is closed, the server serves on: `tests/other-servers-flaws.py`, release and sanitizer builds |
 | 2026-12-09 | Apache | [CVE-2026-128881](https://www.cve.org/CVERecord?id=CVE-2026-128881) mod\_authn\_socache race conditions | moderate | not affected | 0.1.0-alpha.174 (2026-12-28, code read) | each worker has its own cache of verified passwords, no lock and no sharing; the verifier's threads post their result to the worker's loop |
 | 2026-12-09 | Apache | [CVE-2026-121991](https://www.cve.org/CVERecord?id=CVE-2026-121991) mod\_ssl: use after free affecting ssl\_callback\_SSLVerify with per-directory SSLVerifyClient | important | no such feature | 0.1.0-alpha.174 (2026-12-28, code read) | a client is never asked for a certificate; agensio checks those of origins alone |

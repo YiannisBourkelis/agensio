@@ -35,6 +35,7 @@
 #include "services/php_runtimes.hpp"
 #include "services/certificates.hpp"
 #include "services/pools.hpp"
+#include "services/root_paths.hpp"
 #include "services/accounts.hpp"
 #include "services/tree.hpp"
 #include "control/peer.hpp"
@@ -14949,6 +14950,21 @@ static void test_root_files() {
         const std::string why = write_file_atomic(file, "lost\n");
         ::chmod(dir.c_str(), 0755);
         CHECK(!why.empty() && why.find(file) != std::string::npos && read(file) == "unit\n" && leftovers() == 0);
+    }
+    // Below an open folder: the folder moved away and a link in its place, the file is still written in the folder.
+    {
+        std::string why;
+        const rootpath::Fd sub = rootpath::prepare_dir(dir / "a/./sub/../sub", {}, 0700, why);
+        CHECK(sub && why.empty() && mode_of((dir / "a/sub").string()) == 0700 && fs::is_directory(dir / "a"));
+        fs::rename(dir / "a/sub", dir / "a/moved");
+        fs::create_directory_symlink(dir, dir / "a/sub");
+        CHECK(write_file_atomic("key.pem", "one\n", 0600, sub.get()).empty() && read((dir / "a/moved/key.pem").string()) == "one\n" && !fs::exists(dir / "key.pem"));
+        CHECK(rootpath::open_file(sub, "key.pem", O_RDONLY, why) && why.empty() && !rootpath::open_file(sub, "none.pem", O_RDONLY, why) && why.empty());
+        // What tests/start-links.sh holds as root; anyone else follows a link as the system does.
+        if (::geteuid() != 0) CHECK(rootpath::links_count(sub.get()) && rootpath::open_dir(dir / "a/sub", false, why) && why.empty());
+        CHECK(!rootpath::open_dir(dir / "a/none/x", false, why) && why == (dir / "a/none").string() + ": No such file or directory");
+        CHECK(!rootpath::open_dir(dir / "agensio.conf", true, why) && why == file + ": Not a directory");
+        fs::remove_all(dir / "a");
     }
     // Health: a file root loads that its group or anyone may write, named with the line that fixes it.
     std::map<std::string, FileFacts> machine;

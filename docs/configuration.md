@@ -2667,6 +2667,21 @@ pool's socket, and a burst of connections behind kept ones waited until `read_ti
 php-fpm's together, `bench/results/php-pool-20261011-103217.md`), which counts for a script that
 does almost nothing; a site that needs it sets `pm = "dynamic"`.
 
+**A link inside `state_dir` is not followed** (0.1.0-alpha.174). The packages give `/var/lib/agensio` to the
+server's own account, `agensio:agensio 0751`. Beside the sites' directories above it holds `uploads/`, `.server/` and,
+unless `acme.storage` names another place, `acme/` (section 14). agensio starts as root and prepares them, so a link that
+somebody with that account's rights had put there could lead root anywhere. What stands there must be a real directory:
+
+| a link in place of | what happens | for another disk |
+|---|---|---|
+| `state_dir` itself | followed: root alone can change `/var/lib` | - |
+| `acme/`, a site's directory or a file in it | the start is refused, with the path in the message | `acme = { storage = "/mnt/certs" }`, or mount the disk there |
+| `uploads/`, `.server/` | an error-log line; the server runs, uploads are off | mount the disk there |
+| `<user>/` | that site's pool is not written again; the one it has keeps running | mount the disk there |
+
+The same holds for the control socket's directory and for a `pid_file`, when they are in a directory that an account
+other than root can change. `find /var/lib/agensio -maxdepth 3 -type l` shows the links there are.
+
 Pool keys in `php = { ... }`, all optional:
 
 | key | default | meaning |
@@ -3534,7 +3549,7 @@ What happens:
 |---|---|---|
 | `email` | required | The account contact. The CA sends expiry warnings there; it never appears in a certificate. |
 | `directory` | Let's Encrypt production | The CA's directory URL. Staging: `https://acme-staging-v02.api.letsencrypt.org/directory`; any RFC 8555 CA (ZeroSSL, Buypass, Google, a private step-ca or Pebble) works. |
-| `storage` | `<state_dir>/acme` | Where the account key and the certificates live: `account.key`, then `<first server_name>/key.pem` (0600) and `<first server_name>/fullchain.pem`. Started as root with `server.user`, the tree is handed to that user so renewals work after the privilege drop. |
+| `storage` | `<state_dir>/acme` | Where the account key and the certificates live: `account.key`, then `<first server_name>/key.pem` (0600) and `<first server_name>/fullchain.pem`. Started as root with `server.user`, the tree is handed to that user so renewals work after the privilege drop. For another disk name its folder here: a link in `<state_dir>` is not followed (section 11). |
 | `ca` | system trust store | A PEM file to trust for the directory's own TLS; only for private CAs and tests. |
 
 ### HTTPS only

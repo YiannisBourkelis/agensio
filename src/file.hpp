@@ -24,8 +24,9 @@ bool stat_path(const char* path, FileInfo& out) noexcept;
 // `mode` itself and never the caller's umask, its bytes flushed to disk, then renamed over `path`.
 // Readers see the old file or the new one, never an empty or half one, and an existing file of a
 // looser mode is replaced by one of `mode`. On any error the old file is untouched and nothing is
-// left behind. Returns "" or why.
-std::string write_file_atomic(const std::string& path, std::string_view text, unsigned mode = 0644);
+// left behind. Returns "" or why. `below`: an open folder that a relative path starts from, for a folder
+// whose own path an account could change meanwhile (services/root_paths.hpp); -1: the working directory.
+std::string write_file_atomic(const std::string& path, std::string_view text, unsigned mode = 0644, int below = -1);
 
 // The first `max` bytes of a regular file, for a file an account other than the server's may have
 // written (a site's requirements.txt, a .sql file under its root) and a thread that must not stop:

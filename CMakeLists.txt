@@ -183,6 +183,7 @@ set(AGENSIO_CORE_SOURCES
   src/core/response_rules.cpp
   lib/linre/linre.cpp
   src/services/log.cpp
+  src/services/root_paths.cpp
   src/services/pools.cpp
   src/services/accounts.cpp
   src/services/php_requirements.cpp

@@ -112,6 +112,19 @@
   names the last request the server took, so the browser knows which later ones it can safely send again, as RFC 9113
   6.8 asks. Before, the connection just ended; HTTP/3 already said goodbye. A connection in the middle of a large
   answer that the client has not taken yet still ends without it, because a stop does not wait.
+- **Security: at a start, root no longer follows links in the server's own folders.** agensio starts as root, prepares a few
+  folders for its own account, `agensio`, and then goes on as that account. The folders are in `/var/lib/agensio` and
+  `/run/agensio`, which belong to `agensio`. Somebody who had already broken into the server process could put a link
+  there, and the next start gave them what the link named: that way they could become root. No visitor and no site's
+  account could do this. Now root follows no link in a folder that another account can change. The same for two things
+  root does while the server runs: opening an uploaded archive for `site-install`, and preparing a site's PHP folder.
+  **What to check**: did you put a link of your own inside `/var/lib/agensio`, for example `acme` on another disk? A link
+  in place of `acme`, or of something in it, now refuses the start with a message that names it: set
+  `acme = { storage = "/the/real/folder" }` instead, or mount the disk there. A link in place of `uploads` or `.server`
+  is refused with an error-log line, and the server runs. With a link in place of a site account's folder that site's PHP
+  pool is not written again; the one it has keeps running. `/var/lib/agensio` itself may be a link. This shows them all:
+  `find /var/lib/agensio -maxdepth 3 -type l`. The same kind of mistake as nginx's CVE-2016-1247 on Debian. Found while
+  working on the stop.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

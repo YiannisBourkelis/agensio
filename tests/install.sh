@@ -125,6 +125,12 @@ printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000'
 tar -C $LGR -czf $T/pub/lg-arm.tgz .; ctl upload lg-arm.tgz $T/pub/lg-arm.tgz > /dev/null
 rm -rf $T/www/t8.test/app; mkdir -p $T/www/t8.test/app; chown t8:agensio $T/www/t8.test/app; chmod 2750 $T/www/t8.test/app
 check "a release built for another machine is refused with the build line, nothing installed" "1 yes yes 0" "$(ctl site-install t8.test --file lg-arm.tgz --yes --reason lg > $T/out; echo -n "$? "; grep -q 'built for ' $T/out && echo -n yes; echo -n ' '; grep -q 'GOARCH=' $T/out && echo -n yes; echo " $(ls -A $T/www/t8.test/app | wc -l | tr -d ' ')")"
+# uploads/ stands in the server's own account's folder, and root opens an upload there (docs/security-findings.md L6):
+# with a link in its place that account could have an archive only root may read unpacked into a site.
+mkdir $T/private; cp $T/pub/wp.tgz $T/private/secret.tgz; chmod 600 $T/private/secret.tgz
+su -s /bin/sh agensio -c "mv $T/state/uploads $T/state/uploads.real && ln -s $T/private $T/state/uploads"
+check "a link in place of uploads/: an archive behind it is not opened as root, nothing installed" "1 yes no" "$(ctl site-install t7.test --file secret.tgz --path wp-content/plugins/secret --create-path --yes --reason link > $T/out; echo -n "$? "; grep -q "state/uploads: a symbolic link or not a directory" $T/out && echo -n yes; echo " $([ -e $T/www/t7.test/wp-content/plugins/secret/wordpress ] || [ -e $T/www/t7.test/wp-content/plugins/secret/index.php ] && echo yes || echo no)")"
+su -s /bin/sh agensio -c "rm $T/state/uploads && mv $T/state/uploads.real $T/state/uploads"
 check "uploads-delete works and every upload action is audited" "0 yes yes" "$(ctl uploads-delete wp.tgz --yes --reason done > /dev/null; echo -n "$? "; grep -q 'uploads/wp.tgz: stored' $T/logs/audit.log && echo -n yes; echo " $(grep -q 'uploads/wp.tgz/delete (done): deleted' $T/logs/audit.log && echo yes)")"
 check "the helper process is still a single root child holding one socket" "root 1" "$(HP=$(pgrep -P $(cat $T/agensio.pid) | head -1); ps -o user= -p $HP | tr -d ' ') $(ls -l /proc/$(pgrep -P $(cat $T/agensio.pid) | head -1)/fd | grep -c 'socket:')"
 echo "install: $pass passed, $fail failed"

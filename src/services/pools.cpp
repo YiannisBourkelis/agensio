@@ -2,6 +2,7 @@
 
 #include "file.hpp"
 #include "services/accounts.hpp"
+#include "services/root_paths.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -601,13 +602,14 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         const std::string account = cfg.state_dir + "/" + p.user;
         bool dirs_failed = false;
         // Each directory is opened below the one before and changed through that descriptor, never
-        // by its path. <state_dir>/<user> is an entry of our own directory; everything below it
-        // stands in a directory the site's account owns, where a name is the account's to replace,
-        // so those steps follow no link: a link or a file where a directory belongs refuses the
-        // site's pool, alone. Until 0.1.0-alpha.152 this was is_directory, stat, chown and chmod by
+        // by its path. <state_dir>/<user> stands in the server account's directory and everything
+        // below it in the site account's, where a name is that account's to replace, so those steps
+        // follow no link (root_paths.hpp): a link or a file where a directory belongs refuses the
+        // site's pool, alone. Before 0.1.0-alpha.152 this was is_directory, stat, chown and chmod by
         // path: as root (the helper's pools_apply) a link in place of tmp/ had the directory behind
         // it given to the account, and one in place of php/ had the site's directories made there
-        // (the memory-safety review of 2026-11-19, N3).
+        // (the memory-safety review of 2026-11-19, N3); before 0.1.0-alpha.174 a link at
+        // <state_dir>/<user> was still followed.
         struct Fd {  // a directory's descriptor, closed with its scope
             int fd = -1;
             ~Fd() {
@@ -665,14 +667,15 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
             continue;
         }
         // The chain: our state directory (as configured, a link of root's own allowed), the account's
-        // (an entry of ours), then php/ and the site's, in the account's own directories.
+        // (a link counts there only while root alone can change our state directory), then php/ and the
+        // site's, in the account's own directories.
         Fd chain[4];
         chain[0].fd = ::open(cfg.state_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         Step step = chain[0].fd >= 0 ? Step::entered : dry_run ? Step::absent : refuse(cfg.state_dir, std::string(": ") + std::strerror(errno));
         const std::pair<std::string, std::string> below[3] = {{p.user, account}, {"php", account + "/php"}, {site_dir.filename().string(), p.state_dir}};
         for (int i = 0; i < 3 && step != Step::refused; ++i) {
             if (step == Step::absent) out << "would create " << below[i].second << "\n";  // a dry run below a directory not there yet
-            else step = enter(chain[i].fd, below[i].first, below[i].second, false, i == 0, chain[i + 1]);
+            else step = enter(chain[i].fd, below[i].first, below[i].second, false, i == 0 && rootpath::links_count(chain[0].fd), chain[i + 1]);
         }
         for (const char* leaf : {"tmp", "sessions"}) {
             if (step == Step::refused) break;

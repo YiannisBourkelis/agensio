@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The root suites against the sanitizer build, run by hand: the suites that need root (the
 # provisioning helper, the pool writer, the installer, the trash, the site's files, the control
-# socket's roles, host protection) against an AddressSanitizer and UndefinedBehaviorSanitizer build
+# socket's roles, host protection, the links of a start) against an AddressSanitizer and UndefinedBehaviorSanitizer build
 # of the working tree, every report collected and counted.
 #
 # Not a step of scripts/release-check.sh or scripts/release.sh, and not in the list before every tag
@@ -34,7 +34,7 @@
 #   -j  build jobs (default: scripts/build-jobs.sh's, the cores or the free memory in GB when that is less)
 #   -i  the image (default agensio-devbox:latest; protection runs in agensio-devbox:host)
 #   -k  keep the copies of the tree (bench/tmp/asan-root-check/tree-<suite>/); removed otherwise
-#   suites: pools provision tasks control install trash files site-user protection (default: all;
+#   suites: pools provision tasks control install trash files site-user protection start-links (default: all;
 #           protection is skipped where the agensio-devbox:host image is not built)
 # Exit 0 when every suite passed and no sanitizer reported; 1 otherwise; 2 for a run that could not
 # start.
@@ -42,7 +42,7 @@ set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 ROOT=$(pwd)
 JOBS=""; IMAGE=agensio-devbox:latest; HOST_IMAGE=agensio-devbox:host; KEEP=0
-ALL=(pools provision tasks control install trash files site-user protection)
+ALL=(pools provision tasks control install trash files site-user protection start-links)
 while getopts "j:i:k" opt; do
   case $opt in j) JOBS=$OPTARG ;; i) IMAGE=$OPTARG ;; k) KEEP=1 ;; *) sed -n '33,40p' "$0"; exit 2 ;; esac
 done

@@ -17,6 +17,7 @@
 #include "services/accounts.hpp"
 #include "services/install.hpp"
 #include "services/pools.hpp"
+#include "services/root_paths.hpp"
 #include "services/provision.hpp"
 #include "services/appenv.hpp"
 #include "services/dotenv.hpp"
@@ -196,6 +197,17 @@ Server::Server(Config cfg)
     dispatcher_.set_error_log(&error_log_);
 }
 
+#ifndef _WIN32
+// The account the server is about to become, and what root prepares for it is given to; none when it does not start as root.
+static rootpath::Account account_after_drop(const Config& cfg) {
+    unsigned uid = 0, gid = 0;
+    const HostFacts facts = system_facts();
+    if (cfg.user.empty() || ::geteuid() != 0 || !facts.user(cfg.user, uid, gid)) return {};
+    if (!cfg.group.empty()) facts.group(cfg.group, gid);
+    return {static_cast<int>(uid), static_cast<int>(gid)};
+}
+#endif
+
 // The ACME storage tree, owned by server.user when we start as root so the manager can
 // still write renewals after the privilege drop, and a self-signed placeholder for every
 // certificate that does not exist yet so the listener can come up before the first order.
@@ -203,19 +215,8 @@ void Server::prepare_acme(const Config& cfg) {
 #ifdef AGENSIO_HAS_TLS
     const auto sites = acme::sites_of(cfg);
     if (sites.empty()) return;
-    int uid = -1, gid = -1;
-#ifndef _WIN32
-    if (!cfg_.user.empty() && ::geteuid() == 0) {
-        unsigned u = 0, g = 0;
-        const HostFacts facts = system_facts();
-        if (facts.user(cfg_.user, u, g)) {
-            if (!cfg_.group.empty()) facts.group(cfg_.group, g);
-            uid = static_cast<int>(u);
-            gid = static_cast<int>(g);
-        }
-    }
-#endif
-    acme::prepare_storage(cfg, sites, uid, gid);
+    const rootpath::Account to = account_after_drop(cfg_);
+    acme::prepare_storage(cfg, sites, to.uid, to.gid);
 #else
     (void)cfg;
 #endif
@@ -850,23 +851,23 @@ void Server::open_control() {
     // group when that is the only group, otherwise 0666: every connection is gated by its
     // peer credentials regardless, the file mode is the second line.
     const std::filesystem::path path = cfg_.control.socket;
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) throw std::runtime_error("control: cannot create " + path.parent_path().string() + ": " + ec.message());
-    ::chmod(path.parent_path().c_str(), 0755);
-    if (have_user && ::geteuid() == 0 && ::chown(path.parent_path().c_str(), uid, gid) != 0)
-        error_log_.warn("control: cannot chown " + path.parent_path().string());
+    std::string why;
+    const rootpath::Fd dir = rootpath::prepare_dir(path.parent_path(), account_after_drop(cfg_), 0755, why);
+    if (!dir) throw std::runtime_error("control: " + why);
+    if (!why.empty()) error_log_.warn("control: " + why);
     ::unlink(path.c_str());
     control_acceptor_ = std::make_unique<asio::local::stream_protocol::acceptor>(workers_[0]->ctx);
     control_acceptor_->open();
     control_acceptor_->bind(asio::local::stream_protocol::endpoint(path.string()));
     control_acceptor_->listen(64);
     const bool one_group = control_groups_.admins >= 0 && control_groups_.operators < 0 && control_groups_.viewers < 0;
+    // The folder is the account's, which could have put a link in the socket's place by now: neither call follows one.
     if (::geteuid() == 0) {
-        if (::chown(path.c_str(), have_user ? uid : 0, one_group ? static_cast<gid_t>(control_groups_.admins) : gid) != 0)
+        if (::lchown(path.c_str(), have_user ? uid : 0, one_group ? static_cast<gid_t>(control_groups_.admins) : gid) != 0)
             error_log_.warn("control: cannot chown " + path.string());
     }
-    ::chmod(path.c_str(), one_group ? 0660 : 0666);
+    if (::fchmodat(AT_FDCWD, path.c_str(), one_group ? 0660 : 0666, AT_SYMLINK_NOFOLLOW) != 0)
+        error_log_.warn("control: cannot set the mode of " + path.string() + ": " + std::strerror(errno));
     error_log_.info("control socket " + path.string() + (one_group ? " (0660, group " + cfg_.control.admins + ")" : " (0666, roles by peer credentials)"));
     std::cout << "  control socket " << path.string() << "\n";
 #else
@@ -2051,16 +2052,9 @@ void Server::run() {
 // privilege drop rewrites it.
 void Server::prepare_served_record() {
 #ifndef _WIN32
-    const std::filesystem::path dir = served_record(cfg_).parent_path();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    if (ec) return;  // said once by record_served
-    if (::geteuid() == 0 && !cfg_.user.empty()) {
-        unsigned uid = 0, gid = 0;
-        if (system_facts().user(cfg_.user, uid, gid) && ::chown(dir.c_str(), uid, gid) != 0)
-            error_log_.warn("cannot chown " + dir.string() + ": " + std::strerror(errno));
-    }
-    ::chmod(dir.c_str(), 0700);
+    std::string why;
+    (void)rootpath::prepare_dir(served_record(cfg_).parent_path(), account_after_drop(cfg_), 0700, why);
+    if (!why.empty() && ::geteuid() == 0) error_log_.error(why);  // started as anyone else, record_served says it once
 #endif
 }
 
@@ -2079,18 +2073,10 @@ void Server::prepare_uploads() {
     if (!cfg_.control.enabled) return;
 #ifndef _WIN32
     const std::string dir = provision::uploads_dir(cfg_);
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    if (ec) {
-        error_log_.warn("control: cannot create " + dir + " (" + ec.message() + "); uploads and installs from uploads are off");
-        return;
-    }
-    if (::geteuid() == 0 && !cfg_.user.empty()) {
-        unsigned uid = 0, gid = 0;
-        if (system_facts().user(cfg_.user, uid, gid) && ::chown(dir.c_str(), uid, gid) != 0)
-            error_log_.warn("control: cannot chown " + dir + ": " + std::strerror(errno));
-    }
-    ::chmod(dir.c_str(), 0700);
+    std::string why;
+    const rootpath::Fd made = rootpath::prepare_dir(dir, account_after_drop(cfg_), 0700, why);
+    if (!why.empty()) error_log_.error("control: " + why + (made ? "" : "; uploads and installs from uploads are off"));
+    if (!made) return;
     if (::access(dir.c_str(), W_OK) != 0 && ::geteuid() != 0) {
         error_log_.warn("control: " + dir + " is not writable; uploads are off");
         return;
@@ -3169,10 +3155,19 @@ bool Server::renew_certificate(std::string_view site, std::string& error, std::s
 
 void Server::write_pid_file() {
     if (cfg_.pid_file.empty()) return;
-    std::ofstream f(cfg_.pid_file, std::ios::trunc);
-    f << ::getpid() << "\n";
-    if (!f)  // a development run as a user cannot write /run: `agensio reload` will say so
-        error_log_.warn("cannot write pid file " + cfg_.pid_file + " (set server.pid_file to a writable path for `agensio reload`)");
+    const std::filesystem::path path = cfg_.pid_file;
+    const std::string text = std::to_string(::getpid()) + "\n";
+    std::string why;
+#ifdef _WIN32
+    std::ofstream f(path, std::ios::trunc);
+    const bool written = static_cast<bool>(f << text << std::flush);
+#else
+    const rootpath::Fd dir = rootpath::open_dir(path.parent_path(), false, why);
+    const rootpath::Fd file = dir ? rootpath::open_file(dir, path.filename().string(), O_WRONLY | O_CREAT | O_TRUNC, why) : rootpath::Fd();
+    const bool written = file && ::write(file.get(), text.data(), text.size()) == static_cast<ssize_t>(text.size());
+#endif
+    if (!written)  // a development run as a user cannot write /run: `agensio reload` will say so
+        error_log_.warn("cannot write pid file " + cfg_.pid_file + (why.empty() ? "" : ": " + why) + " (set server.pid_file to a writable path for `agensio reload`)");
 }
 
 void Server::remove_pid_file() noexcept {

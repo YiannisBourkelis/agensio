@@ -31,8 +31,8 @@ code's layout, named in the release check for the owner, as alpha.159's 64-strea
 never added to `release-check.sh` or `release.sh` (the owner's decisions of 2026-12-02 and 2026-12-03: the
 alpha tags are frequent), two checks run by hand. `scripts/tsan-check.sh`: the unit tests and the
 integration and reload suites against the ThreadSanitizer build, about ten minutes.
-`scripts/asan-root-check.sh`: the nine suites that need root (pools, provision, tasks, control, install,
-trash, files, site-user, protection) against the sanitizer build, each as root in its own container on a
+`scripts/asan-root-check.sh`: the ten suites that need root (pools, provision, tasks, control, install,
+trash, files, site-user, protection, start-links) against the sanitizer build, each as root in its own container on a
 copy of the tree, every report in a file; under a minute on a built tree, about five with the build. The
 list above runs the root suites on the release build only, and the helper's error output is `/dev/null`,
 so a sanitizer's report in it shows nowhere but in a file: the first such run found a use-after-free in
@@ -195,7 +195,7 @@ scripts/release-check.sh                   # the release workflow's build jobs o
 scripts/build-jobs.sh [BUILDS]             # the build jobs the scripts above and below start: a core each, or a free gigabyte each when that is less
 scripts/arch-check.sh                      # its arch row alone: the package from the working tree as the release job builds it
 scripts/tsan-check.sh                      # by hand, not part of the release check: unit, integration and reload under ThreadSanitizer (docker, ~10 min)
-scripts/asan-root-check.sh                 # by hand, not part of the release check: the nine root suites against the sanitizer build, reports in files (docker, ~1 min once built)
+scripts/asan-root-check.sh                 # by hand, not part of the release check: the ten root suites against the sanitizer build, reports in files (docker, ~1 min once built)
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
@@ -2147,6 +2147,16 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    `tests/integration.sh` holds the three static cases with one worker, the unit test
    `test_files_never_wait` the rest. A/B `ab-20261202-233332.md`: 0.990 to 1.011, the plain 10 MB
    stream, sent from such a descriptor, 0.995 (its baseline, HEAD against itself: `ab-20261202-230627.md`).
+
+9. **Root follows no link that another account could have put there** (2026-12-28, alpha.174, found while
+   finishing the stop's fix; `docs/security-findings.md` L6). `/var/lib/agensio` and `/run/agensio` are the
+   server's own account's, and at every start root made, `chown`ed and wrote below them by path: a link planted
+   there gave away what it named. Rule: what root opens, makes, changes or writes in a folder that an account can
+   change goes through `services/root_paths.hpp` (`open_dir`, `prepare_dir`, `open_file`, and `write_file_atomic`
+   with its `below`): the path walked by descriptor, a link followed only in a folder root alone can change, a file
+   a regular one with one name, owner and mode set on the descriptor. Where only a path will do (the control
+   socket), `lchown` and `fchmodat(AT_SYMLINK_NOFOLLOW)`. What can wait for the privilege drop is done after it, as
+   the account. `tests/start-links.sh` (root devbox) plants a link at every such place of a start.
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

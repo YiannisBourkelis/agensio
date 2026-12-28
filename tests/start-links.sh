@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# What root does at a start in folders the server's own account can change (docs/security-findings.md L6), as root in
+# the devbox: agensio starts as root and prepares uploads/, .server/, the certificates and the control socket's folder
+# for its account, below <state_dir>, which is that account's. Whoever holds the account can put a link there, and
+# root must not follow it: what the link names keeps its owner, its mode and its bytes. A link in a folder that only
+# root can change is the administrator's and is followed.
+#   docker run --rm --init --user root -v "$PWD:$PWD" -w "$PWD" agensio-devbox tests/start-links.sh build/agensio
+set -uo pipefail
+BIN=$(readlink -f "${1:-build/agensio}")
+[ "$(id -u)" = 0 ] || { echo "start-links: needs root; skipped"; exit 0; }
+B=$(mktemp -d /tmp/agensio-start-links.XXXXXX); chmod 755 "$B"
+pass=0; fail=0; pid=
+check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
+cleanup() { [ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$B"; }
+trap cleanup EXIT
+id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
+as() { setpriv --reuid=agensio --regid=agensio --clear-groups "$@"; }
+
+# A tree of its own for each row: the packages' layout (state/ the account's, 0751), and the files a link will name.
+fresh() {
+  T=$B/$1; mkdir -p "$T/www" "$T/state" "$T/victim"; echo hi > "$T/www/index.html"
+  chown agensio:agensio "$T/state"; chmod 751 "$T/state"
+  echo "root's" > "$T/victim/file"; chmod 600 "$T/victim/file"
+  SITE=$T/state/acme/a.example.com
+}
+conf() {  # conf [LINE...]: more lines of [server]; STATE, SOCKET and STORAGE replace the usual places
+  { echo '[server]'; echo 'workers = 1'; echo 'user = "agensio"'; echo "state_dir = \"${STATE:-$T/state}\""
+    echo "acme = { email = \"a@example.com\", directory = \"https://127.0.0.1:1/dir\"${STORAGE:+, storage = \"$STORAGE\"} }"
+    printf '%s\n' "$@"
+    printf '[log]\naccess = "off"\n[control]\nsocket = "%s"\nprovision = false\n' "${SOCKET:-$T/run/control.sock}"
+    printf '[[site]]\nserver_name = ["a.example.com"]\nlisten = ["127.0.0.1:18443"]\nroot = "%s/www"\ntls = "auto"\n' "$T"; } > "$T/agensio.toml"
+}
+# Starts it, asks one page and stops it: the answer's status, or "ended" when the start was refused.
+run() {
+  "$BIN" -c "$T/agensio.toml" > "$T/log" 2>&1 & pid=$!
+  local code=000
+  for _ in $(seq 1 100); do
+    kill -0 "$pid" 2>/dev/null || { code=ended; break; }
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 --resolve a.example.com:18443:127.0.0.1 https://a.example.com:18443/); [ "$code" = 000 ] || break
+    sleep 0.05
+  done
+  SOCKET_IS=$(stat -c '%U %a' "${SOCKET:-$T/run/control.sock}" 2>/dev/null)
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=
+  echo "$code"
+}
+own() { stat -c '%U %a' "$@" 2>&1 | paste -sd'|'; }
+victim() { own "$T/victim" "$T/victim/file"; echo "$(cat "$T/victim/file") $(ls "$T/victim" | paste -sd' ')"; }
+same="$(printf "root 755|root 600\nroot's file")"
+says() { grep -qF -- "$1" "$T/log" && echo said || echo "not said: $(tail -3 "$T/log" | tr '\n' ' ')"; }
+link="a symbolic link or not a directory"
+
+fresh plain; conf "pid_file = \"$T/agensio.pid\""
+run > "$T/code"
+check "a first start: every folder and file the account's own, as private as before" \
+  "200 agensio 700|agensio 700|agensio 700|agensio 700|agensio 600|agensio 644|agensio 755 agensio 666" \
+  "$(cat "$T/code") $(own "$T/state/uploads" "$T/state/.server" "$T/state/acme" "$SITE" "$SITE/key.pem" "$SITE/fullchain.pem" "$T/run") $SOCKET_IS"
+
+fresh leftovers; conf; mkdir -p "$T/state/uploads" "$T/state/.server"; run > /dev/null
+chown -R root:root "$T/state/acme" "$T/state/uploads" "$T/state/.server"; chmod 755 "$T/state/uploads"
+check "what an earlier run as root left there is given to the account, as before" "200 agensio 700|agensio 700|agensio 700|agensio 700|agensio 600|agensio 644" \
+  "$(run) $(own "$T/state/uploads" "$T/state/.server" "$T/state/acme" "$SITE" "$SITE/key.pem" "$SITE/fullchain.pem")"
+
+fresh adminlink; mv "$T/state" "$T/disk"; ln -s "$T/disk" "$T/state"; mkdir "$T/certs-disk"; ln -s "$T/certs-disk" "$T/certs"
+STORAGE=$T/certs conf
+check "a link in a folder only root can change is the administrator's: followed" "200 agensio 700|agensio 700|agensio 600" \
+  "$(run) $(own "$T/disk/uploads" "$T/certs-disk" "$T/certs-disk/a.example.com/key.pem")"
+
+for d in uploads .server; do
+  fresh "link$d"; conf; as ln -s "$T/victim" "$T/state/$d"; code=$(run)
+  check "a link in place of $d/: what it names keeps its owner and mode, the server says so and serves" "200 $same said" \
+    "$code $(victim) $(says "$T/state/$d: $link")"
+done
+
+fresh linkacme; conf; as ln -s "$T/victim" "$T/state/acme"; code=$(run)
+check "a link in place of the certificates' folder: refused, nothing changed behind it" "ended $same said" "$code $(victim) $(says "$T/state/acme: $link")"
+
+fresh linksite; conf; as mkdir "$T/state/acme"; as ln -s "$T/victim" "$SITE"; code=$(run)
+check "a link in place of a site's certificate folder: refused, nothing changed behind it" "ended $same said" "$code $(victim) $(says "$SITE: $link")"
+
+for f in key.pem fullchain.pem; do
+  fresh "link$f"; conf; run > /dev/null; as ln -sf "$T/victim/file" "$SITE/$f"; code=$(run)
+  check "a link in place of $f: refused, the file it names unchanged" "ended $same said" "$code $(victim) $(says "$SITE/$f: ")"
+  fresh "hard$f"; conf; run > /dev/null; ln -f "$T/victim/file" "$SITE/$f"; code=$(run)
+  check "a second name of a file of root's in place of $f: refused, the file unchanged" "ended $same said" "$code $(victim) $(says "$SITE/$f: ")"
+done
+
+fresh linktmp; conf; as mkdir -p "$SITE"; as ln -s "$T/victim/file" "$SITE/key.pem.tmp"; as ln -s "$T/victim/file" "$SITE/fullchain.pem.tmp"; code=$(run)
+check "links where the first certificate's temporary files were written: nothing written through them" "200 $same" "$code $(victim)"
+
+fresh linkkey; conf; run > /dev/null; as ln -sf "$T/victim/file" "$T/state/acme/account.key"; code=$(run)
+check "a link in place of the ACME account's key: refused, the file it names unchanged" "ended $same said" "$code $(victim) $(says "$T/state/acme/account.key: ")"
+
+fresh linkrun; SOCKET=$T/state/run/control.sock; conf; as ln -s "$T/victim" "$T/state/run"; code=$(run); SOCKET=
+check "a link in place of the control socket's folder: refused, nothing changed behind it" "ended $same said" "$code $(victim) $(says "$T/state/run: $link")"
+
+fresh linkpid; conf "pid_file = \"$T/state/agensio.pid\""; as ln -s "$T/victim/file" "$T/state/agensio.pid"; code=$(run)
+check "a link in place of a pid file in the account's folder: nothing written through it, the server says so and serves" "200 $same said" \
+  "$code $(victim) $(says "cannot write pid file $T/state/agensio.pid")"
+
+fresh pid; conf "pid_file = \"$T/state/agensio.pid\""
+"$BIN" -c "$T/agensio.toml" > "$T/log" 2>&1 & pid=$!
+for _ in $(seq 1 100); do [ -s "$T/state/agensio.pid" ] && break; sleep 0.05; done
+check "a pid file in the account's folder is written as before" "$pid 644" "$(cat "$T/state/agensio.pid") $(stat -c %a "$T/state/agensio.pid")"
+kill "$pid"; wait "$pid" 2>/dev/null; pid=
+
+echo "start-links: $pass passed, $fail failed"
+[ "$fail" = 0 ]

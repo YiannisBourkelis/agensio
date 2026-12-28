@@ -345,8 +345,9 @@ bool File::read_all(void* buf, std::size_t len) const noexcept {
 }
 
 
-std::string write_file_atomic(const std::string& path, std::string_view text, unsigned mode) {
+std::string write_file_atomic(const std::string& path, std::string_view text, unsigned mode, int below) {
 #ifdef _WIN32
+    (void)below;
     // Not a host whose root loads these files; whole or not at all still holds for the reader.
     (void)mode;
     const std::string tmp = path + ".agensio-tmp";
@@ -371,18 +372,19 @@ std::string write_file_atomic(const std::string& path, std::string_view text, un
     // Beside the target, so the rename stays on one filesystem and is atomic; hidden; created with
     // O_EXCL and O_NOFOLLOW, so nothing that already stands at the name (a planted link) is written
     // through; the mode set with fchmod, whatever the umask took from it.
+    const int from = below < 0 ? AT_FDCWD : below;
     std::string tmp;
     int fd = -1;
     for (unsigned n = 0; n < 100 && fd < 0; ++n) {
         tmp = dir + "/." + base + ".agensio-" + std::to_string(::getpid()) + "-" + std::to_string(n);
-        fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, static_cast<mode_t>(mode & 07777));
+        fd = ::openat(from, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, static_cast<mode_t>(mode & 07777));
         if (fd < 0 && errno != EEXIST) return "cannot write " + path + ": " + std::strerror(errno);
     }
     if (fd < 0) return "cannot write " + path + ": no free temporary name beside it";
     auto fail = [&](const char* step) {
         const std::string why = "cannot write " + path + ": " + step + ": " + std::strerror(errno);
         if (fd >= 0) ::close(fd);
-        ::unlink(tmp.c_str());
+        ::unlinkat(from, tmp.c_str(), 0);
         return why;
     };
     if (::fchmod(fd, static_cast<mode_t>(mode & 07777)) != 0) return fail("chmod");
@@ -398,9 +400,9 @@ std::string write_file_atomic(const std::string& path, std::string_view text, un
     const int closed = ::close(fd);
     fd = -1;
     if (closed != 0) return fail("close");
-    if (::rename(tmp.c_str(), path.c_str()) != 0) return fail("rename");
+    if (::renameat(from, tmp.c_str(), from, path.c_str()) != 0) return fail("rename");
     // The directory entry too, so the new file is the one found after a crash.
-    if (const int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); d >= 0) {
+    if (const int d = ::openat(from, dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); d >= 0) {
         ::fsync(d);
         ::close(d);
     }

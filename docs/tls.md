@@ -108,6 +108,8 @@ Everything lives under `[server] acme.storage`, `<state_dir>/acme` by default
 (`/var/lib/agensio/acme`): `account.key`, then per certificate a directory named after the
 site's first name with `key.pem` (0600) and `fullchain.pem`. Started as root with
 `server.user`, the tree is given to that account, so renewals work after the privilege drop.
+To keep them on another disk, set `storage` to the folder there: a link in place of `acme`, of a
+site's directory or of a file in it refuses the start ([configuration.md](configuration.md) 11).
 The storage is all there is to back up: restored on another host, renewals continue without a
 new account or order. Deleting a site's directory orders a new certificate at the next start.
 

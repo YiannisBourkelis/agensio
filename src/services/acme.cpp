@@ -34,7 +34,9 @@
 
 #include "core/host.hpp"
 #include "core/openssl_compat.hpp"
+#include "file.hpp"
 #include "services/json.hpp"
+#include "services/root_paths.hpp"
 #include "services/timed_io.hpp"
 
 namespace agensio {
@@ -717,36 +719,36 @@ std::vector<AcmeSite> sites_of(const Config& cfg) {
 
 void prepare_storage(const Config& cfg, const std::vector<AcmeSite>& sites, int uid, int gid) {
     if (sites.empty()) return;
-    auto own = [&](const fs::path& p) {
-        if (uid >= 0 && ::chown(p.c_str(), static_cast<uid_t>(uid), static_cast<gid_t>(gid)) != 0)
-            throw std::runtime_error("acme: cannot chown " + p.string() + ": " + std::strerror(errno));
+    std::string why;
+    const auto folder = [&](const fs::path& path) {
+        rootpath::Fd dir = rootpath::prepare_dir(path, {uid, gid}, 0700, why);
+        if (!why.empty()) throw std::runtime_error("acme: " + why);
+        return dir;
     };
-    std::error_code ec;
+    // A file of the folder given to the account; false when there is none.
+    const auto own = [&](const rootpath::Fd& dir, const fs::path& path) {
+        const rootpath::Fd file = rootpath::open_file(dir, path.filename().string(), O_RDONLY, why);
+        if (file && uid >= 0 && ::fchown(file.get(), static_cast<uid_t>(uid), static_cast<gid_t>(gid)) != 0) why = std::strerror(errno);
+        if (!why.empty()) throw std::runtime_error("acme: " + path.string() + ": " + why);
+        return static_cast<bool>(file);
+    };
     const fs::path storage = cfg.acme.storage;
-    fs::create_directories(storage, ec);
-    if (ec) throw std::runtime_error("acme: cannot create " + storage.string() + ": " + ec.message());
-    ::chmod(storage.c_str(), 0700);
-    own(storage);
+    const rootpath::Fd top = folder(storage);
     for (const auto& site : sites) {
-        fs::create_directories(site.dir, ec);
-        if (ec) throw std::runtime_error("acme: cannot create " + site.dir.string() + ": " + ec.message());
-        ::chmod(site.dir.c_str(), 0700);
-        if (!fs::is_regular_file(site.cert) || !fs::is_regular_file(site.key)) {
-            Pkey key = generate_key();
-            const std::string pem = key ? key_to_pem(key.get()) : std::string();
-            const std::string cert = key ? placeholder_pem(key.get(), site.names) : std::string();
-            std::string error;
-            if (pem.empty() || cert.empty() || !write_file(site.key, pem, 0600, error) ||
-                !write_file(site.cert, cert, 0644, error))
-                throw std::runtime_error("acme: placeholder certificate for " + site.names.front() + ": " +
-                                         (error.empty() ? ssl_error() : error));
-        }
-        own(site.dir);
-        own(site.key);
-        own(site.cert);
+        const rootpath::Fd dir = folder(site.dir);
+        const bool have_key = own(dir, site.key), have_cert = own(dir, site.cert);
+        if (have_key && have_cert) continue;
+        Pkey key = generate_key();
+        const std::string pem = key ? key_to_pem(key.get()) : std::string();
+        const std::string cert = key ? placeholder_pem(key.get(), site.names) : std::string();
+        if (pem.empty() || cert.empty()) why = ssl_error();
+        if (why.empty()) why = write_file_atomic(site.key.filename().string(), pem, 0600, dir.get());
+        if (why.empty()) why = write_file_atomic(site.cert.filename().string(), cert, 0644, dir.get());
+        if (!why.empty()) throw std::runtime_error("acme: placeholder certificate for " + site.names.front() + " in " + site.dir.string() + ": " + why);
+        own(dir, site.key);
+        own(dir, site.cert);
     }
-    const fs::path account = storage / "account.key";
-    if (fs::is_regular_file(account)) own(account);
+    own(top, storage / "account.key");
 }
 
 bool renewal_due(Clock::time_point not_before, Clock::time_point not_after, Clock::time_point now) noexcept {

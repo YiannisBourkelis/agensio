@@ -49,6 +49,7 @@
 #include "services/log_retention.hpp"
 #include "services/tree.hpp"
 #include "services/pools.hpp"
+#include "services/root_paths.hpp"
 #include "services/dotenv.hpp"
 #include "services/sitebinary.hpp"
 #include "services/tasks.hpp"
@@ -584,9 +585,11 @@ json::Value app_install(const json::Value& req, const Config& cfg, int helper_fd
         }
     int upload_fd = -1;
     if (!upload.empty()) {
-        const std::string path = provision::uploads_dir(cfg) + "/" + upload;
-        upload_fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (upload_fd < 0) return reply.set("ok", false).set("error", "upload " + upload + ": " + std::strerror(errno));
+        // Root opens it, in a folder of the server's account: neither the folder nor the file may be a link.
+        const rootpath::Fd dir = rootpath::open_dir(provision::uploads_dir(cfg), false, why);
+        rootpath::Fd file = dir ? rootpath::open_file(dir, upload, O_RDONLY, why) : rootpath::Fd();
+        if (!file) return reply.set("ok", false).set("error", "upload " + upload + ": " + (why.empty() ? std::strerror(ENOENT) : why));
+        upload_fd = file.release();
     }
     // The site's PHP as its own php-fpm runs it (docs/design-php-versions.md 7), asked here as root before
     // the child drops to the account: the version from the helper's own discovery, never a caller's path.

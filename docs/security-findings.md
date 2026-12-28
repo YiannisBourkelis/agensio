@@ -24,10 +24,10 @@ protections of the control plane, row by row. Details of each entry here are in 
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
-| L | Root led by what an account can change | 5 | Below a directory an account owns, root walks without following links and changes by descriptor |
+| L | Root led by what an account can change | 6 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`) |
 | M | The control plane does more than was agreed | 10 | What waits for a person's code is decided by what the change can do, not by what the request says of itself |
 
-112 in all.
+113 in all.
 
 ## What they have in common
 
@@ -81,7 +81,7 @@ A dash in the lists below means the changelog does not say.
 | I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
-| L | `tests/pools.sh`, `tests/provision.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
+| L | `tests/start-links.sh` (a link at every place root prepares at a start), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
 | M | `tests/control.sh`, `tests/files.sh` | |
 
 What would close the most, in this order. These are proposals; nothing of them is built or decided. (The first one of
@@ -265,6 +265,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | L3 | alpha.152 | At a reload, root changed the owner of a folder behind a link that a site's account had put there | reading |
 | L4 | alpha.156 | A site could be given the server's own account | test server |
 | L5 | alpha.156 | A site without an account ran its tasks as the server's | test server |
+| L6 | alpha.174 | Somebody who already had the server's own account could become root: at a start, root changed the owner of what a link in that account's folders named, or wrote through it | while working |
 
 ### M. The control plane does more than was agreed
 

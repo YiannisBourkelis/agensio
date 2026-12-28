@@ -96,6 +96,15 @@ su -s /bin/sh web1 -c "rm $T/state/web1/php && mv $T/state/web1/php.real $T/stat
 rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools-link.out 2>&1 || rc=$?
 check "the links gone: tmp/ is made again as the account's, with the server's group and the set-gid bit" \
   "$(stat -c '%U %G %a' $T/state/web1/php/one/tmp) $rc $(grep -c "created $T/state/web1/php/one/tmp" $T/pools-link.out)" "web1 agensio 2750 0 1"
+# The folder above is the server's own account's (the packages' layout), so what stands there is that account's
+# choice (docs/security-findings.md L6). Before 0.1.0-alpha.174 a link in place of web1/ had root make php/ and
+# the site's directories in the folder it names.
+chown agensio:agensio $T/state; chmod 751 $T/state
+su -s /bin/sh agensio -c "mv $T/state/web1 $T/state/web1.real && ln -s $T/victim $T/state/web1"
+rc=0; "$BIN" pools -c $T/agensio.toml > $T/pools-link.out 2>&1 || rc=$?
+check "a link in place of the account's own folder, put there by the server's account: nothing is created behind it, that site's pool alone is refused" \
+  "$(ls -A $T/victim | wc -l) $(stat -c '%U %G %a' $T/victim) $rc $(grep -c 'state/web1 is a symbolic link or not a directory.*site one.s pool is not written' $T/pools-link.out) $(grep -c 'site two' $T/pools-link.out)" "0 root root 755 1 1 0"
+su -s /bin/sh agensio -c "rm $T/state/web1 && mv $T/state/web1.real $T/state/web1"
 $FPM -y $T/fpm.conf -D
 for i in $(seq 1 50); do [ -S $S1 ] && [ -S $S2 ] && break; sleep 0.1; done
 check "sockets owned by the user, group agensio, 0660" "$(stat -c '%U %G %a' $S1)" "web1 agensio 660"
