@@ -1748,8 +1748,9 @@ import os, socket, ssl, sys, time
 root = sys.argv[1]
 INDEX = os.path.getsize(root + "/bench/www/index.html"); CSS = os.path.getsize(root + "/bench/www/style.css")
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+rest = {}  # what came behind an answer: under load two answers arrive in one read
 def read_response(conn):
-    data = b""
+    data = rest.pop(conn, b"")
     while b"\r\n\r\n" not in data:
         chunk = conn.recv(65536)
         if not chunk: return None, b""
@@ -1757,7 +1758,8 @@ def read_response(conn):
     head, body = data.split(b"\r\n\r\n", 1)
     length = int([l for l in head.decode().split("\r\n") if l.lower().startswith("content-length")][0].split(":")[1])
     while len(body) < length: body += conn.recv(65536)
-    return head.split(b"\r\n")[0].decode(), body
+    rest[conn] = body[length:]
+    return head.split(b"\r\n")[0].decode(), body[:length]
 def plain(): return socket.create_connection(("127.0.0.1", 8080))
 def tls(): return ctx.wrap_socket(socket.create_connection(("127.0.0.1", 8443)), server_hostname="localhost")
 out = []
@@ -1770,7 +1772,7 @@ for name, connect in (("plain", plain), ("tls", tls)):
         c.sendall(req[:i]); time.sleep(0.02); c.sendall(req[i:])
         status, body = read_response(c)
         c.close()
-        if status != "HTTP/1.1 200 OK" or len(body) != INDEX: bad.append(i)
+        if status != "HTTP/1.1 200 OK" or len(body) != INDEX or rest[c]: bad.append(i)
     out.append("%s-splits=%s" % (name, "ok" if not bad else "bad@%s" % bad[:5]))
 # B: 240 requests down one keep-alive connection, varied method, path length and headers.
 c = plain(); c.settimeout(5); wrong = 0
