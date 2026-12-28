@@ -675,6 +675,9 @@ void UpstreamRequest::on_slot(UpstreamConnectionPtr conn) {
         phase_ = Phase::sending;
         send_on_kept();
     } else {
+        // Said here, not left to connect(), which CGI has of its own: the place is taken, and a start that fails
+        // gives it back (fail()). Before 0.1.0-alpha.175 a script the system refused a process kept it for good.
+        phase_ = Phase::connecting;
         connect();
     }
 }

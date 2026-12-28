@@ -90,6 +90,8 @@ if [ "$(uname -s)" = Linux ]; then
     python3 tests/tls-renegotiation.py "$BIN"
   run leftover-bytes "what an application sends beyond its answer (a wrong length, a body behind a HEAD's answer, an empty line) or as it closes is nobody's answer, on a kept connection over TCP, TLS and FastCGI and in the shared pool, and a request that moves to a list's next application is answered (tests/leftover-bytes.py)" \
     python3 tests/leftover-bytes.py "$BIN"
+  run cgi-start-fails "CGI scripts whose process the system refuses to start (no more processes, no free descriptor): each a 502 that gives its place back, so the scripts answer as soon as they may start again, and those that waited behind slow ones get theirs at once" \
+    python3 tests/cgi-start-fails.py "$BIN"
   run last-answer "the last answer of an HTTP/1.1 connection reaches a client that sends on: a 413, declared or on its way, a 405 whose body passes the limit after it, a 431, 400 and 501, the last of max_requests_per_connection, over plain HTTP and TLS, and 60 curl uploads each; what comes behind it is no request; the connection closed at once for a client that is done, after 5 s without a byte, after 30 s in all (tests/last-answer.py)" \
     python3 tests/last-answer.py "$BIN"
   run tls-small-records "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout, a client leaving a TLS origin's slow answer, a request head and a tunnel's bytes in one-byte records, bytes behind a GOAWAY, 1 GB through a plain tunnel each way and a flood of TLS key updates leave the server up (tests/tls-small-records.py)" \

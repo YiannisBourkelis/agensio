@@ -11,6 +11,13 @@
   package's own unit allows 1,048,576 files, so a server installed from it does not come to this; one started by hand or
   in a container with a limit of 1,024 can, with some 1,300 visitors at once. RFC 9110 15.6.4 (`503` is for a temporary
   overload) and 15.5.5 (`404` says there is no such file). Nothing to configure.
+- **CGI scripts answer again once the system lets them start.** A worker runs at most `cgi.max_connections` scripts at once,
+  8 by default. When the system refused to start one, because the server's account or its unit may have no more processes
+  or because no file descriptor was free, the visitor got a `502`, as they should, but the place of that script was never
+  given back. After eight such refusals in a worker every CGI request there was a `503`, until agensio was restarted, even
+  with the system long fine again. Now a start that fails gives its place back, and the requests that wait for one get
+  theirs at once. Only sites with a `handler = "cgi"` location had this; PHP and proxied applications gave their places
+  back already. Nothing to configure.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

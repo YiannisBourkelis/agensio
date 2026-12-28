@@ -3423,6 +3423,11 @@ the script writes it, for an event stream or a long report (section 20). A pool'
 of them, and before 0.1.0-alpha.142 they loaded and did nothing. Every other descriptor of the
 server is closed in the child. Not a fast path: a process per request is what CGI is.
 
+A script the system does not start, because the server's account or its unit may have no more processes (`TasksMax`,
+`ulimit -u`) or no file descriptor is free, is a `502` with the system's reason in the error log, and its place goes to the
+next request (before 0.1.0-alpha.175 the place was lost, and after `max_connections` of them every script of that worker
+was a `503` until a restart).
+
 The body is written to the script before its output is read, as Apache's mod_cgi does, through one
 socket that holds a few hundred kilobytes (about 200 KB each way on Linux). A script that reads its
 whole body before it writes is answered whatever the sizes. One that answers without reading its
