@@ -24,6 +24,15 @@
   ran out: the server stopped, with every site on it. Only a `queue_depth` raised to many thousands had this (9,000
   waiting did it, 6,000 did not); the defaults are 1,024 for a proxied application, 64 for PHP and 32 for CGI. Now at most
   32 such steps run inside one another, as for everything else that finishes at once. Nothing to configure.
+- **The request behind a refused upload is answered at once, and in its order.** Over HTTP/1.1 a visitor's program keeps its
+  connection and sends one request behind the other. When the site had answered an upload without reading it (a redirect, a
+  password, an address rule, a file that takes no upload), the server read what was left of the upload, and a next request
+  that came together with its last bytes was put aside and forgotten: no answer before the program sent something more, and
+  the connection closed after `idle_timeout`. A request sent after it was read first, and one that came in two parts could
+  get a `400` though nothing was wrong with it. Counted with an ordinary client, Python's own, and the server on one
+  machine: behind uploads of 2 MB to a redirected address three of four next requests were lost, behind those of 20 KB one
+  in 400. Every version had this; HTTP/2 and HTTP/3 did not. RFC 9112 9.3 (the server reads the whole body or closes the
+  connection) and 9.3.2 (answers in the order of the requests). Nothing to configure.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

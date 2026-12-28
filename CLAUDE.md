@@ -543,7 +543,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   mid-stream for chunked; `server.body_timeout` (60 s) bounds the wait between reads;
   `Expect: 100-continue` is answered on the first read, or with `Connection: close` when
   the handler answers without reading. A body the handler did not read is drained after
-  the response so keep-alive and pipelining survive. A body refused on its way (over the limit without a
+  the response so keep-alive and pipelining survive; what lay behind it in its last read is the next
+  request, whoever read the body (`Http1Connection::take_next`, alpha.175, RFC 9112 9.3.2;
+  `tests/next-request.py`). A body refused on its way (over the limit without a
   length) ends the exchange with the application first and is answered after, over every protocol
   (alpha.174; `tests/upload-over-limit.py`): answered first, the exchange's failure became a 502 and the
   application's fault. After the last answer of a connection whose client may still be sending the close is in

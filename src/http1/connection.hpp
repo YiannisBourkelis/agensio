@@ -248,17 +248,6 @@ public:
         }
         stream_->reset();
         compact();
-        // Bytes of a pipelined next request that arrived together with the body go back to
-        // the head buffer, which now has room (the body was only read after in_ was drained).
-        if (bpos_ < blen_) {
-            // Never into the part of in_ a read that is out was given (from read_at_ on).
-            const std::size_t end = read_pending_ ? std::min(read_at_, in_.size()) : in_.size();
-            const std::size_t n = end > in_len_ ? std::min(blen_ - bpos_, end - in_len_) : 0;
-            std::memcpy(in_.data() + in_len_, body_buf_.data() + bpos_, n);
-            in_len_ += n;
-            bpos_ += n;
-            if (bpos_ == blen_) bpos_ = blen_ = 0;
-        }
         if (!keep_alive) {
             if (client_done) close();
             else linger();
@@ -268,7 +257,23 @@ public:
             drain();
             return;
         }
+        take_next();
         after_response();
+    }
+
+    // Once a body has been read to its end, by its handler or by drain(): bytes that came with it belong to the
+    // next request and go to the head buffer, which has room (the body was only read after in_ was drained).
+    // Before 0.1.0-alpha.175 not after drain(): the request behind an unread body stayed in body_buf_, got no
+    // answer until more came, and what came was read before it (RFC 9112 9.3.2: answers in the requests' order).
+    void take_next() noexcept {
+        if (bpos_ >= blen_) return;
+        // Never into the part of in_ a read that is out was given (from read_at_ on).
+        const std::size_t end = read_pending_ ? std::min(read_at_, in_.size()) : in_.size();
+        const std::size_t n = end > in_len_ ? std::min(blen_ - bpos_, end - in_len_) : 0;
+        std::memcpy(in_.data() + in_len_, body_buf_.data() + bpos_, n);
+        in_len_ += n;
+        bpos_ += n;
+        if (bpos_ == blen_) bpos_ = blen_ = 0;
     }
 
     void close() {
@@ -1349,6 +1354,7 @@ private:
             if (ec) return;  // read_body ended the connection
             if (n == 0 && !self->body_pending_) {
                 self->compact();
+                self->take_next();
                 self->after_response();
                 return;
             }

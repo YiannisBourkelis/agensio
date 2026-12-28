@@ -94,6 +94,8 @@ if [ "$(uname -s)" = Linux ]; then
     python3 tests/cgi-start-fails.py "$BIN"
   run long-queue "a thousand requests waiting for one place, at a proxied application and at a CGI script, none of which can be started (no free descriptor): each is a 502 and the server lives, its threads on stacks of 512 KB" \
     python3 tests/long-queue.py "$BIN"
+  run next-request "HTTP/1.1 requests right behind an upload that is answered before it is read (a redirect, a password, an address rule, a 405) or read whole, with a length, in chunks and with trailers: each answered once and in order, also one cut in two, 400 in one write, one with Connection: close, and those of Python's http.client; over HTTP and TLS (tests/next-request.py)" \
+    python3 tests/next-request.py "$BIN"
   run last-answer "the last answer of an HTTP/1.1 connection reaches a client that sends on: a 413, declared or on its way, a 405 whose body passes the limit after it, a 431, 400 and 501, the last of max_requests_per_connection, over plain HTTP and TLS, and 60 curl uploads each; what comes behind it is no request; the connection closed at once for a client that is done, after 5 s without a byte, after 30 s in all (tests/last-answer.py)" \
     python3 tests/last-answer.py "$BIN"
   run tls-small-records "a request body (drained, or read by a script) and an origin's answer (buffered, streamed) of 200,000 one-byte TLS records arrive whole, a tunnel to a TLS origin ended by tunnel_timeout, a client leaving a TLS origin's slow answer, a request head and a tunnel's bytes in one-byte records, bytes behind a GOAWAY, 1 GB through a plain tunnel each way and a flood of TLS key updates leave the server up (tests/tls-small-records.py)" \
