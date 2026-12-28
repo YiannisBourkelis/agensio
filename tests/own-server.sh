@@ -56,6 +56,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-body-credit.py "$BIN"
       run h3-content-length "h3 content-length against the DATA frames: more or fewer bytes than declared reset with H3_MESSAGE_ERROR and nothing of them parsed by the origin, buffered or streamed, nor of one found so, or cancelled, while its password is verified; the declared length in two frames, and a body without one, answered" \
         python3 tests/h3-content-length.py "$BIN"
+      run h3-unknown-frames "h3 frames of an unknown type (RFC 9114 9, 7.2.8), empty to 20,000 bytes, in front of a request, among and behind its DATA frames, around trailers and on the control stream: passed over, the request answered and none of their bytes at the application (CVE-2026-95101); the two Cloudflare's quiche sends first; HTTP/2's PRIORITY, PING, WINDOW_UPDATE and CONTINUATION refused with H3_FRAME_UNEXPECTED (tests/h3-unknown-frames.py)" \
+        python3 tests/h3-unknown-frames.py "$BIN"
       run h3-field-sections "h3 field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
         python3 tests/h3-field-sections.py "$BIN"
       run h3-quick-reloads "HTTP/3 taken from a listener by one reload and given back by the next while its workers are busy: each worker still gets the packets that name it; two listeners of one port, one within the other, without SO_REUSEPORT; no other program can open the server's UDP port, at the start and after each reload; a connection a password's verification keeps past its socket uses nothing of it (tests/h3-quick-reloads.py)" \

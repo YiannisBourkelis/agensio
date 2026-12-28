@@ -40,6 +40,15 @@
   passed on over HTTP/1.1, and a field an application names in `Connection` was passed on over every protocol. `Upgrade`
   still goes on where it is the answer's meaning: a `101`, as every WebSocket has, and a `426`. A visitor's request with two
   `Connection` lines has both read now, not the first alone. Nothing to configure. Asked with Caddy's CVE-2026-55458.
+- **HTTP/3 requests of programs built on Cloudflare's quiche are answered.** An HTTP/3 client may send frames of a type nobody
+  has defined, which a server passes over; some do it on purpose, so that servers keep to that. quiche sends two in front of
+  its first request, the first of them empty, and agensio read nothing more of a request behind an empty one: it was never
+  answered, while the next request on the same connection was. Now an empty frame is passed over as any other. On the
+  control stream one held back what stood behind it until the client's next packet; it does no more. And four frame types of
+  HTTP/2 that HTTP/3 has not (`PRIORITY`, `PING`, `WINDOW_UPDATE`, `CONTINUATION`) close the connection with
+  `H3_FRAME_UNEXPECTED`; they were passed over. RFC 9114 9 and 7.2.8. Every version with HTTP/3 had this; HTTP/2 has no such
+  fault. Nothing to configure. Found asking nginx's CVE-2026-95101 (a part of an unknown frame taken as the request's body),
+  which agensio does not have.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

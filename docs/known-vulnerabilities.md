@@ -35,8 +35,8 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | h2o | 46 | 12 | 4 | 0 | 8 | 22 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
-| nginx | 84 | 16 | 0 | 0 | 8 | 60 |
-| **All** | 536 | 62 | 10 | 0 | 27 | 437 |
+| nginx | 84 | 17 | 0 | 0 | 8 | 59 |
+| **All** | 536 | 63 | 10 | 0 | 27 | 436 |
 
 ## The outside tools, every run
 
@@ -148,7 +148,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-10-23 | h2o | [GHSA-vfqv-hhqf-j7xr](https://github.com/h2o/h2o/security/advisories/GHSA-vfqv-hhqf-j7xr) Potential heap overflow in H2O's bundled Brotli encoder | medium | not checked |  |  |
 | 2026-10-14 | nginx | [CVE-2026-97629](https://www.cve.org/CVERecord?id=CVE-2026-97629) Session forgery when using TLS session tickets |  | not checked |  |  |
 | 2026-10-14 | nginx | [CVE-2026-97205](https://www.cve.org/CVERecord?id=CVE-2026-97205) Use-after-free when using asynchronous file I/O (AIO) |  | not checked |  |  |
-| 2026-10-14 | nginx | [CVE-2026-95101](https://www.cve.org/CVERecord?id=CVE-2026-95101) Request body injection in HTTP/3 |  | not checked |  |  |
+| 2026-10-14 | nginx | [CVE-2026-95101](https://www.cve.org/CVERecord?id=CVE-2026-95101) Request body injection in HTTP/3 |  | not affected | 0.1.0-alpha.175 (2026-12-29, tested) | unknown frames of 0 to 20,000 bytes before, among and behind the DATA frames, whole and byte by byte: none of their bytes reach the application or count against `max_body_size`; an empty one left the request without an answer, a fault of agensio's own, fixed: `tests/h3-unknown-frames.py` |
 | 2026-10-14 | nginx | [CVE-2026-93479](https://www.cve.org/CVERecord?id=CVE-2026-93479) Buffer overflow in script evaluation |  | not checked |  |  |
 | 2026-10-14 | nginx | [CVE-2026-15176](https://www.cve.org/CVERecord?id=CVE-2026-15176) Buffer overflow when using alias with rewrite |  | not checked |  |  |
 | 2026-10-13 | Caddy | [CVE-2026-55458](https://www.cve.org/CVERecord?id=CVE-2026-55458) RFC 7230 §6.1 compliance issue / Hop-by-hop headers that leak through | low | was affected, fixed | 0.1.0-alpha.175 (2026-12-28, tested) | fields an application's answer names in `Connection`, and its `Upgrade` over HTTP/1.1, reached the visitor, not in a 101 alone: `tests/connection-fields.py` |

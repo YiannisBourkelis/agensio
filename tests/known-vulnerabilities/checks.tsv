@@ -119,3 +119,4 @@
 2026-12-28	0.1.0-alpha.175	GHSA-r766-rf9f-588h	safe	read	no folder is built from the Host field: a site's `root` takes no variables; a Host or `:authority` with a slash is refused (`tests/pseudo-header-bytes.py`)
 2026-12-28	0.1.0-alpha.175	GHSA-jf74-f69g-hcj9	safe	read	keys lie below `state_dir`, an absolute path that never comes from the environment or the folder the server is started in
 2026-12-28	0.1.0-alpha.175	CVE-2026-55458	fixed	test	fields an application's answer names in `Connection`, and its `Upgrade` over HTTP/1.1, reached the visitor, not in a 101 alone: `tests/connection-fields.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-95101	safe	test	unknown frames of 0 to 20,000 bytes before, among and behind the DATA frames, whole and byte by byte: none of their bytes reach the application or count against `max_body_size`; an empty one left the request without an answer, a fault of agensio's own, fixed: `tests/h3-unknown-frames.py`

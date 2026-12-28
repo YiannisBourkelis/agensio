@@ -398,8 +398,7 @@ private:
                         if (len > s.content_length - s.data_total) return malformed(s, "more DATA than content-length");
                         s.data_total += len;
                     }
-                } else if (type == frame::settings || type == frame::goaway || type == frame::max_push_id ||
-                           type == frame::cancel_push || type == frame::push_promise) {
+                } else if (type <= frame::last_of_http2 || type == frame::max_push_id) {
                     return connection_error(err::frame_unexpected, "control frame on a request stream");
                 } else {
                     s.frame_type = ~std::uint64_t{0};  // reserved or unknown: skipped (7.2.8)
@@ -466,9 +465,10 @@ private:
                 }
                 break;  // the bytes wait for the handler's read
             }
-            // A skipped frame's payload.
+            // A skipped frame's payload, which may be empty (7.2.8). Before 0.1.0-alpha.175 nothing behind an empty one
+            // was read: quiche sends one in front of its first request (tests/h3-unknown-frames.py).
             const std::size_t take = std::min<std::size_t>(avail, static_cast<std::size_t>(s.frame_remaining));
-            if (take == 0) break;
+            if (take == 0 && s.frame_remaining) break;
             quic_.stream_consumed(q, take);
             s.frame_remaining -= take;
             if (s.frame_remaining == 0) s.in_frame = false;
@@ -1233,7 +1233,7 @@ private:
                         if (len > 4096) return connection_error(err::frame_error, "SETTINGS too large");
                     } else if (type == frame::settings) {
                         return connection_error(err::frame_unexpected, "a second SETTINGS");
-                    } else if (type == frame::data || type == frame::headers || type == frame::push_promise) {
+                    } else if (type <= frame::last_of_http2 && type != frame::cancel_push && type != frame::goaway) {
                         return connection_error(err::frame_unexpected, "request frame on the control stream");
                     }
                     s.section.clear();
@@ -1250,7 +1250,6 @@ private:
                         s.control_settings_seen = true;
                     }
                 }
-                if (take == 0) break;
                 continue;
             }
             if (s.uni_type == stream_type::qpack_encoder) {

@@ -14,6 +14,9 @@ namespace agensio::h3 {
 namespace frame {
 inline constexpr std::uint64_t data = 0x00, headers = 0x01, cancel_push = 0x03, settings = 0x04, push_promise = 0x05,
                                goaway = 0x07, max_push_id = 0x0d;
+// The types up to this one are all taken: 0x02, 0x06, 0x08 and 0x09 were HTTP/2's, which HTTP/3 has none for, and a
+// frame of theirs is H3_FRAME_UNEXPECTED wherever it comes (7.2.8).
+inline constexpr std::uint64_t last_of_http2 = 0x09;
 }
 namespace stream_type {
 inline constexpr std::uint64_t control = 0x00, push = 0x01, qpack_encoder = 0x02, qpack_decoder = 0x03;
