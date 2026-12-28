@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.174 (unreleased)
+## 0.1.0-alpha.174 (2026-12-28)
 
 - **Security: an address with `..;` no longer gets past a password or an address rule to a Java application.** Tomcat, and
   what is built on it, drops a `;` and what follows it in each part of an address, so it reads `..;` as `..`, one folder
