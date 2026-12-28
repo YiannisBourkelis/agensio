@@ -729,17 +729,13 @@ private:
                     self->flush_if_outside();
                 };
                 const auto* site = static_cast<const SiteConfig*>(ws.site);
-                std::shared_ptr<UpstreamRequest> req =
-                    loc->kind == HandlerKind::fastcgi
-                        ? dispatcher_.fcgi().start(s.stream, *site, *loc, ws, worker_.upstream_pool, std::move(done))
-                    : loc->kind == HandlerKind::cgi
-                        ? dispatcher_.cgi().start(s.stream, *site, *loc, ws, worker_.upstream_pool, std::move(done))
-                        : dispatcher_.proxy().start(s.stream, *loc, ws, worker_.upstream_pool, std::move(done));
+                if (loc->kind == HandlerKind::fastcgi) dispatcher_.fcgi().start(s.stream, *site, *loc, ws, worker_.upstream_pool, s.upstream, std::move(done));
+                else if (loc->kind == HandlerKind::cgi) dispatcher_.cgi().start(s.stream, *site, *loc, ws, worker_.upstream_pool, s.upstream, std::move(done));
+                else dispatcher_.proxy().start(s.stream, *loc, ws, worker_.upstream_pool, s.upstream, std::move(done));
                 if (ws.rule_hop) [[unlikely]] {  // no script, and a no_file rule took the path: its result is routed like a fallback
                     loc = dispatcher_.rule_hop(s.stream, ws, hops);
                     continue;
                 }
-                if (req && sp->gen == gen && !sp->closed) sp->upstream = std::move(req);
                 return;
             }
             loc = dispatcher_.serve_static(s.stream, *loc, ws, hops);

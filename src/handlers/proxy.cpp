@@ -24,7 +24,6 @@ struct ProxyHandler::Exchange : std::enable_shared_from_this<Exchange> {
     // written here and read by the head's builder; kept for the line a failure writes, which names it
     // beside the target the client sent. Empty for a request no rule rewrote.
     std::string sent_on;
-    bool completed = false;
 };
 
 namespace {
@@ -290,8 +289,8 @@ void ProxyHandler::rewritten_target(std::string& out, const LocationConfig& loc,
     if (!query.empty()) out.append("?").append(query);
 }
 
-std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationConfig& loc, WorkerState& ws,
-                                                     UpstreamPool& pool, std::function<void()> done) {
+void ProxyHandler::start(Stream& s, const LocationConfig& loc, WorkerState& ws, UpstreamPool& pool, std::shared_ptr<UpstreamRequest>& held,
+                         std::function<void()> done) {
     auto x = std::make_shared<Exchange>();
     x->stream = &s;
     x->loc = &loc;
@@ -314,22 +313,20 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
         rewritten_target(out, loc, ws.path, ws.query);
         if (out.size() > static_cast<const SiteConfig*>(ws.site)->rewrite_limit) {
             upstream_error(s, 414);
-            x->completed = true;
             x->done();
-            return nullptr;
+            return;
         }
         target = out;
     } else {
         target = upstream_target(rewritten, loc, target, ws.path, ws.dot_segment);
     }
     const bool upgrading = build_head(ws.scratch, s, target, loc.proxy);
-    x->req = std::make_shared<HttpRequest>(pool, loc.proxy.addresses, opts, &loc.proxy.tls);
+    held = x->req = std::make_shared<HttpRequest>(pool, loc.proxy.addresses, opts, &loc.proxy.tls);
     // The head text is handed to the request as an owned string: collecting the body may
     // run the connection's reads inline, and ws.scratch belongs to whoever runs next.
     std::string head = ws.scratch;
     auto go = [this, x, retry_ok, upgrading, head = std::move(head)](bool ok) mutable {
         if (!ok) {  // the body could not be spooled: upstream_error already answered 502
-            x->completed = true;
             x->done();
             return;
         }
@@ -338,7 +335,7 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
     };
     if (!req.has_body || !req.body) {
         go(true);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     if (!opts.request_buffering) {  // stream the body to the origin as it arrives
         x->body.stream = req.body;
@@ -346,10 +343,9 @@ std::shared_ptr<UpstreamRequest> ProxyHandler::start(Stream& s, const LocationCo
         x->body.size_known = req.body->length(declared);
         x->body.size = declared;
         go(true);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     collect_request_body(s, x->body, opts.request_buffer_max, x->chunk, x, std::move(go));
-    return x->completed ? nullptr : x->req;  // the body may have been buffered already: go ran inline
 }
 
 void ProxyHandler::finish(Exchange& x, UpstreamResult& res) {
@@ -384,7 +380,6 @@ void ProxyHandler::finish(Exchange& x, UpstreamResult& res) {
         const int status = status_for(res.failure);
         upstream_error(s, status, status == 503 ? std::string_view(loc.proxy.retry_after) : std::string_view());
         s.response.upstream = to_string(res.failure);
-        x.completed = true;
         x.done();
         return;
     }
@@ -396,7 +391,6 @@ void ProxyHandler::finish(Exchange& x, UpstreamResult& res) {
         s.response.tunnel_send_ms = static_cast<std::uint32_t>(loc.proxy.options.send_timeout.count());
         s.response.upstream = "upgrade";
     }
-    x.completed = true;
     x.done();
 }
 

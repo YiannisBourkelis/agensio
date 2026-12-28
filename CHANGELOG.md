@@ -125,6 +125,17 @@
   pool is not written again; the one it has keeps running. `/var/lib/agensio` itself may be a link. This shows them all:
   `find /var/lib/agensio -maxdepth 3 -type l`. The same kind of mistake as nginx's CVE-2016-1247 on Debian. Found while
   working on the stop.
+- **Security: a WebSocket works also when the application agrees to it at once.** A browser asks for a WebSocket with an
+  ordinary request, the application agrees with `101 Switching Protocols`, and from then on agensio carries the bytes both
+  ways without reading them. When the application's `101` was already there the first time agensio looked for it, which a
+  quick application on the same machine managed in about 2 of 360 tries, agensio passed it on to the browser and did not
+  join the two connections. What the browser sent next was read as new requests. The page's live connection failed for no
+  visible reason, and with a CDN or a load balancer in front a visitor could send requests this way that the one in front
+  never saw as such. Now a quick answer is handled like every other one, as RFC 9110 7.8 asks. Two smaller mistakes had
+  the same cause. An event stream over HTTP/1.1 that had nothing to say for `idle_timeout` could be cut. And when a
+  visitor left a quiet stream, over any protocol, its connection to the application and its place in `max_connections`
+  could stay taken until `read_timeout`. Nothing to configure. Every version before this one has them. Found by the test
+  that reloads and stops a busy server again and again.
 
 ## 0.1.0-alpha.173 (2026-12-27)
 

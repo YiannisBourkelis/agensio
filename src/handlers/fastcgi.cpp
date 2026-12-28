@@ -37,7 +37,6 @@ struct FcgiHandler::Exchange : std::enable_shared_from_this<Exchange> {
     // request's. REQUEST_URI stays the target as the client sent it.
     std::string query;
     bool rewritten = false;
-    bool completed = false;
 };
 
 void FcgiHandler::error(Stream& s, int status, std::string_view retry_after) {
@@ -147,8 +146,8 @@ void FcgiHandler::append_request_params(std::string& out, Stream& s, const SiteC
                        s.site_compression && static_cast<const CompressionConfig*>(s.site_compression)->offload);
 }
 
-std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& loc,
-                                                WorkerState& ws, FcgiPool& pool, std::function<void()> done) {
+void FcgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws, FcgiPool& pool,
+                        std::shared_ptr<UpstreamRequest>& held, std::function<void()> done) {
     // The script: the request path, plus the index for a directory URI, under root/alias.
     // "/index.php/extra/path" is split into the script and PATH_INFO (core/script_split.hpp, the
     // same split the access and password rules judge the script by).
@@ -169,7 +168,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
             ws.path.resize(script_end);
             ws.path.append(path_info);
             switch (ask_no_file(s, ws)) {
-                case rewrite::Outcome::rewritten: return nullptr;  // ws.rule_hop: the connection routes the result; `done` is not called
+                case rewrite::Outcome::rewritten: return;  // ws.rule_hop: the connection routes the result; `done` is not called
                 case rewrite::Outcome::too_long: status = 414; break;
                 default: break;
             }
@@ -177,7 +176,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         error(s, status);
         s.response.upstream = "fastcgi:no_script";
         done();
-        return nullptr;
+        return;
     }
     // A suffix location runs only a script whose name ends with its ending as written. The router takes
     // the ending in any case and with trailing dots, as refuse does (docs/design-refusals.md 7.2), so
@@ -186,7 +185,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         error(s, 404);
         s.response.upstream = "fastcgi:other_spelling";
         done();
-        return nullptr;
+        return;
     }
     auto x = std::make_shared<Exchange>();
     x->stream = &s;
@@ -213,13 +212,13 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
     const bool retry_ok = req.method == Method::get || req.method == Method::head;
 
     // The request exists before its body is collected, as the proxy's does: the caller holds it from
-    // this function's return, so a stream that is reset, or a client that leaves, while the body
+    // here on, so a stream that is reset, or a client that leaves, while the body
     // arrives or the script works cancels it, and its answer is never written into a stream that has
     // gone. Until 0.1.0-alpha.151 it was made in launch, so start returned nothing for a request whose
     // body was still to come, nothing could cancel the exchange, and over HTTP/2 and HTTP/3 finish()
     // wrote the script's answer into the stream's object after another request had taken it (that
     // request's response replaced under its writer) or the idle shed had freed it.
-    x->req = std::make_shared<FcgiRequest>(pool, loc.fastcgi.addresses, opts);
+    held = x->req = std::make_shared<FcgiRequest>(pool, loc.fastcgi.addresses, opts);
 
     // Everything after the body is settled: the per-request params, then the exchange.
     auto launch = [this, x, retry_ok](bool length_known) {
@@ -234,7 +233,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
 
     if (!req.has_body || !req.body) {
         launch(true);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     if (!opts.request_buffering) {  // stream the body to fpm as it arrives
         x->body.stream = req.body;
@@ -242,7 +241,7 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         const bool known = req.body->length(declared);
         x->body.size = declared;
         launch(known);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     // Collect the body first: memory up to request_buffer_max, then a temp file. Bounded by
     // server.max_body_size in the connection. `launch` may run inline when the body was
@@ -251,11 +250,9 @@ std::shared_ptr<FcgiRequest> FcgiHandler::start(Stream& s, const SiteConfig& sit
         if (ok) launch(true);
         else {
             x->req.reset();
-            x->completed = true;
             x->done();
         }
     });
-    return x->completed ? nullptr : x->req;
 }
 
 std::string FcgiHandler::limit_line(UpstreamFailure f, const UpstreamConfig& fastcgi) {
@@ -346,7 +343,6 @@ void FcgiHandler::finish(Exchange& x, FcgiResult& res) {
         const int status = status_for(res.failure);
         error(s, status, status == 503 ? std::string_view(loc.fastcgi.retry_after) : std::string_view());
         r.upstream = to_string(res.failure);
-        x.completed = true;
         x.done();
         return;
     }
@@ -361,7 +357,6 @@ void FcgiHandler::finish(Exchange& x, FcgiResult& res) {
         });
     apply_upstream_result(s, res, res.streamed ? x.req->body_source(s.request.method == Method::head) : nullptr,
                           to_string(res.failure), loc, &log_, &x.req->context());  // "ok" or "primary_script_unknown"
-    x.completed = true;
     x.done();
 }
 

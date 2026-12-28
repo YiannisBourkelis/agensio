@@ -598,9 +598,11 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`WorkerState::dot_segment`, `normalize_target`'s) goes on as its cleaned path, never as sent, whether the
   upstream has a path (the application resolved it out of that folder) or not (it resolved it to a path the
   site's rules had not judged): `ProxyHandler::upstream_target`, the one writer, `path_check`'s too.
-  Upgrades (D3): the origin's 101 hands its connection to `Http1Connection`, which
-  tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the connection's timer for
-  `tunnel_timeout`, none by default, and for `proxy.send_timeout`, how long a side may take nothing
+  Upgrades (D3): the origin's 101 hands its connection to `Http1Connection` (through the handle on the exchange, which a
+  handler's `start` sets before the exchange begins, its `held`: an answer there at the first read runs `done` inside
+  `start`; alpha.174, before which the handle was what `start` returned and such a 101 made no tunnel, its client's bytes
+  read as requests; `tests/answer-at-once.py`), which tunnels bytes both ways (`start_tunnel`, two pumps, half-close, the
+  connection's timer for `tunnel_timeout`, none by default, and for `proxy.send_timeout`, how long a side may take nothing
   of a write that waits for it, `tunnel_tick`; alpha.114, and since alpha.169 by what the side
   acknowledged, `TunnelWrite` over `net/acked_bytes.hpp`, looked at every 2 s only while a write waits). Groups (D4): `upstream = [...]`, round-robin and
   passive health per worker in `UpstreamPool` (`pick`, `mark_failure`, `mark_success`),
@@ -881,7 +883,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   killed) instead of executed; nothing is armed for fast exchanges. A streamed answer whose
   reader goes first (the body dropped, an HTTP/2 stream reset or closed) ends its exchange
   (`UpstreamRequest::reader_gone`, alpha.140): before, it read on to its read-ahead and was freed
-  without giving back its pool slot, 503 for the location after `max_connections` such clients.
+  without giving back its pool slot, 503 for the location after `max_connections` such clients; an answer there at the
+  first read had no handle to end it by, over any protocol, before alpha.174 (`held`, above).
   HTTP/1 keeps its handle on the exchange while a streamed answer is written, so the same
   callback watches the client during the stream (alpha.141; before, a head within the tick left
   it unwatched until idle_timeout), and `release_upstream` drops the callback with the handle

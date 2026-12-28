@@ -27,6 +27,8 @@ if [ "$(uname -s)" = Linux ]; then
       python3 tests/timeout-regressions.py "$BIN" --rows h2-stalled,h1-sendfile,cached-tls,h2-idle,h2-header-block,h2-stalled-silent,h2-stalled-chatty,h2-goaway-stalled,h2-trailers-after-cut
     run h2-streamed-bodies "HTTP/2 answers pulled from a source: compressed in pieces over h2c and TLS each decodes to what was sent, ten streamed answers on one connection with a WINDOW_UPDATE in every pause each whole, a client leaving an event stream (reset, closed, HTTP/1, HTTP/1 while the origin is quiet) gives back the slot and the origin's connection, an HTTP/1 stream quiet past idle_timeout goes on, a client leaving a CGI answer whose script runs on leaves the server up, a stream its origin or script leaves quiet past read_timeout is cut with an error-log line naming the key over HTTP/1 and HTTP/2; over HTTP/3 streamed answers whole with their length, a quiet event stream kept past the idle timeout, a client reading nothing holding the server's memory flat, the client's STOP_SENDING or close giving the slot back, the cut reset with H3_REQUEST_CANCELLED and logged, answers compressed in pieces decoding to what was sent; twelve streamed answers reset together leave the connection's later answers whole, also after the idle shed, 300,000 WINDOW_UPDATE frames with a hundred answers quiet leave the server's memory flat, a hundred quiet answers on one connection each deliver and none is reset (ninety over HTTP/3), and the answers that stay end whole after others are reset" \
       python3 tests/h2-streamed-bodies.py "$BIN"
+    run answer-at-once "an application's answer that is there at the server's first read is handled as one that comes later: a 101 makes its tunnel, over HTTP and TLS, an answer that agrees to no tunnel makes none and the next request meets the site's rules, an event stream quiet past idle_timeout goes on, a client that leaves a quiet one (HTTP/1.1, HTTP/2) frees its place at the application (tests/answer-at-once.py)" \
+      python3 tests/answer-at-once.py "$BIN" --rows tunnel,tunnel-tls,refused,quiet,left-h1,left-h2
     run abandoned-requests "abandoned requests: one access-log line each over HTTP/1.1, HTTP/2 and HTTP/3, 499 before the answer, 408 for a body that stops, the bytes that left" \
       python3 tests/abandoned-requests.py "$BIN"
     run timeouts-tunnel "a tunnel whose client or application takes its bytes slowly stays open past proxy.send_timeout, and one that takes nothing ends after it, tunnel_timeout set or not" \
@@ -46,6 +48,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-attacks.py "$BIN" --retry auto
       run h3-attacks-retry "h3 attack suite, retry always" \
         python3 tests/h3-attacks.py "$BIN" --retry always --rows retry,invalid-token,handshake-flood
+      run answer-at-once-h3 "the same for a client that leaves a quiet stream over HTTP/3" \
+        python3 tests/answer-at-once.py "$BIN" --rows left-h3
       run h3-body-timeout "h3 body_timeout: uploads that stop, buffered or streamed to the origin, answered 408 and logged so, their connection's other requests answered; slow ones and slow applications not cut" \
         python3 tests/h3-body-timeout.py "$BIN"
       run h3-body-credit "h3 unread request bodies give the connection's credit back: refused (403, 413) and cancelled uploads, small forms, then a 512 KB upload on the same connection; and its streams: 140 forms with a wrong password, an application down, forms cancelled while their password is verified" \

@@ -28,12 +28,14 @@ class ProxyHandler {
 public:
     ProxyHandler(const Config& cfg, ErrorLog& log) : cfg_(cfg), log_(log) {}
 
-    // Starts the exchange for `loc` (kind proxy); ws.site and s.conn are set. `done` runs
-    // exactly once, when s.response is ready, possibly before start() returns. Returns
-    // the in-flight request so the connection can cancel it, or nullptr when the response
-    // was produced synchronously.
-    std::shared_ptr<UpstreamRequest> start(Stream& s, const LocationConfig& loc, WorkerState& ws, UpstreamPool& pool,
-                                           std::function<void()> done);
+    // Starts the exchange for `loc` (kind proxy); ws.site and s.conn are set. `done` runs exactly once,
+    // when s.response is ready, possibly inside start(): the application's answer may be there at the
+    // first read. So `held`, the connection's handle on the exchange, is set before the exchange begins:
+    // `done` takes a 101's connection through it, and a client that leaves cancels through it. Not set
+    // for an answer made without an exchange. Before 0.1.0-alpha.174 the handle was what start()
+    // returned, and an answer that quick was handled without one (tests/answer-at-once.py).
+    void start(Stream& s, const LocationConfig& loc, WorkerState& ws, UpstreamPool& pool, std::shared_ptr<UpstreamRequest>& held,
+               std::function<void()> done);
 
     // The request head to send: request line and the forwarded fields per `policy`
     // (public for tests).

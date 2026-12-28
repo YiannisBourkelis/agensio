@@ -10,8 +10,8 @@ soon after the signal, its pid file with it. What such a mistake does shows on t
   downloads, uploads (streamed and through a temporary file), slow and streamed answers, an https application, CGI
   scripts, passwords being verified, files compressed for the first time, over HTTP/1.1, HTTP/2, h2c and HTTP/3,
   tunnels, a client that hardly reads, control commands. A reload adds and removes a listener, HTTP/3, rules and a
-  root. After the reloads each protocol is answered; over all rounds every kind of request was answered and was under
-  way at a stop, else the row held nothing and fails.
+  root. After the reloads each protocol is answered; a tunnel never carries a wrong byte; over all rounds every kind of
+  request was answered and was under way at a stop, else the row held nothing and fails.
 - upload: of an upload to the control socket that a stop cut nothing is left once the server has started again.
 
 usage: python3 tests/stop-under-work.py BINARY [--rows command,work,upload] [--rounds N] [--seed N]
@@ -247,7 +247,7 @@ class Clients:
 
     def __init__(self, server, ports, rng):
         self.server, self.ports, self.rng = server, ports, rng
-        self.over, self.loads = threading.Event(), []
+        self.over, self.wrong, self.loads = threading.Event(), [], []
         self.threads = [threading.Thread(target=self.again, args=(what,), daemon=True)
                         for what in [self.tunnel] * 4 + [self.hardly_read] * 3 + [self.password] * 3 + [self.control] * 3]
         for t in self.threads:
@@ -290,6 +290,9 @@ class Clients:
                 while got < len(sent):
                     piece = s.recv(65536)
                     if not piece or self.over.is_set():
+                        return
+                    if piece != sent[:len(piece)]:
+                        self.wrong.append(f"a tunnel's bytes of message {n} are not the ones sent: {piece[:40]!r}")
                         return
                     got += len(piece)
 
@@ -367,7 +370,7 @@ def work_round(job):
         except (OSError, subprocess.TimeoutExpired) as e:
             problem = f"not answered after the reloads: {e!r}\n{server.said()}"
         at_stop = {path: count for path, count in Application.under_way.items() if count > 0}
-        problem = server.stop() or problem
+        problem = server.stop() or problem or (clients.wrong[0] if clients.wrong else None)
         clients.end()
         applications.shutdown()
         lines = re.findall(r'"([A-Z]+) (/[a-z]*)[^" ]* (HTTP/[\d.]+)" (\d+)', (root / "access.log").read_text(errors="replace"))

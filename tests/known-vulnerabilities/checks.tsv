@@ -75,3 +75,4 @@
 2026-12-28	0.1.0-alpha.174	CVE-2026-138785	fixed	test	a control command's thread went on after the server's own end; a stop now frees nothing under it: `tests/stop-under-work.py` on the sanitizer build, 12 of 12 rounds failed before, none after
 2026-12-28	0.1.0-alpha.174	CVE-2026-130902	fixed	test	a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh`
 2026-12-28	0.1.0-alpha.174	CVE-2016-1247	fixed	test	a start gave the server account what a link in its own folders named (docs/security-findings.md L6): `tests/start-links.sh`
+2026-12-28	0.1.0-alpha.174	CVE-2019-17567	safe	test	a tunnel is made only by the application's 101 to a request that asked for it: row refused of `tests/answer-at-once.py`; the opposite mistake, a 101 without its tunnel, was there (docs/security-findings.md E7)

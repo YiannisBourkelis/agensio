@@ -23,11 +23,10 @@ public:
     CgiHandler(const Config& cfg, ErrorLog& log) : cfg_(cfg), log_(log) {}
 
     // Starts the exchange for `loc` (kind cgi); ws.site, ws.path and s.conn are set.
-    // `done` runs exactly once, when s.response is ready, possibly before start()
-    // returns (404 for a missing script). Returns the in-flight request so the connection
-    // can cancel it, or nullptr when the response was produced synchronously.
-    std::shared_ptr<UpstreamRequest> start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws,
-                                           UpstreamPool& pool, std::function<void()> done);
+    // `done` runs exactly once, when s.response is ready, possibly inside start() (404 for a
+    // missing script). `held`: the connection's handle on the exchange (ProxyHandler::start).
+    void start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws, UpstreamPool& pool,
+               std::shared_ptr<UpstreamRequest>& held, std::function<void()> done);
 
 private:
     struct Exchange;

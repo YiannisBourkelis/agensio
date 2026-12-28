@@ -30,13 +30,13 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
-| Apache | 305 | 22 | 2 | 0 | 6 | 275 |
+| Apache | 305 | 23 | 2 | 0 | 6 | 274 |
 | Caddy | 30 | 1 | 3 | 0 | 3 | 23 |
 | h2o | 46 | 2 | 0 | 0 | 0 | 44 |
 | HAProxy | 36 | 3 | 0 | 0 | 0 | 33 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 11 | 0 | 0 | 2 | 71 |
-| **All** | 536 | 40 | 5 | 0 | 11 | 480 |
+| **All** | 536 | 41 | 5 | 0 | 11 | 479 |
 
 ## The outside tools, every run
 
@@ -350,7 +350,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2021-06-01 | Apache | [CVE-2020-35452](https://www.cve.org/CVERecord?id=CVE-2020-35452) mod\_auth\_digest possible stack overflow by one nul byte | low | not checked |  |  |
 | 2021-06-01 | Apache | [CVE-2020-13950](https://www.cve.org/CVERecord?id=CVE-2020-13950) mod\_proxy\_http NULL pointer dereference | low | not checked |  |  |
 | 2021-06-01 | Apache | [CVE-2020-13938](https://www.cve.org/CVERecord?id=CVE-2020-13938) Improper Handling of Insufficient Privileges | moderate | not checked |  |  |
-| 2021-06-01 | Apache | [CVE-2019-17567](https://www.cve.org/CVERecord?id=CVE-2019-17567) mod\_proxy\_wstunnel tunneling of non Upgraded connections | moderate | not checked |  |  |
+| 2021-06-01 | Apache | [CVE-2019-17567](https://www.cve.org/CVERecord?id=CVE-2019-17567) mod\_proxy\_wstunnel tunneling of non Upgraded connections | moderate | not affected | 0.1.0-alpha.174 (2026-12-28, tested) | a tunnel is made only by the application's 101 to a request that asked for it: row refused of `tests/answer-at-once.py`; the opposite mistake, a 101 without its tunnel, was there (docs/security-findings.md E7) |
 
 ## 2020
 

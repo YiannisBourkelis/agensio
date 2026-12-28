@@ -24,7 +24,6 @@ struct CgiHandler::Exchange : std::enable_shared_from_this<Exchange> {
     std::string path_info;
     std::string query;      // the query a rewrite rule built, when one did (FcgiHandler's Exchange says why it is a copy)
     bool rewritten = false;
-    bool completed = false;
 };
 
 namespace {
@@ -47,8 +46,8 @@ bool resolve_script(const LocationConfig& loc, WorkerState& ws, std::string& pat
 
 }  // namespace
 
-std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& loc,
-                                                   WorkerState& ws, UpstreamPool& pool, std::function<void()> done) {
+void CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws, UpstreamPool& pool,
+                       std::shared_ptr<UpstreamRequest>& held, std::function<void()> done) {
     std::string path_info;
     const std::size_t routed = ws.path.size();
     if (!resolve_script(loc, ws, path_info)) {
@@ -56,7 +55,7 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         if (ws.no_file) {  // [[site.rewrite]] when = "no_file" (docs/design-rewrite.md 5.4): given the whole path as routed
             ws.path.resize(routed);  // without the index a directory's path was given
             switch (ask_no_file(s, ws)) {
-                case rewrite::Outcome::rewritten: return nullptr;  // ws.rule_hop: the connection routes the result; `done` is not called
+                case rewrite::Outcome::rewritten: return;  // ws.rule_hop: the connection routes the result; `done` is not called
                 case rewrite::Outcome::too_long: status = 414; break;
                 default: break;
             }
@@ -64,7 +63,7 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         upstream_error(s, status);
         s.response.upstream = "cgi:no_script";
         done();
-        return nullptr;
+        return;
     }
     // A suffix location runs only a script whose name ends with its ending as written: the router takes
     // the ending in any case and with trailing dots (FcgiHandler::start says why).
@@ -72,7 +71,7 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         upstream_error(s, 404);
         s.response.upstream = "cgi:other_spelling";
         done();
-        return nullptr;
+        return;
     }
     auto x = std::make_shared<Exchange>();
     x->stream = &s;
@@ -92,11 +91,10 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
     const Request& req = s.request;
     // Made before the body is collected, so that the caller holds it and can cancel it from the start
     // (FcgiHandler::start says what went wrong without it, until 0.1.0-alpha.151).
-    x->req = std::make_shared<CgiRequest>(pool, loc.cgi.addresses, opts);
+    held = x->req = std::make_shared<CgiRequest>(pool, loc.cgi.addresses, opts);
 
     auto launch = [this, x](bool ok) {
         if (!ok) {  // the body could not be spooled: upstream_error already answered 502
-            x->completed = true;
             x->done();
             return;
         }
@@ -123,7 +121,7 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
     };
     if (!req.has_body || !req.body) {
         launch(true);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     if (!opts.request_buffering) {
         x->body.stream = req.body;
@@ -131,10 +129,9 @@ std::shared_ptr<UpstreamRequest> CgiHandler::start(Stream& s, const SiteConfig& 
         x->body.size_known = req.body->length(declared);
         x->body.size = declared;
         launch(true);
-        return x->completed ? nullptr : x->req;
+        return;
     }
     collect_request_body(s, x->body, opts.request_buffer_max, x->chunk, x, launch);
-    return x->completed ? nullptr : x->req;
 }
 
 void CgiHandler::finish(Exchange& x, UpstreamResult& res) {
@@ -167,7 +164,6 @@ void CgiHandler::finish(Exchange& x, UpstreamResult& res) {
         const int status = status_for(res.failure);
         upstream_error(s, status, status == 503 ? std::string_view(x.loc->cgi.retry_after) : std::string_view());
         s.response.upstream = to_string(res.failure);
-        x.completed = true;
         x.done();
         return;
     }
@@ -180,7 +176,6 @@ void CgiHandler::finish(Exchange& x, UpstreamResult& res) {
             log->warn(surplus_line(what, declared, sent));
         });
     apply_upstream_result(s, res, res.streamed ? x.req->body_source(s.request.method == Method::head) : nullptr, "ok", *x.loc, &log_, &x.req->context());
-    x.completed = true;
     x.done();
 }
 

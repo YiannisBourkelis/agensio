@@ -24,11 +24,10 @@ public:
     FcgiHandler(const Config& cfg, ErrorLog& log) : cfg_(cfg), log_(log) {}
 
     // Starts the exchange for `loc` (kind fastcgi); ws.site, ws.path and s.conn are set.
-    // `done` runs exactly once, when s.response is ready, possibly before start() returns
-    // (404 for a missing script). Returns the in-flight request so the connection can
-    // cancel it, or nullptr when the response was produced synchronously.
-    std::shared_ptr<FcgiRequest> start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws,
-                                       FcgiPool& pool, std::function<void()> done);
+    // `done` runs exactly once, when s.response is ready, possibly inside start() (404 for a
+    // missing script). `held`: the connection's handle on the exchange (ProxyHandler::start).
+    void start(Stream& s, const SiteConfig& site, const LocationConfig& loc, WorkerState& ws, FcgiPool& pool,
+               std::shared_ptr<UpstreamRequest>& held, std::function<void()> done);
 
     // Fills s.response with a canned error page (502, 503 with Retry-After, 504, 404).
     static void error(Stream& s, int status, std::string_view retry_after = {});
