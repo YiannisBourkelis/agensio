@@ -155,3 +155,25 @@
 2026-12-29	0.1.0-alpha.175	CVE-2026-42528	none	read	no WebDAV
 2026-12-29	0.1.0-alpha.175	CVE-2026-42356	safe	test	from a folder of CGI scripts to an executable file outside it, by a rewrite rule, a missing script and a script's own Location: served as a file, never run: `tests/flaws-2026-10.py`
 2026-12-29	0.1.0-alpha.175	CVE-2026-90439	safe	read	a secret of the TLS handshake longer than the 64 bytes kept for it is refused before it is copied; HTTP/3 is built with OpenSSL 3.5.1 or later alone
+2026-12-29	0.1.0-alpha.175	CVE-2026-44119	none	read	`.htaccess` files are not read when serving, and the configuration has no expressions
+2026-12-29	0.1.0-alpha.175	CVE-2026-44185	none	read	agensio sends no OCSP request and staples nothing
+2026-12-29	0.1.0-alpha.175	CVE-2026-44186	none	read	no FTP
+2026-12-29	0.1.0-alpha.175	CVE-2026-44631	safe	test	346 names of groups with bytes above 127, too long or empty, in rewrite patterns: refused with a reason, or taken; a name is letters, digits and `_` alone: `tests/flaws-2026-07.py`, on the sanitizer build too
+2026-12-29	0.1.0-alpha.175	CVE-2026-48913	safe	test	HTTP/2 and HTTP/3 with no descriptor free, streams reset and connections dropped meanwhile, on the sanitizer build: `tests/flaws-2026-11.py`, `tests/no-descriptor.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-49975	fixed	test	the HTTP/2 bomb over HTTP/2 and HTTP/3: a cookie named again and again counts whole against `max_header_size`, a connection of 128 such requests holds 6.5 MB at most, and held streams end after `idle_timeout`. Not fully so before 0.1.0-alpha.175: an answer let out byte by byte stayed, and applications' answers that nobody took filled the memory: `tests/flaws-2026-07.py`, `tests/held-answers.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-52844	none	read	agensio is released for Linux; `%5C` in an address is 404 wherever files are served
+2026-12-29	0.1.0-alpha.175	CVE-2026-52845	safe	test	a field whose name has any character but letters, digits and `-` reaches no application, so `X_Remote_User` cannot stand for `X-Remote-User`: `tests/integration.sh`, PHP and proxied, over every protocol
+2026-12-29	0.1.0-alpha.175	CVE-2026-52846	none	read	no templates
+2026-12-29	0.1.0-alpha.175	CVE-2026-42055	none	read	applications are asked over HTTP/1.1, FastCGI and CGI alone
+2026-12-29	0.1.0-alpha.175	CVE-2026-42530	safe	test	HTTP/3 connections closed, dropped and reset with requests at work, on the sanitizer build: `tests/h3-attacks.py`, `tests/flaws-2026-11.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-48142	none	read	answers are not converted from one character set to another
+2026-12-29	0.1.0-alpha.175	CVE-2026-55203	safe	test	199 answers of a script in records of 0 to 65,535 bytes with 0 to 255 bytes of padding, both looking like records: every byte of the body and none of the padding: `tests/flaws-2026-07.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-55204	safe	test	random fields of up to 8,000 bytes, table sizes that change between requests, over HTTP/2 and HTTP/3: the application is given exactly those: `tests/flaws-2026-07.py`, on the sanitizer build too
+2026-12-29	0.1.0-alpha.175	CVE-2026-55213	safe	test	fields and table instructions of 5 KB to 4 MB over HTTP/3 with a stack of 256 KB a thread: refused; no array on the stack has a size a client chooses: `tests/flaws-2026-07.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-77281	safe	test	addresses that spell variables and groups are passed on as text by rewrite rules, redirects and fields; `.GIT` and a refused `SECRETS` are 404 in any spelling; a body is bounded by `max_body_size`: `tests/flaws-2026-07.py`
+2026-12-29	0.1.0-alpha.175	GHSA-6365-7ppr-5r92	safe	test	seven applications behind nine locations, two of them one address under two TLS names, own and shared pools, four workers: 5,500 requests, each answered by its own application: `tests/flaws-2026-07.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-42533	safe	test	rewrite groups of 0 to 12,000 bytes with other rules' patterns asked between: each as Python's `re` says: `tests/flaws-2026-07.py`
+2026-12-29	0.1.0-alpha.175	CVE-2026-56434	none	read	no SSI
+2026-12-29	0.1.0-alpha.175	CVE-2026-60005	safe	test	no slices and no updates of a cache behind an answer; a rewrite rule's group that caught nothing is empty: `tests/flaws-2026-07.py`, on the sanitizer build too
+2026-12-29	0.1.0-alpha.175	CVE-2026-26080	safe	test	every frame of QUIC cut at every place, 479 connections, each closed with FRAME_ENCODING_ERROR at once: `tests/flaws-2026-07.py`; `tests/fuzz/fuzz_quic_packet.cpp`, `fuzz_transport_params.cpp`
+2026-12-29	0.1.0-alpha.175	CVE-2026-26081	safe	test	a Retry token cut at every length and changed at every byte, and Initial packets whose token's length is any number: INVALID_TOKEN, or dropped: `tests/flaws-2026-07.py`

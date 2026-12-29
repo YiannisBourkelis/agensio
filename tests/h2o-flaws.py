@@ -84,6 +84,7 @@ class Application(socketserver.ThreadingTCPServer):
         self.fastcgi, self.context = fastcgi, context
         self.asked, self.sent, self.over = [], 0, threading.Event()  # targets and fields; bytes of an endless answer; its end
         self.says = None  # what a script answers, head and body, instead of its own
+        self.records = None  # what its connection sends for these parameters, records and all
         super().__init__(("127.0.0.1", 0), Connection)
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.address = f"127.0.0.1:{self.server_address[1]}"
@@ -166,11 +167,15 @@ class Connection(socketserver.BaseRequestHandler):
             self.endless(record(6, b"X-A: "), record(6, b"a" * 8192))
         if b"endless-error" in params:
             self.endless(b"", record(7, b"PHP Warning: a\n" * 500))
+        if self.server.records:
+            for piece in self.server.records(params):
+                self.sock.sendall(piece)
+            return
         self.sock.sendall(record(6, self.server.says or b"Content-Type: text/plain\r\n\r\napp %d" % got) + record(3, bytes(8)))
 
 
 class Server:
-    def __init__(self, binary, directory, extra="", stack=0, more=""):  # more: of the configuration, behind its sites
+    def __init__(self, binary, directory, extra="", stack=0, more="", workers=1):  # more: of the configuration, behind its sites, or what makes it from the directory
         self.root, self.port, self.plain = Path(directory), free_port(), free_port()
         root = self.root
         (root / "www" / "d").mkdir(parents=True)
@@ -202,7 +207,7 @@ class Server:
         dead, no_socket = f'"http://127.0.0.1:{self.nobody}"', f'"unix:{root}/none.sock"'
         common = f'listen = ["127.0.0.1:{self.port}"]\nhttp = {{ listen = ["127.0.0.1:{self.plain}"], mode = "MODE" }}\nroot = "{root}/www"\ntls = {{ cert = "{root}/cert.pem", key = "{root}/key.pem" }}\n'
         php = f'[[site.location]]\npath = ".php"\nmatch = "suffix"\nhandler = "fastcgi"\nfastcgi = {{ socket = "{self.php.address}", max_connections = {PLACES} }}\n'
-        text = (f'[server]\nworkers = 1\nprotocols = ["h1", "h2", "h2c", "h3"]\nmax_requests_per_connection = 1000000\nmax_body_size = "8MB"\npid_file = "{root}/agensio.pid"\nstate_dir = "{root}/state"\n{extra}'
+        text = (f'[server]\nworkers = {workers}\nprotocols = ["h1", "h2", "h2c", "h3"]\nmax_requests_per_connection = 1000000\nmax_body_size = "8MB"\npid_file = "{root}/agensio.pid"\nstate_dir = "{root}/state"\n{extra}'
                 f'[log]\naccess = "{root}/access.log"\nlevel = "info"\n'
                 f'[[site]]\nserver_name = ["localhost"]\n{common.replace("MODE", "serve")}' + php +
                 proxied("/app/", http) + proxied("/streamed/", http, ", buffering = false, request_buffering = false") +
@@ -226,7 +231,7 @@ class Server:
                 f'[[site.response_headers]]\npath = "/down/"\nset = {{ "Permissions-Policy" = "camera=()" }}\n'
                 f'[[site]]\nserver_name = ["whole.test"]\n{common.replace("MODE", "redirect")}app = "proxy"\nupstream = "http://{self.app.address}/base"\nproxy = {{ max_connections = {PLACES} }}\n'
                 f'[[site]]\nserver_name = ["*"]\n{common.replace("MODE", "serve")}app = "proxy"\nupstream = {http}\nproxy = {{ max_connections = {PLACES} }}\n' +
-                more.replace("@ROOT@", str(root)).replace("@COMMON@", common.replace("MODE", "serve")).replace("@PHP@", php))
+                (more(root) if callable(more) else more).replace("@ROOT@", str(root)).replace("@COMMON@", common.replace("MODE", "serve")).replace("@PHP@", php).replace("@APP@", self.app.address).replace("@SCRIPT@", self.php.address))
         (root / "agensio.toml").write_text(text)
         limit = lambda: stack and resource.setrlimit(resource.RLIMIT_STACK, (stack, stack))
         self.log = (root / "server.log").open("w+")
