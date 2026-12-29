@@ -52,7 +52,7 @@ are separate accounts (section 3).
 | per-site PHP state | `/var/lib/agensio/<user>/php/<domain>/tmp/` (uploads are created here and renamed into the site, so it carries the server's group), `.../sessions/` | `tmp/` 2750 <user>:agensio, `sessions/` 0700 <user>, the directories above 0700 <user> | today (`agensio pools`) |
 | record of the site files served | `/var/lib/agensio/.server/served`: one line per site file served, a digest and its path; written after every start and reload, read at a start to decide a conflict between two site files as the last reload did (configuration.md 12c); no backup needed | agensio 0700 dir | today |
 | uploaded archives | `/var/lib/agensio/uploads/` (`agensio ctl upload NAME`, consumed by `site-install --file`) | agensio 0700 | today |
-| temporary spill files | the system temp directory, unlinked immediately (large upstream bodies and request bodies) | agensio | today |
+| temporary files (large answers of applications, large uploads) | `/var/tmp`, or the directory the variable `TMPDIR` names; without a name, gone with their request (configuration.md 7) | agensio 0600 | today |
 | site content | `/var/www/<domain>/` (section 3) | site user | convention |
 | systemd unit | `/usr/lib/systemd/system/agensio.service` (package) or `/etc/systemd/system/agensio.service` | root 0644 | today (package, `packaging/agensio.service`) |
 | logrotate | `/etc/logrotate.d/agensio` (`postrotate: kill -USR1 $(cat /run/agensio.pid)`) | root 0644 | today (package) |

@@ -10582,6 +10582,53 @@ static void test_acked_bytes() {
     CHECK(!local.look(-1));
 }
 
+// A page or an upload too large for memory waits in a file (File::temporary) that only its own descriptor leads to: no
+// name, its owner's alone, closed when a script is started, and never to be given a name.
+static void test_temporary_files() {
+    namespace fs = std::filesystem;
+    const char* set = std::getenv("TMPDIR");
+    const std::string was = set ? set : "";
+    const fs::path dir = fs::temp_directory_path() / ("agensio-nameless-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    const auto nameless = [](const File& f) {
+        struct stat st{};
+        CHECK(f.is_open() && ::fstat(f.native_handle(), &st) == 0);
+        CHECK(st.st_nlink == 0 && (st.st_mode & 07777) == 0600 && st.st_uid == ::geteuid());
+        CHECK((::fcntl(f.native_handle(), F_GETFD) & FD_CLOEXEC) != 0);
+    };
+    ::setenv("TMPDIR", dir.c_str(), 1);  // where the administrator says
+    {
+        File one = File::temporary(), other = File::temporary();
+        nameless(one);
+        nameless(other);
+        CHECK(fs::is_empty(dir));
+        CHECK(one.append("one", 3) && other.append("the other", 9));
+        char got[16];
+        CHECK(one.read_at(got, sizeof(got), 0) == 3 && std::string_view(got, 3) == "one");
+        CHECK(other.read_at(got, sizeof(got), 0) == 9 && std::string_view(got, 9) == "the other");
+#ifdef __linux__
+        const std::string link = "/proc/self/fd/" + std::to_string(one.native_handle());
+        CHECK(::linkat(AT_FDCWD, link.c_str(), AT_FDCWD, (dir / "named").c_str(), AT_SYMLINK_FOLLOW) != 0);
+#endif
+    }
+    ::unsetenv("TMPDIR");
+    {
+        const File f = File::temporary();
+        nameless(f);
+#ifdef __linux__
+        // On disk: /tmp is memory itself on Debian 13 and others.
+        char where[256];
+        const ssize_t n = ::readlink(("/proc/self/fd/" + std::to_string(f.native_handle())).c_str(), where, sizeof(where));
+        CHECK(n > 0 && (std::string_view(where, static_cast<std::size_t>(n)).starts_with("/var/tmp/") || ::access("/var/tmp", W_OK) != 0));
+#endif
+    }
+    ::setenv("TMPDIR", (dir / "none").c_str(), 1);  // a folder that is not there: said, not worked around
+    CHECK(!File::temporary().is_open());
+    if (set) ::setenv("TMPDIR", was.c_str(), 1);
+    else ::unsetenv("TMPDIR");
+    fs::remove_all(dir);
+}
+
 static void test_files_never_wait() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-nowait-" + std::to_string(::getpid()));
@@ -25486,6 +25533,7 @@ int main() {
     test_access_log_privacy();
     test_log_placement();
     test_acked_bytes();
+    test_temporary_files();
     test_files_never_wait();
     test_file_cut_text();
     test_odd_input_never_throws();

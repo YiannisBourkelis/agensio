@@ -59,6 +59,13 @@
   names the script and the status it gave. RFC 9110 15.2 and RFC 9113 8.1. Proxied applications were always read rightly.
   Nothing to configure. Found asking Apache's CVE-2026-63718 (an application's own `Transfer-Encoding` passed on), which
   agensio does not have.
+- **What waits on disk is on the disk.** An application's answer above `buffer_max` (1 MB) and an upload above
+  `request_buffer_max` (256 KB) wait in a temporary file, so that they take no memory. The file was in `/tmp`, and on
+  Debian 13, Fedora and Arch `/tmp` is memory itself: a visitor on a slow line who downloads a file of 800 MB through PHP
+  took up to 800 MB of it. Now the file is in `/var/tmp`, which is on the disk; `TMPDIR` still names another place, as before.
+  Nobody else can come to such a file: it has no name, before as now, so only the server's own descriptor leads to it, and
+  it is gone when its request is. **To check**: a `/var` with little room. An answer takes up to `buffer_file_max` there
+  (1 GB) while it is on its way, as it does with nginx. Nothing to configure.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

@@ -149,17 +149,28 @@ File File::open(const char* path) noexcept {
     return f;
 }
 
+namespace {
+// A descriptor of a new file in `dir` that has no name, or -1: nothing but the descriptor leads to it, a script started
+// meanwhile is not given it (O_CLOEXEC), and it can never be given a name (O_EXCL, open(2)).
+int nameless(const char* dir) noexcept {
+#ifdef O_TMPFILE
+    if (const int fd = ::open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC | O_EXCL, 0600); fd >= 0) return fd;
+#endif
+    // The filesystem has no such files: one with a random name, which it loses before a byte is in it.
+    std::string name = std::string(dir) + "/agensio-XXXXXX";
+    const int fd = ::mkostemp(name.data(), O_CLOEXEC);
+    if (fd >= 0) ::unlink(name.c_str());
+    return fd;
+}
+}  // namespace
+
+// In TMPDIR where the administrator sets it. Else in /var/tmp, which is on disk: /tmp is memory itself where it is a
+// tmpfs (Debian 13, Fedora, Arch), and what came here came because there was too much of it for memory.
 File File::temporary() noexcept {
     File f;
-    const char* dir = std::getenv("TMPDIR");
-    if (!dir || !*dir) dir = "/tmp";
-#ifdef O_TMPFILE
-    f.fd_ = ::open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC, 0600);
-    if (f.fd_ >= 0) return f;
-#endif
-    std::string tmpl = std::string(dir) + "/agensio-XXXXXX";
-    f.fd_ = ::mkstemp(tmpl.data());
-    if (f.fd_ >= 0) ::unlink(tmpl.c_str());
+    const char* told = std::getenv("TMPDIR");
+    f.fd_ = nameless(told && *told ? told : "/var/tmp");
+    if (f.fd_ < 0 && !(told && *told)) f.fd_ = nameless("/tmp");  // a system without a /var/tmp to write to
     return f;
 }
 

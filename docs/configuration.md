@@ -1980,6 +1980,14 @@ location on the same socket must agree on them: set them once on the site.
 | `head_max` | `"64KB"` | reply head larger than this is 502 |
 | `path_info` | `true` | split `/x.php/extra` into SCRIPT_NAME and PATH_INFO |
 
+**The temp files.** An answer above `buffer_max` and an upload above `request_buffer_max` wait in a file, the same for
+PHP, proxied applications (section 12) and CGI scripts (section 13). The file has no name: no other account and no script
+can open it, nothing is left of it after a crash, and it is gone when its request is. It lies in `/var/tmp`, on the disk
+(before 0.1.0-alpha.175 in `/tmp`, which is memory itself on Debian 13, Fedora and Arch), or in the directory the
+environment variable `TMPDIR` names: `Environment=TMPDIR=/srv/agensio-tmp` in a drop-in of the service
+(`systemctl edit agensio`), a directory the server's account can write to, then a restart. With no room or no such
+directory the answer is a `502` with `spill_error` as its reason.
+
 Transport, measured on a Laravel page (`bench/results/laravel-keepconn-20260917.md`):
 a unix socket costs agensio about half the CPU per request of a TCP port, and
 `keep_conn` on top of it saves a little more. On TCP, agensio sets `TCP_NODELAY` and,

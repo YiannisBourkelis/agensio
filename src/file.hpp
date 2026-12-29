@@ -52,7 +52,7 @@ public:
 
     // Opens read-only. Returns an invalid File on failure (check is_open()).
     static File open(const char* path) noexcept;
-    // An anonymous read/write temporary file (unlinked at once; freed when closed).
+    // A read/write temporary file on disk without a name: nothing but this File leads to it, and it is gone when closed.
     static File temporary() noexcept;
     // Appends len bytes (temporary files only). False on a short write or error.
     bool append(const void* data, std::size_t len) noexcept;
