@@ -227,6 +227,7 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
     ca.status = res.status;
     ca.body_size = res.streamed ? 0 : res.body_size;
     ca.streamed = res.streamed;
+    ca.in_file = res.spill.is_open();
     ca.head = s.request.method == Method::head;
     if (s.site_compression) {
         for (const HeaderField& h : res.headers) {
@@ -350,10 +351,10 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
         r.prebuilt_headers = r.scratch;
         if (res.streamed) r.body = std::make_unique<CompressedBody>(std::move(pieces), std::move(source), ctx);
         else if (res.spill.is_open()) r.body = std::make_unique<CompressedBody>(std::move(pieces), std::move(res.spill), res.body_size, ctx);
-        else r.body = std::make_unique<CompressedBody>(std::move(pieces), std::move(res.body), ctx);
+        else r.body = std::make_unique<CompressedBody>(std::move(pieces), std::move(res.body), ctx, std::move(res.held));
         return;
     }
-    if (why == compress_answer::Reason::compress && !no_body_status && !res.spill.is_open()) {
+    if (why == compress_answer::Reason::compress && !no_body_status) {
         // The whole buffered body through the coding's encoder (docs/design-compression.md 6), padded
         // by a length drawn per answer so that one page's compressed length differs from request to
         // request (design 7, the Heal the Breach mitigation: every answer, as Thruster and Django pad);
@@ -368,6 +369,8 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
             r.scratch.append("\r\n");
             r.prebuilt_headers = r.scratch;
             r.body = MemoryBody{std::string_view(r.buffer)};
+            r.held = std::move(res.held);
+            r.held.hold(out.size());
             return;
         }
         out.clear();
@@ -398,6 +401,7 @@ void apply_upstream_result(Stream& s, UpstreamResult& res, std::unique_ptr<Strea
         r.body = FileBody{&r.owned_file, res.body_size, 0};
     } else {
         r.buffer = std::move(res.body);
+        r.held = std::move(res.held);
         r.body = MemoryBody{std::string_view(r.buffer)};
     }
 }

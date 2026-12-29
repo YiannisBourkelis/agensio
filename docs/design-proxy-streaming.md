@@ -164,7 +164,9 @@ nothing is written to the buffer after its owner has gone.
 With `buffering = true` and a `Content-Length` no larger than `buffer_max`, `result_.body` is
 sized once from the header and the origin is read straight into it, after the bytes that came with
 the head. No doubling, no second copy. Bounded as today: `buffer_max` per exchange, and memory an
-origin declares but never sends is not touched.
+origin declares but never sends is not touched. Since 0.1.0-alpha.175 the worker's waiting answers are
+bounded together too, 64 MB of those above 64 KB (`core/held_bytes.hpp`): one without room is read as
+a chunked one is, piece by piece into its file.
 
 ### 4.4 Not in this step
 

@@ -1133,8 +1133,10 @@ void UpstreamRequest::body_into_place(std::uint64_t remaining) {
     if (!options_.buffering || remaining == 0 || result_.spill.is_open() || conn_->in_len != 0 ||
         remaining > options_.buffer_max || result_.body.size() > options_.buffer_max - remaining)
         return;
+    const std::size_t whole = result_.body.size() + static_cast<std::size_t>(remaining);
+    if (!result_.held.hold(whole)) return;  // no room among the worker's answers: read as it comes, into a file (store_body)
     place_left_ = static_cast<std::size_t>(remaining);
-    grow_for_overwrite(result_.body, result_.body.size() + place_left_);
+    grow_for_overwrite(result_.body, whole);
 }
 
 void UpstreamRequest::read_into_place() {
@@ -1316,7 +1318,8 @@ bool UpstreamRequest::store_body(std::string_view bytes) {
         spilled_ += bytes.size();
         return true;
     }
-    if (result_.body.size() + bytes.size() > options_.buffer_max) {
+    const std::size_t size = result_.body.size() + bytes.size();
+    if (size > options_.buffer_max || !result_.held.hold(size)) {  // too much for one answer, or for the worker's together
         result_.spill = File::temporary();
         if (!result_.spill.is_open() || !result_.spill.append(result_.body.data(), result_.body.size()) ||
             !result_.spill.append(bytes.data(), bytes.size())) {
@@ -1326,6 +1329,7 @@ bool UpstreamRequest::store_body(std::string_view bytes) {
         spilled_ = result_.body_size;
         result_.body.clear();
         result_.body.shrink_to_fit();
+        result_.held.drop();
         return true;
     }
     result_.body.append(bytes);

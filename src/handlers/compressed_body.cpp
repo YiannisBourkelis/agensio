@@ -19,8 +19,8 @@ constexpr std::size_t kYieldInput = 256 * 1024;
 std::error_code encoder_failed() { return std::make_error_code(std::errc::io_error); }
 }  // namespace
 
-CompressedBody::CompressedBody(StreamEncoder enc, std::string memory, asio::io_context* ctx)
-    : enc_(std::move(enc)), ctx_(ctx), from_(From::memory), memory_(std::move(memory)) {
+CompressedBody::CompressedBody(StreamEncoder enc, std::string memory, asio::io_context* ctx, HeldBytes held)
+    : enc_(std::move(enc)), ctx_(ctx), from_(From::memory), memory_(std::move(memory)), held_(std::move(held)) {
     in_ = memory_.data();
     in_len_ = memory_.size();
 }

@@ -81,6 +81,7 @@ struct Answer {
     std::string_view cache_control;  // the answer's
     std::uint64_t body_size = 0;     // the buffered body's bytes; a streamed one's declared length (length_known)
     bool streamed = false;
+    bool in_file = false;            // the buffered body is in a temp file, whatever its size (core/held_bytes.hpp)
     bool length_known = false;       // a streamed answer declared its length (Content-Length)
     bool streams_ok = true;          // the client's protocol carries a body of unknown length (streams_unknown_length)
     bool content_range = false;  // a Content-Range field: a 206 or a mislabelled one
@@ -188,7 +189,7 @@ inline Reason decide(const Stream& s, const Answer& a) noexcept {
     if (a.head) return Reason::head;  // before the size: a HEAD answer has no body to measure
     if (!a.streamed) {
         if (a.body_size < site->min_size) return Reason::size;
-        if (a.body_size <= kWholeMax) return Reason::compress;
+        if (a.body_size <= kWholeMax && !a.in_file) return Reason::compress;
     } else if (a.length_known && a.body_size < site->min_size) {
         return Reason::size;  // a stream is measured by the length it declares, or not at all (nginx's gzip_min_length)
     }

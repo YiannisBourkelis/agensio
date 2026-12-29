@@ -9,6 +9,7 @@
 #include "cache.hpp"
 #include "core/body.hpp"
 #include "core/headers.hpp"
+#include "core/held_bytes.hpp"
 #include "file.hpp"
 
 namespace agensio {
@@ -61,6 +62,7 @@ struct Response {
     File owned_file;
     std::string scratch;  // owned text built per response (capacity retained); views may point here
     std::string buffer;   // owned body bytes (buffered upstream responses)
+    HeldBytes held;       // buffer's share of the worker's memory for waiting answers: none for one up to 64 KB
 
     void reset() {
         status = 200;
@@ -88,10 +90,15 @@ struct Response {
         // A buffered answer's bytes go with the answer. Kept, the block stayed with the connection
         // until its next buffered answer replaced it (0.1.0-alpha.147: the largest part of what a
         // busy connection held between its requests). A small one is kept for what appends to it.
-        if (buffer.capacity() > kKeepBuffer) std::string().swap(buffer);
-        else buffer.clear();
+        if (buffer.capacity() > kKeepBuffer) {
+            std::string().swap(buffer);
+            held.drop();
+        } else {
+            buffer.clear();
+        }
     }
     static constexpr std::size_t kKeepBuffer = 4096;
+    static_assert(kKeepBuffer <= HeldBytes::kSmall);  // a counted answer is freed above, and its count with it
 };
 
 }  // namespace agensio

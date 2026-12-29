@@ -22,6 +22,7 @@
 
 #include "compress.hpp"
 #include "core/body.hpp"
+#include "core/held_bytes.hpp"
 #include "file.hpp"
 
 namespace agensio {
@@ -30,7 +31,7 @@ class CompressedBody final : public StreamBody {
 public:
     // A buffered answer, given whole. `ctx`: the worker's loop, where a read that compressed a piece
     // answers (none: every read answers inside the call, as the tests drive it).
-    CompressedBody(StreamEncoder enc, std::string memory, asio::io_context* ctx = nullptr);
+    CompressedBody(StreamEncoder enc, std::string memory, asio::io_context* ctx = nullptr, HeldBytes held = {});
     // A spilled answer: the temp file and its size.
     CompressedBody(StreamEncoder enc, File file, std::uint64_t size, asio::io_context* ctx = nullptr);
     // A streamed answer: the upstream's source, held to the length it declared, if any.
@@ -58,6 +59,7 @@ private:
     asio::io_context* ctx_ = nullptr;
     From from_;
     std::string memory_;
+    HeldBytes held_;  // memory_'s share of the worker's memory for waiting answers
     File file_;
     std::uint64_t file_size_ = 0, file_pos_ = 0;
     std::unique_ptr<StreamBody> source_;

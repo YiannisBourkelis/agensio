@@ -1966,7 +1966,7 @@ location on the same socket must agree on them: set them once on the site.
 | `socket` | required | `"unix:/run/php/php8.4-fpm.sock"`, a bare path (relative to the config file), `"127.0.0.1:9000"` or `"[::1]:9000"` |
 | `remote_root` | none | the docroot as php-fpm sees it when it runs in a container (section 9) |
 | `buffering` | `true` | collect the whole reply (memory, then a temp file) and release the fpm child at once; `false` streams it |
-| `buffer_max` | `"1MB"` | reply bytes kept in memory before spilling to a temp file |
+| `buffer_max` | `"1MB"` | reply bytes kept in memory before spilling to a temp file; a reply above 64 KB goes there sooner while many wait (below) |
 | `buffer_file_max` | `"1GB"` | temp-file cap; beyond it the rest of the reply is streamed |
 | `request_buffering` | `true` | collect the request body (memory, then temp file) before talking to fpm; `false` streams it |
 | `request_buffer_max` | `"256KB"` | request body bytes kept in memory before the temp file |
@@ -1981,7 +1981,10 @@ location on the same socket must agree on them: set them once on the site.
 | `path_info` | `true` | split `/x.php/extra` into SCRIPT_NAME and PATH_INFO |
 
 **The temp files.** An answer above `buffer_max` and an upload above `request_buffer_max` wait in a file, the same for
-PHP, proxied applications (section 12) and CGI scripts (section 13). The file has no name: no other account and no script
+PHP, proxied applications (section 12) and CGI scripts (section 13). So does an answer above 64 KB while those that
+wait in memory hold 64 MB of a worker together (0.1.0-alpha.175): a visitor may ask for a page on each of a connection's
+128 streams and take none of them, and what that costs has a limit now. An answer up to 64 KB, which most pages are,
+stays in memory whatever the others do. The file has no name: no other account and no script
 can open it, nothing is left of it after a crash, and it is gone when its request is. It lies in `/var/tmp`, on the disk
 (before 0.1.0-alpha.175 in `/tmp`, which is memory itself on Debian 13, Fedora and Arch), or in the directory the
 environment variable `TMPDIR` names: `Environment=TMPDIR=/srv/agensio-tmp` in a drop-in of the service

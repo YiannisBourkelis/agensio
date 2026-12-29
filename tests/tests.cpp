@@ -756,6 +756,39 @@ static void test_compress_exclude() {
     CHECK(!covered("/index.php/checkouts") && !covered("/%63heckouts") && !covered("/page;x=/checkout"));
 }
 
+static void test_held_bytes() {
+    constexpr std::size_t kMax = HeldBytes::kMax, kMb = 1024 * 1024;
+    {
+        HeldBytes a, b;
+        CHECK(a.hold(HeldBytes::kSmall) && HeldBytes::total() == 0);  // a small answer is not counted
+        CHECK(a.hold(HeldBytes::kSmall + 1) && HeldBytes::total() == HeldBytes::kSmall + 1);
+        CHECK(a.hold(kMb) && HeldBytes::total() == kMb);  // it grew: counted once
+        CHECK(b.hold(kMax - kMb) && HeldBytes::total() == kMax);
+        CHECK(!a.hold(kMb + 1) && HeldBytes::total() == kMax);  // no room, and what it held stays counted
+        HeldBytes c;
+        CHECK(!c.hold(HeldBytes::kSmall + 1) && c.hold(HeldBytes::kSmall));
+        CHECK(a.hold(kMb / 2) && HeldBytes::total() == kMax - kMb / 2);  // compressed: less, with the limit reached
+        c = std::move(a);  // from the exchange to the response: still once, and the one left holds nothing
+        CHECK(HeldBytes::total() == kMax - kMb / 2);
+        a.drop();
+        CHECK(HeldBytes::total() == kMax - kMb / 2);
+        b = std::move(c);  // what b held is given back
+        CHECK(HeldBytes::total() == kMb / 2);
+        HeldBytes d(std::move(b));
+        d.drop();
+        d.drop();
+        CHECK(HeldBytes::total() == 0);
+        CHECK(d.hold(kMb));
+        std::thread([] { CHECK(HeldBytes::total() == 0); }).join();  // each worker its own
+    }
+    CHECK(HeldBytes::total() == 0);  // the end of an answer gives it back
+    Response r;
+    r.buffer.assign(HeldBytes::kSmall + 1, 'x');
+    CHECK(r.held.hold(r.buffer.size()) && HeldBytes::total() == HeldBytes::kSmall + 1);
+    r.reset();
+    CHECK(HeldBytes::total() == 0);
+}
+
 static void test_compress_answer() {
     using namespace compress_answer;
     CompressionConfig site;
@@ -786,6 +819,9 @@ static void test_compress_answer() {
     a.body_size = 4096;
     CHECK(decide(s, a) == Reason::compress);  // whole, with its exact length: any protocol takes that
     a.streams_ok = true;
+    a.in_file = true;  // a small one the worker had no memory for (core/held_bytes.hpp): read from its file in pieces
+    CHECK(decide(s, a) == Reason::pieces);
+    a.in_file = false;
     {
         Request r;
         CHECK(streams_unknown_length(r));  // HTTP/1.1
@@ -25401,6 +25437,7 @@ int main() {
     test_compressible_type();
     test_compress_whole();
     test_compress_exclude();
+    test_held_bytes();
     test_compress_answer();
     test_stream_encoder();
     test_compressed_body();

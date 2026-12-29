@@ -38,6 +38,7 @@
 
 #include "core/body.hpp"
 #include "core/headers.hpp"
+#include "core/held_bytes.hpp"
 #include "file.hpp"
 #include "tls_stream.hpp"
 #include "upstream/options.hpp"
@@ -253,7 +254,8 @@ struct UpstreamResult {
     std::string head;         // the response head bytes; `headers` are views into it
     Headers headers;          // every field but the status
     std::string body;         // buffered body (buffering on, at most buffer_max bytes)
-    File spill;               // the body when it did not fit: an unlinked temp file
+    HeldBytes held;           // body's share of the worker's memory for waiting answers
+    File spill;               // the body when it did not fit: a temp file without a name
     std::uint64_t body_size = 0;
     bool streamed = false;    // the body comes through body_source() (buffering off, or the spill cap was hit)
     bool upgraded = false;    // HTTP 101: no body, the connection is now a tunnel (take_connection())

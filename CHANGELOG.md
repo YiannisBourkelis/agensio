@@ -66,6 +66,17 @@
   Nobody else can come to such a file: it has no name, before as now, so only the server's own descriptor leads to it, and
   it is gone when its request is. **To check**: a `/var` with little room. An answer takes up to `buffer_file_max` there
   (1 GB) while it is on its way, as it does with nginx. Nothing to configure.
+- **Security: pages that visitors ask for and do not take no longer fill the memory.** agensio takes an application's answer
+  whole, so that the application is free for the next visitor however slow this one is, and keeps it in memory up to
+  1 MB. Over HTTP/2 and HTTP/3 a visitor may ask for 128 pages on one connection and take none: five such connections,
+  which had sent 8 KB, held 617 MB for as long as `idle_timeout` lets them. Now the waiting answers of a worker hold 64 MB
+  together; one above 64 KB that finds no room waits in a temporary file, as one above 1 MB always did. The same five
+  connections hold 70 MB (nginx, which keeps the beginning of each answer in memory and the rest in files, 54 to 62). Ordinary pages
+  are not touched by it: one up to 64 KB never goes to a file, and larger ones only while 64 MB of others wait. Then a page of
+  100 KB costs 45 microseconds of processor time in place of 15.
+  RFC 9113 10.5 and RFC 9114 10.5 leave such limits to the server. Applications whose answers are streamed (`buffering =
+  false`) never had this. Nothing to configure. Found asking the "HTTP/2 Bomb" (CVE-2026-49975, June 2026) of agensio,
+  whose own form, memory taken by repeated cookies, agensio does not have.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

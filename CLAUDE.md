@@ -261,7 +261,9 @@ Source map (`src/`, files move into subdirectories as they are touched, see the 
   retry for GET/HEAD on a dead reused connection, request body from memory / spill /
   stream, response buffered with temp-file spill or streamed with a high-water mark; a connection's
   16 KB read buffer is the pool's, lent for an exchange and back among the worker's spares when it ends,
-  so a kept connection holds none, alpha.147),
+  so a kept connection holds none, alpha.147; a waiting answer above 64 KB is counted in `core/held_bytes.hpp`, 64 MB a
+  worker, and goes to its file early where there is no room, alpha.175: before, 128 streams of one connection could hold
+  1 MB each, `tests/held-answers.py`; the files are nameless, in `/var/tmp` or `TMPDIR`, `File::temporary`),
   `shared_pool` (`SharedPool`, alpha.147, `docs/design-upstream-pool.md`: idle origin connections that
   belong to no worker, bare descriptors with their TLS session, one entry per pool key under its own
   mutex with a count readable without it; the server's one, `Server::shared_pool_`, not used with one
