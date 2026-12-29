@@ -566,8 +566,10 @@ private:
             return;
         }
         s->send_window = static_cast<std::int32_t>(w);
-        if (inc >= 1024) s->since = clock_now();  // progress; a dribble is not
-        else glitch("WINDOW_UPDATE below 1 KB");
+        // Room for the answer is progress, a dribble is not, nor is room the connection's own window keeps shut: before
+        // 0.1.0-alpha.175 that held answers of which nothing was ever taken.
+        if (inc < H2Stream::kProgress) glitch("WINDOW_UPDATE below 1 KB");
+        else if (writer_.conn_window() > 0) s->since = clock_now();
         if (s->responded && !s->finished) writer_.enqueue(*s);
     }
 

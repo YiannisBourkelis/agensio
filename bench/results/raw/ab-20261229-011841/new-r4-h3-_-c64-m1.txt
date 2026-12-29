@@ -1,0 +1,65 @@
+starting benchmark...
+spawning thread #0: 16 total client(s). Timing-based test with 0s of warm-up time and 3s of main duration for measurements.
+spawning thread #1: 16 total client(s). Timing-based test with 0s of warm-up time and 3s of main duration for measurements.
+spawning thread #2: 16 total client(s). Timing-based test with 0s of warm-up time and 3s of main duration for measurements.
+spawning thread #3: 16 total client(s). Timing-based test with 0s of warm-up time and 3s of main duration for measurements.
+Warm-up started for thread #2.
+Warm-up started for thread #1.
+Warm-up started for thread #0.
+progress: 6% of clients started
+progress: 12% of clients started
+progress: 18% of clients started
+progress: 25% of clients started
+progress: 31% of clients started
+Warm-up phase is over for thread #2.
+Main benchmark duration is started for thread #2.
+Warm-up started for thread #3.
+progress: 37% of clients started
+progress: 43% of clients started
+progress: 50% of clients started
+progress: 56% of clients started
+Warm-up phase is over for thread #1.
+Main benchmark duration is started for thread #1.
+progress: 62% of clients started
+progress: 68% of clients started
+progress: 75% of clients started
+progress: 81% of clients started
+progress: 87% of clients started
+progress: 93% of clients started
+progress: 100% of clients started
+Warm-up phase is over for thread #0.
+Main benchmark duration is started for thread #0.
+Warm-up phase is over for thread #3.
+Main benchmark duration is started for thread #3.
+TLS Protocol: TLSv1.3
+Cipher: TLS_AES_128_GCM_SHA256
+Server Temp Key: X25519 253 bits
+Certificate: ECDSA prime256v1 256 bits
+Negotiated Group: x25519
+Resumption: no
+Application protocol: h3
+Main benchmark duration is over for thread #0. Stopping all clients.
+Stopped all clients for thread #0
+Main benchmark duration is over for thread #1. Stopping all clients.
+Stopped all clients for thread #1
+Main benchmark duration is over for thread #2. Stopping all clients.
+Stopped all clients for thread #2
+Main benchmark duration is over for thread #3. Stopping all clients.
+Stopped all clients for thread #3
+
+finished in 3.00s, 55111.00 req/s, 55.19MB/s
+requests: 165333 total, 165397 started, 165333 done, 165333 succeeded, 0 failed, 0 errored, 0 timeout
+status codes: 165333 2xx, 0 3xx, 0 4xx, 0 5xx
+traffic: 165.56MB (173606029) total, 7.73MB (8101317) headers (space savings 73.80%), 156.57MB (164175669) data
+UDP datagram: 321369 sent, 165916 received
+                 min         max         median      p95         p99         mean        sd         +/- sd
+request     :        9us     27.83ms      1.21ms      1.29ms      1.35ms      1.16ms       529us    93.44%
+connect     :     1.16ms      9.74ms      8.59ms      9.56ms      9.74ms      8.39ms      1.44ms    96.88%
+TTFB        :     8.30ms     12.88ms     12.62ms     12.83ms     12.88ms     11.94ms      1.25ms    73.44%
+req/s       :     806.54     2346.30      819.18      830.76     2346.30      860.87      239.40    96.88%
+min RTT     :        5us        32us        11us        25us        32us        13us         6us    76.56%
+smoothed RTT:       28us        66us        56us        62us        66us        54us         6us    79.69%
+packets sent:       4823        9551        4892        4962        9551     5023.39      752.95    96.88%
+packets recv:       2430        7051        2468        2502        7051     2593.44      718.42    96.88%
+packets lost:          0           0           0           0           0        0.00        0.00   100.00%
+GRO packets :          1           2           1           1           1        1.00        0.02    99.95%

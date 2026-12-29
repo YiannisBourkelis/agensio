@@ -11,6 +11,9 @@ A visitor may ask for a page on each of 128 streams a connection and take none o
 - compressed: the same pages from a site that compresses, in each coding: decoded, they are the visitor's own.
 - mixed: visitors of 40 connections who take their pages, reset them, go away, or wait, at the same time: whoever gets a page gets their own.
 - script: a CGI script run while pages wait in files is given none of their descriptors.
+- clock-h2, clock-h3: who takes less than 1 KB of a page within idle_timeout is told off, whatever they send to look busy: a byte or a
+  hundred at a time, and over HTTP/2 a stream's window opened again and again while the connection's stays shut. Before 0.1.0-alpha.175 each
+  of these kept its page for as long as it went on. A slow visitor who takes 1 KB now and then, in pieces of any size, keeps it.
 
 After each, no file and no page is left behind, and pages wait in memory again.
 
@@ -34,11 +37,18 @@ import threading
 import time
 import zlib
 
-from hyperframe.frame import RstStreamFrame, SettingsFrame
+from hyperframe.frame import DataFrame, RstStreamFrame, SettingsFrame, WindowUpdateFrame
 
-spec = importlib.util.spec_from_file_location("h2o", Path(__file__).resolve().parent / "h2o-flaws.py")
-h2o = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(h2o)  # its server and its clients
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), Path(__file__).resolve().parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+h2o = load("h2o-flaws")  # its server and its clients
+attacks = load("h3-attacks")  # a frame as it is given
 credit = h2o.sections.credit
 
 PAGE = 1_000_000
@@ -117,9 +127,9 @@ def left(srv):
     return f"{here} of 10 pages in files, with nobody else's waiting" if here else None
 
 
-def ask(srv, numbers, host="pages.test", coding=None):
+def ask(srv, numbers, host="pages.test", coding=None, **client):
     """An HTTP/2 connection that asks for these pages, a stream each, and takes nothing of them yet."""
-    c = h2o.H2(srv.port)
+    c = h2o.H2(srv.port, **client)
     c.send(SettingsFrame(0, settings={SettingsFrame.INITIAL_WINDOW_SIZE: 0}).serialize())
     ids, out = {}, b""
     for number in numbers:
@@ -326,8 +336,79 @@ def row_script(srv):
     return f"the script holds a page: {got}" if b"deleted" in got or b"/var/tmp" in got else left(srv)
 
 
+SLOW = {  # bytes taken at a time, seconds between, whether their page is kept
+    "a byte twice a second": (1, 0.5, False), "a hundred bytes twice a second": (100, 0.5, False),
+    "1500 bytes every two seconds": (1500, 2, True), "600 bytes a second": (600, 1, True),
+}
+KEPT = 12  # seconds, four times the idle_timeout of these rows
+
+
+def row_clock_h2(srv):
+    def visitor(name):
+        size, pause, kept = SLOW[name]
+        c, ids = ask(srv, range(2))
+        sid, asked, end = min(ids), 0, time.monotonic() + KEPT
+        while time.monotonic() < end and not c.resets and not c.goaway and not c.eof:
+            c.send(WindowUpdateFrame(sid, window_increment=size).serialize())
+            asked += size
+            c.read(pause)
+        got = sum(len(f.data) for f in c.frames if isinstance(f, DataFrame))
+        over = sid in c.resets
+        c.sock.close()
+        if kept and (over or got != asked):
+            return f"{name}: {got} bytes of {asked}, reset {c.resets}"
+        return None if over != kept else f"{name}: their page is kept after {KEPT} s, {got} bytes taken; {c.goaway}"
+
+    def shut(_):
+        c, ids = ask(srv, range(20), credit=1)
+        window(c, 70_000)  # one page takes the connection's window, 64 KB, and none of the others gets a byte
+        c.read(0.3)
+        end = time.monotonic() + KEPT
+        while time.monotonic() < end and len(c.resets) < 20 and not c.eof:
+            c.send(b"".join(WindowUpdateFrame(sid, window_increment=1024).serialize() for sid in ids if sid not in c.resets))
+            c.read(0.5)
+        c.sock.close()
+        return None if len(c.resets) == 20 else f"the connection's window shut: {20 - len(c.resets)} of 20 pages kept after {KEPT} s"
+
+    with ThreadPoolExecutor(5) as pool:
+        fails = [f for f in [*pool.map(visitor, SLOW), *pool.map(shut, [0])] if f]
+    return "; ".join(fails) or None
+
+
+def row_clock_h3(srv):
+    def visitor(name):
+        size, pause, kept = SLOW[name]
+        c = credit.Client(srv.port)
+        c.quic._local_max_stream_data_bidi_local = 0
+        assert c.connect(), "no HTTP/3 handshake"
+        sid = c.quic.get_next_available_stream_id()
+        c.h3.send_headers(sid, [(k.encode(), v.encode()) for k, v in h2o.pseudo("GET", f"/page/2/{PAGE}", "pages.test")], end_stream=True)
+        stream = c.quic._streams[sid]
+        c.quic._write_stream_limits = lambda *a, **k: None  # aioquic says nothing of its own
+        c.send_all = lambda: h2o.sections.flush(c)
+        reset = lambda: [e.error_code for e in c.events if type(e).__name__ == "StreamReset"]
+        c.pump(0.3)
+        asked, end = 0, time.monotonic() + KEPT
+        while time.monotonic() < end and not reset() and c.terminated is None:
+            asked += size
+            stream.max_stream_data_local = asked
+            attacks.Client.inject(c, [(0x11, attacks.varint(sid) + attacks.varint(asked))])  # MAX_STREAM_DATA
+            c.pump(pause, lambda: bool(reset()))
+        over, closed = bool(reset()), c.terminated
+        got = stream.receiver.highest_offset
+        c.close()
+        if closed:
+            return f"{name}: the connection ended: {closed}"
+        if kept and (over or got < asked - size):
+            return f"{name}: {got} bytes of {asked}, reset {reset()}"
+        return None if over != kept else f"{name}: their page is kept after {KEPT} s, {got} bytes taken"
+
+    with ThreadPoolExecutor(4) as pool:
+        return "; ".join(f for f in pool.map(visitor, SLOW) if f) or None
+
+
 SITES = "".join(f'[[site]]\nserver_name = ["{name}"]\n@COMMON@app = "proxy"\nupstream = "http://@PAGES@"\n{more}' for name, more in (("pages.test", ""), ("packed.test", "response_compression = true\n")))
-ROWS = {"memory-h2": row_memory_h2, "memory-h3": row_memory_h3, "beside": row_beside, "compressed": row_compressed, "mixed": row_mixed, "script": row_script}
+ROWS = {"memory-h2": row_memory_h2, "memory-h3": row_memory_h3, "beside": row_beside, "compressed": row_compressed, "mixed": row_mixed, "script": row_script, "clock-h2": row_clock_h2, "clock-h3": row_clock_h3}
 
 
 def main():
@@ -347,7 +428,7 @@ def main():
     for name in rows if len(rows) == 1 else ():
         started, app = time.monotonic(), Pages()
         with tempfile.TemporaryDirectory(prefix="agensio-held-") as directory:
-            srv = h2o.Server(args.binary, directory, "idle_timeout = 60\n", 0, SITES.replace("@PAGES@", f"127.0.0.1:{app.server_address[1]}"))
+            srv = h2o.Server(args.binary, directory, f"idle_timeout = {3 if name.startswith('clock') else 60}\n", 0, SITES.replace("@PAGES@", f"127.0.0.1:{app.server_address[1]}"))
             try:
                 fail = ROWS[name](srv) or srv.well()
             except (OSError, AssertionError, ValueError) as e:

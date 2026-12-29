@@ -108,6 +108,11 @@ struct H2Stream {
     bool source_sized = false;
     std::uint64_t source_remaining = 0;
     std::uint64_t body_sent = 0;   // body bytes framed (access log)
+    // What a client must take of an answer within idle_timeout to keep it, and what it has taken since `since` last
+    // moved for it. Before 0.1.0-alpha.175 a byte was enough: 1-byte windows held an answer for as long as they came
+    // (RFC 9113 10.5 names small window updates among what a server has to bound).
+    static constexpr std::uint64_t kProgress = 1024;
+    std::uint64_t uncounted = 0;
     std::uint64_t body_offset = 0; // MemoryBody / FileBody progress
     std::vector<char> chunk;       // file or source bytes waiting to be framed
     std::size_t chunk_len = 0, chunk_pos = 0;
@@ -140,7 +145,7 @@ struct H2Stream {
         pending_len = 0;
         pending_handler = nullptr;
         ready = head_sent = finished = responded = pulling = source_done = source_sized = false;
-        source_remaining = body_sent = body_offset = 0;
+        source_remaining = body_sent = body_offset = uncounted = 0;
         chunk_len = chunk_pos = 0;
         logged = dispatched = defer_release = in_ready = in_cycle = false;
         unsent_status = 499;

@@ -19,7 +19,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | D | Memory used after it was given back | 16 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
 | E | One request's data in another request | 9 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins. What lies in a kept connection before a request is written to it answers nobody; what comes behind a request's body is the next request, whoever read the body |
 | F | Two threads, one piece of data | 5 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic |
-| G | No limit on what one client can hold | 23 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
+| G | No limit on what one client can hold | 24 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
 | H | Steps inside steps, without a bound | 4 | A step that can finish at once goes through `bind_inline`; a plain call that may lead to itself again counts as one (`InlineStep`); a walk keeps its own list instead of calling itself |
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
@@ -29,7 +29,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-123 in all.
+124 in all.
 
 ## What they have in common
 
@@ -226,6 +226,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | G21 | alpha.175 | A CGI script the system refused to start kept its place; after eight of them the scripts of that worker answered nothing until a restart, though the system was fine again (found with nginx's CVE-2026-123633 and CVE-2026-121810 asked of agensio) | another server's |
 | G22 | alpha.175 | Large answers and uploads, put on disk to spare the memory, lay in memory where `/tmp` is memory (Debian 13, Fedora, Arch) | while working |
 | G23 | alpha.175 | HTTP/2 and HTTP/3: an application's pages that a visitor asked for and did not take stayed in memory, up to 1 MB each and 128 a connection (found with CVE-2026-49975 asked of agensio) | another server's |
+| G24 | alpha.175 | HTTP/2 and HTTP/3: a client that let one byte of its answer go out now and then, or over HTTP/2 opened a stream's window while it kept the connection's shut, held the answer for as long as it liked (found with CVE-2026-49975 asked of agensio) | another server's |
 
 ### H. Steps inside steps, without a bound
 

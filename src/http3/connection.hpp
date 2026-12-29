@@ -631,9 +631,8 @@ public:
     // a lost packet too, and only while the handler waits for them: time an application takes is its own.
     // Until 0.1.0-alpha.173 nothing bounded it over HTTP/3 but the connection's end, which a client puts
     // off with PINGs, holding each upload's memory (docs/known-vulnerabilities.md, GHSA-vcm3-56cf-hwwg).
-    // An answer: one the client takes nothing of for idle_timeout (no credit granted, nothing acknowledged)
-    // is cancelled, as HTTP/2 cancels one that makes no progress; one waiting on its application's next
-    // bytes (a read out) is the application's to bound, by its read_timeout, and one waiting for a file
+    // An answer: one the client takes less than 1 KB of within idle_timeout (H3Stream::kProgress) is
+    // cancelled, as over HTTP/2; one waiting on its application's next bytes (a read out) is the application's to bound, by its read_timeout, and one waiting for a file
     // window (the connection's sixteen are held, design 6.10) waits on the answers ahead of it, which
     // this check bounds, not on the client; its time counts from when it gets one. Progress is sampled here,
     // never per packet: the bytes put into packets plus the bytes acknowledged, those behind a lost packet
@@ -656,7 +655,7 @@ public:
             }
             watching = true;
             const std::uint64_t mark = body ? q.highest + s.body_received : q.next + q.acked.covered();
-            if (s.pulling || q.window_wait || s.since == TimePoint{} || mark != s.progress) {
+            if (s.pulling || q.window_wait || s.since == TimePoint{} || mark - s.progress >= (body ? std::uint64_t{1} : H3Stream::kProgress)) {
                 s.progress = mark;
                 s.since = now;
                 ++i;

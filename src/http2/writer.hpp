@@ -346,12 +346,15 @@ private:
         finished_.clear();
         flown_.swap(inflight_);
         inflight_.clear();
-        // The bytes are with the kernel: every stream that had some in this cycle made
-        // progress now (the timeouts count from here), and its cycle mark comes off.
+        // The bytes are with the kernel: every stream that had some in this cycle made progress
+        // now (the timeouts count from here), once they come to 1 KB, and its cycle mark comes off.
         const auto written_at = owner_.last_activity();
         for (const auto& [p, gen] : flown_) {
             p->in_cycle = false;
-            if (p->gen == gen) p->since = written_at;
+            if (p->gen == gen && p->uncounted >= H2Stream::kProgress) {
+                p->since = written_at;
+                p->uncounted = 0;
+            }
         }
         // Streams closed while their bytes were in flight can be released now.
         for (const auto& [p, gen] : flown_)
@@ -415,6 +418,7 @@ private:
             }
             close_headers(at, end, s.id);
             bytes += out_.size() - at;
+            s.uncounted = H2Stream::kProgress;  // the answer has begun, whatever its size
             s.head_sent = s.responded = true;
             if (end) {
                 s.finished = true;
@@ -471,6 +475,7 @@ private:
                     external_.push_back({out_.size(), s.chunk.data(), block});  // pre-framed: whole records on TLS
                     s.body_offset += total;
                     s.body_sent += total;
+                    s.uncounted += total;
                     s.send_window -= static_cast<std::int32_t>(total);
                     conn_window_ -= static_cast<std::int32_t>(total);
                     quantum -= std::min(quantum, total);
@@ -533,6 +538,7 @@ private:
             const bool referenced = data_frame(s.id, data.substr(0, n), end);
             s.body_offset += n;
             s.body_sent += n;
+            s.uncounted += n;
             if (source_of(r)) {
                 s.chunk_pos += n;
                 chunk_referenced = chunk_referenced || referenced;

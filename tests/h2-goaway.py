@@ -174,7 +174,7 @@ def server(binary, extra="", cap=CAP):
 class Client:
     """HTTP/2 over TLS with ALPN h2, or over a plain connection (h2c), frames written by hand (hyperframe, hpack)."""
 
-    def __init__(self, port, tls=True):
+    def __init__(self, port, tls=True, credit=2**31 - 1 - 65535):  # added to the connection's window of 64 KB
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
         if tls:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -192,7 +192,7 @@ class Client:
         self.sock.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" +
                           SettingsFrame(0, settings={SettingsFrame.INITIAL_WINDOW_SIZE: 2**31 - 1,
                                                      SettingsFrame.ENABLE_PUSH: 0}).serialize() +
-                          WindowUpdateFrame(0, window_increment=2**31 - 1 - 65535).serialize())
+                          WindowUpdateFrame(0, window_increment=credit).serialize())
         self.barrier()
 
     def send(self, data):

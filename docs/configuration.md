@@ -2335,7 +2335,10 @@ each piece the application gives. Before 0.1.0-alpha.168 it held the time from b
 silence (over HTTP/1.1 the request's arrival), so a page that took long to make, or a stream that went on after
 a pause longer than `idle_timeout`, could be cut in the middle for a client that was still reading it.
 What counts as progress is a byte the client's side has acknowledged, so a client on a slow network is
-kept as long as bytes arrive there, at any speed. Before 0.1.0-alpha.169 HTTP/1.1 and HTTP/2
+kept as long as bytes arrive there, at any speed worth the name: over HTTP/2 and HTTP/3 the client says how much it may
+be sent, and one that lets less than 1 KB go out within `idle_timeout` counts as one that takes nothing. Before
+0.1.0-alpha.175 a byte now and then kept its answer in the server for ever, and over HTTP/2 so did a client that opened a
+stream's window again and again and kept the connection's shut. Before 0.1.0-alpha.169 HTTP/1.1 and HTTP/2
 counted the server's own writes, which says something else: a download that starts fast leaves up to 4 MB in the kernel's
 send buffer, the kernel takes more only once about a third of that has gone out, and a visitor who walked out
 of the wifi was cut after `idle_timeout` with the bytes still arriving (seen at 20, 50 and 100 KB/s). They
@@ -5125,7 +5128,7 @@ What derives from the other keys, so that HTTP/2 needs no tuning of its own:
 |---|---|---|
 | `SETTINGS_MAX_HEADER_LIST_SIZE`, the decoded size of a request's fields, and the size of a compressed header block | `max_header_size` | 16 KB each; a block over either closes the connection (`ENHANCE_YOUR_CALM`), a peer doing that is not a browser |
 | streams on one connection before `GOAWAY` | `max_requests_per_connection` | 1000, like a keep-alive connection's requests; the `GOAWAY` goes once the streams in flight have ended, or at once when the client opens another, and a stream the client opens after it is ignored and retried by the client on a new connection (RFC 9113 6.8); the connection closes once the last answers have reached the client |
-| a connection with no stream open, or a stream whose head or response makes no progress | `idle_timeout` | 15 s; a byte the client acknowledged is progress (section 8) |
+| a connection with no stream open, or a stream whose head or response makes no progress | `idle_timeout` | 15 s; progress is a byte acknowledged of what was sent before, or 1 KB more that the client's windows let go out (section 8) |
 | a write the client takes nothing of (it stopped reading), whatever it sends meanwhile | four `idle_timeout`s | 60 s without an acknowledged byte, then the connection is closed |
 | a body announced but not arriving | `body_timeout` | 60 s |
 | the request-body limit and the size of the receive windows | `max_body_size`, or the site's own | 1 MB per stream and per connection at most, so an upload runs at the pace of the disk or the origin rather than 64 KB per round trip |
@@ -5241,7 +5244,7 @@ Every HTTP/3 limit derives from keys you already know:
 | stream resets a client may send per second (`RESET_STREAM`, `STOP_SENDING`) before the connection closes with `H3_EXCESSIVE_LOAD` | `http2.max_concurrent_streams` | 128 |
 | protocol glitches (flow-control or stream credit that does not raise the limit) before `PROTOCOL_VIOLATION` | fixed | 100 |
 | a streamed answer's bytes held until the client acknowledges them (an application with `buffering = false`, an event stream, CGI, an answer compressed in pieces); past it the server reads no more from the application until the client catches up | fixed | 512 KB a stream, 1 MB a connection |
-| an answer the client takes nothing of (no credit granted, nothing acknowledged), its application not being read: cancelled with `H3_REQUEST_CANCELLED` and an info line, the application's exchange ended (section 8; since 0.1.0-alpha.143) | `idle_timeout` | 15 s, checked every 2 s |
+| an answer the client takes less than 1 KB of, its application not being read: cancelled with `H3_REQUEST_CANCELLED` and an info line, the application's exchange ended (section 8; since 0.1.0-alpha.143) | `idle_timeout` | 15 s, checked every 2 s |
 | the windows a connection reads files through (a file above `cache.max_file_size`, 64 KB each): a download past them sends its headers and starts as soon as one of them is done, in the order they came; a window is freed with its download (since 0.1.0-alpha.143) | fixed | 16 a connection, 1 MB |
 
 The one key of its own:

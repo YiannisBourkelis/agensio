@@ -353,7 +353,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   more for 13 s at 100 KB/s, so a phone that left the wifi was cut at 15 s with bytes still arriving. Over HTTP/2
   a stream counts what the socket had been given by the first check after its own last write, never another
   stream's progress (`H2Stream::given`, `Http2Connection::still_arriving`), and a connection with no stream
-  open stays while the tail of its answers is acknowledged.
+  open stays while the tail of its answers is acknowledged. What goes out anew counts by the kilobyte
+  over HTTP/2 and HTTP/3 (`kProgress` of the two streams, alpha.175: before, one byte let out now and then held an answer).
   Idle memory (G2, 2026-09-23): a connection idle for 2 s sheds what it does not need
   (both protocols: body and writer buffers, pooled HTTP/2 streams, and the receive buffer,
   whose pending read is cancelled and replaced by `async_wait(wait_read)`; the buffer

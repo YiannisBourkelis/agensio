@@ -69,6 +69,9 @@ struct H3Stream {
     // into packets plus the bytes acknowledged, at the last check that saw it move, and when.
     std::chrono::steady_clock::time_point since{};
     std::uint64_t progress = 0;
+    // What it takes to keep an answer, 1 KB within idle_timeout: each byte counts twice, in its packet and acknowledged.
+    // Before 0.1.0-alpha.175 one byte did (RFC 9114 10.5: limits on what a peer can hold).
+    static constexpr std::uint64_t kProgress = 2 * 1024;
 
     // The frame parser (7.1): the frame being read and how much of its payload remains.
     bool in_frame = false;

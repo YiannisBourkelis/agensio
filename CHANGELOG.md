@@ -77,6 +77,14 @@
   RFC 9113 10.5 and RFC 9114 10.5 leave such limits to the server. Applications whose answers are streamed (`buffering =
   false`) never had this. Nothing to configure. Found asking the "HTTP/2 Bomb" (CVE-2026-49975, June 2026) of agensio,
   whose own form, memory taken by repeated cookies, agensio does not have.
+- **Security: a visitor's program that takes next to nothing of its page no longer keeps it.** Over HTTP/2 and HTTP/3 the
+  program says how much it may be sent. An answer of which it takes nothing for `idle_timeout` (15 seconds) is given up,
+  but a single byte now and then counted as taking it, so such an answer stayed in the server for as long as the program
+  liked; over HTTP/2 even without a byte, when it kept making room for the answer and none on the connection. Now less
+  than 1 KB within `idle_timeout` counts as nothing. A slow network is no reason to be cut, as before: what the visitor's
+  side has acknowledged of bytes already sent counts byte by byte, over HTTP/3 by the kilobyte. No browser asks for less
+  than 1 KB in 15 seconds. RFC 9113 10.5 names very small window updates among what a server has to guard against.
+  Nothing to configure. Found with CVE-2026-49975 too.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 
