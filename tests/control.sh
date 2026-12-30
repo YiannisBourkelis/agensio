@@ -73,6 +73,11 @@ check "a site's password users are admin's: a viewer and an operator get 403 for
 check "the trash is admin's: a viewer and an operator get 403 for the listing, a restore and a removal" "403 403 403 403 403 403" "$(for u in carol bob; do su -s /bin/sh $u -c "curl -sS -o /dev/null -w '%{http_code} ' --unix-socket '$T/run/control.sock' http://control/v1/trash; curl -sS -o /dev/null -w '%{http_code} ' --unix-socket '$T/run/control.sock' -X POST -d '{\"confirm\":true}' http://control/v1/trash/x.test-20260101-000000/restore; curl -sS -o /dev/null -w '%{http_code} ' --unix-socket '$T/run/control.sock' -X POST -d '{\"confirm\":true}' http://control/v1/trash/x.test-20260101-000000/delete"; done | sed 's/ $//')"
 check "mcp: an account without a role sees the read tools but cannot call them" "17 yes" "$(tools_as dave) $(su -s /bin/sh dave -c "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"server_status\",\"arguments\":{}}}\n' | '$BIN' mcp --socket '$T/run/control.sock'" 2>/dev/null | grep -q '"isError":true' && echo yes)"
 stop
+# Every command of an admin asked by a viewer and an operator, each in some sixty spellings of its address
+# (docs/known-vulnerabilities.md: Caddy's CVE-2026-45692 and GHSA-gx7w-56w6-g48x), on a server of its own.
+python3 tests/control-spellings.py "$BIN" roles > "$T/roles.out" 2>&1
+check "11,000 requests of a viewer and an operator for what is an admin's, however the address is spelled, whatever a field claims: none answered, no file changed (tests/control-spellings.py, row roles)" \
+  "0 " "$? $(grep -v '^ok ' "$T/roles.out" | grep -v '^      ' | cut -c1-900)"
 
 write_config 'admins = "ctladm"'
 start
