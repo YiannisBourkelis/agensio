@@ -33,7 +33,8 @@ protected:
 };
 
 // What the transport knows and application handlers need (FastCGI params, proxy
-// headers). Set once per connection; the views point at connection-owned strings, but for
+// headers). Set once per connection (over HTTP/3 for each request: a client can move, RFC 9000 9); the views point at
+// connection-owned strings, but for
 // local_address, the listener's, taken again when a request is the first of a new generation.
 // A connection's last verified login ([[site.auth]]): the exact Authorization value, the user
 // file load it was checked against (an id, never an address a later load could reuse), the user

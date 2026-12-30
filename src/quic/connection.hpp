@@ -745,6 +745,7 @@ private:
                     QUIC_TRACE("quic: path validated\n");
                     path_validating_ = false;
                     address_validated_ = true;
+                    app_.on_peer_moved(peer_);  // not before: until here its address may be anybody's (RFC 9000 9.3.1)
                 }
                 return;
             case frame::new_connection_id: {

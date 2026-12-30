@@ -61,6 +61,7 @@ struct H3Stream {
     std::string cookie;
     std::string scratch;
     std::string client_addr;
+    std::string moved_from;  // the client's address when the request began, once the client has moved (on_peer_moved)
     const SiteConfig* site = nullptr;
     unsigned gen = 0;
     unsigned config_seq = 0;  // which of its connection's configurations the stream was opened in (refresh_generation)
@@ -130,6 +131,7 @@ struct H3Stream {
         cookie.clear();
         scratch.clear();
         client_addr.clear();
+        moved_from.clear();
         site = nullptr;
         ++gen;
         upstream.reset();

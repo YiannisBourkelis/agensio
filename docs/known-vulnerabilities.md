@@ -35,8 +35,8 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | h2o | 46 | 19 | 4 | 0 | 12 | 11 |
 | HAProxy | 36 | 7 | 0 | 0 | 0 | 29 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
-| nginx | 84 | 24 | 0 | 0 | 12 | 48 |
-| **All** | 536 | 92 | 11 | 0 | 54 | 379 |
+| nginx | 84 | 25 | 0 | 0 | 12 | 47 |
+| **All** | 536 | 93 | 11 | 0 | 54 | 378 |
 
 ## The outside tools, every run
 
@@ -213,7 +213,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-05-13 | nginx | [CVE-2026-42934](https://www.cve.org/CVERecord?id=CVE-2026-42934) Buffer overread in the ngx\_http\_charset\_module |  | not checked |  |  |
 | 2026-05-13 | nginx | [CVE-2026-42926](https://www.cve.org/CVERecord?id=CVE-2026-42926) HTTP/2 request injection in the ngx\_http\_proxy\_module |  | not checked |  |  |
 | 2026-05-13 | nginx | [CVE-2026-40701](https://www.cve.org/CVERecord?id=CVE-2026-40701) resolver use-after-free in OCSP |  | not checked |  |  |
-| 2026-05-13 | nginx | [CVE-2026-40460](https://www.cve.org/CVERecord?id=CVE-2026-40460) HTTP/3 address spoofing |  | not checked |  |  |
+| 2026-05-13 | nginx | [CVE-2026-40460](https://www.cve.org/CVERecord?id=CVE-2026-40460) HTTP/3 address spoofing |  | not affected | 0.1.0-alpha.176 (2026-12-30, tested) | a client's new address counts in the rules, the logs and for applications once the client has answered a PATH_CHALLENGE there, never before: `tests/h3-moved-client.py`. Before 0.1.0-alpha.176 agensio had the opposite mistake, the first address for the connection's life: `docs/security-findings.md` B7 |
 | 2026-05-13 | Caddy | [GHSA-wwhq-w58m-w29c](https://github.com/caddyserver/caddy/security/advisories/GHSA-wwhq-w58m-w29c) Caddy CVE-2026-30852 Fix Bypass | high | not checked |  |  |
 | 2026-05-13 | Caddy | [GHSA-gx7w-56w6-g48x](https://github.com/caddyserver/caddy/security/advisories/GHSA-gx7w-56w6-g48x) Remote Admin Authorization Bypass on PKI Endpoints via Prefix-Based Path Matching | medium | not checked |  |  |
 | 2026-05-04 | Apache | [CVE-2026-34059](https://www.cve.org/CVERecord?id=CVE-2026-34059) Apache HTTP Server: mod\_proxy\_ajp: Heap Over-Read and memory disclosure in ajp\_parse\_data() | low | not checked |  |  |

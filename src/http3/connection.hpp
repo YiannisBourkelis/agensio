@@ -625,6 +625,19 @@ public:
         }
     }
 
+    // The client answered at another address, which is its own from here (RFC 9000 8.2): the rules, the logs and the
+    // applications go by it for every request that begins now; one that has begun keeps the address it began with. Before
+    // 0.1.0-alpha.176 the connection's first address stood for its life (tests/h3-moved-client.py).
+    [[gnu::cold]] void on_peer_moved(const sockaddr_storage& peer) {
+        for (auto& s : streams_.all()) {
+            if (!(s->headers_done || s->responded) || !s->moved_from.empty()) continue;
+            s->moved_from = remote_;
+            s->stream.conn.remote_address = s->moved_from;
+        }
+        remote_from(peer);
+        trusted_checked_ = false;
+    }
+
     // Every kCheckEvery while answers are open or a handler waits for a request's body (armed as an answer
     // starts and as the body is read, QuicConnection::check_after). A body: nothing of the stream arriving
     // for body_timeout is a 408 (answer_body_timeout), measured from the last bytes that came, those behind
@@ -1433,7 +1446,7 @@ private:
         if (!live_->trusted_proxies.empty()) apply_forwarded(s);
     }
 
-    // An access rule asks for the peer's address (core/stream.hpp PeerSource): set at creation.
+    // An access rule asks for the peer's address (core/stream.hpp PeerSource): set at creation and by on_peer_moved.
     const asio::ip::address& peer_ip() override { return remote_addr_; }
 
     void apply_forwarded(H3Stream& s) {
@@ -1464,8 +1477,10 @@ private:
     // of its logs (access_log_exclude_paths, core/log_exclude.hpp), or when the address is not known.
     std::string_view remote_for(const H3Stream& s) {
         if (remote_.empty() || log_exclude::excluded(s.site, s.stream.request.target, worker_.state.log_path)) return "-";
-        return remote_;
+        return peer_of(s);
     }
+
+    std::string_view peer_of(const H3Stream& s) const noexcept { return s.moved_from.empty() ? remote_ : s.moved_from; }
 
     void log_request(H3Stream& s) {
         if (s.logged) return;
@@ -1477,7 +1492,7 @@ private:
         // A path the site keeps out of its log (access_log_exclude_paths, core/log_exclude.hpp).
         if (log_exclude::excluded(site, req.target, worker_.state.log_path)) return;
         AccessRecord rec;
-        rec.remote = s.stream.conn.client_address.empty() ? std::string_view(remote_) : s.stream.conn.client_address;
+        rec.remote = s.stream.conn.client_address.empty() ? peer_of(s) : s.stream.conn.client_address;
         rec.host = req.host;
         rec.port = listener_->port;
         rec.method = req.method_name;

@@ -1,0 +1,6 @@
+# started on Wed Dec 30 03:11:59 2026
+
+8244335872,,instructions:u,808753607,100.00,2.19,insn per cycle
+3770181298,,cycles:u,808753607,100.00,,
+42727541,,L1-icache-load-misses,808753607,100.00,,
+8022864189,,de_no_dispatch_per_slot.no_ops_from_frontend:u,808753607,100.00,,

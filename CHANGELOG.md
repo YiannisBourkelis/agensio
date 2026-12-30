@@ -10,6 +10,14 @@
   such a number among the client's acknowledgements), as RFC 9204 7.4, 4.3.1 and 4.4.3 require. An instruction that is only
   late is waited for as before. No browser sends either, nothing could be harmed by it, and no request is slower.
   Nothing to configure.
+- **Security: an HTTP/3 client that moves to another address is known by the new one.** A connection over HTTP/3 goes on
+  when its client's address changes, as a phone's does from wifi to its network. The answers followed it, but address
+  rules, both logs, fail2ban behind them and what an application is told (`REMOTE_ADDR`, `X-Forwarded-For`, `X-Real-IP`)
+  kept the address the connection had begun with, for as long as it lasted. Now they go by the new address for every
+  request that begins after the move; one that had begun keeps the address it began with. The new address counts only once the
+  client has answered a question sent there, never on the word of a packet, whose source anybody can write: RFC 9000 9.3.1,
+  and what nginx's CVE-2026-40460 was about, which agensio did not have. HTTP/1.1 and HTTP/2 were never affected: a
+  connection there cannot move. No request is slower. Nothing to configure.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

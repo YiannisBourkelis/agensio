@@ -129,6 +129,7 @@ struct FuzzApp {
     }
     void on_stream_source_failed(QuicStream&, std::uint64_t, int) { __builtin_trap(); }  // the file here never shrinks
     void on_handshake_done() {}
+    void on_peer_moved(const sockaddr_storage&) {}
     void on_closed(bool, std::uint64_t) {}
     void on_check(TimePoint) {}
     // The streamed answers grow while fewer than 4 KB wait and they hold under eight blocks, pieces of

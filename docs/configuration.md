@@ -5262,7 +5262,9 @@ http3 = { retry = "auto" }   # "auto" | "always" | "never"
 What else the transport does without a key: a client whose address changes (a NAT
 rebinding) keeps its connection, the new path is validated with a `PATH_CHALLENGE`
 before more than three times the bytes received on it are sent to it, and the previous
-address is used again if the validation fails; a client that updates its keys (RFC 9001
+address is used again if the validation fails; address rules, `trusted_proxies`, both logs and
+what an application is told go by the new address once it is validated, for every request that begins then
+(since 0.1.0-alpha.176; before, by the first address for the connection's life); a client that updates its keys (RFC 9001
 6) is followed, a second update before the first is acknowledged is `KEY_UPDATE_ERROR`,
 and the server updates its own keys at the AEAD's confidentiality limit; a packet for a
 connection nobody here knows (a client of a server that restarted) is answered with a

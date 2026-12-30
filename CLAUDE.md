@@ -1576,7 +1576,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   second, its token HMAC of the id under the same secret, so any worker answers for any
   id); the connection issues four ids and replaces retired ones, follows and initiates
   key updates (the header-protection key never changes across them), validates a client's
-  new address with PATH_CHALLENGE under the byte allowance of the amplification limit and
+  new address with PATH_CHALLENGE under the byte allowance of the amplification limit (rules, logs and applications
+  go by it from there, never before: `Http3Connection::on_peer_moved`, alpha.176, `tests/h3-moved-client.py`) and
   falls back to the previous address when that fails, probes the path once for 1,472-byte
   datagrams (1,452 over IPv6; again after an address change), and closes on the reset
   budget (`H3_EXCESSIVE_LOAD`) and the glitch budget; a handshake finishes within `idle_timeout`

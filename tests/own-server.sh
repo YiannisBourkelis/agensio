@@ -60,6 +60,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-unknown-frames.py "$BIN"
       run h3-field-sections "h3 field sections: trailers after the answer, right behind the body, or waiting for the encoder stream while the answer is made, decoded and acknowledged; a Stream Cancellation for each request read no further, none for one read whole; the connection serves on" \
         python3 tests/h3-field-sections.py "$BIN"
+      run h3-moved-client "an HTTP/3 client that moves to another address: once it has answered there, the address rules, both logs, a proxied application and a script go by the new one, X-Forwarded-For is believed when that is a trusted proxy, and back again; a request on its way over the move keeps the address it began with; one from an address nobody answers at is judged and logged as the first (CVE-2026-40460; tests/h3-moved-client.py)" \
+        python3 tests/h3-moved-client.py "$BIN"
       run h3-quick-reloads "HTTP/3 taken from a listener by one reload and given back by the next while its workers are busy: each worker still gets the packets that name it; two listeners of one port, one within the other, without SO_REUSEPORT; no other program can open the server's UDP port, at the start and after each reload; a connection a password's verification keeps past its socket uses nothing of it (tests/h3-quick-reloads.py)" \
         python3 tests/h3-quick-reloads.py "$BIN"
       run trailers "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
