@@ -874,8 +874,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         json::Value rules_after;
         actx.secret_read = site_path && action == "file" && body.get("op") == "read" && secret_file(name, body.get("path"));
         if (site_path && !name.empty()) {
-            const SiteConfig* sc = control::find_site(backend_->running(), name);
-            if (control::read_managed(control::site_file(backend_->running(), sc ? std::string_view(sc->server_names.front()) : name), current)) {
+            if (control::read_managed(control::managed_file(backend_->running(), name), current)) {
                 actx.current = &current;
                 if (action.empty()) {
                     const std::string root_after = body["root"].is_string() ? std::string(body["root"].str()) : current.root;
@@ -2031,8 +2030,8 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     const SiteConfig* existing = control::find_site(cfg, name);
     // A managed file the running configuration set aside (an earlier version wrote a form this one
     // refuses, alpha.78): rendered again from its first line like any update, by its domain or alias.
-    const std::filesystem::path held = existing ? std::filesystem::path() : control::held_back_managed(cfg, name);
-    if (!existing && held.empty()) {
+    const std::filesystem::path file = control::managed_file(cfg, name);
+    if (file.empty()) {
         // A hand-written file set aside (alpha.80, the alpha.78 report): say so, it is root's to fix.
         if (const Config::HeldBack* h = control::held_back_named(cfg, name)) {
             reply(s, 409, json::Value::object().set("error", "the site's file is set aside and not managed by agensio ctl: fix it by hand (agensio -t names the error), then reload")
@@ -2043,7 +2042,6 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         return false;
     }
     control::SiteSpec spec;
-    const auto file = existing ? control::site_file(cfg, existing->server_names.front()) : held;
     if (!control::read_managed(file, spec)) {
         reply(s, 409, json::Value::object().set("error", "this site is not managed by agensio ctl (hand-written or edited)")
                           .set("file", existing ? existing->source : file.string())  // the file it came from (the main file's site: that file; alpha.121 report)
@@ -2196,7 +2194,7 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     }
     // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): a site moving to another
     // version comes up there before agensio sends it there; the answer waits when the caller can.
-    auto after = [this, &s, file, what = std::string(what), done, held_now = !held.empty(), spec, warnings, tell_refused, note = ctx.note, finish](ReloadOutcome o) {
+    auto after = [this, &s, file, what = std::string(what), done, held_now = !existing, spec, warnings, tell_refused, note = ctx.note, finish](ReloadOutcome o) {
         if (!o.ok) {  // refused too when the changed file would be set aside, or a new pool could not come up
             std::error_code ec;
             std::filesystem::rename(file.string() + ".bak", file, ec);

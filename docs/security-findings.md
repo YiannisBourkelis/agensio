@@ -25,11 +25,11 @@ protections of the control plane, row by row. Details of each entry here are in 
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
 | L | Root led by what an account can change | 7 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account |
-| M | The control plane does more than was agreed | 10 | What waits for a person's code is decided by what the change can do, not by what the request says of itself |
+| M | The control plane does more than was agreed | 11 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
 | N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-127 in all.
+130 in all.
 
 ## What they have in common
 
@@ -63,7 +63,7 @@ seven advisories of 2026-12-24, agensio had three (one each of A, B and G).
 | **test server**: an installed release, tried by somebody who did not write it | A, C, L, M: what a site's administrator meets |
 | **while working** on something beside it | the second case of a mistake just fixed; so a fix ends with the question "where else" |
 | **tool**: a sanitizer, a fuzzer, an outside tester | D when a test walks the right end; F under ThreadSanitizer |
-| **another server's** published vulnerability, asked of agensio | A, B, E, G, O: mistakes nobody here had thought of |
+| **another server's** published vulnerability, asked of agensio | A, B, E, G, M, O: mistakes nobody here had thought of |
 | **incident** on a live host | I: once |
 
 A dash in the lists below means the changelog does not say.
@@ -84,7 +84,7 @@ A dash in the lists below means the changelog does not say.
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
 | L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
-| M | `tests/control.sh`, `tests/files.sh` | |
+| M | `tests/control.sh`, `tests/files.sh`, `tests/control-spellings.py` | |
 | N | `tests/h3-quick-reloads.py` | |
 | O | `tests/upgrade-protocols.py`, row refused of `tests/answer-at-once.py`, the `Status:` rows of `tests/integration.sh` | an application's own protocol inside a tunnel: agensio does not read it |
 
@@ -298,6 +298,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | M8 | alpha.136 | The same where the check for such files stopped early | test server |
 | M9 | alpha.167 | A redirect to another domain went through as the site's own, by an alias | while working |
 | M10 | alpha.167 | The same the other way round, by a new site with the old name as its alias | while working |
+| M11 | alpha.176 | A site whose file was set aside could lose its password and address rules, its refused paths and its rewrite rules without a person's code, when it was named by its alias or in capitals (Caddy's GHSA-gx7w-56w6-g48x asked of agensio) | another server's |
 
 ### N. What is the server's alone, open to another account of the machine
 

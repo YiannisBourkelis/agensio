@@ -1173,7 +1173,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   waits for a person's code from an authenticator app (TOTP, `services/totp.*`). The gate at the top
   of `ControlHandler::mutate` (`control::approval_reasons`) stores such a request (`queue_for_approval`,
   a task dry-run first so a failing change is never stored; `control/approvals.*`: `ApprovalStore`, 32
-  waiting, ten minutes, memory only) and answers 202 `pending`; `POST /v1/approvals {code, ids?}` checks
+  waiting, ten minutes, memory only) and answers 202 `pending`, comparing a `site_update` with the managed file `control::managed_file` finds, the update's own lookup (alpha.176,
+  M11 of the findings page: a second lookup missed a site set aside); `POST /v1/approvals {code, ids?}` checks
   the code (the root helper's `approval_check` against `<config dir>/approvers/NAME.totp`, root `0600`
   in a root `0700` directory, `services/approvers.*`; without the helper the server's own files) and
   `run_approved` replays each stored request through `mutate` with `approving_` set around that call

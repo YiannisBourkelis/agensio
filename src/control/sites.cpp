@@ -2280,6 +2280,11 @@ fs::path held_back_managed(const Config& cfg, std::string_view name, std::string
     return {};
 }
 
+fs::path managed_file(const Config& cfg, std::string_view name) {
+    const SiteConfig* site = find_site(cfg, name);
+    return site ? site_file(cfg, site->server_names.front()) : held_back_managed(cfg, name);
+}
+
 bool sites_dir_included(const Config& cfg) {
     for (const auto& p : cfg.includes)
         if (p == "sites.d/*.toml" || p == "./sites.d/*.toml" || p.ends_with("/sites.d/*.toml")) return true;

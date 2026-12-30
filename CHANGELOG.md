@@ -30,6 +30,15 @@
   asked too, as RFC 9000 9.3.3 requires, and a client that is still there answers: a download whose answers one copied
   packet had led away goes on in a fraction of a second, no longer after three. It is one packet of 1,200 bytes
   each time a client's address changes, and nothing for a request. Nothing to configure.
+- **Security: a change to a site that is set aside waits for its approval whatever the site is called by.** When a site's
+  file cannot be used at a start or a reload, for instance because its certificate is missing, agensio sets that site aside and
+  serves the others, and `site_update` can still change it. A change that takes a protection out (a password or address rule,
+  a refused path) or touches the rewrite rules waits for a person's code. For a site set aside it waited only when the request named
+  the site by its domain as written: by an alias, or in capitals, the change ran at once, and the site came back without
+  the protection. Only an account with the admin role could do it, such as an AI agent that manages the server; never a
+  visitor, and never while the site was served. It was so since 0.1.0-alpha.120, where approvals began. Now the check
+  and the change find the site by the same lookup. Found by asking agensio about Caddy's GHSA-gx7w-56w6-g48x. No RFC speaks of it,
+  no request is slower. Nothing to configure.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

@@ -116,6 +116,8 @@ if [ "$(uname -s)" = Linux ]; then
     python3 tests/tls-small-records.py "$BIN"
   run site-files "the site's files: every operation as the site's account below its tree, each change approved with a code, a stale file refused, a secret handed out once, the history" \
     python3 tests/site-files.py "$BIN"
+  run control-spellings "a change that takes a protection out of a site waits for a person's code whatever the site is called by, its domain or its alias, in capitals or not, while the site is served and while it is set aside (tests/control-spellings.py)" \
+    python3 tests/control-spellings.py "$BIN"
 else echo "skip the tests that need Linux"; fi
 run start-signals "a reload (SIGHUP) and a log rotation (SIGUSR1) asked for the moment the pid file names the server: it lives, and does both when its start is done (tests/start-signals.py)" \
   python3 tests/start-signals.py "$BIN"

@@ -9465,6 +9465,14 @@ static void test_control_sites() {
         CHECK(held_back_managed(held, "WWW.shop.test", &domain) == site_file(cfg, "shop.test") && domain == "shop.test");
         CHECK(held_back_managed(held, "shop.test") == site_file(cfg, "shop.test") && held_back_managed(held, "other.test").empty() &&
               held_back_managed(cfg, "shop.test").empty());
+        // the one lookup of the update and of the approval gate (docs/security-findings.md M11)
+        for (const char* name : {"shop.test", "SHOP.test", "www.shop.test", "WWW.shop.TEST"}) CHECK(managed_file(held, name) == site_file(cfg, "shop.test"));
+        CHECK(managed_file(held, "other.test").empty() && managed_file(cfg, "shop.test").empty());
+        SiteConfig running;
+        running.server_names = {"first.test", "www.shop.test"};
+        held.sites.push_back(running);
+        CHECK(managed_file(held, "WWW.shop.test") == site_file(cfg, "first.test") && managed_file(held, "shop.test") == site_file(cfg, "shop.test"));
+        held.sites.pop_back();
         // a hand-written one, not TOML: its names read as the loader reads them (alpha.80: site_update names it)
         std::ofstream(dir / "hand2.toml") << "[[site]]\nserver_name = [\"Hand.test\", \"h2.test\"]\nlisten = [\"127.0.0.1:1\"]\nrefsue =\n";
         held.held_back.push_back({(dir / "hand2.toml").string(), "broken"});
