@@ -72,7 +72,6 @@ agensio ctl site-update staging.example.com --auth / --auth-realm Staging --yes 
 | `skip_for` | list of addresses, ranges or `@sets` | none | these clients are let in without a password (the office, a monitor); never `"any"` |
 | `plain_http` | `"refuse"` or `"allow"` | `"refuse"` | `allow`: ask over plain HTTP from other hosts too (section 5.3) |
 | `credentials` | `"pass"` or `"strip"` | `pass` on a site with a FastCGI location, else `strip` | whether the application receives the `Authorization` field (section 7) |
-| `forward_user` | a header name | none | on a proxied site, the verified user name in this field; a client's own field of that name is dropped |
 
 At most 32 rules per site (16 through `rules.auth`); the same path and match twice is refused.
 The longest rule covering a path decides, as with the access rules, so a longer `open` rule
@@ -239,10 +238,13 @@ sites without `[[site.auth]]` pay nothing.
   Basic login below a `skip_for` rule therefore gets no login from those clients: give its path
   `open = true`.
 - **The user**: PHP and CGI get `REMOTE_USER` and `AUTH_TYPE = Basic`; a proxied application
-  gets the name in the field `forward_user` names, and a client's own field of that name is
-  dropped, so it cannot claim to be someone; so is any field whose name holds anything but
-  letters, digits and `-`, which an application may read as the dashed one (Rack and Puma
-  `X_Remote_User` as `HTTP_X_REMOTE_USER`, PHP `X.Remote.User` too). A client let in by `skip_for` has no user.
+  gets the name in the field the site's `proxy = { request_headers = { "X-Remote-User" = "$remote_user" } }`
+  names, whatever the field is called there. A client's own copy of a field written so is dropped on every path the
+  setting covers, so written at the site, not in one location, no visitor can claim to be someone. Where no password
+  was given (an `open` path, one no rule covers, a client let in by `skip_for`) the field is not sent. Any field whose
+  name holds anything but letters, digits and `-` is dropped too, which an application may read as the dashed one (Rack
+  and Puma `X_Remote_User` as `HTTP_X_REMOTE_USER`, PHP `X.Remote.User`). Before 0.1.0-alpha.176 the key `forward_user`
+  of the rule did this, and left the client's own field alone on the paths the rule did not ask on.
 - **Caches**: every answer on a protected path is one no shared cache (a CDN, Varnish, a
   caching proxy) may keep, so none serves it to someone without the password:
   - a file agensio serves itself carries `Cache-Control: private`, in place of a preset's
@@ -464,11 +466,11 @@ server_name = ["grafana.example.com"]
 tls = "auto"
 app = "proxy"
 upstream = "http://127.0.0.1:3000"
+proxy = { request_headers = { "X-WEBAUTH-USER" = "$remote_user" } }   # a visitor's own copy is dropped, on every path
 
 [[site.auth]]
 path = "/"
 users = "/etc/agensio/auth/grafana.users"
-forward_user = "X-WEBAUTH-USER"   # the client's own X-WEBAUTH-USER is dropped
 ```
 
 **A PHP application that reads `REMOTE_USER`:** nothing to add; PHP gets `REMOTE_USER` and
@@ -526,7 +528,7 @@ section 2c has the rest; `protection_show` renders the jail for the host.
 | the script and path info split, one copy for the handlers and the rules | `src/core/script_split.hpp` |
 | the request path: the check, the challenge, the pool hand-off, the failure lines | `src/handlers/dispatch.cpp` (`check_auth`, `start_auth`, `auth_challenge`, `auth_failed_line`) |
 | waiting for a verification | `src/http1/connection.hpp`, `src/http2/connection.hpp`, `src/http3/connection.hpp` (`HandlerKind::auth`) |
-| `REMOTE_USER`, `forward_user`, the index rule | `src/handlers/fastcgi.cpp`, `proxy.cpp`, `static.cpp` |
+| `REMOTE_USER`, `$remote_user`, the index rule | `src/handlers/fastcgi.cpp`, `proxy.cpp`, `static.cpp` |
 | no answer a shared cache may keep: `Cache-Control: private`, the targeted fields dropped | `src/core/private_cache.hpp`, used by `handlers/upstream_common.cpp` (PHP, CGI, proxy) and `handlers/static.cpp` |
 | a managed site's users file | `src/services/authusers.*`; the helper's `auth_users_op` in `src/services/provision.cpp` |
 | the control API and the tools | `src/control/handler.cpp` (`site_auth_users`, `site_auth_user_change`, `auth_users_needed`), `src/control/mcp.cpp`, `src/main.cpp` (`agensio passwd`, `ctl`) |

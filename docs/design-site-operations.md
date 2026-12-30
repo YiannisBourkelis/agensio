@@ -1392,7 +1392,6 @@ realm = "Staging"                            # default: the site's first name
 skip_for = ["@office"]                       # these addresses need no password (nginx satisfy any)
 plain_http = "allow"                         # rare: ask over plain HTTP (a LAN tool); default refuse
 credentials = "strip"                        # or "pass": the application sees Authorization (default per preset)
-forward_user = "X-Remote-User"               # proxy only: the verified name, the client's own field dropped
 
 [[site.auth]]
 path = "/api/health"
@@ -1448,8 +1447,10 @@ uploads, `/build/`, `/static/` included), so no shared cache serves them to anyo
 
 **What the application sees.** `credentials = "pass"` by default on PHP presets (WordPress's
 loopback calls need them), `"strip"` on proxy presets; PHP always gets `REMOTE_USER` and
-`AUTH_TYPE`. `forward_user` on a proxy sends the verified name, the client's own field of
-that name removed first.
+`AUTH_TYPE`. A proxied application gets the verified name by `proxy = { request_headers = {
+"X-Remote-User" = "$remote_user" } }`, the client's own field of that name dropped on every path of
+the site. (Before 0.1.0-alpha.176 a key of the rule, `forward_user`, did it, and dropped the client's
+only where the rule asked; removed, since `request_headers` says the same and has no such gap.)
 
 **Logs.** The access log's user field shows verified users only. A failed attempt (wrong
 password, unknown, locked or expired user, malformed credentials) is one `warn` line `auth

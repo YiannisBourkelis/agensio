@@ -28,7 +28,7 @@ struct ProxyHandler::Exchange : std::enable_shared_from_this<Exchange> {
 
 namespace {
 
-// $host, $remote_addr, $scheme, $server_name, $server_port in a configured header value.
+// $host, $remote_addr, $remote_user, $scheme, $server_name, $server_port in a configured header value.
 void expand(std::string& out, std::string_view value, const Stream& s) {
     std::size_t pos = 0;
     while (pos < value.size()) {
@@ -49,7 +49,7 @@ void expand(std::string& out, std::string_view value, const Stream& s) {
         const bool https = s.conn.tls || s.conn.forwarded_https;
         char port[8];
         const auto r = std::to_chars(port, port + sizeof port, s.conn.local_port);
-        if (take("$host", s.request.host) || take("$remote_addr", client) || take("$scheme", https ? "https" : "http") ||
+        if (take("$host", s.request.host) || take("$remote_addr", client) || take("$remote_user", s.auth.user) || take("$scheme", https ? "https" : "http") ||
             take("$server_name", s.request.host) ||
             take("$server_port", std::string_view(port, static_cast<std::size_t>(r.ptr - port))))
             continue;
@@ -142,7 +142,7 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
         if (hop.has(h.name) || Headers::iequals(h.name, "expect")) continue;
         // A name an application may read as another one never reaches the origin: Rack and Puma read Client_IP as
         // HTTP_CLIENT_IP (Rails' IpSpoofAttackError: a 500 on every page, alpha.73 report) and X_Remote_User as the
-        // field forward_user writes, PHP Client.IP too, around the dashed names agensio guards.
+        // X-Remote-User the configuration writes, PHP Client.IP too, around the dashed names agensio guards.
         if (!fields::plain_name(h.name)) continue;
         if (configured(h.name)) continue;  // set below from the configuration
         if (offload && Headers::iequals(h.name, "accept-encoding")) continue;
@@ -214,14 +214,14 @@ bool ProxyHandler::build_head(std::string& out, const Stream& s, std::string_vie
     // set). A client's copy was dropped above; with forwarded = "off" the origin learns no address.
     if (policy.forwarded != "off" && !configured("x-real-ip"))
         out.append("X-Real-IP: ").append(s.conn.client_address.empty() ? s.conn.remote_address : s.conn.client_address).append("\r\n");
-    // [[site.auth]]'s forward_user: the verified name, in a field the client's own copy of was removed.
-    if (!s.auth.forward_field.empty() && !s.auth.user.empty() && !configured(s.auth.forward_field))
-        out.append(s.auth.forward_field).append(": ").append(s.auth.user).append("\r\n");
     for (const auto& h : policy.set_headers) {
         if (h.second.empty()) continue;  // "" removes
-        out.append(h.first).append(": ");
+        const std::size_t line = out.size(), value = out.append(h.first).append(": ").size();
         expand(out, h.second, s);
-        out.append("\r\n");
+        // Nor is one sent whose variables hold nothing, "$remote_user" where no password was given; Host always
+        // is, empty for a request that named none (RFC 9112 3.2).
+        if (out.size() == value && !Headers::iequals(h.first, "host")) out.resize(line);
+        else out.append("\r\n");
     }
     return upgrading;
 }

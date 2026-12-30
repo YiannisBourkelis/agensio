@@ -1393,7 +1393,7 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (row `refuse`). Security page row 39.
 - **Passwords** (2026-10-08, `src/core/auth.*`, `docs/configuration.md` 19b, design section 25,
   `reports/Web server basic authentication.md`): `[[site.auth]]` (`path`, `match`, `users`, `realm`,
-  `skip_for`, `open`, `plain_http`, `credentials`, `forward_user`), matched like the access rules
+  `skip_for`, `open`, `plain_http`, `credentials`), matched like the access rules
   (`access::auth_rule_for`, `SiteConfig::auth_first`) and checked in `Dispatcher::route` after
   `refuse` and the access rules, on every hop and on a directory's index. User files
   (`AuthUserFile`, one load per file, a unique `id`): htpasswd lines plus `expires=` and `note=`,
@@ -1404,7 +1404,9 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   the user, the stored hash and the password; successes only; five minutes) and per connection
   in `AuthMemo` (the last verified header). No prompt over plain HTTP from another host (403)
   unless `plain_http = "allow"`; no protected answer a shared cache may keep (`core/private_cache.hpp`: `Cache-Control: private`, the application's `public`, `s-maxage`, `proxy-revalidate` and the CDN fields dropped, on static, PHP, CGI and proxied answers alike);
-  `REMOTE_USER` to PHP; `auth failed: client ...` lines. `agensio passwd`. Built only with
+  `REMOTE_USER` to PHP, `$remote_user` in `proxy.request_headers` to a proxied application (the rule's own key
+  `forward_user` is gone since alpha.176: it dropped a visitor's copy of the field only where the rule asked;
+  `tests/verified-user.py`); `auth failed: client ...` lines. `agensio passwd`. Built only with
   libxcrypt and OpenSSL (`AGENSIO_HAS_AUTH`). Gate: `bench/ab.sh <ref> -A` (row `auth`);
   `tests/auth.sh`. fail2ban: `agensio-auth` counts the `auth failed` lines of the error log
   (`control/protection.cpp`, health `fail2ban_auth_challenges` while an older build's 401-counting

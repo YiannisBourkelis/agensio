@@ -165,10 +165,6 @@ void Dispatcher::access_log_tick(WorkerState& ws, std::time_t now) {
 // waits, never the worker. Every failure is one `auth failed` line; the challenge is none.
 Dispatcher::AuthOutcome Dispatcher::check_auth(Stream& s, const SiteConfig& site, const AuthRule& rule, WorkerState& ws) {
     s.auth.protected_path = true;
-    if (!rule.forward_user.empty()) {  // only the server sets this field: a client's own goes
-        s.auth.forward_field = rule.forward_user;
-        s.request.headers.remove(rule.forward_user);
-    }
     // What the client sent, before any rule takes the field out of the request (AuthState::sent).
     if (!s.auth.sent_read) {
         s.auth.sent = s.request.headers.get("authorization");

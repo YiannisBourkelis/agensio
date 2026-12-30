@@ -680,7 +680,8 @@ since a redirect to the name given as `host`, like one to the origin's address
 the address was). Keep `host = "pass"` unless the origin refuses other names.
 
 `request_headers` sets fields on every request to the origin, with `$host`, `$remote_addr` (the
-client, behind trusted proxies the forwarded one), `$scheme`, `$server_name` and `$server_port`;
+client, behind trusted proxies the forwarded one), `$remote_user` (who gave the site's password,
+[an example](protection.md#a-password-in-front-of-a-proxied-tool-that-wants-the-users-name)), `$scheme`, `$server_name` and `$server_port`;
 the client's own copy of such a field is dropped, so nobody can send one of their choice, and
 `""` removes a client's field (`"X-Real-IP" = ""` stops agensio's own). A location's `proxy`
 table changes only what it names: its request headers join the site's field by field, so

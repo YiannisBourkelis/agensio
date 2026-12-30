@@ -2326,9 +2326,9 @@ void parse_auth(const toml::node_view<const toml::node>& n, Config& cfg, SiteCon
         for (const auto& [k, v] : *t) {
             const std::string_view key = k.str();
             if (key != "path" && key != "match" && key != "users" && key != "realm" && key != "skip_for" && key != "open" && key != "plain_http" &&
-                key != "credentials" && key != "forward_user")
+                key != "credentials")
                 fail(w + ": unknown key '" + std::string(key) +
-                     "' (path, match, users, realm, skip_for, open, plain_http, credentials, forward_user); a misspelt key would leave the path open");
+                     "' (path, match, users, realm, skip_for, open, plain_http, credentials); a misspelt key would leave the path open");
         }
         AuthRule r;
         const auto path = (*t)["path"].value<std::string>();
@@ -2394,16 +2394,6 @@ void parse_auth(const toml::node_view<const toml::node>& n, Config& cfg, SiteCon
             else fail(w + ".credentials must be \"pass\" (the application sees Authorization) or \"strip\" (it never does)");
         } else if (t->contains("credentials")) {
             fail(w + ".credentials must be a string");
-        }
-        if (const auto f = (*t)["forward_user"].value<std::string>()) {
-            bool ok = !f->empty() && f->size() <= 64;
-            for (const char c : *f) ok = ok && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-');
-            const std::string low = to_lower(*f);
-            if (!ok || low == "authorization" || low == "cookie" || low == "host" || low.starts_with("x-forwarded-"))
-                fail(w + ".forward_user: a field name of letters, digits and '-' (X-Remote-User), not Authorization, Cookie, Host or X-Forwarded-*");
-            r.forward_user = *f;
-        } else if (t->contains("forward_user")) {
-            fail(w + ".forward_user must be a string");
         }
         for (const auto& o : site.auth)
             if (o.exact == r.exact && o.path.size() == r.path.size() && access::iequal_prefix(o.path, r.path))
@@ -4367,7 +4357,6 @@ void explain_config(const Config& cfg, std::ostream& out) {
             if (!r.skip_text.empty()) print_list(out, "skip_for", r.skip_text);
             if (r.plain_http) out << "plain_http = \"allow\"   # passwords are asked over plain HTTP too\n";
             out << "credentials = \"" << (r.credentials == AuthRule::Credentials::pass ? "pass" : "strip") << "\"\n";
-            if (!r.forward_user.empty()) out << "forward_user = \"" << r.forward_user << "\"\n";
         }
         for (const auto& loc : site.locations) {
             out << "\n[[site.location]]";

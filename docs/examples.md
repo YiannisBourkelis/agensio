@@ -127,7 +127,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [Try an address rule before it locks anyone out](examples/protection.md#try-an-address-rule-before-it-locks-anyone-out): report mode.
 - [A staging site behind a password, the office without one](examples/protection.md#a-staging-site-behind-a-password-the-office-without-one): `[[site.auth]]`, `skip_for`, an open health check.
 - [Temporary access for a client](examples/protection.md#temporary-access-for-a-client): a generated password with an end date.
-- [A password in front of a proxied tool that wants the user's name](examples/protection.md#a-password-in-front-of-a-proxied-tool-that-wants-the-users-name): `forward_user`, the password kept from the application.
+- [A password in front of a proxied tool that wants the user's name](examples/protection.md#a-password-in-front-of-a-proxied-tool-that-wants-the-users-name): `$remote_user` in `request_headers`, the password kept from the application.
 - [Refuse what an application never serves](examples/protection.md#refuse-what-an-application-never-serves): `refuse` patterns, the application's configuration file among them (`/config.php`, or `/config.*` for every ending).
 - [Judge the real client behind a CDN or load balancer](examples/protection.md#judge-the-real-client-behind-a-cdn-or-load-balancer): `trusted_proxies`.
 - [Two sites behind two CDNs](examples/protection.md#two-sites-behind-two-cdns): a site's own `trusted_proxies`, the `[addresses]` sets in both lists.

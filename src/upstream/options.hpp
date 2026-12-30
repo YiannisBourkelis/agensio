@@ -119,9 +119,9 @@ struct UpstreamConfig {
     // "forwarded" (RFC 7239), "both" or "off". A peer that is not a trusted proxy gets its
     // own X-Forwarded-* replaced, never appended to (nothing a client sends is believed).
     // `set_headers`: fields set on the way to the origin ("" removes; values may use $host,
-    // $remote_addr, $scheme, $server_name, $server_port). `hide`: fields dropped from the
-    // origin's answer. `rewrite_redirects`: a Location pointing at the origin's address is
-    // rewritten to this site.
+    // $remote_addr, $remote_user, $scheme, $server_name, $server_port). `hide`: fields dropped
+    // from the origin's answer. `rewrite_redirects`: a Location pointing at the origin's address
+    // is rewritten to this site.
     std::string host = "pass";
     std::string forwarded = "x-forwarded";
     std::vector<std::pair<std::string, std::string>> set_headers;

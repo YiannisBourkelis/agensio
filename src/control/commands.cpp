@@ -810,7 +810,6 @@ json::Value auth_rule_json(const AuthRule& r, const std::string& from, std::time
         for (const auto& t : r.skip_text) skip.push(t);
         v.set("skip_for", std::move(skip)).set("plain_http", r.plain_http);
         v.set("credentials", r.credentials == AuthRule::Credentials::pass ? "pass" : "strip");
-        if (!r.forward_user.empty()) v.set("forward_user", r.forward_user);
     }
     if (!from.empty()) v.set("from", from);
     return v;

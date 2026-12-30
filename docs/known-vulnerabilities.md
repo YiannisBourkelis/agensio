@@ -31,12 +31,12 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | Server | Published | not affected | was affected, fixed | under review | no such feature | not checked yet |
 |---|---|---|---|---|---|---|
 | Apache | 305 | 34 | 3 | 0 | 31 | 237 |
-| Caddy | 30 | 12 | 5 | 0 | 5 | 8 |
+| Caddy | 30 | 12 | 6 | 0 | 5 | 7 |
 | h2o | 46 | 22 | 4 | 0 | 12 | 8 |
 | HAProxy | 36 | 7 | 0 | 0 | 0 | 29 |
 | lighttpd | 35 | 1 | 0 | 0 | 0 | 34 |
 | nginx | 84 | 28 | 0 | 0 | 15 | 41 |
-| **All** | 536 | 104 | 12 | 0 | 63 | 357 |
+| **All** | 536 | 104 | 13 | 0 | 63 | 356 |
 
 ## The outside tools, every run
 
@@ -235,7 +235,7 @@ What agensio itself had, by the kind of mistake, is in [security-findings.md](se
 | 2026-03-24 | nginx | [CVE-2026-27654](https://www.cve.org/CVERecord?id=CVE-2026-27654) Buffer overflow in ngx\_http\_dav\_module |  | not checked |  |  |
 | 2026-03-24 | nginx | [CVE-2026-27651](https://www.cve.org/CVERecord?id=CVE-2026-27651) NULL pointer dereference while using CRAM-MD5 or APOP |  | not checked |  |  |
 | 2026-03-06 | Caddy | [CVE-2026-30852](https://www.cve.org/CVERecord?id=CVE-2026-30852) vars\_regexp double-expands user input, leaking env vars and files | medium | not checked |  |  |
-| 2026-03-06 | Caddy | [CVE-2026-30851](https://www.cve.org/CVERecord?id=CVE-2026-30851) Caddy forward\_auth copy\_headers Does Not Strip Client-Supplied Headers, Allowing Identity Injection and Privilege Escalation | high | not checked |  |  |
+| 2026-03-06 | Caddy | [CVE-2026-30851](https://www.cve.org/CVERecord?id=CVE-2026-30851) Caddy forward\_auth copy\_headers Does Not Strip Client-Supplied Headers, Allowing Identity Injection and Privilege Escalation | high | was affected, fixed | 0.1.0-alpha.176 (2026-12-30, tested) | a visitor named the user on paths without a password, through the field the rule's key `forward_user` wrote elsewhere (B9 of `security-findings.md`); `request_headers` with `$remote_user` replaces it; `tests/verified-user.py` |
 | 2026-02-23 | Caddy | [CVE-2026-27590](https://www.cve.org/CVERecord?id=CVE-2026-27590) Unicode case-folding length expansion causes incorrect split\_path index (SCRIPT\_NAME/PATH\_INFO confusion) in FastCGI transport | high | not checked |  |  |
 | 2026-02-23 | Caddy | [CVE-2026-27589](https://www.cve.org/CVERecord?id=CVE-2026-27589) cross-origin config application via local admin API /load (caddy) | medium | not checked |  |  |
 | 2026-02-23 | Caddy | [CVE-2026-27588](https://www.cve.org/CVERecord?id=CVE-2026-27588) Caddy: MatchHost becomes case-sensitive for large host lists (>100), enabling host-based route/auth bypass | medium | not checked |  |  |

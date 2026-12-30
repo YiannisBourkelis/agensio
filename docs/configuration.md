@@ -3051,9 +3051,12 @@ taken out, so `/events/stream` asked for `/v2/stream`.)
 - The body with a Content-Length when its size is known (also after agensio collected a
   chunked body), chunked otherwise. Keep-alive to the origin, HTTP/1.1: nothing to enable.
 
-`request_headers = { ... }` sets fields on the way to the origin. A value may use `$host`,
-`$remote_addr` (the client as agensio knows it, forwarded-aware), `$scheme`,
-`$server_name` and `$server_port`; an empty value removes the client's field. A site's
+`request_headers = { ... }` sets fields on the way to the origin, each in place of the client's own
+of that name on every path the setting covers. A value may use `$host`,
+`$remote_addr` (the client as agensio knows it, forwarded-aware), `$remote_user` (who gave the
+password of a `[[site.auth]]` rule, 19b; nothing where none was asked), `$scheme`,
+`$server_name` and `$server_port`; a field whose variables hold nothing is not sent; an empty value
+removes the client's field. A site's
 `proxy = { request_headers = ... }` and a location's are merged, the location winning per field:
 nothing is silently reset by a nested table, which is nginx's best-known
 `proxy_set_header` trap.
@@ -3106,7 +3109,7 @@ holding both connections.
 |---|---|---|
 | `host` | `"pass"` | `"pass"` the client's Host, `"upstream"` the origin's address, or a literal name |
 | `forwarded` | `"x-forwarded"` | `"x-forwarded"`, `"forwarded"` (RFC 7239), `"both"`, `"off"` |
-| `request_headers` | none | fields set toward the origin, `{ "X-Gateway" = "$host" }`; `""` removes (`"X-Real-IP" = ""` stops agensio's own); a field agensio writes itself (`Host`, `X-Forwarded-*`, `Forwarded`) named here replaces agensio's line, sent once |
+| `request_headers` | none | fields set toward the origin in place of the client's own, `{ "X-Gateway" = "$host" }`, `{ "X-Remote-User" = "$remote_user" }`; `""` removes (`"X-Real-IP" = ""` stops agensio's own); a field agensio writes itself (`Host`, `X-Forwarded-*`, `Forwarded`) named here replaces agensio's line, sent once |
 | `hide` | none | fields dropped from the origin's answer, `["X-Powered-By"]`; before the response-header rules see it, so a rule's `default` for the field fills its place (14c) |
 | `redirects` | `"rewrite"` | Location pointing at the origin (its address, or the name given as `host`) rewritten to this site, or `"pass"`. Apart from it, on a site whose plain HTTP redirects (`http`, section 14) an `http://` Location naming the site goes out as `https://` |
 | `upgrade` | `true` | forward Upgrade requests and tunnel after a 101 (WebSocket); one to `h2c`, `HTTP/...` or `TLS/...` never |
@@ -5811,8 +5814,10 @@ it) also leaves `Authorization` in, `"strip"` (the default elsewhere) takes it o
 proxied application never receives the site's password. A client let in by `skip_for` was never
 asked, so its `Authorization` is always taken out, whatever `credentials` says: PHP never sees a
 `PHP_AUTH_USER` nobody verified (before 0.1.0-alpha.61 it did on a site that passes
-credentials). `forward_user = "X-Remote-User"` on a
-proxy sends the verified name in that field, the client's own copy removed first. Every answer
+credentials). A proxied application that takes its user from a request field is told the verified name by
+`proxy = { request_headers = { "X-Remote-User" = "$remote_user" } }` (12): on the site it holds for every
+path, so a visitor's own copy of the field never arrives, on an `open` path either, where the field is
+not sent at all. Every answer
 on a protected path is one no shared cache may keep: a file agensio serves carries
 `Cache-Control: private` in place of a preset's `public`; an answer of PHP, CGI or a proxied
 application has `public`, `s-maxage` and `proxy-revalidate` removed from its `Cache-Control` and

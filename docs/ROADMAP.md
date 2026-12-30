@@ -312,7 +312,7 @@ Small on purpose: the first real applications need forms, logins and uploads; th
       replaced rather than appended (nothing a client sends is believed); `forwarded =
       "x-forwarded" | "forwarded" | "both" | "off"` (RFC 7239 with bracketed IPv6);
       `request_headers = { name = "value" }` (named `headers` until 2026-10-13) toward the origin with `$host`, `$remote_addr`,
-      `$scheme`, `$server_name`, `$server_port`, `""` removing, site and location tables
+      `$remote_user`, `$scheme`, `$server_name`, `$server_port`, `""` removing, site and location tables
       merged per field (no `proxy_set_header` reset trap); `hide = [...]` on the way back;
       `redirects = "rewrite"` (a Location naming the origin becomes this site and location)
       or `"pass"`; the location's `add_headers` on 2xx/3xx for proxied and PHP answers

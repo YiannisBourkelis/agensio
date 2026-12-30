@@ -39,6 +39,18 @@
   visitor, and never while the site was served. It was so since 0.1.0-alpha.120, where approvals began. Now the check
   and the change find the site by the same lookup. Found by asking agensio about Caddy's GHSA-gx7w-56w6-g48x. No RFC speaks of it,
   no request is slower. Nothing to configure.
+- **Security: `forward_user` is gone; `request_headers` tells an application who logged in.** An application behind agensio, such
+  as Grafana, can take its user from a request field. A password rule had the key `forward_user` for it, which dropped a visitor's
+  own copy of that field, but only on the paths where the rule asked for the password. On a site where other paths needed none
+  (`open = true`, or a rule for one folder), a visitor could write the field there and be any user to such an application. It was so since
+  0.1.0-alpha.58, over every protocol, and only where a site file written by hand had the key: a managed site's rules do not
+  take it. Found by asking agensio about Caddy's CVE-2026-30851. Now the existing key does it, with a new variable:
+  `proxy = { request_headers = { "X-WEBAUTH-USER" = "$remote_user" } }`. A field set there replaces the visitor's own on every path;
+  where nobody gave a password it is not sent. PHP is told by `REMOTE_USER` as before, which no visitor can write. **Before
+  updating, look for the key**: `grep -rn forward_user /etc/agensio`. A site file that still has it does not load, and its site is not
+  served: take the line out of `[[site.auth]]` and write the `proxy` line above into `[[site]]`.
+- **A field of `request_headers` whose variables hold nothing is not sent.** It went to the application empty, as `$host` for a
+  request over HTTP/1.0 that names no host. `Host` itself is always sent, as RFC 9112 3.2 asks.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

@@ -200,3 +200,4 @@
 2026-12-30	0.1.0-alpha.176	CVE-2026-42934	none	read	answers are not converted from one character set to another
 2026-12-30	0.1.0-alpha.176	CVE-2026-42926	none	read	applications are asked over HTTP/1.1, FastCGI and CGI alone, and no setting writes a request's body
 2026-12-30	0.1.0-alpha.176	CVE-2026-40701	none	read	client certificates are not asked for, so nothing asks an OCSP responder
+2026-12-30	0.1.0-alpha.176	CVE-2026-30851	fixed	test	a visitor named the user on paths without a password, through the field the rule's key `forward_user` wrote elsewhere (B9 of `security-findings.md`); `request_headers` with `$remote_user` replaces it; `tests/verified-user.py`

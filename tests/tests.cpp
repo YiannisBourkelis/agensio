@@ -7297,7 +7297,7 @@ static void test_proxy() {
         // A field with '_' in its name never reaches a proxied origin (alpha.73 report): Rack and Puma
         // build their environment CGI-style, so Client_IP is the HTTP_CLIENT_IP that Rails checks
         // against X-Forwarded-For (an IpSpoofAttackError, a 500 on every page), and X_Remote_User the
-        // field forward_user writes. FastCGI and CGI drop them already; nginx does by default.
+        // X-Remote-User the configuration writes. FastCGI and CGI drop them already; nginx does by default.
         Stream u;
         u.request.method_name = "GET";
         u.request.headers.add("Host", "app.example.com");
@@ -7307,17 +7307,25 @@ static void test_proxy() {
         for (const char* n : {"X.Real.IP", "client.ip", "CF.Connecting-IP", "X.Remote.User", "X~Custom", "X-Custom!"}) u.request.headers.add(n, "13.13.13.13");
         u.request.headers.add("X-Custom", "kept");
         u.conn.remote_address = "192.0.2.7";
-        u.auth.forward_field = "X-Remote-User";
+        u.request.headers.add("x-remote-user", "13.13.13.13");
         u.auth.user = "anna";
         UpstreamConfig p;
+        p.set_headers = {{"X-Remote-User", "$remote_user"}, {"X-Seen", "$remote_addr as $remote_user"}, {"Host", "$host"}};
         std::string h;
         ProxyHandler::build_head(h, u, "/", p);
         CHECK(h.find("13.13.13.13") == std::string::npos && h.find("X-Custom: kept\r\n") != std::string::npos);
         CHECK(h.find("X-Remote-User: anna\r\n") != std::string::npos && h.find("Remote") == h.rfind("Remote"));
+        CHECK(h.find("X-Seen: 192.0.2.7 as anna\r\n") != std::string::npos);
         u.conn.trusted_peer = true;  // the rule does not depend on trust: a proxy in front cannot pass one either
         h.clear();
         ProxyHandler::build_head(h, u, "/", p);
         CHECK(h.find("13.13.13.13") == std::string::npos);
+        // Nobody gave a password: no such field at all, the client's own gone too; Host stays, empty when the
+        // request named none (RFC 9112 3.2).
+        u.auth.user.clear();
+        h.clear();
+        ProxyHandler::build_head(h, u, "/", p);
+        CHECK(h.find("emote-") == std::string::npos && h.find("X-Seen: 192.0.2.7 as \r\n") != std::string::npos && h.find("Host: \r\n") != std::string::npos);
     }
     // An Upgrade request is recognised and its Upgrade field forwarded; not with a body.
     Stream ws;
@@ -19148,7 +19156,7 @@ static void test_auth_config() {
     CHECK(refused(head + rule + "skip_for = [\"@nosuch\"]\n", "@nosuch"));
     CHECK(refused(head + rule + "plain_http = \"maybe\"\n", "plain_http"));
     CHECK(refused(head + rule + "credentials = \"yes\"\n", "credentials"));
-    CHECK(refused(head + rule + "forward_user = \"Bad Header\"\n", "forward_user"));
+    CHECK(refused(head + rule + "forward_user = \"X-Remote-User\"\n", "unknown key 'forward_user'"));  // proxy.request_headers does it since 0.1.0-alpha.176
     CHECK(refused(head + "[[site.auth]]\npath = \"/admin\"\nusers = \"nosuch\"\n", "nosuch"));
     users("open", "anna:" + hash + "\n", perms::owner_read | perms::owner_write | perms::group_read | perms::others_read);
     CHECK(refused(head + "[[site.auth]]\npath = \"/admin\"\nusers = \"open\"\n", "readable by others"));

@@ -306,13 +306,13 @@ acme = { email = "admin@example.com" }
 server_name = ["grafana.example.com"]
 app = "proxy"
 upstream = "http://127.0.0.1:3000"
+proxy = { request_headers = { "X-WEBAUTH-USER" = "$remote_user" } }   # who gave the password; a visitor's own copy is dropped
 tls = "auto"
 
 [[site.auth]]
 path = "/"
 users = "/etc/agensio/auth/grafana.users"
 realm = "Grafana"
-forward_user = "X-WEBAUTH-USER"   # the verified name; a client's own X-WEBAUTH-USER is dropped first
 
 [[site.auth]]
 path = "/api/health"
@@ -322,7 +322,8 @@ open = true
 
 **What it does.** The application never sees the password: `Authorization` is taken out before
 the request is forwarded (the default on a site that runs no PHP), and the verified user name
-arrives in `X-WEBAUTH-USER`. Grafana trusts that field with `[auth.proxy] enabled = true` and
+arrives in `X-WEBAUTH-USER`. Keep the `proxy` line at the site, as here: then it holds for every path, and on
+`/api/health`, where nobody is asked, the field is not sent at all, whatever a visitor writes in it. Grafana trusts that field with `[auth.proxy] enabled = true` and
 `header_name = X-WEBAUTH-USER`; make sure it listens on `127.0.0.1` only, so nothing else can
 send the field.
 

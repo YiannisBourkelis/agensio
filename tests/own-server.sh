@@ -66,6 +66,8 @@ if [ "$(uname -s)" = Linux ]; then
         python3 tests/h3-quick-reloads.py "$BIN"
       run trailers "trailers over HTTP/1.1, HTTP/2 and HTTP/3: valid ones read, nothing accepted behind them, and a request with a pseudo-header, a bad name or value or no name among them refused and never whole at the application" \
         python3 tests/trailers.py "$BIN"
+      run verified-user "who a proxied application is told has logged in (request_headers with \$remote_user): the name of the password rule's user where one was asked, and no such field on an open path, one no rule covers, and for a client let in by skip_for, however a visitor writes it, over HTTP/1.1, HTTP/2 and HTTP/3 (tests/verified-user.py; Caddy's CVE-2026-30851)" \
+        python3 tests/verified-user.py "$BIN"
       run connection-fields "what belongs to one connection (Connection and every field it names, on one line or two, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade; RFC 9110 7.6.1) does not cross the proxy: an application's answer, whole and streamed, over HTTP/1.1, HTTP/2 and HTTP/3, a visitor's request; Upgrade stays in a 101, whose tunnel works, and a 426 (tests/connection-fields.py)" \
         python3 tests/connection-fields.py "$BIN"
       run upload-over-limit "uploads that pass max_body_size on their way to the application (HTTP/1.1, HTTP/2 and HTTP/3; proxied and FastCGI; behind a download, and while a password is verified): 413 to the client and in the access log, no whole body at the application, no error line, no member marked down (tests/upload-over-limit.py)" \

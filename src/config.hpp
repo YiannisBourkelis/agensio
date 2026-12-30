@@ -183,7 +183,6 @@ struct AuthRule {
     bool plain_http = false;             // plain_http = "allow": asked over plain HTTP too
     enum class Credentials : std::uint8_t { preset, pass, strip };
     Credentials credentials = Credentials::preset;  // resolved at load: pass for PHP sites, strip otherwise
-    std::string forward_user;  // a proxy location sends the verified name in this field
     std::string origin;        // "" written in the site file, "preset:wordpress" added by a preset
 };
 

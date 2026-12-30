@@ -92,7 +92,6 @@ struct AuthState {
     bool sent_read = false;
     bool protected_path = false;  // a rule asked for a password (or skip_for let the client in)
     std::string user;             // the verified name; empty otherwise
-    std::string forward_field;    // forward_user of the rule, for a proxy location
     void reset() {
         result = Result::none;
         result_users = 0;
@@ -101,7 +100,6 @@ struct AuthState {
         sent_read = false;
         protected_path = false;
         user.clear();
-        forward_field.clear();
     }
 };
 
