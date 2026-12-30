@@ -16,7 +16,7 @@ selection. What a client can make the server hold (the memory-safety review of 2
 failing on alpha.151 by the server's resident memory): oversized-headers (M6: a HEADERS frame over
 max_header_size and 8 MB of it after the 431), crypto-after-handshake and crypto-old-level (M7:
 4 MB of CRYPTO data after the handshake, and past the ClientHello in Initial packets),
-never-acks (M8: 200,000 PINGs, none of the server's packets acknowledged),
+never-acks (M8: PINGs until the server has sent 40,000 packets, none of them acknowledged),
 receive-buffer-gap (M9: 4 MB on a stream whose receive buffer a byte ahead keeps from being read empty).
 The handshake's rules (0.1.0-alpha.152): close-in-handshake and shutdown (RFC 9000 10.2.3: the close
 of a connection still in its handshake in a packet of every level the client may hold keys for, an
@@ -1668,7 +1668,10 @@ def row_never_acks(args):
     packet number, spans from the oldest packet awaiting acknowledgement to the newest: the client
     held that span open for as long as it went on (M8: until 0.1.0-alpha.152 the record grew by
     48 bytes a packet). A peer must acknowledge within its max_ack_delay (RFC 9000 13.2.1):
-    past 32,768 packets with one unacknowledged the server closes with PROTOCOL_VIOLATION."""
+    past 32,768 packets with one unacknowledged the server closes with PROTOCOL_VIOLATION.
+    Its packets are what is counted here: how many PINGs draw one differs, since aioquic puts several
+    into a packet when its congestion window is full, and the server answers all it finds in one turn
+    of its loop with one. 200,000 PINGs, the row's end before, were too few on a busy machine."""
     c = Client()
     if not c.connect():
         return False, "handshake did not complete"
@@ -1676,8 +1679,9 @@ def row_never_acks(args):
     c.pump(0.3)
     c.quic._write_ack_frame = lambda *a, **k: None  # from here aioquic acknowledges nothing
     before = rss_kb(args.server.pid)
-    sent, end = 0, time.monotonic() + 8
-    while sent < 200000 and time.monotonic() < end and c.terminated is None:
+    space = c.quic._spaces[Epoch.ONE_RTT]
+    sent, end = 0, time.monotonic() + 40
+    while space.largest_received_packet < 40000 and time.monotonic() < end and c.quic._close_event is None:  # set by the close itself
         c.quic.send_ping(sent)
         c.send_all()
         sent += 1
@@ -1696,9 +1700,10 @@ def row_never_acks(args):
     if grew > 6 * 1024:  # the ring at its cap is 1.5 MB, 2.3 while it doubles to it; 4 to 5 under the sanitizers
         return False, "the server's memory grew by %d MB for %d PINGs it acknowledged and never saw acknowledged" % (grew // 1024, sent)
     if t is None or t.error_code != 0x0A:
-        return False, "%d PINGs, none of the server's packets acknowledged: %s, expected PROTOCOL_VIOLATION (0xa)" % (
-            sent, "closed with 0x%x" % t.error_code if t else "the connection goes on")
-    return True, "PROTOCOL_VIOLATION after %d PINGs; the server's memory grew by %d KB" % (sent, grew)
+        return False, "%d packets of the server, none acknowledged (for %d of the client): %s, expected PROTOCOL_VIOLATION (0xa)" % (
+            space.largest_received_packet + 1, c.quic._packet_number, "closed with 0x%x" % t.error_code if t else "the connection goes on")
+    return True, "PROTOCOL_VIOLATION after %d packets of the server (for %d of the client); its memory grew by %d KB" % (
+        space.largest_received_packet + 1, c.quic._packet_number, grew)
 
 
 def row_receive_buffer_gap(args):
