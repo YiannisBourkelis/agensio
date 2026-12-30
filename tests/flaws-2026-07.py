@@ -579,9 +579,10 @@ def row_small_stack(srv):
                 c.quic.send_stream_data(c.h3._local_encoder_stream_id, instruction)
             else:
                 c.quic.send_stream_data(sid, encode_frame(FrameType.HEADERS, section), True)
-            waits = instruction and size > 65_536  # more than the stream may carry: the server keeps that much and waits
-            c.pump(1 if waits else 5, lambda: c.terminated is not None or c.status(sid) is not None)
-            if not waits and c.terminated is None and str(c.status(sid)) != ("200" if size == 5_000 else "431"):
+            c.pump(5, lambda: c.terminated is not None or c.status(sid) is not None)
+            if instruction and (c.terminated is None or c.terminated.error_code != 0x201):  # RFC 9204 7.4
+                return f"{what} of {size} bytes: {c.terminated}, not QPACK_ENCODER_STREAM_ERROR; the server: {srv.process.poll()}"
+            if c.terminated is None and str(c.status(sid)) != ("200" if size == 5_000 else "431"):
                 return f"{what} of {size} bytes: {c.status(sid)}, the connection goes on; the server: {srv.process.poll()}"
             c.close()
         for ask in (h2o.h1, h2o.h2):

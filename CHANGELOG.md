@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-alpha.176
+
+- **Over HTTP/3, a table instruction that can never be taken closes the connection; it was waited for.** A client may ask
+  the server to remember header fields of its requests, in a table of at most 4 KB (QPACK). When it announced a text
+  longer than that table can ever hold, or a number above 32 bits, such as a table of 10,000,000,000 bytes, agensio took the
+  instruction for one whose rest is still on its way, and the connection stood until it had been idle for long enough. Now it
+  is closed at once with the error the protocol has for it (`QPACK_ENCODER_STREAM_ERROR`; `QPACK_DECODER_STREAM_ERROR` for
+  such a number among the client's acknowledgements), as RFC 9204 7.4, 4.3.1 and 4.4.3 require. An instruction that is only
+  late is waited for as before. No browser sends either, nothing could be harmed by it, and no request is slower.
+  Nothing to configure.
+
 ## 0.1.0-alpha.175 (2026-12-30)
 
 - **A file that is there is no longer `404` when the server has no free file descriptor.** Every connection and every open

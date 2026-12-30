@@ -21517,6 +21517,33 @@ static void test_qpack_dynamic() {
     Decoder small;
     CHECK(small.encoder_stream(unhex("2a"), consumed) && small.capacity() == 10);  // 10 bytes: nothing fits
     CHECK(!small.encoder_stream(unhex("c00f7777772e6578616d706c652e636f6d"), consumed));
+    // An instruction that is not whole yet waits for its bytes; one that can never be taken is refused at the number that
+    // says so (RFC 9204 7.4, 4.3.1): one byte of it more is not waited for.
+    using agensio::codec::append_integer;
+    const auto takes = [&](const std::string& in) { return Decoder().encoder_stream(in, consumed); };
+    const auto number = [](std::uint64_t n, unsigned bits, unsigned char first) { std::string s; append_integer(s, n, bits, first); return s; };
+    const std::string whole = "\x3f\xe1\x1f" + number(3, 5, 0x40) + "x-a" + number(3000, 7, 0) + std::string(3000, 'v');
+    for (std::size_t n = 0; n <= whole.size(); ++n) CHECK(takes(whole.substr(0, n)));  // every beginning of a good one waits
+    for (const std::uint64_t huge : {std::uint64_t{1} << 32, std::uint64_t{10'000'000'000}, std::uint64_t{1} << 60}) {
+        CHECK(!takes(number(huge, 5, 0x20)));                         // a capacity
+        CHECK(!takes(number(huge, 6, 0x80)));                         // a name in the table
+        CHECK(!takes(number(huge, 5, 0x00)));                         // an entry to copy
+        CHECK(!takes(number(huge, 5, 0x40)));                         // a name's length
+        CHECK(!takes(number(5, 6, 0xc0) + number(huge, 7, 0)));       // a value's length
+    }
+    // A string's length: as it is, at most the table; in Huffman's code four bytes for each at most, 30 bits being the longest.
+    CHECK(takes(number(4096, 5, 0x40)) && !takes(number(4097, 5, 0x40)));
+    CHECK(takes(number(5, 6, 0xc0) + number(4096, 7, 0)) && !takes(number(5, 6, 0xc0) + number(4097, 7, 0)));
+    CHECK(takes(number(16384, 5, 0x60)) && !takes(number(16385, 5, 0x60)));
+    CHECK(takes(number(5, 6, 0xc0) + number(16384, 7, 0x80)) && !takes(number(5, 6, 0xc0) + number(16385, 7, 0x80)));
+    // The longest there is: line feeds, 30 bits each. 4,000 of them are an entry that fits, 15,000 bytes on the way.
+    std::string longest;
+    codec::huffman_encode(longest, std::string(4000, '\n'));
+    CHECK(longest.size() == 15000);
+    const std::string feeds = "\x3f\xe1\x1f" + number(5, 6, 0xc0) + number(longest.size(), 7, 0x80) + longest;
+    for (std::size_t n = 0; n < feeds.size(); n += 97) CHECK(takes(feeds.substr(0, n)));
+    Decoder full;
+    CHECK(full.encoder_stream(feeds, consumed) && consumed == feeds.size() && full.insert_count() == 1 && full.table_size() == 4000 + 6 + 32);
     // Blocked-section bookkeeping through the connection is exercised by the integration suite's clients.
 }
 
@@ -21590,6 +21617,9 @@ static void test_qpack_encoder() {
         CHECK(e.decoder_stream(unhex("44"), consumed, route) && seen.back() == std::make_pair(std::uint64_t{4}, true));
         CHECK(!e.decoder_stream(unhex("05"), consumed, route));
         CHECK(!e.decoder_stream(unhex("00"), consumed, route));  // an increment of 0 is an error
+        std::string huge;
+        codec::append_integer(huge, 10'000'000'000, 6, 0x00);  // more than was ever sent (4.4.3), and nothing more comes
+        CHECK(!e.decoder_stream(huge, consumed, route));
         e.cancelled(s1);
         CHECK(!s1.pending);
     }

@@ -34,6 +34,8 @@ HuffStatus huffman_decode(std::string_view in, std::string& out, std::size_t max
 void append_integer(std::string& out, std::uint64_t value, unsigned prefix_bits, std::uint8_t prefix_flags);
 // Reads an N-bit-prefix integer at in[pos], advancing pos. False when truncated or above 2^32-1.
 bool read_integer(std::string_view in, std::size_t& pos, unsigned prefix_bits, std::uint32_t& value) noexcept;
+// The most bytes it reads: false with this many there is a number above 32 bits, not one that is still on its way.
+constexpr std::size_t kIntegerBytes = 6;
 
 // Where a decoded field came from: name and value both from the static table (a token
 // and a clean value by construction), a dynamic-table entry whose `checked` mark the sink

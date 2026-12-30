@@ -189,13 +189,13 @@ public:
             std::uint32_t v = 0;
             std::size_t p = pos;
             if (b & 0x80) {  // Section Acknowledgement (4.4.1)
-                if (!codec::read_integer(in, p, 7, v)) return in.size() - pos < 12;
+                if (!codec::read_integer(in, p, 7, v)) return in.size() - pos < codec::kIntegerBytes;
                 on_section(static_cast<std::uint64_t>(v), false);
             } else if (b & 0x40) {  // Stream Cancellation (4.4.2)
-                if (!codec::read_integer(in, p, 6, v)) return in.size() - pos < 12;
+                if (!codec::read_integer(in, p, 6, v)) return in.size() - pos < codec::kIntegerBytes;
                 on_section(static_cast<std::uint64_t>(v), true);
             } else {  // Insert Count Increment (4.4.3)
-                if (!codec::read_integer(in, p, 6, v)) return in.size() - pos < 12;
+                if (!codec::read_integer(in, p, 6, v)) return in.size() - pos < codec::kIntegerBytes;
                 if (!increment(v)) return false;
             }
             pos = p;

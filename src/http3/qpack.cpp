@@ -117,7 +117,9 @@ void append_status(std::string& out, int status) {
 
 Decoder::StrStatus Decoder::read_string(std::string_view in, std::size_t& pos, bool huffman, std::size_t len, std::string& arena,
                                         std::size_t max_out, std::string_view& out) {
-    if (len > in.size() - pos) return StrStatus::incomplete;
+    // Bytes that are not here are waited for, unless they are too many whatever they say (RFC 9204 7.4): in Huffman's code
+    // four for each character is above the longest, 30 bits.
+    if (len > in.size() - pos) return len > (huffman ? 4 * max_out : max_out) ? StrStatus::malformed : StrStatus::incomplete;
     const std::size_t start = arena.size();
     if (huffman) {
         switch (codec::huffman_decode(in.substr(pos, len), arena, max_out)) {
@@ -153,7 +155,7 @@ static Decoder::StrStatus prefixed_string(std::string_view in, std::size_t& pos,
     const std::size_t at = pos;
     if (!codec::read_integer(in, pos, prefix_bits, len)) {
         pos = at;
-        return Decoder::StrStatus::incomplete;
+        return in.size() - at < codec::kIntegerBytes ? Decoder::StrStatus::incomplete : Decoder::StrStatus::malformed;
     }
     return read(in, pos, huffman, len, arena, max_out, out);
 }
@@ -284,7 +286,7 @@ bool Decoder::encoder_stream(std::string_view in, std::size_t& consumed) {
         std::string_view name, value;
         if (b & 0x80) {  // 4.3.2 insert with name reference: 1 T index(6), value
             std::uint32_t index = 0;
-            if (!codec::read_integer(in, p, 6, index)) break;
+            if (!codec::read_integer(in, p, 6, index)) return in.size() - pos < codec::kIntegerBytes;
             if (b & 0x40) {
                 if (index >= kStaticTable.size()) return false;
                 name = kStaticTable[index].name;
@@ -307,7 +309,7 @@ bool Decoder::encoder_stream(std::string_view in, std::size_t& consumed) {
             if (st != StrStatus::ok) return false;
         } else if (b & 0x20) {  // 4.3.1 set dynamic table capacity: 001 capacity(5)
             std::uint32_t cap = 0;
-            if (!codec::read_integer(in, p, 5, cap)) break;
+            if (!codec::read_integer(in, p, 5, cap)) return in.size() - pos < codec::kIntegerBytes;
             if (cap > max_capacity_) return false;
             table_.set_limit(cap);
             pos = p;
@@ -315,7 +317,7 @@ bool Decoder::encoder_stream(std::string_view in, std::size_t& consumed) {
             continue;
         } else {  // 4.3.4 duplicate: 000 index(5)
             std::uint32_t index = 0;
-            if (!codec::read_integer(in, p, 5, index)) break;
+            if (!codec::read_integer(in, p, 5, index)) return in.size() - pos < codec::kIntegerBytes;
             std::string_view n, v;
             std::uint8_t* mark = nullptr;
             if (index >= insert_count_ || !entry(insert_count_ - 1 - index, n, v, mark)) return false;
