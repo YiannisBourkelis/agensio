@@ -1211,7 +1211,12 @@ json::Value Server::logs(std::string_view target) { return control::logs(gen_->c
 
 bool Server::spawn(const char* what, std::function<void()> body) {
     try {
-        std::thread([this, what, body = std::move(body)] { logging_exceptions(error_log_, what, "agensio serves on", body); }).detach();
+        std::thread([this, what, body = std::move(body)]() mutable {
+            logging_exceptions(error_log_, what, "agensio serves on", [&] {
+                body();
+                asio::post(workers_[0]->ctx, [body = std::move(body)] {});  // what it holds, its caller's connection too, goes there
+            });
+        }).detach();
         return true;
     } catch (const std::exception& e) {
         error_log_.error(std::string(what) + ": no thread could be started: " + e.what());
@@ -1905,7 +1910,7 @@ void Server::start_accept(Acceptor& acc) {
                                                                          std::move(gen), l, cfg_, dispatcher_);
                         c->set_peer_endpoint(acc.peer);  // read before the next accept writes it again
                         if (&target == acc.owner) c->start();
-                        else asio::post(target.ctx, [c] { c->start(); });
+                        else asio::post(target.ctx, [c = std::move(c)] { c->start(); });
                     }
 #endif
                 } else {
@@ -1913,7 +1918,7 @@ void Server::start_accept(Acceptor& acc) {
                                                                                        std::move(gen), l, cfg_, dispatcher_);
                     c->set_peer_endpoint(acc.peer);  // read before the next accept writes it again
                     if (&target == acc.owner) c->start();
-                    else asio::post(target.ctx, [c] { c->start(); });
+                    else asio::post(target.ctx, [c = std::move(c)] { c->start(); });
                 }
             }
             start_accept(acc);

@@ -85,6 +85,15 @@
   side has acknowledged of bytes already sent counts byte by byte, over HTTP/3 by the kilobyte. No browser asks for less
   than 1 KB in 15 seconds. RFC 9113 10.5 names very small window updates among what a server has to guard against.
   Nothing to configure. Found with CVE-2026-49975 too.
+- **Security: a visitor who leaves while their password is checked can no longer end the server.** A password on an address
+  (`[[site.auth]]`) is checked on a thread of its own, because the check is slow on purpose. When the visitor left meanwhile,
+  that thread could be the one that took their connection apart, and over HTTP/2 it then changed a list of the worker's own
+  while the worker used it. That can end the server, with every site on it, and no right password is needed for it.
+  It is rare: a build made slow for this test ended after some 300 such visitors on a busy machine, the ordinary one did
+  not in 155,000. The list came with alpha.174; before it only a counter was touched, as with HTTP/1.1 and HTTP/3. Now
+  the checking thread hands the connection back whole and keeps nothing of it. The commands of `agensio ctl` and, where
+  one listener serves all workers, the new connections are handed over the same way now. Nothing is added to a request.
+  Nothing to configure.
 - **A server started by an ordinary account warns that uploads are off; it logged an error.** agensio started without root,
   as in development, cannot make `/var/lib/agensio`, so archives cannot be uploaded to it. That was a `[warn]` line in the
   error log and became an `[error]` line in alpha.174. It is a warning again. One started as root, as the package does,

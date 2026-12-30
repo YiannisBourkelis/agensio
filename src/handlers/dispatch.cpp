@@ -305,8 +305,10 @@ void Dispatcher::start_auth(WorkerState& ws, asio::io_context& ctx, std::functio
     std::string password = std::move(job->password);
     job->password.clear();
     ++ws.auth_inflight;
-    auto finish = [this, &ws, &ctx, job, done](bool ok) {
-        asio::post(ctx, [this, &ws, job, done, ok] {
+    // On the verifier's thread: `done`, which holds the connection, goes over whole. A copy kept here could be the last
+    // one, when the client has left, and the connection would be taken apart on this thread, not on its worker's.
+    auto finish = [this, &ws, &ctx, job, done](bool ok) mutable {
+        asio::post(ctx, [this, &ws, job, done = std::move(done), ok] {
             --ws.auth_inflight;
             const std::time_t now = std::time(nullptr);
             const char* reason = !job->known ? "unknown user" : job->locked ? "locked user" : !ok ? "wrong password"

@@ -19036,6 +19036,50 @@ static void test_auth_core() {
 #endif
 
 #ifdef AGENSIO_HAS_AUTH
+// A visitor who leaves while their password is verified: what start_auth was given holds the last reference to the
+// connection, which goes on its worker's loop, never on the pool's thread (0.1.0-alpha.175; before, the pool's
+// thread kept a copy past the hand-over, and whichever thread was last took the connection apart).
+static void test_auth_handover() {
+    struct Connection {
+        Connection(std::atomic<int>& g) : gone(g) {}
+        ~Connection() { gone = std::this_thread::get_id() == loop ? 1 : 2; }
+        std::atomic<int>& gone;
+        std::thread::id loop = std::this_thread::get_id();
+    };
+    Config cfg;
+    FileCache cache(1 << 20, 1 << 20, 0.2, 8);
+    ErrorLog log;
+    StaticHandler files(cfg, cache);
+    FcgiHandler fcgi(cfg, log);
+    ProxyHandler proxy(cfg, log);
+    CgiHandler cgi(cfg, log);
+    ControlHandler control(log);
+    HttparenaHandler httparena;
+    Dispatcher dispatcher(files, fcgi, proxy, cgi, control, httparena);
+    asio::io_context loop(1);
+    WorkerState ws;
+    auth::Verifier pool(2);
+    dispatcher.set_verifier(&pool);
+    constexpr int kVisitors = 5000;
+    int elsewhere = 0, answered = 0;
+    for (int i = 0; i < kVisitors; ++i) {
+        std::atomic<int> gone{0};
+        auto visitor = std::make_shared<Connection>(gone);
+        ws.auth_job.pending = true;
+        ws.auth_job.password = "wrong";
+        dispatcher.start_auth(ws, loop, [visitor = std::move(visitor), &answered](AuthState::Result r) { answered += r == AuthState::Result::failed; });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (gone == 0 && std::chrono::steady_clock::now() < end) loop.restart(), loop.poll();
+        CHECK(gone != 0);
+        elsewhere += gone == 2;
+    }
+    CHECK(answered == kVisitors && ws.auth_inflight == 0);
+    CHECK(elsewhere == 0);
+    if (elsewhere) std::printf("  %d of %d connections taken apart on the pool's thread\n", elsewhere, kVisitors);
+}
+#endif
+
+#ifdef AGENSIO_HAS_AUTH
 // [[site.auth]] in the configuration (2026-10-08, design section 25): the rules, the user file
 // read and checked once per load, the WordPress openings, --explain; every refusal with its reason.
 static void test_auth_config() {
@@ -25548,6 +25592,7 @@ int main() {
     test_access_rules();
 #ifdef AGENSIO_HAS_AUTH
     test_auth_core();
+    test_auth_handover();
     test_auth_config();
     test_auth_users();
     test_auth_managed();

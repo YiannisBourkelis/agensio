@@ -1398,7 +1398,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   (`AuthUserFile`, one load per file, a unique `id`): htpasswd lines plus `expires=` and `note=`,
   strong hashes only through libxcrypt (`crypt_rn`), root's and `640`. A login is verified on
   `auth::Verifier` (a small thread pool, results posted to the worker; the connection waits on
-  a location of kind `auth` and routes again), remembered per worker in `auth::Cache` (HMAC of
+  a location of kind `auth` and routes again; its continuation goes over whole, alpha.175: a copy kept on the
+  pool's thread could be the connection's last owner), remembered per worker in `auth::Cache` (HMAC of
   the user, the stored hash and the password; successes only; five minutes) and per connection
   in `AuthMemo` (the last verified header). No prompt over plain HTTP from another host (403)
   unless `plain_http = "allow"`; no protected answer a shared cache may keep (`core/private_cache.hpp`: `Cache-Control: private`, the application's `public`, `s-maxage`, `proxy-revalidate` and the CDN fields dropped, on static, PHP, CGI and proxied answers alike);
