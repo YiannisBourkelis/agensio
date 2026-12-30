@@ -1578,7 +1578,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   key updates (the header-protection key never changes across them), validates a client's
   new address with PATH_CHALLENGE under the byte allowance of the amplification limit (rules, logs and applications
   go by it from there, never before: `Http3Connection::on_peer_moved`, alpha.176, `tests/h3-moved-client.py`) and
-  falls back to the previous address when that fails, probes the path once for 1,472-byte
+  falls back to the last validated address when no answer has come for three probe timeouts (RFC 9000 8.2.4, 9.3.2,
+  alpha.176: before, never once the allowance was used up), probes the path once for 1,472-byte
   datagrams (1,452 over IPv6; again after an address change), and closes on the reset
   budget (`H3_EXCESSIVE_LOAD`) and the glitch budget; a handshake finishes within `idle_timeout`
   of the connection's creation or is closed, and only a packet that opens restarts the

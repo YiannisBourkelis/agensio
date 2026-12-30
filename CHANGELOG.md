@@ -18,6 +18,14 @@
   client has answered a question sent there, never on the word of a packet, whose source anybody can write: RFC 9000 9.3.1,
   and what nginx's CVE-2026-40460 was about, which agensio did not have. HTTP/1.1 and HTTP/2 were never affected: a
   connection there cannot move. No request is slower. Nothing to configure.
+- **Security: an HTTP/3 connection finds its way back from an address where nobody answers.** When a packet of a
+  client comes from a new address, agensio sends its answers there and asks whether the client is there. Without an
+  answer it must go back to the last address that gave one (RFC 9000 9.3.2). It did not: somebody on the way who
+  copied one packet of a client and sent it from another address first drew the answers away for good, unless the
+  client sent something more itself. Nothing could be read by it, since every packet is encrypted, and at most three
+  times the size of the copied packet was sent there, but a download stood still. Now the question is given up after
+  about three seconds (8.2.4: three probe timeouts), and what was sent meanwhile is sent again to the client. HTTP/1.1
+  and HTTP/2 were never affected. No request is slower. Nothing to configure.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

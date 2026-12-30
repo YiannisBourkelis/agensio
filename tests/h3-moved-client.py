@@ -12,6 +12,11 @@ Clients at 127.0.0.1 that move to 127.0.0.2, a server for each row:
   proxied application and a script are told, before the move and after it, and after one more, back again.
 - unproven: requests sent from 127.0.0.2 by somebody who does not answer there: judged and logged as the first address's, and
   the client goes on.
+- forged: a packet of a client that then says nothing is sent from 127.0.0.2, or two from there and 127.0.0.3, where nobody
+  answers. The server gives the question up after three probe timeouts (8.2.4) and MUST go back to the last address that
+  answered one (9.3.2): the client has its answer within seconds, and those addresses got at most three times what came from
+  there (8.1). Before 0.1.0-alpha.176 the server never went back.
+- lost: a move whose first packets from the server are lost: the new address counts all the same.
 - running: an upload begun before the move and ended after it: the application and the access log name the address it began
   with, the next request's the new one.
 - trusted: 127.0.0.2 is a trusted proxy, 127.0.0.1 is not: X-Forwarded-For is believed after the move alone.
@@ -25,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
 import re
+import select
 import socket
 import tempfile
 import time
@@ -133,6 +139,58 @@ def row_unproven(srv):
     return fail or expect("the error log names", re.findall(r"auth failed: client ([\d.]+)", srv.said()), [ONE])
 
 
+def row_forged(srv):
+    for forgers in ([TWO], [TWO, "127.0.0.3"]):
+        c = h2o.sections.connected(srv.port)
+        ask(c, "/one/x")
+        c.pump(0.3)
+        sids, there = [], []
+        for address in forgers:
+            sids.append(send(c, "GET", f"/app/slow?ms=700&{len(forgers)}{address}"))
+            sock, sent = at(address), 0
+            for data, to in c.quic.datagrams_to_send(c.now()):
+                sent += sock.sendto(data, to)
+            there.append((sock, sent))
+            time.sleep(0.05)
+        began = time.monotonic()
+        if not select.select([c.sock], [], [], 10)[0]:  # the client itself sends nothing
+            return f"{len(forgers)} forged address(es): nothing came back to the client's own in 10 s"
+        waited = time.monotonic() - began
+        fail = expect("the answers at the client's own address", [answer(c, sid) for sid in sids], [200] * len(sids))
+        for sock, sent in there:
+            got = 0
+            while select.select([sock], [], [], 0)[0]:
+                got += len(sock.recv(65536))
+            if got > 3 * sent:
+                fail = fail or f"a forged address got {got} bytes for {sent}"
+        fail = fail or (f"back after {waited:.1f} s, not three probe timeouts" if not 1 < waited < 6 else None)
+        fail = fail or expect("the client goes on", [ask(c, "/one/x?after"), ask(c, "/two/x?after")], [200, 403])
+        c.close()
+        if fail:
+            return f"{len(forgers)} forged address(es): {fail}"
+    return None
+
+
+def row_lost(srv):
+    c = h2o.sections.connected(srv.port)
+    ask(c, "/one/x")
+    c.pump(0.2)
+    c.sock = at(TWO)
+    sid = send(c, "GET", "/index.html")
+    for data, to in c.quic.datagrams_to_send(c.now()):
+        c.sock.sendto(data, to)
+    time.sleep(0.3)
+    lost = 0
+    while select.select([c.sock], [], [], 0)[0]:
+        c.sock.recv(65536)
+        lost += 1
+    fail = expect("the answer", answer(c, sid), 200)
+    c.pump(4)  # past the time the question may take
+    fail = fail or expect("the rules afterwards", [ask(c, "/two/x"), ask(c, "/one/x")], [200, 403])
+    c.close()
+    return fail or (None if lost else "nothing was lost")
+
+
 def row_running(srv):
     c = h2o.sections.connected(srv.port)
     upload = send(c, "POST", "/app/upload", end=False)
@@ -161,7 +219,7 @@ def row_trusted(srv):
     return fail
 
 
-ROWS = {"moved": (row_moved, ""), "unproven": (row_unproven, ""), "running": (row_running, ""), "trusted": (row_trusted, f'trusted_proxies = ["{TWO}"]\n')}
+ROWS = {"moved": (row_moved, ""), "unproven": (row_unproven, ""), "forged": (row_forged, ""), "lost": (row_lost, ""), "running": (row_running, ""), "trusted": (row_trusted, f'trusted_proxies = ["{TWO}"]\n')}
 
 
 def run(binary, name):

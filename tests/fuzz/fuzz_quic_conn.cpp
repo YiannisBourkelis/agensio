@@ -9,7 +9,8 @@
 // rest, every other is a file read through the connection's windows (sixteen at most,
 // 0.1.0-alpha.143): more held, one on a closed stream, or a byte copied without one traps. One
 // request in eight is answered at its first bytes and read no more (QuicConnection::stream_stop_reading,
-// 0.1.0-alpha.158): such a stream holding a byte traps. Built
+// 0.1.0-alpha.158): such a stream holding a byte traps. Some packets come from two other addresses (0.1.0-alpha.176),
+// where nobody answers the server: one of them believed traps. Built
 // with -DAGENSIO_TLS=ON (OpenSSL 3.5), see CMakeLists.txt.
 #include <netinet/in.h>
 
@@ -129,7 +130,8 @@ struct FuzzApp {
     }
     void on_stream_source_failed(QuicStream&, std::uint64_t, int) { __builtin_trap(); }  // the file here never shrinks
     void on_handshake_done() {}
-    void on_peer_moved(const sockaddr_storage&) {}
+    // The question a new address is asked is eight random bytes the fuzzer never sees: one believed is a finding.
+    void on_peer_moved(const sockaddr_storage&) { __builtin_trap(); }
     void on_closed(bool, std::uint64_t) {}
     void on_check(TimePoint) {}
     // The streamed answers grow while fewer than 4 KB wait and they hold under eight blocks, pieces of
@@ -289,7 +291,9 @@ extern "C" int LLVMFuzzerTestOneInput(const unsigned char* data, std::size_t siz
         if (!client_tx.mask(dgram + pn_offset + 4, mask)) return 0;
         protect_header(dgram, pn_offset, pn_len, false, mask);
         ++pn;
+        if (const unsigned other = op < 180 ? (op >> 3) & 3 : 0; other >= 2) in->sin_addr.s_addr = htonl(0x7f000000 + other);
         conn.receive(dgram, p + len + kAeadTagLen, peer, sizeof(sockaddr_in), now);
+        in->sin_addr.s_addr = htonl(0x7f000001);
         conn.produce(ep.batch, now);
         ep.batch.clear();
         conn.reschedule(now);

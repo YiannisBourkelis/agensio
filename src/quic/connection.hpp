@@ -411,7 +411,7 @@ public:
                 // A non-probing packet, the highest so far, from a new address: the peer
                 // moved (a NAT rebinding, RFC 9000 9.3); its new path is validated.
                 if (!h.long_form && non_probing_ && (!prev_any || pn > prev_largest)) {
-                    migrate(from, fromlen, len);
+                    migrate(from, fromlen, len, now);
                     on_peer_path = true;
                 }
             }
@@ -519,6 +519,7 @@ public:
         if (state_ == State::handshaking && now + std::chrono::microseconds(500) >= created_ + handshake_bound_)
             return fail(err::no_error, 0, "the handshake took too long", now);
         if (rx_prev_.valid() && now + std::chrono::microseconds(500) >= prev_keys_end_) rx_prev_.clear();  // RFC 9001 6.5
+        if (path_validating_ && now + std::chrono::microseconds(500) >= path_end_) [[unlikely]] revert_path();
         if (state_ == State::established && now + std::chrono::microseconds(500) >= app_check_) {
             app_check_ = TimePoint::max();
             app_.on_check(now);
@@ -571,6 +572,7 @@ public:
             const TimePoint lt = rec_.loss_timer(at_amplification_limit());
             if (lt < d) d = lt;
             if (rx_prev_.valid() && prev_keys_end_ < d) d = prev_keys_end_;
+            if (path_validating_ && path_end_ < d) [[unlikely]] d = path_end_;
             if (app_check_wait_ != Duration{}) {
                 app_check_ = now + app_check_wait_;
                 app_check_wait_ = Duration{};
@@ -1088,12 +1090,19 @@ private:
 
     // ---- the peer's address (RFC 9000 9) ----
 
-    void migrate(const sockaddr_storage& from, socklen_t fromlen, std::size_t received) {
+    // The new address is asked for three probe timeouts, the current one or a new path's, whichever is longer
+    // (8.2.4). Without an answer the connection goes back to the last validated address (9.3.2), which one still
+    // being asked is not. Before 0.1.0-alpha.176 only the question's loss, three times, ended it: at the limit for
+    // an unvalidated address nothing more is sent, so nothing is lost, and a packet forged from an address where
+    // nobody answers kept a silent client's answers away for good (tests/h3-moved-client.py).
+    void migrate(const sockaddr_storage& from, socklen_t fromlen, std::size_t received, TimePoint now) {
         QUIC_TRACE("quic: peer address changed: validating the new path\n");
         const bool port_only = same_address(peer_, from);
-        prev_peer_ = peer_;
-        prev_peer_len_ = peer_len_;
-        prev_validated_ = address_validated_;
+        if (!path_validating_) {
+            validated_peer_ = peer_;
+            validated_peer_len_ = peer_len_;
+        }
+        path_end_ = now + 3 * std::max(rec_.pto(Space::application), 3 * kInitialRtt);
         peer_ = from;
         peer_len_ = fromlen;
         address_validated_ = false;  // three times the bytes received on the new path until it answers
@@ -1110,15 +1119,15 @@ private:
         random_bytes(path_challenge_, 8);
         path_challenge_due_ = true;
         path_validating_ = true;
-        path_tries_ = 0;
     }
     void revert_path() {
         QUIC_TRACE("quic: path validation failed: back to the previous address\n");
-        peer_ = prev_peer_;
-        peer_len_ = prev_peer_len_;
-        address_validated_ = prev_validated_;
+        peer_ = validated_peer_;
+        peer_len_ = validated_peer_len_;
+        address_validated_ = true;
         path_validating_ = false;
         path_challenge_due_ = false;
+        rec_.pto_count = 0;  // what went to the other address is sent again now, not after its backoff
     }
 
     // ---- budgets (design 9.1) ----
@@ -1271,10 +1280,7 @@ private:
                 case ItemKind::retire_cid: queue_retire(it.id); break;
                 case ItemKind::new_cid: new_cid_due_.push_back(it.id); break;
                 case ItemKind::path_challenge:
-                    if (path_validating_) {
-                        if (++path_tries_ < 3) path_challenge_due_ = true;
-                        else revert_path();
-                    }
+                    path_challenge_due_ = path_validating_;
                     break;
                 default: break;
             }
@@ -1974,13 +1980,12 @@ private:
     bool update_ack_pending_ = false;  // the peer's update is not acknowledged under the new keys yet
     std::uint64_t phase_first_pn_ = 0, tx_phase_first_pn_ = 0;
     TimePoint prev_keys_end_{}, last_key_update_{};
-    // The peer's address: the previous one for a validation that fails, the challenge in flight.
-    sockaddr_storage prev_peer_{};
-    socklen_t prev_peer_len_ = 0;
-    bool prev_validated_ = false;
+    // The peer's address while a new one is asked: the last validated one, the question, and when it is given up.
+    sockaddr_storage validated_peer_{};
+    socklen_t validated_peer_len_ = 0;
+    TimePoint path_end_{};
     unsigned char path_challenge_[8] = {};
     bool path_challenge_due_ = false, path_validating_ = false;
-    unsigned path_tries_ = 0;
     bool from_peer_path_ = true;  // the packet being processed came from the peer's address
     bool non_probing_ = false;    // it carried a frame other than the probing ones
     // Budgets.

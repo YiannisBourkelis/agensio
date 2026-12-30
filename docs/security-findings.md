@@ -14,7 +14,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | | Kind of mistake | Found so far | The rule |
 |---|---|---|---|
 | A | One address, read in two ways | 14 | Whatever opens, runs, compares or forwards an address takes it from `normalize_target`; an address two programs could read differently is refused or sent cleaned |
-| B | A client believed about itself | 7 | Who a client is comes from its connection as it is now, or from a proxy the site trusts, never from a field or a log line it can write; a new address counts once the client has answered there |
+| B | A client believed about itself | 8 | Who a client is comes from its connection as it is now, or from a proxy the site trusts, never from a field or a log line it can write; a new address counts once the client has answered there |
 | C | A file sent or run that the site keeps closed | 11 | What is never answered is said in one place, `refuse`; a script is run or it is 404, never sent as text |
 | D | Memory used after it was given back | 16 | A step that finishes later holds what it uses; what a client can end at any moment is freed from the event loop, behind the last step |
 | E | One request's data in another request | 9 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins. What lies in a kept connection before a request is written to it answers nobody; what comes behind a request's body is the next request, whoever read the body |
@@ -29,7 +29,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-126 in all.
+127 in all.
 
 ## What they have in common
 
@@ -138,6 +138,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | B5 | alpha.74 | The same as B3 by a name with `_`, which Ruby's servers read as `-` | - |
 | B6 | alpha.173 | The same by a name with a dot, which PHP reads as `_` (Caddy's GHSA-mwj6-mfrc-8vvq asked of agensio) | another server's |
 | B7 | alpha.176 | Over HTTP/3 a client that had moved to another address kept the first one in address rules, both logs, the jails behind them and what an application is told (beside nginx's CVE-2026-40460, which believed the new one too early) | another server's |
+| B8 | alpha.176 | Over HTTP/3 one packet copied on its way and sent from another address drew the server's answers there for good, though nobody answered there; a client that sent nothing itself waited in vain (RFC 9000 9.3.2) | while working |
 
 ### C. A file sent or run that the site keeps closed
 
