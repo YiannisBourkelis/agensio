@@ -85,6 +85,10 @@
   side has acknowledged of bytes already sent counts byte by byte, over HTTP/3 by the kilobyte. No browser asks for less
   than 1 KB in 15 seconds. RFC 9113 10.5 names very small window updates among what a server has to guard against.
   Nothing to configure. Found with CVE-2026-49975 too.
+- **A server started by an ordinary account warns that uploads are off; it logged an error.** agensio started without root,
+  as in development, cannot make `/var/lib/agensio`, so archives cannot be uploaded to it. That was a `[warn]` line in the
+  error log and became an `[error]` line in alpha.174. It is a warning again. One started as root, as the package does,
+  still logs an error when something stands in place of that folder.
 
 ## 0.1.0-alpha.174 (2026-12-28)
 

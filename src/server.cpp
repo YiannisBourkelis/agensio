@@ -2101,7 +2101,12 @@ void Server::prepare_uploads() {
     const std::string dir = provision::uploads_dir(cfg_);
     std::string why;
     const rootpath::Fd made = rootpath::prepare_dir(dir, account_after_drop(cfg_), 0700, why);
-    if (!why.empty()) error_log_.error("control: " + why + (made ? "" : "; uploads and installs from uploads are off"));
+    if (!why.empty()) {
+        why = "control: " + why + (made ? "" : "; uploads and installs from uploads are off");
+        // An ordinary account cannot make the packaged folder, which is no fault; for root something is wrong there.
+        if (::geteuid() == 0) error_log_.error(why);
+        else error_log_.warn(why);
+    }
     if (!made) return;
     if (::access(dir.c_str(), W_OK) != 0 && ::geteuid() != 0) {
         error_log_.warn("control: " + dir + " is not writable; uploads are off");
