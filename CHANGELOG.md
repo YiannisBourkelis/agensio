@@ -26,6 +26,10 @@
   times the size of the copied packet was sent there, but a download stood still. Now the question is given up after
   about three seconds (8.2.4: three probe timeouts), and what was sent meanwhile is sent again to the client. HTTP/1.1
   and HTTP/2 were never affected. No request is slower. Nothing to configure.
+- **And it does so at once when the client is still there.** At such a move the address the client had before is
+  asked too, as RFC 9000 9.3.3 requires, and a client that is still there answers: a download whose answers one copied
+  packet had led away goes on in a fraction of a second, no longer after three. It is one packet of 1,200 bytes
+  each time a client's address changes, and nothing for a request. Nothing to configure.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

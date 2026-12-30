@@ -495,6 +495,7 @@ public:
             batch.commit(used, peer_, peer_len_);
             bytes_sent_ += used;
         }
+        if (left_path_due_) [[unlikely]] ask_left_path(batch);
     }
 
     // The deadline heap fired.
@@ -1095,7 +1096,11 @@ private:
     // being asked is not. Before 0.1.0-alpha.176 only the question's loss, three times, ended it: at the limit for
     // an unvalidated address nothing more is sent, so nothing is lost, and a packet forged from an address where
     // nobody answers kept a silent client's answers away for good (tests/h3-moved-client.py).
+    //
+    // A packet from the last validated address itself ends the question: the move was not the client's, and that
+    // address is not asked again (9.3).
     void migrate(const sockaddr_storage& from, socklen_t fromlen, std::size_t received, TimePoint now) {
+        if (path_validating_ && fromlen == validated_peer_len_ && std::memcmp(&from, &validated_peer_, fromlen) == 0) return revert_path();
         QUIC_TRACE("quic: peer address changed: validating the new path\n");
         const bool port_only = same_address(peer_, from);
         if (!path_validating_) {
@@ -1119,15 +1124,37 @@ private:
         random_bytes(path_challenge_, 8);
         path_challenge_due_ = true;
         path_validating_ = true;
+        left_path_due_ = true;
     }
     void revert_path() {
-        QUIC_TRACE("quic: path validation failed: back to the previous address\n");
+        QUIC_TRACE("quic: back to the last validated address\n");
         peer_ = validated_peer_;
         peer_len_ = validated_peer_len_;
         address_validated_ = true;
         path_validating_ = false;
         path_challenge_due_ = false;
+        left_path_due_ = false;
         rec_.pto_count = 0;  // what went to the other address is sent again now, not after its backoff
+    }
+    // The last validated address is asked too (9.3.3): a client that is still there answers, and its packet brings the
+    // connection back at once, where a copied packet had led it away. One that has moved answers from its new address,
+    // or with nothing that counts as a move. Nothing waits for the answer, so its data is not kept, and the packet is
+    // none of loss recovery's, which is the new path's (9.4): an acknowledgement of it finds no record.
+    [[gnu::cold]] void ask_left_path(SendBatch& batch) {
+        left_path_due_ = false;
+        unsigned char* buf = batch.reserve(kMinInitialDatagram);
+        if (!buf) {  // the wake-up's batch is full: it goes out now, as in produce()
+            ep_.flush();
+            buf = batch.reserve(kMinInitialDatagram);
+            if (!buf) return;
+        }
+        const std::size_t n = lone_packet(2, buf, kMinInitialDatagram, [](unsigned char* p, std::size_t room) {
+            unsigned char data[8];
+            random_bytes(data, 8);
+            std::memset(p, 0, room);  // PADDING to 1,200 bytes (8.2.1)
+            return put_path_challenge(p, room, data) ? room : 0;
+        });
+        batch.commit(n, validated_peer_, validated_peer_len_);
     }
 
     // ---- budgets (design 9.1) ----
@@ -1774,13 +1801,19 @@ private:
         const bool converted = close_app_ && si != 2;
         const std::uint64_t code = converted ? err::application_error : close_code_;
         const std::string_view reason = converted ? std::string_view{} : std::string_view(close_reason_);
+        return lone_packet(si, buf, room, [&](unsigned char* p, std::size_t n) { return put_connection_close(p, n, app, code, close_frame_type_, reason); });
+    }
+
+    // One packet of space `si` with what `put(p, room)` writes, outside loss recovery (no record of it is kept): its
+    // length, or 0 when `room` does not hold it.
+    template <class Put>
+    std::size_t lone_packet(unsigned si, unsigned char* buf, std::size_t room, Put put) {
         const unsigned pn_len = 4;
         // The header (a long one: flags, version, both ids with their lengths, the token's length in
-        // an Initial, the two bytes of Length), the packet number, the frame, the tag.
+        // an Initial, the two bytes of Length), the packet number, the tag.
         const std::size_t header = si == 2 ? 1 + std::size_t{peer_cid_.len}
                                            : 7 + std::size_t{peer_cid_.len} + std::size_t{initial_scid_.len} + (si == 0 ? 1 : 0) + 2;
-        const std::size_t frame_len = 1 + varint_size(code) + (app ? 0 : varint_size(close_frame_type_)) + varint_size(reason.size()) + reason.size();
-        if (room < header + pn_len + frame_len + kAeadTagLen) return 0;
+        if (room < header + pn_len + kAeadTagLen) return 0;
         PnSpace& ps = rec_.spaces[si];
         std::size_t pos = 0, len_pos = 0;
         if (si == 2) {
@@ -1805,7 +1838,7 @@ private:
         const std::uint64_t pn = ps.next_pn;
         write_pn(buf + pos, pn, pn_len);
         pos += pn_len;
-        const std::size_t w = put_connection_close(buf + pos, room - pos - kAeadTagLen, app, code, close_frame_type_, reason);
+        const std::size_t w = put(buf + pos, room - pos - kAeadTagLen);
         if (!w) return 0;
         if (len_pos) write_varint_fixed(buf + len_pos, pn_len + w + kAeadTagLen, 2);
         if (!tx_[si].seal(pn, buf, pn_offset + pn_len, w)) return 0;
@@ -1985,7 +2018,7 @@ private:
     socklen_t validated_peer_len_ = 0;
     TimePoint path_end_{};
     unsigned char path_challenge_[8] = {};
-    bool path_challenge_due_ = false, path_validating_ = false;
+    bool path_challenge_due_ = false, path_validating_ = false, left_path_due_ = false;
     bool from_peer_path_ = true;  // the packet being processed came from the peer's address
     bool non_probing_ = false;    // it carried a frame other than the probing ones
     // Budgets.
