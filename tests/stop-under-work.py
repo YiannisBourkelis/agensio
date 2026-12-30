@@ -56,6 +56,10 @@ class Server:
             assert self.process.poll() is None, f"the server ended with {self.process.returncode} at its start:\n{self.said()}"
             assert time.monotonic() < deadline, "the server has not started within 20 s"
             time.sleep(0.02)
+        # Both are there before the start is over: a stop that comes then ends the process there and then (exit code -15),
+        # and what a stop before it left is removed a moment later. Once it answers, the start is done.
+        with self.command("GET /v1/status HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n") as asked:
+            assert asked.recv(12) == b"HTTP/1.1 200", f"no answer on the control socket:\n{self.said()}"
 
     def said(self):
         """What it wrote; of a sanitizer's report the first frames and the summary."""
