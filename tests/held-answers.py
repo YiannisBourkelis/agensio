@@ -172,7 +172,7 @@ def held(srv, before, pages):
     grown, there = memory(srv) - before, len(files(srv))
     print(f"      {pages} pages of 1 MB wait: {grown} MB in memory, {there} files", flush=True)
     # The pages in memory, 64 KB of each of the others at most, and each stream's own bytes.
-    if grown > HOLD / 1048576 + pages * (64 + 40) / 1024 + 10:
+    if grown > HOLD / 1048576 + pages * (64 + 40) / 1024 + 10 and not h2o.SHADOWED:
         return f"{pages} pages of 1 MB that nobody takes: {grown} MB held in memory"
     if there < pages - HOLD // PAGE - 1:
         return f"{pages} pages of 1 MB that nobody takes: {there} in files"

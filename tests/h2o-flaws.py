@@ -39,6 +39,7 @@ Requires hyperframe, hpack (python3-h2), aioquic and openssl. Exit 1 on any fail
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+import os
 from pathlib import Path
 import re
 import resource
@@ -56,6 +57,10 @@ from urllib.parse import parse_qs, urlsplit
 from hyperframe.frame import ContinuationFrame, HeadersFrame
 
 from ports import free_port
+
+# scripts/tsan-check.sh: ThreadSanitizer keeps several bytes for each of the server's, so what the server holds is not
+# judged there.
+SHADOWED = "TSAN_OPTIONS" in os.environ
 
 spec = importlib.util.spec_from_file_location("flaws", Path(__file__).resolve().parent / "other-servers-flaws.py")
 flaws = importlib.util.module_from_spec(spec)

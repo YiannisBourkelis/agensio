@@ -128,7 +128,7 @@ def row_bomb(srv):
                 refused = c.terminated is not None if name == "h3" else bool(c.goaway)
                 if refused is taken:
                     return f"{name}: a cookie of {size} bytes named {times} times on {STREAMS} streams: {'refused' if refused else 'taken'}"
-            if grown > 90:  # 128 requests of 16 KB, their cookies joined beside them, and their streams: at most 6.5 MB a connection
+            if grown > 90 and not h2o.SHADOWED:  # 128 requests of 16 KB, their cookies joined beside them, and their streams: at most 6.5 MB a connection
                 return f"{name}: a cookie of {size} bytes named {times} times: {grown} MB held by 10 connections that sent {sum(n for _, n in made) // 1000} KB"
             for c, _ in made:
                 c.sock.close()

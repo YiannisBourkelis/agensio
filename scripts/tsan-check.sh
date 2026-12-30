@@ -20,6 +20,14 @@
 # without it (exitcode=0): a report then never fails the row that happened to run, so a suite's own
 # verdict and the reports are told apart. Docker's default seccomp profile stops ThreadSanitizer at
 # its start, so the containers run with seccomp unconfined.
+# Two kinds of report are listed as a note and fail nothing. Both are inside the system's libraries, which are not
+# built with ThreadSanitizer: it sees some of their memory and not what orders it.
+#   - OpenSSL's own lookup table, written under a lock and read without one (RCU, OpenSSL 3.5's hash table): both
+#     accesses made by libcrypto itself, the write under its locks, to memory it allocated;
+#   - memory that the C library itself allocates and frees, under a lock of its own (the time zone's name of mktime,
+#     which glibc's manual calls MT-Safe): both accesses are a malloc or a free that it made.
+# Anything else that names OpenSSL or the C library counts. And the rows that hold the server to an amount of memory
+# do not judge it here (TSAN_OPTIONS is set): ThreadSanitizer keeps several bytes for each of the server's.
 #
 # Output in bench/tmp/tsan-check/: build.log, <suite>.log, reports/<suite>.<pid>, summary.txt.
 #
@@ -28,14 +36,14 @@
 #   -i  the image (default agensio-devbox:latest)
 #   -k  keep the copies of the tree (bench/tmp/tsan-check/tree-<suite>/); removed otherwise
 #   suites: unit integration reload (default: the three)
-# Exit 0 when every suite passed and ThreadSanitizer reported nothing; 1 otherwise; 2 for a run that
+# Exit 0 when every suite passed and ThreadSanitizer reported nothing but that; 1 otherwise; 2 for a run that
 # could not start.
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 ROOT=$(pwd)
 JOBS=""; IMAGE=agensio-devbox:latest; KEEP=0
 while getopts "j:i:k" opt; do
-  case $opt in j) JOBS=$OPTARG ;; i) IMAGE=$OPTARG ;; k) KEEP=1 ;; *) sed -n '26,33p' "$0"; exit 2 ;; esac
+  case $opt in j) JOBS=$OPTARG ;; i) IMAGE=$OPTARG ;; k) KEEP=1 ;; *) sed -n '34,40p' "$0"; exit 2 ;; esac
 done
 shift $((OPTIND - 1))
 SUITES=("$@"); [ ${#SUITES[@]} -gt 0 ] || SUITES=(unit integration reload)
@@ -102,11 +110,20 @@ wait "${pids[@]}"
 
 # A report's place: the first frame in this tree of each of its first two stacks (for a data race, the
 # two accesses), which says more than the summary line's own frame, often one of the standard library.
+# places ours|theirs FILE...: the reports that count, or those of the libraries' own memory (see the top).
 places() {
-  awk -v root="$ROOT/" '
-    function flush() { if (kind != "") count[kind ": " (a != "" ? a : "?") (b != "" ? " / " b : "")]++ }
-    /^WARNING: ThreadSanitizer/ { flush(); kind = $0; sub(/^WARNING: ThreadSanitizer: /, "", kind); sub(/ \(pid=[0-9]+\)$/, "", kind); a = b = ""; stacks = 0; taken = 1; next }
-    /^  [A-Z]/ { stacks++; taken = 0; next }
+  local which=$1; shift
+  awk -v root="$ROOT/" -v which="$which" '
+    function flush(   own) {
+      if (kind == "") return
+      own = kind == "data race" && ((locked && crypto[1] && crypto[2] && crypto[3]) || (libc[1] && libc[2]))
+      if (own == (which == "theirs")) count[kind ": " (a != "" ? a : "?") (b != "" ? " / " b : "")]++
+    }
+    /^WARNING: ThreadSanitizer/ { flush(); kind = $0; sub(/^WARNING: ThreadSanitizer: /, "", kind); sub(/ \(pid=[0-9]+\)$/, "", kind); a = b = ""; stacks = 0; taken = 1; locked = 0; split("", crypto); split("", libc); next }
+    /^  [A-Z]/ { stacks++; taken = top = 0; if (stacks <= 2 && /[Ww]rite of size/ && /mutexes: write/) locked = 1; next }
+    # Who made the access, or the allocation: the first frame that is not the tool standing in for memcpy or malloc.
+    /^    #0 / { heap = /^    #0 (malloc|free) / }
+    /^    #[0-9]+ / && !top && stacks <= 3 && !/libtsan\.so/ { top = 1; crypto[stacks] = /libcrypto\.so/; libc[stacks] = heap && /libc\.so\.6/ }
     /^    #[0-9]+ / && !taken && stacks <= 2 {
       for (i = 1; i <= NF; i++) if (index($i, root) == 1) { loc = substr($i, length(root) + 1); if (stacks == 1) a = loc; else b = loc; taken = 1; break }
     }
@@ -121,12 +138,14 @@ places() {
     n=$(grep -l '^WARNING: ThreadSanitizer' "$OUT"/reports/"$s".* 2>/dev/null | wc -l)
     [ "$n" = 0 ] || echo "     $n process(es) of $s with reports (reports/$s.<pid>)"
   done
-  reports=$(cat "$OUT"/reports/* 2>/dev/null | grep -c '^WARNING: ThreadSanitizer')
-  if [ "$reports" = 0 ]; then echo "ok   ThreadSanitizer reported nothing"
+  own=$(places theirs "$OUT"/reports/* 2>/dev/null | awk '{ n += $1 } END { print n + 0 }')
+  reports=$(($(cat "$OUT"/reports/* 2>/dev/null | grep -c '^WARNING: ThreadSanitizer') - own))
+  if [ "$reports" = 0 ]; then echo "ok   ThreadSanitizer reported nothing$([ "$own" = 0 ] || echo " of agensio's")"
   else
     echo "FAIL ThreadSanitizer: $reports report(s); by place, the most frequent first:"
-    places "$OUT"/reports/* | head -20 | sed 's/^/     /'
+    places ours "$OUT"/reports/* | head -20 | sed 's/^/     /'
   fi
+  [ "$own" = 0 ] || echo "     $own report(s) of memory that OpenSSL or the C library keeps to itself (the top of this script): no finding"
 } > "$OUT/summary.txt"
 failed=0; grep -q '^FAIL' "$OUT/summary.txt" && failed=1
 echo "tsan-check: $([ $failed = 0 ] && echo passed || echo FAILED) in $((SECONDS - start)) s" >> "$OUT/summary.txt"
