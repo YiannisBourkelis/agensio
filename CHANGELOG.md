@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.175
+## 0.1.0-alpha.175 (2026-12-30)
 
 - **A file that is there is no longer `404` when the server has no free file descriptor.** Every connection and every open
   file takes one, and the system allows a server only so many (`LimitNOFILE` in its unit, `ulimit -n` elsewhere). With
