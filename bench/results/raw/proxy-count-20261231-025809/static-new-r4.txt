@@ -1,0 +1,8 @@
+Running 2s test @ http://127.0.0.1:9141/file.txt
+  4 threads and 64 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency   182.65us  245.02us   6.76ms   98.75%
+    Req/Sec    97.02k    11.29k  160.60k    95.12%
+  790986 requests in 2.10s, 0.98GB read
+Requests/sec: 376774.65
+Transfer/sec:    478.97MB
