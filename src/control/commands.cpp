@@ -2884,6 +2884,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         std::sort(files.begin(), files.end());
         files.erase(std::unique(files.begin(), files.end()), files.end());
         for (auto& f : root_file_findings(files, system_facts())) out.push_back(std::move(f));
+        for (const auto& n : main_file_notices(running, system_facts())) out.push_back(Finding{"warn", n.code, "", n.text, n.fix});
     }
     return out;
 }

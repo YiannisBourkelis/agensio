@@ -2811,6 +2811,21 @@ home becomes one with a line as root, which changes its entry in `/etc/passwd` a
 it is: the site gets an account of its own, or stands in the main file. `agensio -t`, health (`hosting_rule`) and the
 answers of `site-create` and `site-update`, a dry run's too (`account_not_for_sites`), name the account and the reason.
 
+**The main file is root's, and so is its folder.** agensio starts as root and does what the main file says, so whoever can
+change that file, or put another one in its place, can do what root can. The packages install `/etc/agensio` and
+`agensio.toml` that way, and only `sites.d` belongs to the server's account. A `chown -R agensio /etc/agensio`, or a folder that a
+group can write to, takes it away, and every rule about site files with it. Since 0.1.0-alpha.176 `agensio -t`, the error
+log at a start and a reload, and health (`root_file_writable`) say so, and name each part that somebody else can change:
+the file, its folder, every folder above that one, and those a link leads through. It is a warning: the server runs as
+before. The line that puts the packages' layout right, as root:
+
+```sh
+chown -R root /etc/agensio && chown agensio /etc/agensio/sites.d && chmod -R go-w /etc/agensio
+```
+
+`agensio -t` looks at the server that starts as root. One that an ordinary account runs for its own sites reads its own
+file, and nothing is said.
+
 **A site file that is root's alone.** The main file always is. An included file is when it belongs to the main file's
 owner (root), is no link, and nobody else can write to it, nor to its folder or any folder above that one, as `sshd` asks of
 the folders of `authorized_keys`. The folder counts because whoever can write to a folder can put a file into it by
@@ -5558,7 +5573,8 @@ root's umask (`0664` under a umask of `0002`, writable by root's group, and root
 shell emptied it before `agensio` ran, so a failed render left an empty jail that `fail2ban-client
 reload` then loaded. Health's `root_file_writable` names the jail, the ruleset, the firewall unit, a
 site's application unit or a generated php-fpm pool that its group or anyone may write (a warning for
-the group, an error for anyone), with the `chmod go-w` that fixes it; `agensio pools` rewrites a pool
+the group, an error for anyone), with the `chmod go-w` that fixes it, and the main configuration file where
+root is not alone to change it (section 11); `agensio pools` rewrites a pool
 file of a loose mode.
 
 The login paths come from two places. A preset knows its application's: `wordpress`

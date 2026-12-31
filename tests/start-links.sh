@@ -9,7 +9,7 @@
 set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
 [ "$(id -u)" = 0 ] || { echo "start-links: needs root; skipped"; exit 0; }
-B=$(mktemp -d /tmp/agensio-start-links.XXXXXX); chmod 755 "$B"
+B=$(mktemp -d /srv/agensio-start-links.XXXXXX); chmod 755 "$B"   # not /tmp: the main file stands where root alone can write
 pass=0; fail=0; pid=
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
 cleanup() { [ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$B"; }
@@ -111,6 +111,34 @@ fresh pid; conf "pid_file = \"$T/state/agensio.pid\""
 for _ in $(seq 1 100); do [ -s "$T/state/agensio.pid" ] && break; sleep 0.05; done
 check "a pid file in the account's folder is written as before" "$pid 644" "$(cat "$T/state/agensio.pid") $(stat -c %a "$T/state/agensio.pid")"
 kill "$pid"; wait "$pid" 2>/dev/null; pid=
+
+# The main file is root's word, so it and every folder on its way are root's alone; said where they are not, never refused.
+fresh main; mkdir "$T/etc"; conf; mv "$T/agensio.toml" "$T/etc/"; chown root:agensio "$T/etc" "$T/etc/agensio.toml"; chmod 750 "$T/etc"; chmod 640 "$T/etc/agensio.toml"
+M=$T/etc/agensio.toml
+said() { grep -c "the main configuration file $M is not root's alone" "$@"; }
+main() {  # times -t, the start's log and health say it, and the page's status
+  local t h code=000
+  t=$("$BIN" -t -c "$M" 2>&1 | tee "$T/t" | said)
+  "$BIN" -c "$M" > "$T/log" 2>&1 & pid=$!
+  for _ in $(seq 1 100); do
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 --resolve a.example.com:18443:127.0.0.1 https://a.example.com:18443/); [ "$code" = 000 ] || break; sleep 0.05
+  done
+  h=$("$BIN" ctl health --socket "$T/run/control.sock" | grep root_file_writable | said)
+  kill "$pid"; wait "$pid" 2>/dev/null; pid=
+  echo "$t $(said "$T/log") $h $code"
+}
+check "the main file as the packages have it: nothing said" "0 0 0 200" "$(main)"
+chown -R agensio "$T/etc"
+check "the main file and its folder given to the server's account: a warning by -t, the start's log and health, the site is served" "1 1 1 200" "$(main)"
+fix=$(sed -n 's/.*; fix: as root: \(.*\), and the same for.*/\1/p' "$T/t")
+check "its fix names both" "chown root $T/etc $M" "$fix"
+bash -c "$fix"; check "and puts it right" "0 0 0 200" "$(main)"
+chmod 777 "$T/etc"; main > /dev/null
+check "a folder everybody can write to is said too, with its own line" "$T/etc can be written by everybody: chmod go-w $T/etc" \
+  "$(sed -n "s/.*alone: \(.* everybody\)\..*as root: \(.*\), and the same for.*/\1: \2/p" "$T/t")"
+chmod 750 "$T/etc"; chmod 1777 "$B"; main > /dev/null
+check "a shared folder further up is not to be changed: the advice is another place" "0 1" "$(grep -c "chmod go-w $B" "$T/t") $(grep -c 'fix: keep it in a folder that root alone can change' "$T/t")"
+chmod 755 "$B"
 
 echo "start-links: $pass passed, $fail failed"
 [ "$fail" = 0 ]

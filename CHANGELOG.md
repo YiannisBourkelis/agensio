@@ -110,6 +110,13 @@
   there, but some guides for other servers do (`usermod -aG`). `agensio -t`, the error log and health
   (`site_account_in_server_group`) now name such an account and give the line that takes it out. It is a warning only: the
   site is served as before. No request goes through changed code. Nothing to configure.
+- **A main configuration file that is not root's alone is warned of.** agensio starts as root and does what
+  `/etc/agensio/agensio.toml` says, so whoever can change that file, or its folder, can do what root can. The packages
+  install both as root's. After a `chown -R agensio /etc/agensio`, or `chmod g+w` on the folder, agensio's own account or a group could
+  change them, and `agensio -t` said that all was well. Now `agensio -t`, the error log at a start and a reload, and
+  health (`root_file_writable`) name each part that somebody else can change, the folders above it too, and give the line
+  that puts it right (`docs/configuration.md`, 11). It is a warning only: the server runs as before. No request goes through changed code.
+  Nothing to configure.
 - **A CGI script's answer ends when the script does.** One that left a job in the background kept its visitor waiting until that
   job had ended, or until the 504 after `read_timeout`. Now the visitor has the answer at once and the job goes on. And a
   timeout, a visitor who leaves and a stop of the server end everything the script had started, before the script alone (RFC

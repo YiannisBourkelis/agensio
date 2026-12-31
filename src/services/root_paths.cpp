@@ -1,6 +1,7 @@
 #include "services/root_paths.hpp"
 
 #ifndef _WIN32
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -29,7 +30,10 @@ bool links_count(int dir) noexcept {
     return ::geteuid() != 0 || (::fstat(dir, &st) == 0 && st.st_uid == 0 && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0);
 }
 
-std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owner) {
+namespace {
+// Takes the path one name at a time, every link by itself, and gives what stands at its end; empty when it leads nowhere.
+// `loose` gets each part of it, the end too, that somebody other than root and `owner` can change.
+std::filesystem::path follow(const std::filesystem::path& path, unsigned owner, std::vector<std::filesystem::path>& loose) {
     std::error_code ec;
     std::list<std::string> rest;  // the names still ahead
     const auto ahead = [&rest](const std::filesystem::path& p) {
@@ -40,14 +44,15 @@ std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owne
     std::filesystem::path at = "/";
     struct stat st {};
     for (int links = 0; !ec && ::lstat(at.c_str(), &st) == 0;) {
-        if (S_ISLNK(st.st_mode)) {  // it stands in a folder of theirs; so must what it names
+        if (S_ISLNK(st.st_mode)) {  // it stands in a folder judged already; what it names is judged next
             const std::filesystem::path to = std::filesystem::read_symlink(at, ec);
             if (++links > 40) return {};
             at = to.is_absolute() ? std::filesystem::path("/") : at.parent_path();
             ahead(to);
             continue;
         }
-        if (!S_ISDIR(st.st_mode) || (st.st_uid != 0 && st.st_uid != owner) || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) return {};
+        if (((st.st_uid != 0 && st.st_uid != owner) || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) && std::find(loose.begin(), loose.end(), at) == loose.end())
+            loose.push_back(at);
         if (rest.empty()) return at;
         const std::string name = std::move(rest.front());
         rest.pop_front();
@@ -55,6 +60,20 @@ std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owne
         else if (!name.empty() && name != ".") at /= name;
     }
     return {};
+}
+}  // namespace
+
+std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owner) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> loose;
+    std::filesystem::path at = follow(path, owner, loose);
+    return loose.empty() && std::filesystem::is_directory(at, ec) ? at : std::filesystem::path();
+}
+
+std::vector<std::filesystem::path> loose_parts(const std::filesystem::path& path) {
+    std::vector<std::filesystem::path> loose;
+    follow(path, 0, loose);
+    return loose;
 }
 
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why) {

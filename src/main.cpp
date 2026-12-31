@@ -1961,6 +1961,7 @@ int main(int argc, char** argv) {
         if (explain) agensio::explain_config(cfg, std::cout);
         std::cout.flush();
         if (!hosting_errors.empty()) return 1;
+        for (const auto& n : agensio::main_file_notices(cfg, agensio::system_facts())) std::cerr << "warning: " << n.text << "; fix: " << n.fix << "\n";
         for (const auto& w : agensio::check_upstreams(cfg))
             std::cerr << "warning: " << w << "\n";
         if (const std::string own = agensio::cgi_account_notice(cfg, agensio::system_facts()); !own.empty()) std::cerr << "warning: " << own << "\n";

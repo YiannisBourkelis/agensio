@@ -184,6 +184,7 @@ Server::Server(Config cfg)
             error_log_.info(served_record_absence(gen->cfg) + ": no conflict between site files at this start, so it was not needed");
         for (const auto& d : gen->cfg.order_decided) error_log_.warn(served_record_absence(gen->cfg) + ": load order decided: " + d);
     }
+    log_notices(main_file_notices(gen->cfg, system_facts()));
     log_notices(access_notices(gen->cfg));
     if (const std::string own = cgi_account_notice(gen->cfg, system_facts()); !own.empty()) error_log_.warn(own);
 #ifdef AGENSIO_HAS_TLS
@@ -2970,6 +2971,7 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
     if (const std::string c = gen->cache_carry.words(); !c.empty()) error_log_.info(c);
     for (const auto& o : gen->cfg.orphan_additions)
         error_log_.warn(o.file + " holds root additions for site " + o.site + ", which is not in the configuration (disabled or deleted): ignored");
+    log_notices(main_file_notices(gen->cfg, system_facts()));
     log_notices(access_notices(gen->cfg));
 #ifdef AGENSIO_HAS_TLS
     log_notices(certificate_notices(gen->cfg, gen->certificates));

@@ -24543,6 +24543,35 @@ static void test_whose_file() {
     CHECK(whose(load("\"shared/*.toml\"")) == "main.test=shared/b.toml ");
     write("root.d/a.toml", "site = \"main.test\"\n" + more);
     CHECK(whose(load("\"root.d/*.toml\"")) == "main.test ");
+
+    // The main file itself, of a server that starts as root: it and its folders are root's alone, or one warning says who
+    // else can change them and what to do (tests/start-links.sh has the rest, as root).
+    HostFacts facts = system_facts();
+    const auto notice = [&](const Config& c) {
+        const auto n = main_file_notices(c, facts);
+        return n.empty() ? std::string() : std::to_string(n.size()) + " " + n[0].code + " " + n[0].severity + ": " + n[0].text + " | " + n[0].fix;
+    };
+    const Config main_cfg = load("\"root.d/*.toml\"");
+    facts.started_as = 0;
+    const std::string file = (home / "agensio.toml").string(), who = facts.user_name(me);
+    if (me != 0) {  // an ordinary account's folder below its home, which is its own too
+        const std::string said = notice(main_cfg);
+        CHECK(said.starts_with("1 root_file_writable warning: the main configuration file " + (dir / "agensio.toml").string() + " is not root's alone: ") &&
+              said.find(home.string() + " belongs to " + who + ", " + file + " belongs to " + who + ". agensio starts as root") != std::string::npos &&
+              said.ends_with(" | keep it in a folder that root alone can change, such as /etc/agensio"));
+    } else {
+        CHECK(notice(main_cfg).empty());
+        mode(dir / "agensio.toml", 0666);
+        CHECK(notice(main_cfg).ends_with(file + " can be written by everybody. agensio starts as root and does what this file says, so whoever can change it can do what root can"
+                                                " | as root: chmod go-w " + file + ", and the same for what else in there is root's (docs/configuration.md 11)"));
+    }
+    facts.started_as = me != 0 ? static_cast<long>(me) : 12345;  // not started as root, and no other account to become: the file is whoever's it is
+    Config own = main_cfg;
+    own.user.clear();
+    CHECK(notice(own).empty());
+    facts.started_as = -1;
+    CHECK(notice(main_cfg).empty());
+    CHECK(rootpath::loose_parts("/etc/passwd").empty() && rootpath::loose_parts("/nonexistent/x").empty() && rootpath::loose_parts("/tmp") == std::vector<fs::path>{"/tmp"});
     fs::remove_all(dir);
 }
 

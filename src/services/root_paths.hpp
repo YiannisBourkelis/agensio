@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace agensio::rootpath {
 
@@ -47,6 +48,9 @@ bool links_count(int dir) noexcept;
 // its links lead through too, is one of theirs and no other account may write there (what sshd's StrictModes asks of the
 // folders of authorized_keys). Empty otherwise. What is opened below that path stays what root put there.
 std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owner);
+
+// The parts of the path that somebody other than root can change, judged the same way: the folders and what stands at its end.
+std::vector<std::filesystem::path> loose_parts(const std::filesystem::path& path);
 
 // Opens the folder, or with `make` the missing part of its path too (0755, the folder itself 0700). No descriptor: `why`
 // names the part refused.

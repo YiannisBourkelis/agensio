@@ -98,6 +98,11 @@ bool starts_as_root(const Config& cfg, const HostFacts& facts);
 // For the sites with CGI scripts of a server that does not: whose account their scripts run as. "" when there is nothing to say.
 std::string cgi_account_notice(const Config& cfg, const HostFacts& facts);
 
+// Of a server that starts as root: that somebody else can change its main file or a folder on the way to it, and the line
+// that puts it right; one notice (root_file_writable), or none. Root does what that file says, and its owner is the
+// one whose word every other rule goes by, so with it in another account's hands none of them holds (docs/configuration.md 11).
+std::vector<AccessNotice> main_file_notices(const Config& cfg, const HostFacts& facts);
+
 // Why a site's account is never the one the server runs as (server.user), `account` being that name or another name of
 // its uid: the site's PHP, tasks and units would run as the account that reads every site's configuration and
 // administers the control socket (0.1.0-alpha.156, the alpha.155 trial's F1). One text for the control plane, the

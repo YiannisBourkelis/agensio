@@ -2234,7 +2234,8 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    only where every folder on the way is root's alone too (`rootpath::safe_path`, sshd's StrictModes), because whoever can
    write a folder can rename a file of root's into it; so nothing in `sites.d` is, and hand-written sites that need more go
    in the main file or in a folder of root's that it includes (`docs/configuration.md` 11, L9). New code that trusts a file
-   for its owner asks `safe_path` and opens the file below the path it gives. One function says it, `account_refusal`, for
+   for its owner asks `safe_path` and opens the file below the path it gives. The main file is where it all begins: `main_file_notices`
+   warns where somebody other than root can change it or a folder on its way (`-t`, the error log, health; `tests/start-links.sh`). The account rule is one function, `account_refusal`, for
    CGI scripts, PHP pools (`hosting_errors`) and units (the helper's `service_op`), and `account_problem` for a file about to be written (`control::preflight`); a static site
    runs nothing as its account and is left alone (L8 of the findings). It is judged at a load and costs none:
    `login` of `system_facts` answers from the record `user` has just read (`bench/php/accounts.sh`, 2,000 sites).

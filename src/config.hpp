@@ -850,7 +850,7 @@ struct AccessNotice {
                            // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, redirect_chain, redirect_soft_404,
                            // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link,
                            // alias_script_location, suffix_location_not_asked, script_not_run, ending_refused, location_refused,
-                           // site_account_in_server_group,
+                           // site_account_in_server_group, root_file_writable (services/pools.hpp main_file_notices),
                            // certificate_names_missing, certificate_not_yet_valid, certificate_expired, certificate_not_checked (services/certificates.hpp)
     std::string severity;  // "warning" or "info"
     std::string site, text;

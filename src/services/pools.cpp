@@ -240,6 +240,43 @@ std::string cgi_account_notice(const Config& cfg, const HostFacts& facts) {
            site->server_names.front() + "): whoever takes a script over has all that agensio has. Started as root, with server.user, agensio runs each site's scripts as the site's user";
 }
 
+std::vector<AccessNotice> main_file_notices(const Config& cfg, const HostFacts& facts) {
+    std::vector<AccessNotice> out;
+#ifndef _WIN32
+    if (!starts_as_root(cfg, facts)) return out;
+    std::error_code ec;
+    const fs::path file = fs::canonical(cfg.config_path, ec);
+    std::string who, owners, modes;
+    bool its_own = true;  // the file and its folder alone; a folder further up, or one that everybody shares, is not to be changed for it
+    for (const fs::path& part : rootpath::loose_parts(cfg.config_path)) {
+        FileFacts f;
+        if (!facts.stat(part.string(), f)) continue;
+        its_own = its_own && (part == file || part == file.parent_path()) && (f.mode & S_ISVTX) == 0;
+        std::string how;
+        if (f.uid != 0) {
+            const std::string name = facts.user_name(f.uid);
+            how = " belongs to " + (name.empty() ? "uid " + std::to_string(f.uid) : name);
+            owners += " " + part.string();
+        }
+        if ((f.mode & (S_IWGRP | S_IWOTH)) != 0) {
+            const std::string group = facts.group_name(f.gid);
+            how += (how.empty() ? " can" : " and can") + std::string(" be written by ") +
+                   ((f.mode & S_IWOTH) != 0 ? "everybody" : "the group " + (group.empty() ? std::to_string(f.gid) : group));
+            modes += " " + part.string();
+        }
+        who += (who.empty() ? "" : ", ") + part.string() + how;
+    }
+    if (who.empty()) return out;
+    out.push_back({"root_file_writable", "warning", "",
+                   "the main configuration file " + cfg.config_path.string() + " is not root's alone: " + who +
+                       ". agensio starts as root and does what this file says, so whoever can change it can do what root can",
+                   its_own ? "as root: " + (owners.empty() ? "" : "chown root" + owners) + (owners.empty() || modes.empty() ? "" : " && ") +
+                                 (modes.empty() ? "" : "chmod go-w" + modes) + ", and the same for what else in there is root's (docs/configuration.md 11)"
+                           : "keep it in a folder that root alone can change, such as /etc/agensio"});
+#endif
+    return out;
+}
+
 std::string server_user_refusal(std::string_view account, std::string_view server_user) {
     return "'" + std::string(account) + "' " +
            (account == server_user ? std::string("is") : "has the uid of server.user (" + std::string(server_user) + "),") +
