@@ -502,6 +502,54 @@ since no tool writes it, then checks with `path_check`.
 [Locations](../configuration.md#6-locations-the-reference),
 [root additions](../configuration.md#15-control-socket).
 
+## An application on a unix socket
+
+**When:** the host has applications of several accounts, and no other account may open yours: a port of
+`127.0.0.1` is open to every program of the host, a socket's file has an owner and a mode.
+
+```toml
+# /etc/agensio/sites.d/notes.example.com.toml
+[[site]]
+server_name = ["notes.example.com"]
+tls = { cert = "/etc/ssl/notes.example.com/fullchain.pem", key = "/etc/ssl/notes.example.com/privkey.pem" }
+app = "proxy"
+root = "/var/www/notes.example.com/app"     # the project, the account's
+user = "notes"                              # the account the application runs as
+upstream = "unix:/run/notes/app.sock"       # where the application listens
+```
+
+```
+# /etc/tmpfiles.d/notes.conf: root makes the directory at every boot (systemd-tmpfiles --create makes it now).
+# 2750 and the group agensio: agensio reaches the socket, no other account does.
+d /run/notes 2750 notes agensio -
+```
+
+The application opens the socket with the umask `007` (`gunicorn --bind unix:/run/notes/app.sock --umask 007`;
+`UMask=0007` in a systemd unit): the file is then `0660`, and the directory gives it the group `agensio`.
+
+**What it does.** agensio is in the group of the directory and of the socket, so it reaches the application; the host's other
+accounts are kept out by the system. Give the application a login of its own even when agensio asks for a password
+in front of it: the configuration guide says [what a socket does not keep apart](../configuration.md#11-hosting-one-user-per-site).
+
+**Check it.**
+
+```sh
+agensio -t -c /etc/agensio/agensio.toml      # warns when nothing listens there, or when agensio may not open it
+sudo -u nobody curl --unix-socket /run/notes/app.sock http://localhost/      # another account: no connection
+```
+
+**On a managed site.** A new site on a socket waits for your approval, since agensio's account may reach sockets that
+yours does not:
+
+```sh
+agensio ctl site-create --domain notes.example.com --app proxy --root /var/www/notes.example.com/app --user notes --upstream unix:/run/notes/app.sock --https auto --yes --reason "the notes application"
+```
+
+**MCP:** `site_create` with `app` "proxy", `root`, `user` and `upstream` "unix:/run/notes/app.sock"; it answers `pending: true`.
+
+**Reference:** [Hosting: one user per site](../configuration.md#11-hosting-one-user-per-site),
+[Approvals](../approvals.md).
+
 ## Two application servers with passive health
 
 **When:** the application runs as two processes (to restart one at a time, or on two hosts),

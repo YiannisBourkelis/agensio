@@ -449,8 +449,15 @@ std::string url_host(std::string_view url) {
     return host;
 }
 
+// A socket's file permissions keep it from most of the host's programs, and agensio's account may be let in where the
+// site's is not, so a new site on one waits for a person; a port of the host is open to every program there anyway.
+bool upstream_is_socket(std::string_view upstream) {
+    if (const std::size_t scheme = upstream.find("://"); scheme != std::string_view::npos) upstream.remove_prefix(scheme + 3);
+    return upstream.starts_with("unix:") || upstream.starts_with('/');
+}
+
 bool upstream_off_host(std::string_view upstream) {
-    if (upstream.starts_with("unix:")) return false;
+    if (upstream_is_socket(upstream)) return false;
     const std::string host = url_host(upstream);
     if (host.empty()) return false;  // not a URL this reads: the loader refuses it anyway
     return !(host == "localhost" || host == "::1" || host.starts_with("127."));
@@ -721,6 +728,7 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
         if (body["upstream"].is_string()) {
             const std::string up(body["upstream"].str());
             if (update && (!cur || up != cur->upstream)) out.push_back("sends the site's visitors to another application: " + up + (upstream_off_host(up) ? ", off this host" : ""));
+            else if (create && upstream_is_socket(up)) out.push_back("sends the site's visitors to the program behind a socket of this host: " + up);
             else if (create && upstream_off_host(up)) out.push_back("sends the site's visitors to an application off this host: " + up);
         }
         // Records kept out of the logs, or deleted sooner (docs/configuration.md 8b): the paths a change

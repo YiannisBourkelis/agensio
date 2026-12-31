@@ -51,6 +51,15 @@
   served: take the line out of `[[site.auth]]` and write the `proxy` line above into `[[site]]`.
 - **A field of `request_headers` whose variables hold nothing is not sent.** It went to the application empty, as `$host` for a
   request over HTTP/1.0 that names no host. `Host` itself is always sent, as RFC 9112 3.2 asks.
+- **Security: no site leads its visitors to agensio's control socket.** That socket takes the commands of `agensio ctl` and
+  of an AI agent, and the account agensio runs as is an administrator there. A site whose application was that socket, by a
+  wrong `upstream` or by an application behind a unix socket that somebody had taken over, gave its visitors those
+  commands, all but the ones that wait for a person's code. Now the control socket refuses agensio's own process, which connects
+  there only for a visitor. `agensio ctl` and the MCP server work as before, and nothing is asked of an ordinary request.
+  Applications on a port (`http://127.0.0.1:3000`) and PHP could not be used for it. Found by asking agensio about Caddy's
+  CVE-2026-27589.
+- **Security: a new site on a unix socket waits for approval.** `site_create` with `upstream` `unix:/path` answers
+  `pending: true`, as one with an application off the host does: agensio may open a socket that the one who asks may not.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

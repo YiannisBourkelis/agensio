@@ -10564,6 +10564,48 @@ static void test_file_cut_text() {
              "the answer was cut at byte 4096 of 10485760: the stream no longer held those bytes");
 }
 
+// Who is at the other end of the control socket (control/peer.hpp): the account, and the process, since agensio's own
+// account is an admin there and its process never is.
+static void test_control_peer() {
+#ifndef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-peer-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    const std::string path = (dir / "control.sock").string(), link = (dir / "app.sock").string();
+    asio::io_context ctx;
+    asio::local::stream_protocol::acceptor listener(ctx, asio::local::stream_protocol::endpoint(path));
+    fs::create_symlink(path, link);
+    const long me = ::geteuid();
+    // This process, through a link as an application taken over has it.
+    asio::local::stream_protocol::socket client(ctx), server(ctx);
+    client.connect(asio::local::stream_protocol::endpoint(link));
+    listener.accept(server);
+    const Peer self = socket_peer(server.native_handle());
+    CHECK(self.uid == me && self.gid == static_cast<long>(::getegid()) && is_own_process(self));
+    // Another process of the same account, as `agensio ctl` is one.
+    const pid_t child = ::fork();
+    if (child == 0) {
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un at{};
+        at.sun_family = AF_UNIX;
+        path.copy(at.sun_path, sizeof at.sun_path - 1);
+        char byte = 0;
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0) (void)!::read(fd, &byte, 1);
+        ::_exit(0);
+    }
+    asio::local::stream_protocol::socket from_child(ctx);
+    listener.accept(from_child);
+    const Peer other = socket_peer(from_child.native_handle());
+    CHECK(other.uid == me && other.pid == child && !is_own_process(other));
+    from_child.close();
+    ::waitpid(child, nullptr, 0);
+    // A system that names no process: our account is refused, another one is not taken for us. No answer at all is nobody.
+    CHECK(is_own_process({me, 0, -1}) && !is_own_process({me + 1, 0, -1}));
+    CHECK(socket_peer(-1).uid == -1);
+    fs::remove_all(dir);
+#endif
+}
+
 // What the peer of a TCP connection has acknowledged, asked of the kernel: the timers of HTTP/1.1 and HTTP/2
 // tell a client on a slow network from one that takes nothing by it (tests/timeout-regressions.py asks them).
 static void test_acked_bytes() {
@@ -14302,7 +14344,10 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:8080","root":"/srv/www/n.test/web"})", cctx).empty());
     cctx.root = control::RootState::empty;
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:8080"})", cctx).empty());
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"unix:/run/app.sock"})", cctx).empty());
+    // A socket is kept by its file's permissions, and agensio may pass where the caller may not: in any way it is written.
+    for (const std::string up : {"unix:/run/app.sock", "/run/app.sock", "http://unix:/run/app.sock"})
+        CHECK(reasons("/v1/sites", "", (R"({"domain":"n.test","app":"proxy","upstream":")" + up + R"("})").c_str(), cctx) ==
+              "sends the site's visitors to the program behind a socket of this host: " + up + " | ");
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://203.0.113.5:8080"})", cctx).find("off this host") != std::string::npos);
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://n.test/x","status":301}]})", cctx).empty());
     CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://other.example/","status":301}]})", cctx).find("another host") != std::string::npos);
@@ -25664,6 +25709,7 @@ int main() {
     test_temporary_files();
     test_files_never_wait();
     test_file_cut_text();
+    test_control_peer();
     test_odd_input_never_throws();
     test_accounts();
     test_tree_remove();

@@ -25,11 +25,11 @@ protections of the control plane, row by row. Details of each entry here are in 
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
 | L | Root led by what an account can change | 7 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account |
-| M | The control plane does more than was agreed | 11 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
-| N | What is the server's alone, open to another account of the machine | 1 | An option that lets a socket share its port is off while the socket serves |
+| M | The control plane does more than was agreed | 12 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
+| N | What is the server's alone, open to others | 2 | An option that lets a socket share its port is off while the socket serves; and who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-131 in all.
+133 in all.
 
 ## What they have in common
 
@@ -85,7 +85,7 @@ A dash in the lists below means the changelog does not say.
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
 | L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
 | M | `tests/control.sh`, `tests/files.sh`, `tests/control-spellings.py` | |
-| N | `tests/h3-quick-reloads.py` | |
+| N | `tests/h3-quick-reloads.py`, `tests/control.sh` | |
 | O | `tests/upgrade-protocols.py`, row refused of `tests/answer-at-once.py`, the `Status:` rows of `tests/integration.sh` | an application's own protocol inside a tunnel: agensio does not read it |
 
 What would close the most, in this order. These are proposals; nothing of them is built or decided. (The first one of
@@ -300,12 +300,14 @@ A rule judged one reading of an address; the file system, a script or an applica
 | M9 | alpha.167 | A redirect to another domain went through as the site's own, by an alias | while working |
 | M10 | alpha.167 | The same the other way round, by a new site with the old name as its alias | while working |
 | M11 | alpha.176 | A site whose file was set aside could lose its password and address rules, its refused paths and its rewrite rules without a person's code, when it was named by its alias or in capitals (Caddy's GHSA-gx7w-56w6-g48x asked of agensio) | another server's |
+| M12 | alpha.176 | A new site in front of any socket of the host, which agensio may open where the one who asked may not, needed no approval | another server's |
 
-### N. What is the server's alone, open to another account of the machine
+### N. What is the server's alone, open to others
 
 | | Fixed in | What could happen | Found by |
 |---|---|---|---|
 | N1 | alpha.174 | A program of another account could open the UDP port of HTTP/3 too and take its packets (CWE-605); encrypted, so HTTP/3 stopped there and nothing was read | while working |
+| N2 | alpha.176 | A site whose application was the control socket gave its visitors the commands of an administrator, all but those that wait for a person's code: by a wrong `upstream`, or by an application behind a unix socket that somebody had taken over (CWE-441; Caddy's CVE-2026-27589 asked of agensio) | another server's |
 
 ### O. Requests the site's rules never see
 

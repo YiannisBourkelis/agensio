@@ -111,6 +111,7 @@ start them and the warning goes. What a key needs (a reload, a restart, root) is
 - [A chat server with WebSockets (Rocket.Chat)](examples/proxy.md#a-chat-server-with-websockets-rocketchat): what needs nothing, `tunnel_timeout` when wanted, large uploads.
 - [An IoT platform with device telemetry (ThingsBoard)](examples/proxy.md#an-iot-platform-with-device-telemetry-thingsboard): many small device posts, the per-worker pool and queue.
 - [One path of a PHP site sent to another service](examples/proxy.md#one-path-of-a-php-site-sent-to-another-service): an `/api/` location with the prefix replaced, the root additions file.
+- [An application on a unix socket](examples/proxy.md#an-application-on-a-unix-socket): `upstream = "unix:/path"`, with the directory and mode that keep the host's other accounts out.
 - [Two application servers with passive health](examples/proxy.md#two-application-servers-with-passive-health): an upstream list, `max_fails`, restarts one at a time.
 - [Fewer connections to the application: a pool shared by the workers](examples/proxy.md#fewer-connections-to-the-application-a-pool-shared-by-the-workers): `proxy.pool = "shared"`, when it helps and what it does not change.
 - [An origin over HTTPS](examples/proxy.md#an-origin-over-https): `proxy.tls` with `ca` and `server_name`, and why the name matters.

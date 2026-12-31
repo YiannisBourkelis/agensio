@@ -4,7 +4,8 @@
 # and the server user are admin, members of the three groups get admin / operator /
 # viewer, anyone else is refused at accept and written to the audit log. With only an
 # admin group the socket is 0660 for that group; with several groups it is 0666 and the
-# credentials alone gate it. usage (root): tests/control.sh build/agensio
+# credentials alone gate it. agensio's own process is refused whatever its account: a site whose application
+# leads to this socket gives its visitors nothing. usage (root): tests/control.sh build/agensio
 set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
 [ "$(id -u)" = 0 ] || { echo "control: needs root (run in the devbox with --user root); skipped"; exit 0; }
@@ -36,6 +37,16 @@ $1
 server_name = ["*"]
 listen = ["127.0.0.1:8183"]
 root = "$T/www"
+[[site]]
+server_name = ["wrong.test"]
+listen = ["127.0.0.1:8183"]
+app = "proxy"
+upstream = "unix:$T/run/control.sock"
+[[site]]
+server_name = ["app.test"]
+listen = ["127.0.0.1:8183"]
+app = "proxy"
+upstream = "unix:$T/app/app.sock"
 CFG
 }
 start() { "$BIN" -c "$T/agensio.toml" > "$T/server.out" 2>&1 & SRV=$!; for _ in $(seq 1 50); do [ -S "$T/run/control.sock" ] && break; sleep 0.1; done; sleep 0.2; }
@@ -56,6 +67,27 @@ check "an account in no group is refused at accept" "" "$(role_as dave)"
 check "the refusal is in the audit log with the uid" "yes" "$(grep -q "uid=$(id -u dave) gid=$(id -g dave) role=none connect: refused" "$T/logs/audit.log" && echo yes)"
 check "audit log owned by the server user, 0640 or stricter" "ctlsrv" "$(stat -c %U "$T/logs/audit.log")"
 check "the data plane still serves" "hi" "$(curl -sS http://127.0.0.1:8183/)"
+# A site that leads to this socket (docs/security-findings.md N2): by a wrong upstream, or by a link that an application
+# taken over puts in place of its own socket while the server runs. Before 0.1.0-alpha.176 its visitors were admins here.
+ask() { curl -sS -m 5 -H "Host: $1" -w ' %{http_code}' "http://127.0.0.1:8183$2" "${@:3}" 2>&1 | tr -d '\r\n' | sed 's/<!doctype.*<\/html>//'; }
+visitor() { ask "$1" /v1/status; ask "$1" /v1/sites; ask "$1" /v1/reload -X POST -d '{"confirm":true,"reason":"a visitor"}'; }
+mkdir -p "$T/app"; chown dave "$T/app"; chmod 755 "$T/app"
+su -s /bin/sh dave -c "exec python3 -c 'import http.server, socketserver, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.send_header(\"Content-Length\", \"8\"); self.end_headers(); self.wfile.write(b\"the app\\n\")
+    def address_string(self): return \"x\"
+    def log_message(self, *a): pass
+import os; os.umask(0); socketserver.UnixStreamServer(\"$T/app/app.sock\", H).serve_forever()'" & APP=$!
+for _ in $(seq 50); do [ -S "$T/app/app.sock" ] && break; sleep 0.1; done; sleep 0.1
+check "a site whose upstream is the control socket: 502 for the status, the sites and a reload" " 502 502 502" "$(visitor wrong.test)"
+check "an application on a socket of its own is served" "the app 200" "$(ask app.test /)"
+pkill -u dave python3; wait $APP 2>/dev/null; su -s /bin/sh dave -c "ln -sfn '$T/run/control.sock' '$T/app/app.sock'"
+check "the application puts a link to the control socket there: 502 for each" " 502 502 502" "$(visitor app.test)"
+sleep 1.2
+check "the audit log says that agensio itself was refused, and nothing a visitor asked for was done" "6 0" \
+  "$(grep -c "uid=$(id -u ctlsrv) .*role=none connect: refused: agensio itself" "$T/logs/audit.log") $(grep -c 'a visitor' "$T/logs/audit.log")"
+check "root and the server user administer it as before, by agensio ctl too" "admin admin admin" \
+  "$("$BIN" ctl status --socket "$T/run/control.sock" 2>/dev/null | grep -o '"role": *"[a-z]*"' | cut -d'"' -f4) $(role_as ctlsrv) $(su -s /bin/sh ctlsrv -c "'$BIN' ctl status --socket '$T/run/control.sock'" 2>/dev/null | grep -o '"role": *"[a-z]*"' | cut -d'"' -f4)"
 # An audit line is one line whatever a request's reason holds (the memory-safety review of 2026-11-19,
 # N8): before 0.1.0-alpha.158 a line break in it began a line of the client's choosing, a forged entry.
 curl -sS -o /dev/null --unix-socket "$T/run/control.sock" -X POST \

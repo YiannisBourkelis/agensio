@@ -1138,8 +1138,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   checks against Pebble (`bench/acme/docker-compose.yml`, `docker compose` needed).
 - **Control socket** (F0/F1, `src/control/`): `[control]` enables a unix socket served by
   `Http1Connection<local socket>` on worker 0 through a synthetic site of kind `control`;
-  peer credentials and groups decide the role at accept (`roles.hpp`, root and
-  `server.user` admin; `admins`/`operators`/`viewers` groups), refusals and mutations go
+  peer credentials and groups decide the role at accept (`peer.hpp`, `roles.hpp`, root and
+  `server.user` admin, agensio's own process refused, alpha.176; `admins`/`operators`/`viewers` groups), refusals and mutations go
   to the audit log, a command is chosen by its own request's path, kept before its body is read
   (alpha.151, the memory-safety review's N2: `ws.path` is the worker's scratch, another request's by
   the time a body that came after its head has been read), `agensio ctl status` and the future MCP bridge use `control/client.*`.
@@ -2198,6 +2198,16 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    `Server::open_control` gives it to the account only when it makes it; one that is there keeps its owner and mode
    (L7), and in one of root's the socket file stays after a stop. `tests/start-links.sh` (root devbox) plants a link
    at every such place of a start.
+
+10. **agensio's own process is nobody at the control socket** (2026-12-30, alpha.176, found by asking agensio about
+   Caddy's CVE-2026-27589; `docs/security-findings.md` N2, M12). Its account is an admin there, and the server connects where
+   a site's `upstream` leads, a link an application put in place of its own socket included, so a visitor could be that
+   admin. Rule: who may give commands is decided by the process (`is_own_process` in `control/peer.hpp`, the kernel's
+   `SO_PEERCRED`), refused where it is not known; nothing in the server may ever connect to its own control socket. A
+   `site_create` on a unix socket waits for a code. An application's socket is taken as its path leads, as nginx, Apache,
+   lighttpd and Caddy do (the owner, 2026-12-31: a check of who opened it was built, measured, 4,000 cycles for each new
+   PHP connection, and taken out: a site taken over gains another site's application only where that one relies on
+   agensio's rules alone; `docs/configuration.md` 11 says so). `tests/control.sh`.
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

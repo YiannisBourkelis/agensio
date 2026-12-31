@@ -1153,19 +1153,19 @@ void Server::start_accept_control() {
         if (!ec) {
             asio::error_code nb;
             sock.native_non_blocking(true, nb);  // every accepted socket, as in start_accept (2026-10-04)
-            long uid = -1, gid = -1;
+            const Peer peer = socket_peer(sock.native_handle());
+            const bool own = is_own_process(peer);
             Role role = Role::none;
-            if (peer_credentials(sock.native_handle(), uid, gid))
-                role = role_of(uid, gid, groups_of(uid), server_uid_, control_groups_);
+            if (peer.uid >= 0 && !own) role = role_of(peer.uid, peer.gid, groups_of(peer.uid), server_uid_, control_groups_);
             std::shared_ptr<const Generation> gen = w.gen;
             if (role == Role::none || !gen || !gen->control) {
-                control_handler_.audit(uid, gid, role, "connect", "refused");
+                control_handler_.audit(peer.uid, peer.gid, role, "connect", own ? "refused: agensio itself, for a site whose application leads to this socket" : "refused");
                 asio::error_code ignored;
                 sock.close(ignored);
             } else {
                 auto c = std::make_shared<Http1Connection<asio::local::stream_protocol::socket>>(
                     std::move(sock), w, gen, gen->control.get(), cfg_, dispatcher_);
-                c->set_peer(uid, gid, static_cast<std::uint8_t>(role));
+                c->set_peer(peer.uid, peer.gid, static_cast<std::uint8_t>(role));
                 c->start();
             }
         }

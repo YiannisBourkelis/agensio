@@ -2681,6 +2681,20 @@ pool's socket, and a burst of connections behind kept ones waited until `read_ti
 php-fpm's together, `bench/results/php-pool-20261011-103217.md`), which counts for a script that
 does almost nothing; a site that needs it sets `pm = "dynamic"`.
 
+**What a unix socket keeps apart, and what it does not.** agensio connects to the path a site names
+(`upstream = "unix:/path"`, `php = { socket = "unix:/path" }`) and takes what answers there, as nginx, Apache httpd,
+lighttpd and Caddy do. The permissions of the socket and of its directory keep the host's other accounts out: a directory
+`2750` of the site's `user` with the group `agensio`, the socket `0660`.
+
+agensio itself reaches the sockets of all sites. So an application that somebody has taken over can put a link in place of
+its own socket, and visitors of its site then reach the other end. Another site's application answers them there without
+the password and address rules that agensio holds for that other site, and a field such as
+`"X-WEBAUTH-USER" = "$remote_user"` is what the visitor wrote. An application on a socket whose only protection is one of these
+should have a login of its own; for any other it changes nothing, since everybody may ask it already. A port of
+`127.0.0.1` is open to every program of the host without any link. The control socket is never reached this way
+(section 15). On Debian and Ubuntu `/run/php` belongs to `www-data`, and a program of that account can take the place of
+a PHP socket there: give every site its own `user`, and run nothing you do not trust as `www-data`.
+
 **A link inside `state_dir` is not followed** (0.1.0-alpha.174). The packages give `/var/lib/agensio` to the
 server's own account, `agensio:agensio 0751`. Beside the sites' directories above it holds `uploads/`, `.server/` and,
 unless `acme.storage` names another place, `acme/` (section 14). agensio starts as root and prepares them, so a link that
@@ -3429,7 +3443,8 @@ variables the FastCGI handler sends (`REQUEST_METHOD`, `SCRIPT_NAME`, `PATH_INFO
 `QUERY_STRING`, `CONTENT_LENGTH`, `REMOTE_ADDR`, `HTTPS`, `HTTP_*` and the rest), the
 location's `env` entries, and a plain `PATH`. The request body is its stdin, its stdout
 is the response (a CGI head with `Status:` or `Location:`, then the body until it exits),
-its stderr goes to the error log. A `Status:` is `200` to `599`; anything else, also from PHP, is a
+its stderr goes to the error log. It runs as the server's own account, never as the site's `user`, and can do what
+that account can: only a script you would trust with the server belongs here. A `Status:` is `200` to `599`; anything else, also from PHP, is a
 502 whose error-log line names it (`100` to `199` are the server's to say, before an answer: RFC 9110
 15.2). The options are those of section 7 that a process has, with
 these defaults: `max_connections = 8` processes per worker and `queue_depth = 32` waiting
@@ -4427,7 +4442,7 @@ file_history = { versions = 5, days = 30 }   # what the file tools replace or re
 The control API is how `agensio ctl`, the MCP bridge (`agensio mcp`) and any local tool
 inspect and, in later steps, configure the running server. It exists only when the
 `[control]` table is present. It is a unix domain socket, never a port: nothing on the
-network can reach it, and a site listener can never route to it because it is a separate
+network can reach it, and a site listener never routes to it because it is a separate
 listener with its own code path.
 
 **Who may connect.** Every connection is checked by its peer credentials, the uid and
@@ -4435,7 +4450,9 @@ gid the kernel reports for the process at the other end, whatever the file mode 
 `root` and the account in `server.user` are admins. Members of the `admins` group are
 admins, members of `operators` may reload, purge and read logs, members of `viewers` may
 only read. Anyone else is disconnected at accept and the attempt goes to the audit log
-with its uid. The socket's directory is created by the server at a start, as its own account's and
+with its uid. So is agensio itself, whose account is an admin: it connects here only for a visitor, when a site's
+application is this socket (a wrong `upstream`, or a link an application put in place of its own socket), and that
+visitor gets a `502` (before 0.1.0-alpha.176 they had the commands of an admin). The socket's directory is created by the server at a start, as its own account's and
 `0755`, so a site user cannot replace the socket path. One that is there already keeps its owner and
 its mode (before 0.1.0-alpha.174 it was given to the server's account, `/run` too for
 `socket = "/run/agensio.sock"`); when an account other than root and the server's can change it, as
