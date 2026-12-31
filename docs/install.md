@@ -294,6 +294,7 @@ rollback.
    PIDFile=/run/agensio.pid
    Restart=on-failure
    LimitNOFILE=1048576
+   OOMPolicy=continue
 
    [Install]
    WantedBy=multi-user.target
@@ -301,6 +302,13 @@ rollback.
 
    agensio starts as root, binds the ports, opens the logs, prepares the certificate
    store, and switches to `server.user` before it accepts the first connection.
+
+   `OOMPolicy=continue` is for the day the memory is used up. The kernel then ends one process, usually the
+   largest, such as a CGI script. Without the line systemd stops all of agensio for it and starts it again.
+   With it only that script ends: its visitor gets a `502` and every other request goes on. If agensio itself is the one
+   ended, systemd starts it again as before (`Restart=on-failure`). If it is one of its two small processes that work as
+   root, the sites go on, the error log says `helper gone` or that nobody starts the scripts, and `systemctl restart
+   agensio` brings it back.
 
 6. **Certificates.** `tls = "auto"` on the site needs port 80 reachable from the internet
    for the validation; the first certificate arrives seconds after the start and the

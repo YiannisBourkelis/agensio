@@ -97,6 +97,11 @@
   its execute bit. Before, the line said that the script had ended without a header.
 - **What a CGI script writes to its error output is in the error log to the last word.** A line written just before the
   script ended was mostly lost: of 1,500 small scripts about 160 lines were logged. Now all are.
+- **A script that uses up the memory no longer takes the server down with it.** The kernel ends one process when the memory is
+  used up, and systemd then stopped all of agensio and started it again. The package's unit now says `OOMPolicy=continue`:
+  only the script ends, its visitor gets a `502`, and the sites go on. In a test with such a script 87 of 200 pages asked for
+  meanwhile failed before, none now. If agensio itself is the process ended, systemd starts it again as before. A
+  unit file of your own needs the line too (`docs/install.md`, 5).
 - **A CGI script starts as fast with a full file cache as with an empty one.** The web server copied the map of its whole
   memory for each script. With 1.4 GB of files in the cache a small script was answered after 16 ms, and a page asked for
   meanwhile waited 6 ms; now 0.36 ms and 0.03 ms (`bench/results/cgi-start-20261231-054921.md`).

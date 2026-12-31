@@ -3536,6 +3536,10 @@ asked for, and `agensio -t` and the error log say so.
 nobody (before 0.1.0-alpha.176 the visitor waited for the job too). After a timeout, when the visitor leaves and when the
 server stops, the script is ended with everything it started. One that closes its output and works on has ten seconds.
 
+**A script that uses up the memory** is ended by the kernel, alone: its visitor gets a `502`, and the sites go on (since
+0.1.0-alpha.176 the packaged unit says `OOMPolicy=continue`; before, systemd stopped all of agensio and started it again).
+A unit file of your own needs the line too (`docs/install.md`).
+
 ## 14. TLS
 
 The administrator's guide to certificates, automatic and your own, renewal, what health says and

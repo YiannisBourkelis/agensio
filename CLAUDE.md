@@ -210,6 +210,7 @@ bench/rewrite/instructions.sh BASE_BINARY  # instructions, cycles and L1i misses
 bench/cgi.sh BASE_BINARY [NEW]             # what starting a CGI script costs, the page's own answer beside it and with a full cache; under a minute
 bench/layout.sh BASE_BINARY [-n NEW]       # the code-layout check before a tag: HTTP/3 and h2c, cycles, L1i misses and front-end stalls, server pinned (root in agensio-devbox-perf, after bench/ab.sh <base> -3)
 scripts/known-vulnerabilities.py update    # other servers' published vulnerabilities and which agensio was checked against, in which version (docs/known-vulnerabilities.md, made from tests/known-vulnerabilities/); todo, check, verify
+tests/oom.sh build/agensio                 # by hand, in agensio-devbox:systemd as tests/services.sh: a CGI script that uses up the unit's memory ends alone (OOMPolicy=continue in packaging/agensio.service), a few seconds
 tests/outside/run.sh TOOL [BINARY]         # by hand, not part of the release check: http11probe, http-garden, testssl, h3spec, slowhttptest against a local agensio, a minute each, results in tests/outside/results/; stop at the first finding and review it with the owner
 bench/mcp/ask.py N...                      # ten questions asked of an agent that has the MCP tools alone (bench/mcp/questions.md): before and after a change meant to help agents; Claude Code, the caller's account, about $0.40 a question
 cmake -B build-fuzz -DAGENSIO_FUZZ=ON -DAGENSIO_TESTS=OFF -DAGENSIO_TLS=OFF \

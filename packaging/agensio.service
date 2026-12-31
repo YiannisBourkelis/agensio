@@ -15,6 +15,9 @@ PIDFile=/run/agensio.pid
 Restart=on-failure
 RestartSec=2
 LimitNOFILE=1048576
+# A script of a site that uses up the memory is ended alone. With systemd's own default (stop) the
+# whole server is stopped and started again for it.
+OOMPolicy=continue
 # The process manages its own privileges; keep the sandbox to what does not break that.
 NoNewPrivileges=false
 ProtectKernelTunables=true
