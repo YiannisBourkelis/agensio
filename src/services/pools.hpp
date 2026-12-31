@@ -84,9 +84,9 @@ ServerAccount server_account(const Config& cfg, const HostFacts& facts);
 std::string not_a_site_account(const Config& cfg, const std::string& name, const std::string& home, const std::string& shell);
 // Why the site's file may not give it its `user` and `group`, `what` ("PHP", "application") being what root would run as
 // them; "" when it may. sites.d is the server's to write, so a server that was taken over could name any account there, a
-// person's or one with the group of the disks, and be as good as root. A file that is not root's (Config::owner_files)
-// names an account made for sites, with a group that account is in; one of root's names what root likes. Asked wherever
-// root runs something by a site file: its PHP pool and its CGI scripts (hosting_errors), its units (the helper).
+// person's or one with the group of the disks, and be as good as root. A site with a file that root is not alone to change
+// (SiteConfig::server_file) names an account made for sites, with a group that account is in; one that is root's alone names
+// what root likes. Asked wherever root runs something by a site file: its PHP pool and its CGI scripts (hosting_errors), its units (the helper).
 std::string account_refusal(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what);
 // The same whoever's the file is now: for one the server is about to write (control::preflight). An account or a group that
 // does not exist is no better than a foreign one: a unit written with it would wait for the day somebody makes it.

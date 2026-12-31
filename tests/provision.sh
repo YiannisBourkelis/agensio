@@ -11,11 +11,12 @@ BIN=$(readlink -f "${1:-build/agensio}")
 FPM=$(ls /usr/sbin/php-fpm* 2>/dev/null | head -1); [ -n "$FPM" ] || { echo "provision: no php-fpm; skipped"; exit 0; }
 PHPV=$(basename "$FPM" | sed 's/php-fpm//')
 T=$(mktemp -d /tmp/agensio-provision.XXXXXX); chmod 755 "$T"
+ROOTD=$(mktemp -d /srv/agensio-rootd.XXXXXX); chmod 755 "$ROOTD"   # a folder of site files that root alone can change (configuration.md 11)
 POOLD=$T/pool.d   # the version's pool directory, root's [php.runtimes] (docs/configuration.md 7b)
 P9() { ls $POOLD/agensio-t9-*.conf; }   # a pool per site: agensio-<user>-<8 hex of the domain>
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; for f in $T/fpm.pid $T/fpm99.pid; do [ -f $f ] && kill "$(cat $f)" 2>/dev/null; done; for u in t9 t8 t7 t6 t5 boss misc owns; do userdel $u 2>/dev/null; done; rm -rf "$T"; }
+cleanup() { [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; for f in $T/fpm.pid $T/fpm99.pid; do [ -f $f ] && kill "$(cat $f)" 2>/dev/null; done; for u in t9 t8 t7 t6 t5 boss misc owns; do userdel $u 2>/dev/null; done; rm -rf "$T" "$ROOTD"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www $POOLD $T/pool99.d; chown agensio:agensio $T/sites.d $T/state; chmod 751 $T/state
@@ -46,7 +47,7 @@ fpm_start $T/fpm99.conf $T/fpm99.pid
 # could do here too.
 printf '[[site]]\nserver_name = ["keep.test"]\nlisten = ["127.0.0.1:18199"]\nroot = "%s/www"\naccess_log = "%s/logs/sites/keep.test.log"\naccess_log_keep_days = 3\n' "$T" "$T" > $T/sites.d/keep.test.toml
 cat > $T/agensio.toml <<CFG
-include = ["sites.d/*.toml"]
+include = ["sites.d/*.toml", "$ROOTD/*.toml"]
 [server]
 workers = 1
 user = "agensio"
@@ -315,6 +316,17 @@ check "one naming sites/<name>.log: served, its log created by the reload as the
 check "a link the server's account planted in sites/ as a site's log: refused by name at the reload, the site set aside, /etc/passwd untouched" "yes same" \
   "$(echo "$h" | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="site_file_held_back" and "link.test.toml" in x["message"] and "symbolic link" in x["message"]]; print("yes" if f else "no")') $([ "$(stat -c '%U %G %a %s' /etc/passwd)" = "$PASSWD_BEFORE" ] && echo same || echo changed)"
 rm -f $T/sites.d/evil.test.toml
+# Root's name on a file is no proof that root put it there: the server's account can rename any file into sites.d, and the
+# helper writes a site's .env as root with lines of the site's own (row 84). Before 0.1.0-alpha.176 root created this log
+# at the next start and gave it to the server's account.
+moved() {  # moved NAME LINES: a file of root's that the server's account renames into sites.d, and a reload
+  install -d -o agensio $T/hold; mkdir -p $T/www/$1; printf '[[site]]\nserver_name = ["%s.test"]\nlisten = ["127.0.0.1:18196"]\nroot = "%s/www/%s"\n%b\n' "$1" $T "$1" "$2" > $T/hold/env; chmod 640 $T/hold/env; chgrp agensio $T/hold/env
+  as_agensio "mv $T/hold/env $T/sites.d/$1.test.toml"; gated "$BIN" ctl reload --yes --reason moved --socket $CS > $T/names.out 2>&1
+}
+moved forged "access_log = \"$T/forged.log\""
+check "a file of root's that the server's account moved into sites.d names no log elsewhere: root's still, set aside with the rule" "root yes" \
+  "$(stat -c %U $T/sites.d/forged.test.toml) $(grep -q 'forged.test.toml set aside.*names its access log in' $T/logs/error.log && echo yes || echo no)"
+printf '[[site]]\nserver_name = ["rootd.test"]\nlisten = ["127.0.0.1:18196"]\nroot = "%s/www"\naccess_log = "%s/rootd.log"\n' $T $T > $ROOTD/rootd.test.toml   # what root writes in a folder of its own
 # And whose account such a file may name (docs/configuration.md 11, security row 83): root writes a PHP pool from it, so a
 # server that was taken over would have PHP run as a person, or with the group of the disks. Only an account made for sites,
 # with its own groups; before 0.1.0-alpha.176 any but the server's own. A static site runs nothing as its account.
@@ -344,27 +356,39 @@ check "an account somebody put into the server's group: a warning by -t, the err
 names misc static 'user = "misc"'
 check "a static site may have any account but the server's: nothing runs as it" "[] 200" "[$(pool misc)] $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: misc.test' http://127.0.0.1:18196/page.html)"
 rm -f $T/sites.d/boss.test.toml
-printf '[[site]]\nserver_name = ["boss.test"]\nlisten = ["127.0.0.1:18196"]\nroot = "%s/www/boss"\napp = "php"\naccess_log = "off"\nuser = "boss"\n' $T > $T/sites.d/boss.test.toml; chmod 644 $T/sites.d/boss.test.toml
+: > $T/logs/error.log; moved boss 'app = "php"\naccess_log = "off"\nuser = "boss"'
+check "nor a file of root's that the server's account moved there" "[] yes root" "[$(pool boss)] $(held boss 'its PHP would run as boss, which has a login shell') $(stat -c %U $T/sites.d/boss.test.toml)"
+as_agensio "mv $T/sites.d/boss.test.toml $T/hold/"; mv $T/hold/boss.test.toml $ROOTD/; gated "$BIN" ctl reload --yes --reason account --socket $CS > $T/names.out 2>&1
+check "the same file in a folder that root alone can change names any account" "[boss boss] boss" "[$(pool boss)] $(curl -sS -H 'Host: boss.test' http://127.0.0.1:18196/whose.php)"
+# A root additions file in sites.d adds locations to such a site, and so the programs that run as its account.
+printf 'site = "boss.test"\n[[location]]\npath = "/x/"\nalias = "%s/www/owns"\n' $T > $T/hold/env; as_agensio "mv $T/hold/env $T/sites.d/boss.test.root.toml"
 gated "$BIN" ctl reload --yes --reason account --socket $CS > $T/names.out 2>&1
-check "a file of root's names any account" "[boss boss] boss" "[$(pool boss)] $(curl -sS -H 'Host: boss.test' http://127.0.0.1:18196/whose.php)"
-rm -f $T/sites.d/{boss,misc,owns}.test.toml
+check "with additions from sites.d the site is no longer root's alone: they are not taken, the version that ran goes on, the error names them" "boss 404 yes" "$(curl -sS -H 'Host: boss.test' http://127.0.0.1:18196/whose.php) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: boss.test' http://127.0.0.1:18196/x/page.html) $(held boss "its PHP would run as boss, which has a login shell.*sites.d/boss.test.root.toml")"
+# The same site in the main file, which is served whole or not at all.
+mainsite() { "$BIN" -t -c $T/main.toml 2>&1 | grep -c 'its PHP would run as boss, which has a login shell.*sites.d/boss.test.root.toml'; "$BIN" -t -c $T/main.toml > /dev/null 2>&1; echo $?; }
+rm -f $ROOTD/boss.test.toml; { cat $T/agensio.toml; printf '\n[[site]]\nserver_name = ["boss.test"]\nlisten = ["127.0.0.1:18196"]\nroot = "%s/www/boss"\napp = "php"\naccess_log = "off"\nuser = "boss"\n' $T; } > $T/main.toml
+with=$(mainsite); rm -f $T/sites.d/boss.test.root.toml
+check "a site of the main file with a person's account: fine alone, refused with additions from sites.d, naming them" "0 0 | 1 1" "$(echo $(mainsite)) | $(echo $with)"
+rm -f $T/sites.d/{boss,misc,owns}.test.toml $T/sites.d/boss.test.root.toml $ROOTD/boss.test.toml
 gated "$BIN" ctl reload --yes --reason account --socket $CS > /dev/null 2>&1
 says() { gated "$BIN" ctl site-create --domain boss.test --app php --user boss --https none --listen-plain 127.0.0.1:18196 --root $T/www/boss "$1" --reason account --socket $CS 2>&1 | grep -c 'account_not_for_sites.*which has a login shell'; }
 check "site-create with such an account: its dry run says so, and so does the command, which writes nothing" "1 1 no" "$(says --dry-run) $(says --yes) $([ -e $T/sites.d/boss.test.toml ] && echo yes || echo no)"
-# A managed file that root took over names any account; an update would write it again as the server's.
+# A managed site whose account has become a person's since: an update says so before it writes.
 gated "$BIN" ctl site-create --domain owns.test --app php --user owns --https none --listen-plain 127.0.0.1:18196 --root $T/www/owns --yes --reason account --socket $CS > /dev/null 2>&1
-chown root $T/sites.d/owns.test.toml; usermod -s /bin/bash owns; gated "$BIN" ctl reload --yes --reason account --socket $CS > /dev/null 2>&1
+usermod -s /bin/bash owns
 up() { gated "$BIN" ctl site-update owns.test --set max_body_size=5MB "$1" --reason account --socket $CS 2>&1 | grep -c 'account_not_for_sites'; }
-check "an update of a file of root's judges the one it would write: refused in the dry run and before anything is written, the site served" "1 1 root owns" \
-  "$(up --dry-run) $(up --yes) $(stat -c %U $T/sites.d/owns.test.toml) $(curl -sS -H 'Host: owns.test' http://127.0.0.1:18196/whose.php)"
+check "an update of such a site: refused in the dry run and before anything is written, the site served" "1 1 0 owns" \
+  "$(up --dry-run) $(up --yes) $(grep -c 5MB $T/sites.d/owns.test.toml) $(curl -sS -H 'Host: owns.test' http://127.0.0.1:18196/whose.php)"
 rm -f $T/sites.d/owns.test.toml*; usermod -s /usr/sbin/nologin owns
 srv_stop
-rm -f $POOLD/agensio-t9-*.conf $T/run/agensio-t9-*-$PHPV.sock; fpm_restart $T/fpm.conf $T/fpm.pid
+rm -f $POOLD/agensio-{t9,boss,owns}-*.conf $T/run/agensio-t9-*-$PHPV.sock; fpm_restart $T/fpm.conf $T/fpm.pid
 check "start: before, t9's pool is gone from php-fpm" "no" "$([ -S $T/run/agensio-t9-*-$PHPV.sock ] && echo yes || echo no)"
 srv_start
 check "at a restart, as root: the planted link is refused again by name, /etc/passwd untouched, the other sites up; the start made ok.test's log no other account's" "yes same 200 agensio agensio 640" \
   "$(grep -q 'link.test.toml set aside.*symbolic link' $T/logs/error.log && echo yes) $([ "$(stat -c '%U %G %a %s' /etc/passwd)" = "$PASSWD_BEFORE" ] && echo same || echo changed) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: ok.test' http://127.0.0.1:18196/served.html) $(stat -c '%U %G %a' $T/logs/sites/ok.test.log)"
-rm -f $T/sites.d/link.test.toml $T/logs/sites/link.test.log
+check "at a restart root makes the log that its own folder's file names, and none for the file that was moved into sites.d" "agensio 640 200 no" \
+  "$(stat -c '%U %a' $T/rootd.log 2>&1) $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: rootd.test' http://127.0.0.1:18196/served.html) $([ -e $T/forged.log ] && echo yes || echo no)"
+rm -f $T/sites.d/link.test.toml $T/logs/sites/link.test.log $T/sites.d/forged.test.toml $ROOTD/rootd.test.toml
 check "start: the pool is written and php-fpm reloaded before the listeners accept; the first request is answered" "200 1 yes" \
   "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: t9.test' http://127.0.0.1:18198/who.php) $(ls $POOLD | grep -c '^agensio-t9-') $(grep -q 'php-fpm pools at start: .*wrote .*agensio-t9-.*; reloaded PHP' $T/logs/error.log && echo yes)"  # one line: the whole output on the entry's line
 srv_stop; srv_start

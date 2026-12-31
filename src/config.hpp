@@ -455,6 +455,12 @@ struct SiteConfig {
     // reload carried over because that file was set aside (docs/design-site-operations.md 26).
     std::string source;
     bool carried = false;
+    // The file of this site, its own or its root additions, that another account than the main file's owner can change
+    // (docs/configuration.md 11); empty when there is none, and then the site is root's word as the main file is. sites.d
+    // is the server's account's to write, so of the managed files and of anything else there it is the site's own file. It
+    // decides which account the site's programs may run as (account_refusal). Always empty without `server.user`: the
+    // server is then whoever started it, and nothing is root's against it.
+    std::string server_file;
     // The file's first line carries the control plane's marker ("# agensio:managed ", sites.cpp
     // kManagedMarker): site_update rewrites it, so a fix for the site is its command; a hand-written
     // site's fix is its file (the alpha.121 report: the fix sent a main-file site to a sites.d file).
@@ -753,12 +759,6 @@ struct Config {
     std::map<std::string, std::size_t> file_digests;
     std::set<std::string> managed_files;  // the included files whose first line is the control plane's marker
     std::map<std::string, std::string> preset_copies;  // of those, the ones that are a copy of a preset, and which
-    // The included files that are the main configuration owner's word, as the main file is (docs/
-    // configuration.md 8c): a regular file of the same uid, writable by nobody else. What root wrote by
-    // hand; the control plane's files are the server account's, and so is anything that account put
-    // under sites.d. The marker above is text that account writes, never a boundary. Every file when
-    // `server.user` is empty: the server is then whoever started it, and nothing is root's against it.
-    std::set<std::string> owner_files;
     // At start (no running configuration): the site files the server served at its last start or
     // reload, with their digests, from the record (served_record): the ranking of conflicts uses
     // them as a reload uses the running configuration (the alpha.63 report, finding 1).

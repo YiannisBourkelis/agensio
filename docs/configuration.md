@@ -2475,12 +2475,12 @@ configuration is root's; agensio's site files are not all root's, so a file the 
 write must not be able to make root open, create or hand over a file anywhere.
 
 - **The main file names any path** for `[log] access`, `[log] error` and `[control] audit`.
-- **A site file of the main configuration's owner names any path** in `access_log`: a regular file
-  (no link) of the same uid as the main file, writable by nobody else (`chown root`, `chmod 0644`).
+- **A site file that root alone can change names any path** in `access_log`: root's own file in a
+  folder of root's, which `sites.d` is not (section 11, "A site file that is root's alone").
   That is the hand-written file, root's word, as nginx's `access_log` directive; the directory of a
   log elsewhere is root's to own, as Apache's security guide asks of its `logs` directory: a directory
   another account can write lets that account replace a log with a link before root opens it.
-- **Any other site file** (the managed files, anything the server's account put under `sites.d`, a
+- **Any other site file** (the managed files, anything else in `sites.d`, whoever owns it, a
   file writable by its group or by others) names its log in `sites/` of the log directory only:
   `<log directory>/sites/<name>.log`, `<name>` of letters, digits, `.`, `_` and `-` (a domain), or
   `[log] access`, or `"off"`. Anything else sets the file aside (12c) with a message naming the rule.
@@ -2802,16 +2802,38 @@ person's account there, or a group such as `disk` or `docker`, and be as good as
 
 | the site is in | `user` may be | `group` may be |
 |---|---|---|
-| the main file, or a file of the main file's owner (root) that nobody else can change | any account but the server's own, and for CGI scripts root | any group, for CGI scripts but root's |
-| any other file: what the control plane writes, and one in `sites.d` that is not root's | an account made for sites: a nologin shell, and `<state_dir>/NAME` as its home | a group of that account's |
+| the main file, or a site file that root alone can change (below) | any account but the server's own, and for CGI scripts root | any group, for CGI scripts but root's |
+| any other file: every one in `sites.d`, whoever owns it | an account made for sites: a nologin shell, and `<state_dir>/NAME` as its home | a group of that account's |
 
 `agensio ctl site-create` makes such accounts, and so does the `useradd` line it gives. An account made by hand with another
 home becomes one with a line as root, which changes its entry in `/etc/passwd` and moves no file:
 `usermod -d /var/lib/agensio/web35 web35`. Then a reload. An account somebody logs in with (SFTP with a shell, say) stays as
 it is: the site gets an account of its own, or stands in the main file. `agensio -t`, health (`hosting_rule`) and the
-answers of `site-create` and `site-update`, a dry run's too (`account_not_for_sites`), name the account and the reason. A
-`site-update` writes the site's file again as the server's own, so it judges that one, also when root has taken the
-file over.
+answers of `site-create` and `site-update`, a dry run's too (`account_not_for_sites`), name the account and the reason.
+
+**A site file that is root's alone.** The main file always is. An included file is when it belongs to the main file's
+owner (root), is no link, and nobody else can write to it, nor to its folder or any folder above that one, as `sshd` asks of
+the folders of `authorized_keys`. The folder counts because whoever can write to a folder can put a file into it by
+renaming one, a file of root's too. `sites.d` belongs to the server's account, so no file there is root's alone, and it needs to
+be nobody's: the control plane writes there. For sites that you write by hand and that need a log elsewhere or a
+person's account, give the main file a second folder (0.1.0-alpha.176). Read a file before you move it there: in
+`sites.d` its lines may be somebody else's.
+
+```toml
+include = ["sites.d/*.toml", "root.d/*.toml"]
+```
+
+```sh
+install -d -o root -g agensio -m 0750 /etc/agensio/root.d      # as root
+mv /etc/agensio/sites.d/tools.example.com.toml /etc/agensio/root.d/
+chown root:agensio /etc/agensio/root.d/*.toml; chmod 0640 /etc/agensio/root.d/*.toml
+agensio -t && agensio reload
+```
+
+A root additions file (section 15) for such a site belongs into that folder too: one in `sites.d` adds locations to
+the site, so the site then follows the second line of the table. With a person's account its file is then set aside, and
+when the site stands in the main file, a start is refused and says so. Before 0.1.0-alpha.176 a file of root's in `sites.d`
+counted as root's alone.
 
 **An account in the server's own group** (0.1.0-alpha.176) is a warning, and the site is served. A site's folder is
 `<user>:<server group> 2750` and its PHP socket `0660`, so that the server can read the one and connect to the other: any
@@ -3534,7 +3556,7 @@ the control socket and every site. Since then, on a server started as root:
   root's, and a folder of scripts that another account owns or may write in (the hosting rules of section 11: the site's
   file is set aside and the other sites go on, in the main file the start is refused);
 - a site file that the server's own account can change names only an account made for sites, as for PHP (section 11,
-  "Whose account a site file may name"). A file that root alone can change names any account but root's;
+  "Whose account a site file may name"). A site file that is root's alone names any account but root's;
 - the scripts are started by a small process of root's, `agensio cgi-starter`, which runs only while a site has a CGI
   location. It reads nothing that a visitor or a site sends; `docs/design-cgi.md` says how it works and why. A script it
   could not start is a `502` whose log line has the system's reason (`Permission denied`: the file has no execute bit). If
@@ -4845,8 +4867,10 @@ reports `root_additions` (the file's path, present or not, the locations it adde
 agent asked for what no field covers hands you this block instead of editing the managed
 file. The file must be a regular file owned by the owner of the main configuration (root in
 production) and writable by nobody else, or the site is set aside with the line to run (never
-served without its additions; the other sites load, section 12c): the server's own account,
-which writes the managed files, cannot add one. A file whose site is
+served without its additions; the other sites load, section 12c). In `sites.d`, which is the
+server's account's folder, it has no more say than the managed file beside it: for a site of the
+main file, or of another folder of root's, it belongs into a folder of root's too (section 11, "A site
+file that is root's alone"). A file whose site is
 disabled or deleted is kept and ignored with a warning (`-t`, the error log, health
 `root_additions_orphan`); a plain `site-delete` renames it `.bak` beside the site file's
 `.bak` (still root's; rename both back to return the site), and `site-delete --files`

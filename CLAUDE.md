@@ -2229,8 +2229,12 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    reaches the root helper, which reads the server's requests and checks each again.) What broke in php-fpm
    (CVE-2021-21703) and suEXEC (CVE-2007-1741) was root trusting what a lesser account could write. Second rule, found by
    an independent reading of this very change: `sites.d` is the server's account's to write, so what root does by a site
-   file asks whose file it is (`Config::owner_files`, judged on the descriptor the text is read from): one that is not
-   root's names only an account made for sites, with that account's groups. One function says it, `account_refusal`, for
+   file asks whose file it is: one that root is not alone to change (`SiteConfig::server_file`) names only an account made
+   for sites, with that account's groups. Third rule, found by a reading of the second one: a file of root's is root's word
+   only where every folder on the way is root's alone too (`rootpath::safe_path`, sshd's StrictModes), because whoever can
+   write a folder can rename a file of root's into it; so nothing in `sites.d` is, and hand-written sites that need more go
+   in the main file or in a folder of root's that it includes (`docs/configuration.md` 11, L9). New code that trusts a file
+   for its owner asks `safe_path` and opens the file below the path it gives. One function says it, `account_refusal`, for
    CGI scripts, PHP pools (`hosting_errors`) and units (the helper's `service_op`), and `account_problem` for a file about to be written (`control::preflight`); a static site
    runs nothing as its account and is left alone (L8 of the findings). It is judged at a load and costs none:
    `login` of `system_facts` answers from the record `user` has just read (`bench/php/accounts.sh`, 2,000 sites).

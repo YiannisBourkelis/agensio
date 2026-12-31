@@ -8,9 +8,10 @@ set -uo pipefail
 BIN=$(readlink -f "${1:-build/agensio}")
 [ "$(id -u)" = 0 ] || { echo "cgi-user: needs root; skipped"; exit 0; }
 T=$(mktemp -d /tmp/agensio-cgi-user.XXXXXX); chmod 755 "$T"
+R=$(mktemp -d /srv/agensio-cgi-user.XXXXXX); chmod 755 "$R"   # root's own site files: a folder that root alone can change
 pass=0; fail=0; pid=
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { [ -n "$pid" ] && kill "$pid" 2>/dev/null; pkill -9 -f 'sleep 7[0-9]\.5' 2>/dev/null; rm -rf "$T"; }
+cleanup() { [ -n "$pid" ] && kill "$pid" 2>/dev/null; pkill -9 -f 'sleep 7[0-9]\.5' 2>/dev/null; rm -rf "$T" "$R"; }
 trap cleanup EXIT
 for u in agensio tools shop nag zoe; do id -u $u >/dev/null 2>&1 || useradd -r -M -U -s /usr/sbin/nologin $u; done
 getent group reports >/dev/null || groupadd -r reports
@@ -107,18 +108,18 @@ python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' 
 chown shop:agensio "$T/run/shop-php.sock"; chmod 660 "$T/run/shop-php.sock"
 
 main() {  # main [LINE...]: the main file, LINEs in [control]
-  { printf 'include = ["sites.d/*.toml"]\n[server]\nworkers = 2\nmax_body_size = "16MB"\nuser = "agensio"\nstate_dir = "%s/state"\npid_file = "%s/run/agensio.pid"\n' "$T" "$T"
+  { printf 'include = ["%s/*.toml", "sites.d/*.toml"]\n[server]\nworkers = 2\nmax_body_size = "16MB"\nuser = "agensio"\nstate_dir = "%s/state"\npid_file = "%s/run/agensio.pid"\n' "$R" "$T" "$T"
     printf '[log]\naccess = "%s/logs/access.log"\nerror = "%s/logs/error.log"\nlevel = "info"\n' "$T" "$T"
     printf '[control]\nsocket = "%s/run/c/control.sock"\nsites_root = "%s"\n' "$T" "$T"; printf '%s\n' "$@"
     printf '[[site]]\nserver_name = ["*"]\nlisten = ["127.0.0.1:%s"]\nroot = "%s/own/web"\n' "$P" "$T"; } > "$T/etc/agensio.toml"
 }
 site() {  # site NAME USER_LINE ROOT ALIAS
   { printf '[[site]]\nserver_name = ["%s.example.com"]\nlisten = ["127.0.0.1:%s"]\naccess_log = "%s/logs/%s.log"\n%s\nroot = "%s"\n' "$1" "$P" "$T" "$1" "$2" "$3"
-    printf '[[site.location]]\npath = "/cgi-bin/"\nalias = "%s"\ncgi = { read_timeout = 2, max_connections = 64, env = { "MODE" = "live" } }\n' "$4"; } > "$T/etc/sites.d/$1.example.com.toml"
+    printf '[[site.location]]\npath = "/cgi-bin/"\nalias = "%s"\ncgi = { read_timeout = 2, max_connections = 64, env = { "MODE" = "live" } }\n' "$4"; } > "$R/$1.example.com.toml"
 }
 tools() {
   site tools 'user = "tools"' "$T/tools/web" "$C"
-  printf '[[site.location]]\npath = "/scripts/"\nalias = "%s/tools/scripts"\ncgi = { interpreter = "/bin/sh" }\n' "$T" >> "$T/etc/sites.d/tools.example.com.toml"
+  printf '[[site.location]]\npath = "/scripts/"\nalias = "%s/tools/scripts"\ncgi = { interpreter = "/bin/sh" }\n' "$T" >> "$R/tools.example.com.toml"
 }
 start() {  # not in a subshell: it sets pid, and `up` to what became of it
   : > "$T/logs/error.log"; chown agensio "$T/logs/error.log"
@@ -222,7 +223,7 @@ sleep 0.3; site nag 'user = "nag"' "$T/nag/web" "$T/nag/cgi"; reload
 check "a reload adds an account" "nag nag nag 0022" "$(until_ "[ \"\$(code nag /cgi-bin/who.cgi)\" = 200 ]" > /dev/null; get nag /cgi-bin/who.cgi)"
 wait $slow; check "the script that ran meanwhile ended well" "begun ended as tools" "$(paste -sd' ' "$T/slow")"
 check "one process starts them" 1 "$(until_ '[ "$(starters)" = 1 ]' > /dev/null; starters)"
-rm "$T/etc/sites.d/nag.example.com.toml"; reload
+rm "$R/nag.example.com.toml"; reload
 check "a reload takes an account away" "no nag.sock, tools tools" "$(until_ "[ -z \"\$(find '$T/state' -name nag.sock)\" ]" | sed 's/yes/no nag.sock/'), $(get tools /cgi-bin/who.cgi | cut -d' ' -f1,2)"
 pkill -9 -f 'agensio cgi-starter'; sleep 0.1
 check "without its process a script is 502 and the log names the fix" "502 yes" "$(code tools /cgi-bin/who.cgi) $(says 'reload agensio')"
@@ -233,9 +234,11 @@ rmdir "$(dirname "$S")/zoe.sock.new"; reload
 check "and the next reload starts it" yes "$(until_ '[ "$(code zoe /cgi-bin/who.cgi)" = 200 ]')"
 
 # ---- which account a file may name: sites.d is the server's to write, so a server that was taken over could name any
-theirs() {  # theirs USER_LINE [OWNER]: the site zoe, in a file of the server's account or of OWNER
-  : > "$T/logs/error.log"; site zoe "$1" "$T/zoe/web" "$T/zoe/cgi"
-  sed -i "s|logs/zoe.log|logs/sites/zoe.log|" "$T/etc/sites.d/zoe.example.com.toml"; chown "${2:-agensio}" "$T/etc/sites.d/zoe.example.com.toml"; reload
+# there, in a file of root's too: whoever can write a folder can rename such a file into it.
+theirs() {  # theirs USER_LINE [OWNER]: the site zoe in sites.d, in a file of the server's account or of OWNER
+  : > "$T/logs/error.log"; site zoe "$1" "$T/zoe/web" "$T/zoe/cgi"; rm -f "$T/etc/sites.d/zoe.example.com.toml"
+  sed "s|logs/zoe.log|logs/sites/zoe.log|" "$R/zoe.example.com.toml" > "$T/etc/sites.d/zoe.example.com.toml"; rm "$R/zoe.example.com.toml"
+  chown "${2:-agensio}" "$T/etc/sites.d/zoe.example.com.toml"; reload
 }
 theirs 'user = "person"'
 check "a file of the server's own account gives no site a person's account" yes "$(says "person, which has a login shell")"
@@ -244,8 +247,10 @@ usermod -d "$T/state/zoe" zoe
 theirs $'user = "zoe"\ngroup = "reports"'; check "nor a group that is not the account's" yes "$(says "zoe, which is not in group ")"
 theirs 'user = "zoe"'; check "an account made for sites it does" yes "$(until_ '[ "$(code zoe /cgi-bin/who.cgi)" = 200 ]')"
 chown -R person "$T/zoe"; theirs 'user = "person"' root
-check "a file of root's names any account" "person person person 0022" "$(until_ '[ "$(code zoe /cgi-bin/who.cgi)" = 200 ]' > /dev/null; get zoe /cgi-bin/who.cgi)"
-rm "$T/etc/sites.d/zoe.example.com.toml"; reload
+check "a file of root's in the server's folder is no better" yes "$(says "person, which has a login shell")"
+rm "$T/etc/sites.d/zoe.example.com.toml"; site zoe 'user = "person"' "$T/zoe/web" "$T/zoe/cgi"; reload
+check "one in a folder that root alone can change names any account" "person person person 0022" "$(until_ '[ "$(code zoe /cgi-bin/who.cgi)" = 200 ]' > /dev/null; get zoe /cgi-bin/who.cgi)"
+rm "$R/zoe.example.com.toml"; reload
 
 # ---- a managed site: its CGI location is root's to write, its account the control plane's to give
 change() {  # change COMMAND...: a change waits for a reload that is still under way, as the answer asks
@@ -278,7 +283,7 @@ start; check "without the helper scripts run as their account too" "up tools" "$
 site nag 'user = "nag"' "$T/nag/web" "$T/nag/cgi"; reload
 check "a new account then waits for a restart, and the reload says so" "yes 502 tools" "$(says 'restart') $(code nag /cgi-bin/who.cgi) $(get tools /cgi-bin/who.cgi | cut -d' ' -f1)"
 stop; start; check "and has it after one" "up nag" "$up $(get nag /cgi-bin/who.cgi | cut -d' ' -f1)"
-stop; rm "$T/etc/sites.d/nag.example.com.toml"; main
+stop; rm "$R/nag.example.com.toml"; main
 
 # ---- who is refused
 site nag '' "$T/nag/web" "$T/nag/cgi"
@@ -290,7 +295,7 @@ chown -R root:root "$T/nag"; chmod -R go+rX "$T/nag"; site nag 'user = "root"' "
 start; check "root is no site's account" "up yes" "$up $(says 'would run as root')"; stop
 chown -R nag:agensio "$T/nag/web"; chown -R shop:agensio "$T/nag/cgi"; site nag 'user = "nag"' "$T/nag/web" "$T/nag/cgi"
 start; check "scripts in a folder of another account are refused" "up yes" "$up $(says 'expected owner nag')"; stop
-rm "$T/etc/sites.d/nag.example.com.toml"
+rm "$R/nag.example.com.toml"
 printf '[[site.location]]\npath = "/cgi-bin/"\nalias = "%s/own"\ncgi = {}\n' "$T" >> "$T/etc/agensio.toml"
 start; check "in the main file it refuses the start" ended "$up"; pid=
 

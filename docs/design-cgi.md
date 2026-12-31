@@ -119,8 +119,8 @@ site file is set aside and the other sites go on; in the main file the start is 
 - a folder of scripts that another account owns or may write in;
 - in a site file that the server's own account can change (the control plane's are such files,
   `docs/configuration.md` 8c): a `user` that was not made for sites, which has a nologin shell and
-  `<state_dir>/NAME` as its home, and a `group` that is not that account's. A file that root alone can change names
-  any account but root's.
+  `<state_dir>/NAME` as its home, and a `group` that is not that account's. A file that root alone can change, its
+  folder too, names any account but root's.
 
 ## 5. What can be promised, and what not
 

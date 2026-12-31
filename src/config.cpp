@@ -1624,59 +1624,76 @@ static void resolve_protocols(std::vector<std::string>& protocols, bool& h2, boo
 // its preset expands so they count as hand-written and win at their path. It is root's
 // freedom on a site the control plane manages (which regenerates the managed file and never
 // touches this one), so it must be a regular file owned by the owner of the main
-// configuration file (root in production) and writable by nobody else: the server's own
-// account, which writes the managed files, cannot make one.
+// configuration file (root in production) and writable by nobody else. What one in the server's
+// own folder may say: check_additions_file.
 struct RootAdditions {
     toml::table table;
     fs::path file;
     std::string site, label;
+    bool owners = false;  // Included::owners
     bool used = false;
     bool failed = false;  // a [[location]] of it did not load: its site's file names it (Config::HeldBack::additions)
 };
 
-// An included file's text, and whether it is the main configuration owner's word, as the main file is (docs/configuration.md
-// 8c, Config::owner_files): a regular file (no link) of the same uid, writable by nobody else, the test the root additions
-// files pass below. It decides what a site file may name as its log and as the account of its CGI scripts, and the folder
-// may be the server's own, so both are asked of one descriptor: another file put at the path meanwhile changes neither. On
-// Windows every file is the owner's. False: not readable, or no regular file.
-bool read_included(const fs::path& file, const fs::path& main_file, std::string& text, bool& owners) {
+// An included file: its text and whose it is, both of one descriptor, so that another file put at the path meanwhile
+// changes neither. `owners`: the main configuration owner's word, as the main file is (docs/configuration.md 11): a regular
+// file (no link) of that owner, writable by nobody else, in a folder that nobody else can change. The file alone proves
+// nothing: whoever can write the folder, for sites.d the server's account, can rename a file of root's into it whose
+// lines are its own, a site's .env (0.1.0-alpha.176). On Windows every file is the owner's.
+struct Included {
+    std::string text;
+    bool read = false;  // false: not readable, or no regular file
+    bool link = false;
+    unsigned uid = 0, mode = 0;
+    bool owners = false;
+};
+
 #ifndef _WIN32
-    rootpath::Fd in(::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
-    const bool link = !in;
-    if (link) in = rootpath::Fd(::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-    struct stat fst {}, mst {};
-    if (!in || ::fstat(in.get(), &fst) != 0 || !S_ISREG(fst.st_mode)) return false;
-    owners = !link && ::stat(main_file.c_str(), &mst) == 0 && fst.st_uid == mst.st_uid && !(fst.st_mode & (S_IWGRP | S_IWOTH));
+// `folder`: rootpath::safe_path of the file's own, and then the file is opened there.
+Included read_included(const fs::path& file, const fs::path& folder, unsigned owner) {
+    Included f;
+    const fs::path path = folder.empty() ? file : folder / file.filename();
+    rootpath::Fd in(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
+    f.link = !in;
+    if (f.link) in = rootpath::Fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+    struct stat st {};
+    if (!in || ::fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) return f;
+    f.uid = st.st_uid;
+    f.mode = st.st_mode;
+    f.owners = !folder.empty() && !f.link && f.uid == owner && (f.mode & (S_IWGRP | S_IWOTH)) == 0;
     char buf[16384];
     for (;;) {
         const ssize_t n = ::read(in.get(), buf, sizeof buf);
-        if (n > 0) text.append(buf, static_cast<std::size_t>(n));
-        else if (n == 0 || errno != EINTR) return n == 0;
+        if (n > 0) f.text.append(buf, static_cast<std::size_t>(n));
+        else if (n == 0 || errno != EINTR) {
+            f.read = n == 0;
+            return f;
+        }
     }
-#else
-    (void)main_file;
-    owners = true;
-    std::ifstream in(file, std::ios::binary);
-    text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return static_cast<bool>(in);
-#endif
 }
+#else
+Included read_included(const fs::path& file, const fs::path&, unsigned) {
+    Included f;
+    std::ifstream in(file, std::ios::binary);
+    f.text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    f.read = static_cast<bool>(in);
+    f.owners = true;
+    return f;
+}
+#endif
 
-void check_additions_file(const fs::path& file, const fs::path& main_file, const std::string& label) {
+// Its folder is not asked: an additions file stands beside the managed file, in the server's sites.d. What one gives there
+// the server's account could write in the site's own file, and a site of root's it makes that account's (parse_site).
+void check_additions_file(const Included& f, const fs::path& file, const fs::path& main_file, unsigned owner, const std::string& label) {
 #ifndef _WIN32
-    struct stat fst {}, mst {};
-    if (::lstat(file.c_str(), &fst) != 0) fail(label + ": " + std::strerror(errno));
-    if (!S_ISREG(fst.st_mode)) fail(label + ": a root additions file must be a regular file, not a symlink");
-    if (::stat(main_file.c_str(), &mst) != 0) fail(main_file.string() + ": " + std::strerror(errno));
-    if (fst.st_uid != mst.st_uid)
-        fail(label + ": a root additions file must belong to the owner of " + main_file.filename().string() + " (uid " + std::to_string(mst.st_uid) +
-             "), this one is uid " + std::to_string(fst.st_uid) + "'s: only root extends a managed site this way; chown it, or remove it");
-    if (fst.st_mode & (S_IWGRP | S_IWOTH))
+    if (f.link) fail(label + ": a root additions file must be a regular file, not a symlink");
+    if (f.uid != owner)
+        fail(label + ": a root additions file must belong to the owner of " + main_file.filename().string() + " (uid " + std::to_string(owner) +
+             "), this one is uid " + std::to_string(f.uid) + "'s: only root extends a managed site this way; chown it, or remove it");
+    if (f.mode & (S_IWGRP | S_IWOTH))
         fail(label + ": a root additions file must not be writable by its group or by others (chmod 0644 " + file.string() + ")");
 #else
-    (void)file;
-    (void)main_file;
-    (void)label;
+    (void)f, (void)file, (void)main_file, (void)owner, (void)label;
 #endif
 }
 
@@ -1702,9 +1719,10 @@ static bool site_table_error(std::string_view description, std::string_view text
     return l.starts_with("site.");
 }
 
-RootAdditions parse_root_additions(toml::table tbl, const fs::path& file, const fs::path& main_file) {
+RootAdditions parse_root_additions(toml::table tbl, const Included& in, const fs::path& file, const fs::path& main_file, unsigned owner) {
     RootAdditions a;
     a.file = file;
+    a.owners = in.owners;
     a.label = file.filename().string();
     a.site = to_lower(tbl["site"].value_or(std::string()));
     if (a.site.empty()) fail(a.label + ": site = \"<domain>\" names the managed site these [[location]] tables extend");
@@ -1714,7 +1732,7 @@ RootAdditions parse_root_additions(toml::table tbl, const fs::path& file, const 
             fail(a.label + ": " + std::string(kAdditionsHold) + ", not '" + key + "' (a [[site]] goes in a file of its own)");
     }
     if (tbl.contains("location") && !tbl["location"].is_array_of_tables()) fail(a.label + ": 'location' must be an array of tables ([[location]])");
-    check_additions_file(file, main_file, a.label);
+    check_additions_file(in, file, main_file, owner, a.label);
     a.table = std::move(tbl);
     return a;
 }
@@ -3637,6 +3655,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
                 }
             }
             site.root_additions.push_back(a.file.string());
+            if (!a.owners && site.server_file.empty()) site.server_file = a.file.string();
         }
     try {
         apply_preset(site, where);
@@ -3670,32 +3689,33 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     cfg.sites.push_back(std::move(site));
 }
 
+// `owners`: the file is the main file or its owner's word (Included::owners).
 void parse_sites_from(const toml::table& tbl, const fs::path& base_dir, Config& cfg, const std::string& file_label, std::vector<RootAdditions>* root_adds,
-                      const std::string& source) {
+                      const std::string& source, bool owners) {
     const std::size_t first = cfg.sites.size();
     struct Stamp {  // every site this file adds carries the file's name, however it leaves
         Config& cfg;
         std::size_t first;
         const std::string& source;
+        bool owners;
         ~Stamp() {
             const auto d = cfg.file_digests.find(source);
             for (std::size_t i = first; i < cfg.sites.size(); ++i) {
                 cfg.sites[i].source = source;
+                if (!owners) cfg.sites[i].server_file = source;
                 cfg.sites[i].source_digest = d == cfg.file_digests.end() ? 0 : d->second;
                 cfg.sites[i].managed = cfg.managed_files.count(source) > 0;
                 if (const auto copy = cfg.preset_copies.find(source); copy != cfg.preset_copies.end()) cfg.sites[i].copied_from = copy->second;
             }
         }
-    } stamp{cfg, first, source};
-    // Where this file may put a site's log (docs/configuration.md 8c): anywhere when it is the main
-    // file or one of its owner's (Config::owner_files), sites/<name>.log of the log directory otherwise.
-    const bool owners = source == cfg.config_path.string() || cfg.owner_files.count(source) > 0;
+    } stamp{cfg, first, source, owners};
     if (auto arr = tbl["site"].as_array()) {
         std::size_t idx = 0;
         for (auto& node : *arr) {
             auto* t = node.as_table();
             if (!t) fail(file_label + ": each [[site]] must be a table");
             parse_site(*t, base_dir, cfg, file_label + " [[site]] #" + std::to_string(idx + 1), root_adds);
+            // Where this file may put a site's log (docs/configuration.md 8c).
             if (const std::string why = site_log_problem(cfg.sites.back().access_log, cfg, owners); !why.empty())
                 fail(file_label + " [[site]] #" + std::to_string(idx + 1) + ".access_log: " + why);
             ++idx;
@@ -6145,7 +6165,12 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     // cannot be parsed is set aside with the parser's error; a root additions file that cannot be
     // loaded sets its site's file aside below (a site never runs without the locations root added).
     std::vector<RootAdditions> additions;
-    std::vector<std::pair<toml::table, fs::path>> site_files;
+    struct SiteFile {
+        toml::table table;
+        fs::path file;
+        bool owners;
+    };
+    std::vector<SiteFile> site_files;
     struct FailedAdditions {
         std::string file, error;
         bool claimed = false;  // a site of that name was parsed
@@ -6160,30 +6185,38 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     std::map<std::string, std::size_t> order{{cfg.config_path.string(), 0}};
     std::map<std::string, std::vector<SiteClaim>> claims;
     std::set<std::string> names_unread;  // files whose [[site]] names the text scan could not read
+    unsigned owner = 0;
+#ifndef _WIN32
+    struct stat main_st {};
+    if (::stat(cfg.config_path.c_str(), &main_st) != 0) fail(cfg.config_path.string() + ": " + std::strerror(errno));
+    owner = main_st.st_uid;
+#endif
     for (auto& pattern : string_list(root["include"], "include")) {
         cfg.includes.push_back(pattern);
-        for (auto& file : expand_include(base_dir, pattern)) {
+        const std::vector<fs::path> files = expand_include(base_dir, pattern);  // of one folder
+        fs::path folder;
+#ifndef _WIN32
+        if (!files.empty()) folder = rootpath::safe_path(files.front().parent_path().empty() ? fs::path(".") : files.front().parent_path(), owner);
+#endif
+        for (const auto& file : files) {
             const std::string name = file.filename().string();
             const bool additions_name = name.size() > 10 && name.ends_with(".root.toml");
             order.emplace(file.string(), order.size());
-            std::string text;
-            bool owners = false;
             const bool replaced = replace && file.lexically_normal() == replace->file.lexically_normal();
-            const bool read = read_included(file, cfg.config_path, text, owners) || replaced;
-            {
-                if (replaced) text = replace->text;
-                cfg.file_digests[file.string()] = file_digest(text);
-                if (text.starts_with("# agensio:managed ")) {  // sites.cpp kManagedMarker
-                    cfg.managed_files.insert(file.string());
-                    if (std::string preset = copied_preset(text); !preset.empty()) cfg.preset_copies[file.string()] = std::move(preset);
-                }
-                // A boundary exists where the server runs as `server.user` under a main file of root's;
-                // without one the server is whoever started it, and every file is the owner's word.
-                if (cfg.user.empty() || owners) cfg.owner_files.insert(file.string());
+            Included in = read_included(file, folder, owner);
+            if (replaced) in.text = replace->text, in.read = true, in.owners = false;  // the control plane's, about to be written
+            // A boundary exists where the server runs as `server.user` under a main file of root's;
+            // without one the server is whoever started it, and every file is the owner's word.
+            if (cfg.user.empty()) in.owners = true;
+            const std::string& text = in.text;
+            cfg.file_digests[file.string()] = file_digest(text);
+            if (text.starts_with("# agensio:managed ")) {  // sites.cpp kManagedMarker
+                cfg.managed_files.insert(file.string());
+                if (std::string preset = copied_preset(text); !preset.empty()) cfg.preset_copies[file.string()] = std::move(preset);
             }
             toml::table sub;
             try {
-                if (!read) throw toml::parse_error("cannot be read, or is no regular file", toml::source_region{});
+                if (!in.read) throw toml::parse_error("cannot be read, or is no regular file", toml::source_region{});
                 sub = toml::parse(text, file.string());
             } catch (const toml::parse_error& e) {
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
@@ -6204,13 +6237,13 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             if (sub["site"].is_string()) {
                 const std::string domain = to_lower(sub["site"].value_or(std::string()));
                 try {
-                    additions.push_back(parse_root_additions(std::move(sub), file, cfg.config_path));
+                    additions.push_back(parse_root_additions(std::move(sub), in, file, cfg.config_path, owner));
                 } catch (const std::exception& e) {
                     failed_additions[domain] = {file.string(), e.what()};
                 }
                 continue;
             }
-            site_files.emplace_back(std::move(sub), file);
+            site_files.push_back({std::move(sub), file, in.owners});
         }
     }
     // [addresses] (2026-10-07): named address sets for the sites' access rules ("@office").
@@ -6243,11 +6276,11 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
         if (const auto rts = php::discover(cfg, php::system_fs()); !rts.empty()) cfg.php_newest = rts.back().version;
     for (const auto& text : cfg.trusted_proxies_text)
         if (const std::string why = trusted_entry(text, cfg, cfg.trusted_proxies); !why.empty()) fail("server.trusted_proxies: " + why);
-    parse_sites_from(root, base_dir, cfg, path.filename().string(), &additions, cfg.config_path.string());
+    parse_sites_from(root, base_dir, cfg, path.filename().string(), &additions, cfg.config_path.string(), true);
     for (const auto& site : cfg.sites)  // the main file's sites share its fate
         if (auto f = failed_additions.find(site.server_names.front()); f != failed_additions.end())
             fail(site.server_names.front() + ": its root additions file could not be loaded: " + f->second.error);
-    for (auto& [sub, file] : site_files) {
+    for (auto& [sub, file, owners] : site_files) {
         const std::size_t before = cfg.sites.size();
         std::string additions_failed;  // the root additions file the error is in, if it is
         try {
@@ -6259,7 +6292,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             check_keys(sub, {}, {"site"}, file.filename().string(),
                        "an included file holds [[site]] tables; [server], [cache], [log], [control], [response_compression], include, [addresses], [mime_types] and "
                        "[php] belong in the main file");
-            parse_sites_from(sub, file.parent_path(), cfg, file.filename().string(), &additions, file.string());
+            parse_sites_from(sub, file.parent_path(), cfg, file.filename().string(), &additions, file.string(), owners);
             for (std::size_t i = before; i < cfg.sites.size(); ++i)
                 if (auto f = failed_additions.find(cfg.sites[i].server_names.front()); f != failed_additions.end()) {
                     f->second.claimed = true;
@@ -7173,9 +7206,9 @@ std::string site_log_problem(const std::string& log, const Config& cfg, bool own
         return "";
     }
     if (owner_file) return "";  // root's word, as nginx's and Apache's configuration: any path; its directory is root's to own
-    return "\"" + log + "\": a site file the server's account can write names its access log in " + dir + "/sites/ only, as " + dir +
-           "/sites/<name>.log (what site-create gives a site), or [log] access, or \"off\"; only a site file of the main configuration's owner, "
-           "a regular file writable by nobody else (chown root, chmod 0644), names a log elsewhere (docs/configuration.md 8c)";
+    return "\"" + log + "\": a site file the server's account can change names its access log in " + dir + "/sites/ only, as " + dir +
+           "/sites/<name>.log (what site-create gives a site), or [log] access, or \"off\"; a log elsewhere is named in the main file, or in a file of its "
+           "owner's in a folder that nobody else can change (docs/configuration.md 8c)";
 }
 
 std::vector<std::string> app_presets() {

@@ -203,8 +203,7 @@ std::string not_a_site_account(const Config& cfg, const std::string& name, const
 }
 
 std::string account_refusal(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what) {
-    if (site.source.empty() || site.source == cfg.config_path.string() || cfg.owner_files.contains(site.source)) return {};
-    return account_problem(cfg, site, facts, what);
+    return site.server_file.empty() ? std::string() : account_problem(cfg, site, facts, what);
 }
 
 std::string account_problem(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what) {
@@ -223,8 +222,8 @@ std::string account_problem(const Config& cfg, const SiteConfig& site, const Hos
     }
     if (why.empty()) return {};
     return "its " + std::string(what) + " would run as " + site.user + ", which " + why + ": in a file that the server's own account can change (" +
-           site.source + ") a site has an account made for sites, with a nologin shell and " + cfg.state_dir +
-           "/NAME as its home, and that account's groups; another one only in a file that root alone can change";
+           site.server_file + ") a site has an account made for sites, with a nologin shell and " + cfg.state_dir +
+           "/NAME as its home, and that account's groups; another one only in the main file, or in a file of root's in a folder that root alone can change";
 }
 
 bool starts_as_root(const Config& cfg, const HostFacts& facts) {

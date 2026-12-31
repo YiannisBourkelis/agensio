@@ -71,7 +71,7 @@
   in its `[[site]]` (a managed site: `agensio ctl site-update DOMAIN --user NAME --yes`), and the folder of its scripts
   must belong to that account or to root and be writable by nobody else. Without that the site is not served, the others
   are, and `agensio -t` says what to write. A site file that agensio itself can change, as the control plane's are, names
-  only an account made for sites (a nologin shell, its home below agensio's state folder); a file of root's names any
+  only an account made for sites (a nologin shell, its home below agensio's state folder); the main file names any
   account but root. A server started by an ordinary account goes on running scripts as that account, and says so. No other
   request goes through changed code. Nothing else to configure.
 - **Security: a site file that agensio can change names only an account made for sites.** Where agensio is started as root,
@@ -80,7 +80,7 @@
   Somebody who had already taken over agensio itself could have named a person's account there, or a group like `docker`,
   and would have been as good as root. No visitor and no site could do it. Now such a file names an account made for sites, with a
   nologin shell and its home below agensio's state folder, and a group of that account, as CGI sites do (the entry
-  above); a file of root's names any account. `agensio ctl site-create` has always made such accounts. **Before updating,
+  above); the main file names any account. `agensio ctl site-create` has always made such accounts. **Before updating,
   look at yours**:
   `grep -rhoP '^\s*user\s*=\s*[\x22\x27]\K[^\x22\x27]+' /etc/agensio/sites.d | sort -u | xargs -n1 getent passwd`. A PHP site
   whose account has another home than `/var/lib/agensio/NAME`, or a login shell, is not served after the update; the others
@@ -89,6 +89,21 @@
   its own, or put the site into the main file. A static site may keep any account. A dry run of `site-create` and
   `site-update` says it too (`account_not_for_sites`). No RFC speaks of it. No request goes through changed code, and a reload of 2,000 PHP sites
   takes as long as before (`bench/results/accounts-20261231-131536.md`).
+- **Security: a site file counts as root's own only in a folder that root alone can change.** Two things are for root's own
+  site files: a log anywhere on the disk (`access_log`), and the account of a person for a site's programs (the entries above).
+  agensio took a file for root's when it belonged to root and nobody else could write to it, in `sites.d` too. That folder belongs to
+  agensio's own account, and whoever can write to a folder can move a file of root's into it. So somebody who had already
+  taken over agensio itself could have had root make a log file at a place of their choice; no visitor and no site could do it. It was so
+  since 0.1.0-alpha.129. Now the folder and every folder above it must be root's alone too, as `sshd` asks for its key
+  files, so nothing in `sites.d` counts as root's own. The site files that agensio and `agensio ctl` write are not concerned.
+  **Before updating, look at the ones you wrote yourself**:
+  `grep -rnE '^ *access_log *=' /etc/agensio/sites.d | grep -vE '/sites/|"off"'`. A site whose log lies elsewhere is not served after the
+  update; the others are, and `agensio -t` says why. Put it into the main file, or into a second folder that is root's and that the
+  main file includes, `include = ["sites.d/*.toml", "root.d/*.toml"]` (`docs/configuration.md`, 11). A root additions file
+  works in `sites.d` as before; for a site of the main file or of such a folder it belongs into that folder (a site of the
+  main file that has a person's account and additions in `sites.d` stops the start, and the error names the file). No RFC speaks
+  of it. No request goes through changed code. With 2,000 PHP sites a reload takes as long as before (2,037 ms, 2,034 before) and
+  a start 1,655 ms, 1,634 before (`bench/results/accounts-20261231-164035.md`).
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

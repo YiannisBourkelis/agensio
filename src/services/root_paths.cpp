@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <list>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -26,6 +27,34 @@ Fd::~Fd() {
 bool links_count(int dir) noexcept {
     struct stat st {};
     return ::geteuid() != 0 || (::fstat(dir, &st) == 0 && st.st_uid == 0 && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0);
+}
+
+std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owner) {
+    std::error_code ec;
+    std::list<std::string> rest;  // the names still ahead
+    const auto ahead = [&rest](const std::filesystem::path& p) {
+        const auto first = rest.begin();
+        for (const auto& name : p.relative_path()) rest.insert(first, name.string());
+    };
+    ahead(std::filesystem::absolute(path, ec));
+    std::filesystem::path at = "/";
+    struct stat st {};
+    for (int links = 0; !ec && ::lstat(at.c_str(), &st) == 0;) {
+        if (S_ISLNK(st.st_mode)) {  // it stands in a folder of theirs; so must what it names
+            const std::filesystem::path to = std::filesystem::read_symlink(at, ec);
+            if (++links > 40) return {};
+            at = to.is_absolute() ? std::filesystem::path("/") : at.parent_path();
+            ahead(to);
+            continue;
+        }
+        if (!S_ISDIR(st.st_mode) || (st.st_uid != 0 && st.st_uid != owner) || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) return {};
+        if (rest.empty()) return at;
+        const std::string name = std::move(rest.front());
+        rest.pop_front();
+        if (name == "..") at = at.parent_path();
+        else if (!name.empty() && name != ".") at /= name;
+    }
+    return {};
 }
 
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why) {

@@ -1180,9 +1180,10 @@ without one `agensio:agensio`. The package's logrotate rule rotates `/var/log/ag
 sites' own logs, `/var/log/agensio/sites/*.log` (where `site-create` puts them), keeping each site
 log's group so the account goes on reading it, and sends `SIGUSR1`, which reopens every file; a log
 elsewhere needs a rule of its own with the same `postrotate`. Where a log may be: `sites/<name>.log`
-of the log directory for every site file; any path for a file you write as root (a regular file of the
-main configuration's owner, `0644`), whose directory is then yours to keep root's; a managed file
-(`site-create`'s) names nothing else ([configuration guide 8c](../configuration.md#8c-where-a-log-may-be)).
+of the log directory for every site file; any path only in the main file, or in a site file of root's in a
+folder that root alone can change, which `sites.d` is not
+([section 11](../configuration.md#11-hosting-one-user-per-site)); the log's directory is then yours to
+keep root's ([configuration guide 8c](../configuration.md#8c-where-a-log-may-be)).
 
 **Check it.**
 

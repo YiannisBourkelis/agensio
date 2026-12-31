@@ -41,8 +41,8 @@ inline std::string_view access_log_format_name(AccessLogFormat f) noexcept {
 // that account's too, nothing is trusted. A path there is reached one component at a time without
 // following a link (a link planted as sites/, or as a site's log, is refused by name), the file must
 // be a regular one with one name, and only sites/ is ever made. A path elsewhere was named by the main
-// file or by a site file of its owner (config.cpp site_log_problem), root's word as with nginx and
-// Apache, and is opened as named; the directory it lies in is root's to own.
+// file or by a site file that root alone can change (config.cpp site_log_problem), root's word as with
+// nginx and Apache, and is opened as named; the directory it lies in is root's to own.
 struct LogPlacement {
     std::string directory;  // the log directory (config.hpp log_directory): "" walks nothing
     long uid = -1, gid = -1;  // the server's account, which sites/ belongs to when root makes it; -1 unknown

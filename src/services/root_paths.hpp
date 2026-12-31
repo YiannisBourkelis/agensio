@@ -43,6 +43,11 @@ struct Account {
 // Whether a link in this folder is followed (above).
 bool links_count(int dir) noexcept;
 
+// The folder's real path when nobody but root and `owner` can change what stands at `path`: every folder on the way, those
+// its links lead through too, is one of theirs and no other account may write there (what sshd's StrictModes asks of the
+// folders of authorized_keys). Empty otherwise. What is opened below that path stays what root put there.
+std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owner);
+
 // Opens the folder, or with `make` the missing part of its path too (0755, the folder itself 0700). No descriptor: `why`
 // names the part refused.
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why);

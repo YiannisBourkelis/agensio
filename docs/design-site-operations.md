@@ -1032,10 +1032,12 @@ Decisions:
   reports and the trash follows, not a rule, so a hand-written site file can never be
   mistaken for one and a site whose domain ends in `.root` collides with nothing.
 - **Ownership is the trust rule.** The file must be a regular file owned by the owner of
-  the main configuration (root in production) and writable by nobody else. The server's
-  account writes the managed files but cannot produce a root-owned one, and the handler
-  writes only rendered content, so the additions can only come from whoever already holds
-  root. In a development setup where one account owns everything, that account is root here.
+  the main configuration (root in production) and writable by nobody else, so the control plane,
+  which writes only rendered content, cannot make one. It stands in `sites.d`, the server's own
+  folder, where that account could put a file of root's by renaming it (0.1.0-alpha.176), so it
+  gives a site nothing that the site's own file there could not: a site of root's that it extends is
+  no longer root's alone and follows the rules of `sites.d` (`docs/configuration.md` 11).
+  In a development setup where one account owns everything, that account is root here.
 - **Merged as hand-written locations**, before the preset expands: the existing rules do
   the rest (a location at a preset's path replaces it, a headers-only one joins it, a path
   the managed file has is a duplicate). The duplicate is an error, not a silent override,

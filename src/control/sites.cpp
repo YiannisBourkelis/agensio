@@ -2357,7 +2357,7 @@ std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool pri
         SiteConfig site;
         site.user = spec.user;
         site.group = spec.group;
-        site.source = site_file(cfg, spec.domain).string();
+        site.server_file = site_file(cfg, spec.domain).string();
         if (std::string refusal = account_problem(cfg, site, facts, "PHP"); !refusal.empty())
             out.push_back({"account_not_for_sites", std::move(refusal), "", true, json::Value()});
     }

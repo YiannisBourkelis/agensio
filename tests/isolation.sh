@@ -109,9 +109,9 @@ rm -f "$T/logs/sites/l.test.log"; reload
 check "the link gone: the site serves and its log is a regular file in sites/" "site c yes" "$(body l.test 18307) $([ -f "$T/logs/sites/l.test.log" ] && [ ! -L "$T/logs/sites/l.test.log" ] && echo yes)"
 rm -f "$T/sites.d/l.toml"; reload
 # Under server.user (a boundary between root's main file and the server's account) a site file that is
-# not the owner's word, here writable by its group, names its log in sites/ alone; the same file 0644 is
-# the owner's and names any path. Judged by the loader: -t says it.
-R=$T/rule; mkdir -p "$R/sites.d" "$R/logs"
+# not the owner's word, here in a folder its group can write, names its log in sites/ alone; the main file
+# names any path (and so does a file in a folder of the owner's alone: tests/provision.sh). -t says it.
+R=$T/rule; mkdir -p "$R/sites.d" "$R/logs"; chmod 775 "$R/sites.d"
 cat > "$R/agensio.toml" <<EOF
 include = ["sites.d/*.toml"]
 [server]
@@ -121,12 +121,12 @@ user = "$(id -un)"
 access = "$R/logs/access.log"
 error = "$R/logs/error.log"
 EOF
-site r.test 18308 "$T/www/c" "access_log = \"$R/elsewhere.log\"" > "$R/sites.d/r.toml"; chmod 664 "$R/sites.d/r.toml"
+site r.test 18308 "$T/www/c" "access_log = \"$R/elsewhere.log\"" > "$R/sites.d/r.toml"; chmod 644 "$R/sites.d/r.toml"
 site s.test 18309 "$T/www/c" > "$R/sites.d/s.toml"   # a second site, so the configuration keeps a site when r.toml is set aside
 "$BIN" -t -c "$R/agensio.toml" > "$R/t1.out" 2>&1; R1=$?
-chmod 644 "$R/sites.d/r.toml"
-"$BIN" -t -c "$R/agensio.toml" > "$R/t2.out" 2>&1; R2=$?
-check "a group-writable site file naming a log outside sites/ is set aside with the rule; the same file 0644 is the owner's word and loads" "0 yes 0 no" \
+cat "$R/agensio.toml" "$R/sites.d/r.toml" > "$R/main.toml"; rm "$R/sites.d/r.toml"
+"$BIN" -t -c "$R/main.toml" > "$R/t2.out" 2>&1; R2=$?
+check "a site file in a folder that others can write naming a log outside sites/ is set aside with the rule; the same site in the main file loads" "0 yes 0 no" \
   "$R1 $(grep -q 'r.toml' "$R/t1.out" && grep -q 'names its access log in' "$R/t1.out" && echo yes) $R2 $(grep -q 'set aside' "$R/t2.out" && echo yes || echo no)"
 # A sites/ that is a link (the alpha.128 addendum, S3): -t walks the logs as the start does (the alpha.129
 # report, P2), so the site file behind it is set aside there with the link named and its fix; --strict
@@ -144,7 +144,7 @@ site m.test 18311 "$T/www/c" "access_log = \"$R/logs/sites/m.test.log\"" >> "$R/
 "$BIN" -t -c "$R/agensio.toml" > "$R/t5.out" 2>&1; R5=$?
 "$BIN" -t --strict -c "$R/agensio.toml" > "$R/t6.out" 2>&1; R6=$?
 check "-t sets aside a main-file site whose log is a FIFO alone, naming the kind and the fix, the other sites loading; --strict fails" "0 yes yes 1" \
-  "$R5 $(grep -q "warning: site m.test of $R/agensio.toml set aside, not loaded (the file's other sites are): cannot open the access log of m.test: $R/logs/sites/m.test.log: a FIFO, not a regular file.*move it aside" "$R/t5.out" && echo yes) $(grep -q 'is OK (2 site(s), 1 site file(s) set aside)' "$R/t5.out" && echo yes) $R6"
+  "$R5 $(grep -q "warning: site m.test of $R/agensio.toml set aside, not loaded (the file's other sites are): cannot open the access log of m.test: $R/logs/sites/m.test.log: a FIFO, not a regular file.*move it aside" "$R/t5.out" && echo yes) $(grep -q 'is OK (1 site(s), 1 site file(s) set aside)' "$R/t5.out" && echo yes) $R6"
 mv "$R/agensio.toml.keep" "$R/agensio.toml"; rm -f "$R/logs/sites/m.test.log"
 
 # A reopen that cannot open a log again (the alpha.129 report, P3): logrotate's rename, then a FIFO at the

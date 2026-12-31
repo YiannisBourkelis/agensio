@@ -6914,21 +6914,21 @@ static void test_cgi_scripts() {
     Config theirs = own, with_disk = load("user = \"agensio\"\n", "user = \"web1\"\ngroup = \"disk\"\n"), member = with_group;
     facts.group = [](const std::string& n, unsigned& gid) { gid = n == "agensio" ? 33 : n == "team" ? 1050 : n == "disk" ? 6 : 0; return n != "none"; };
     CHECK(hosting_errors(with_disk, facts).empty());
-    for (Config* c : {&theirs, &with_disk, &member}) c->sites[0].source = (dir / "sites.d" / "x.toml").string();
+    for (Config* c : {&theirs, &with_disk, &member}) c->sites[0].server_file = (dir / "sites.d" / "x.toml").string();
     CHECK(hosting_errors(theirs, facts).empty() && hosting_errors(member, facts).empty());
     CHECK(refused(with_disk, "would run as web1, which is not in group 'disk': in a file that the server's own account can change ("));
     home = "/home/web1";
     CHECK(refused(theirs, "web1, which has another home than ") && hosting_errors(own, facts).empty());
     shell = "/bin/bash";
     CHECK(refused(theirs, "web1, which has a login shell: ") && hosting_errors(own, facts).empty());
-    theirs.owner_files.insert(theirs.sites[0].source);
+    theirs.sites[0].server_file.clear();
     CHECK(hosting_errors(theirs, facts).empty());
     // PHP the same: root writes the pool from the file (0.1.0-alpha.176). A static site's account runs nothing, and a pool
     // of the administrator's own (a socket in the site's php table) is not agensio's to write.
     auto php = [&](const std::string& site) {
         std::ofstream(dir / "p.toml") << "[server]\nworkers = 1\nuser = \"agensio\"\nphp_version = \"8.4\"\n[log]\naccess = \"off\"\n[[site]]\nserver_name = [\"old.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"web\"\n" + site;
         Config c = load_config(dir / "p.toml");
-        c.sites[0].source = (dir / "sites.d" / "x.toml").string();
+        c.sites[0].server_file = (dir / "sites.d" / "x.toml").string();
         return c;
     };
     const Config page = php("app = \"php\"\nuser = \"web1\"\n"), page_disk = php("app = \"php\"\nuser = \"web1\"\ngroup = \"disk\"\n");
@@ -24173,7 +24173,7 @@ static void test_strict_hosts() {
 // Where root opens the logs (0.1.0-alpha.129, docs/configuration.md 8c, security row 59): below the log
 // directory no link is followed, only sites/ is made, a log is a regular file with one name; elsewhere a
 // path is opened as named. And the loader's rule: under server.user, a site file that is not the main
-// configuration owner's word (here: writable by its group) names its log in sites/ alone.
+// configuration owner's word (here: in a folder its group can write) names its log in sites/ alone.
 static void test_log_placement() {
     namespace fs = std::filesystem;
     constexpr auto npos = std::string::npos;
@@ -24236,10 +24236,11 @@ static void test_log_placement() {
     CHECK(failure_of((dir / "logs-link" / "sites" / "d.test.log").string(), LogPlacement{(dir / "logs-link").string(), -1, -1}).empty() &&
           fs::is_regular_file(logs / "sites" / "d.test.log"));
 
-    // The loader (docs/configuration.md 8c): under server.user a site file writable by its group is not
-    // the owner's word and names its log in sites/ alone; the owner's file names any path; a name in
+    // The loader (docs/configuration.md 8c): under server.user a file in a folder that another account can
+    // change names its log in sites/ alone (one that is root's alone names any path: test_whose_file); a name in
     // sites/ is a plain one for everybody; [log] access and "off" are everybody's.
     fs::create_directories(dir / "sites.d");
+    fs::permissions(dir / "sites.d", fs::perms::group_write, fs::perm_options::add);
     fs::create_directories(dir / "www");
     auto write = [&](const fs::path& p, const std::string& text, fs::perms mode) {
         std::ofstream(p) << text;
@@ -24256,8 +24257,8 @@ static void test_log_placement() {
     };
     const std::string user_line = "user = \"agensio\"\n";
     write(main, head(user_line), rw_r);
-    write(dir / "sites.d" / "a.toml", site("a.test", (dir / "elsewhere" / "a.log").string()), rw_r);            // the owner's: anywhere
-    write(dir / "sites.d" / "b.toml", site("b.test", (dir / "elsewhere" / "b.log").string()), rw_rw);           // group-writable: not the owner's word
+    write(dir / "sites.d" / "a.toml", site("a.test", (dir / "elsewhere" / "a.log").string()), rw_r);            // the owner's file, not the owner's folder
+    write(dir / "sites.d" / "b.toml", site("b.test", (dir / "elsewhere" / "b.log").string()), rw_rw);           // group-writable
     write(dir / "sites.d" / "c.toml", site("c.test", (logs / "sites" / "c.test.log").string()), rw_rw);         // sites/<name>.log: anyone
     write(dir / "sites.d" / "d.toml", site("d.test", (logs / "sites" / "sub" / "d.log").string()), rw_rw);      // below sites/: not
     write(dir / "sites.d" / "e.toml", site("e.test", "off"), rw_rw);
@@ -24269,22 +24270,20 @@ static void test_log_placement() {
     };
     {
         const Config c = load_config(main);
-        CHECK(c.owner_files.count((dir / "sites.d" / "a.toml").string()) == 1 && c.owner_files.count((dir / "sites.d" / "b.toml").string()) == 0);
-        CHECK(held(c, "a.toml") == "served" && held(c, "c.toml") == "served" && held(c, "e.toml") == "served" && held(c, "f.toml") == "served");
-        CHECK(held(c, "b.toml").find("names its access log in") != npos && held(c, "b.toml").find("sites/<name>.log") != npos);
+        CHECK(held(c, "c.toml") == "served" && held(c, "e.toml") == "served" && held(c, "f.toml") == "served");
+        for (const char* f : {"a.toml", "b.toml"}) CHECK(held(c, f).find("names its access log in") != npos && held(c, f).find("sites/<name>.log") != npos);
         CHECK(held(c, "d.toml").find("names its access log in") != npos);
         CHECK(held(c, "g.toml").find("letters, digits") != npos);
-        CHECK(c.sites.size() == 4 && c.held_back.size() == 3);
+        CHECK(c.sites.size() == 3 && c.held_back.size() == 4);
+        for (const SiteConfig& x : c.sites) CHECK(x.server_file == x.source);
     }
-    // A link to the owner's file is not the owner's word, and a FIFO is set aside at once: nobody writes to it.
-    fs::create_symlink(dir / "sites.d" / "a.toml", dir / "l.toml");
+    // A FIFO is set aside at once: nobody writes to it.
     CHECK(::mkfifo((dir / "p.toml").c_str(), 0644) == 0);
-    write(main, "include = [\"sites.d/a.toml\", \"l.toml\", \"p.toml\"]\n" + head(user_line).substr(head(user_line).find("[server]")), rw_r);
+    write(main, "include = [\"sites.d/c.toml\", \"p.toml\"]\n" + head(user_line).substr(head(user_line).find("[server]")), rw_r);
     {
         const Config c = load_config(main);
-        const Config::HeldBack *link = c.held((dir / "l.toml").string()), *fifo = c.held((dir / "p.toml").string());
-        CHECK(c.owner_files.size() == 1 && c.sites.size() == 1 && link && link->error.find("names its access log in") != npos && fifo &&
-              fifo->error.find("cannot be read") != npos);
+        const Config::HeldBack* fifo = c.held((dir / "p.toml").string());
+        CHECK(c.sites.size() == 1 && fifo && fifo->error.find("cannot be read") != npos);
     }
     // Without server.user there is no boundary: every file is the owner's word; the plain name still holds.
     write(main, head(""), rw_r);
@@ -24470,6 +24469,80 @@ static void test_log_placement() {
         fs::remove(pr / "logs" / "sites" / "r.test.log");
         CHECK(reg.reopen_all().empty() && fs::is_regular_file(pr / "logs" / "sites" / "r.test.log"));
     }
+    fs::remove_all(dir);
+}
+
+// Whose word a site file is (docs/configuration.md 11, security row 84): root's when root alone can change it and every
+// folder on the way to it, as sshd asks of authorized_keys. Whoever can write a folder can rename a file of root's into it.
+static void test_whose_file() {
+    namespace fs = std::filesystem;
+    const unsigned me = ::geteuid();
+    CHECK(rootpath::safe_path("/", me) == "/" && rootpath::safe_path("/etc", me) == fs::canonical("/etc"));
+    CHECK(rootpath::safe_path("/tmp", me).empty() && rootpath::safe_path("/nonexistent/x", me).empty() && rootpath::safe_path("/etc/passwd", me).empty());
+    // A place whose own folders pass: nothing below /tmp does.
+    fs::path dir;
+    std::error_code ec;
+    for (const char* home : std::initializer_list<const char*>{std::getenv("HOME"), "/root", "/srv"})
+        if (const fs::path d = fs::path(home ? home : "") / ("agensio-whose-" + std::to_string(::getpid()));
+            dir.empty() && d.is_absolute() && !rootpath::safe_path(d.parent_path(), me).empty() && fs::create_directory(d, ec))
+            dir = d;
+    if (dir.empty()) {
+        std::printf("test_whose_file: no folder of this account's that others cannot change; the rest is tests/provision.sh's\n");
+        return;
+    }
+    const auto mode = [](const fs::path& p, unsigned m) { fs::permissions(p, static_cast<fs::perms>(m)); };
+    mode(dir, 0755);
+    for (const char* d : {"root.d", "root.d/in", "shared", "shared/in", "www"}) fs::create_directory(dir / d), mode(dir / d, 0755);
+    fs::create_directory_symlink("root.d", dir / "link");             // the owner's link to the owner's folder
+    fs::create_directory_symlink(dir / "root.d", dir / "shared" / "link");
+    fs::create_directory_symlink("shared/link", dir / "far");         // by way of a folder that others can change
+    fs::create_directory_symlink("loop", dir / "loop");
+    mode(dir / "shared", 0775);
+    const auto at = [&](const char* p) { return rootpath::safe_path(dir / p, me); };
+    const fs::path home = fs::canonical(dir);
+    CHECK(at("root.d") == home / "root.d" && at("root.d/in/") == home / "root.d/in" && at("link/in/../") == home / "root.d" && at("./root.d/..") == home);
+    CHECK(at("shared").empty() && at("shared/in").empty() && at("shared/link").empty() && at("far").empty() && at("loop").empty() && at("none").empty());
+    CHECK(rootpath::safe_path(dir / "root.d", me + 1).empty() == (me != 0));  // another owner's folder; root's is everybody's
+    mode(dir / "root.d", 0757);
+    CHECK(at("root.d").empty() && at("root.d/in").empty());
+    mode(dir / "root.d", 0755);
+
+    // The loader: a log elsewhere is the owner's to name, and `server_file` is what the account rule goes by.
+    const auto write = [&](const char* name, const std::string& text) { std::ofstream(dir / name) << text, mode(dir / name, 0644); };
+    const auto site = [&](const std::string& name) {
+        return "[[site]]\nserver_name = [\"" + name + "\"]\nlisten = [\"127.0.0.1:18731\"]\nroot = \"" + (dir / "www").string() + "\"\naccess_log = \"" + (dir / (name + ".log")).string() + "\"\n";
+    };
+    const auto load = [&](const std::string& include, const std::string& user = "user = \"agensio\"\n", const FileText* replace = nullptr) {
+        write("agensio.toml", "include = [" + include + "]\n[server]\nworkers = 1\n" + user + "[log]\naccess = \"" + (dir / "access.log").string() + "\"\n" + site("main.test"));
+        return load_config(dir / "agensio.toml", nullptr, false, replace);
+    };
+    const auto whose = [&](const Config& c) {  // each site and the file of it that is not the owner's word; then what is set aside
+        std::string out;
+        for (const SiteConfig& s : c.sites) out += s.server_names.front() + (s.server_file.empty() ? "" : "=" + fs::path(s.server_file).lexically_relative(dir).string()) + " ";
+        for (const auto& h : c.held_back) out += "!" + fs::path(h.file).lexically_relative(dir).string() + (h.error.find("names its access log in") == std::string::npos ? "? " : " ");
+        return out;
+    };
+    write("root.d/a.toml", site("a.test"));
+    write("shared/b.toml", site("b.test"));
+    CHECK(whose(load("\"root.d/*.toml\", \"shared/*.toml\"")) == "main.test a.test !shared/b.toml ");
+    CHECK(whose(load("\"link/*.toml\"")) == "main.test a.test " && whose(load("\"shared/link/*.toml\"")) == "main.test !shared/link/a.toml " && whose(load("\"far/*.toml\"")) == "main.test !far/a.toml ");
+    CHECK(whose(load("\"root.d/*.toml\", \"shared/*.toml\"", "")) == "main.test a.test b.test ");  // no server.user: no boundary
+    mode(dir / "root.d" / "a.toml", 0664);
+    CHECK(whose(load("\"root.d/*.toml\"")) == "main.test !root.d/a.toml ");
+    mode(dir / "root.d" / "a.toml", 0644);
+    fs::create_symlink("../a.toml", dir / "root.d" / "in" / "l.toml");  // a file's link is nobody's word
+    CHECK(whose(load("\"root.d/in/*.toml\"")) == "main.test !root.d/in/l.toml ");
+    const FileText text{dir / "root.d" / "a.toml", site("a.test")};  // what the control plane is about to write is the server's
+    CHECK(whose(load("\"root.d/*.toml\"", "user = \"agensio\"\n", &text)) == "main.test !root.d/a.toml ");
+    // Root additions add locations to a site: from such a folder they make its account the rule's to judge, the main file's
+    // too, and its log stays its own file's to name.
+    const std::string more = "[[location]]\npath = \"/x/\"\nalias = \"" + (dir / "www").string() + "\"\n";
+    write("shared/b.toml", "site = \"a.test\"\n" + more);
+    CHECK(whose(load("\"root.d/*.toml\", \"shared/*.toml\"")) == "main.test a.test=shared/b.toml ");
+    write("shared/b.toml", "site = \"main.test\"\n" + more);
+    CHECK(whose(load("\"shared/*.toml\"")) == "main.test=shared/b.toml ");
+    write("root.d/a.toml", "site = \"main.test\"\n" + more);
+    CHECK(whose(load("\"root.d/*.toml\"")) == "main.test ");
     fs::remove_all(dir);
 }
 
@@ -25872,6 +25945,7 @@ int main() {
     test_protection();
     test_access_log_privacy();
     test_log_placement();
+    test_whose_file();
     test_acked_bytes();
     test_temporary_files();
     test_files_never_wait();
