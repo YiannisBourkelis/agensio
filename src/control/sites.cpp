@@ -2350,6 +2350,17 @@ std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool pri
             out.push_back({"missing_group", "the group " + spec.group + " does not exist",
                            "groupadd " + spec.group + " && usermod -g " + spec.group + " " + spec.user, true, json::Value()});
     }
+    // An account its PHP may not run as from the file this writes, the server's whoever's the one there now is: the reload
+    // would set the site aside (0.1.0-alpha.176).
+    if (unsigned g = 0; have_user && (spec.group.empty() || facts.group(spec.group, g)) && php_app(spec.app) && spec.php_socket.empty() &&
+                        !cfg.user.empty() && starts_as_root(cfg, facts)) {
+        SiteConfig site;
+        site.user = spec.user;
+        site.group = spec.group;
+        site.source = site_file(cfg, spec.domain).string();
+        if (std::string refusal = account_problem(cfg, site, facts, "PHP"); !refusal.empty())
+            out.push_back({"account_not_for_sites", std::move(refusal), "", true, json::Value()});
+    }
     std::error_code ec;
     if (!spec.root.empty()) {
         const std::string owner = spec.user.empty() ? (cfg.user.empty() ? "root" : cfg.user) : spec.user;

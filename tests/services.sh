@@ -159,6 +159,16 @@ check "a unit root wrote is root's own: the dry run says so, the install is refu
 check "start with no unit of agensio's in place: refused, its dry run too, which says no call would do it" "409 no 409 yes" \
   "$(service sv2.test start ',"dry_run":true') $(j '"yes" if "hint" in d else "no"') $(service sv2.test start) $(j '"yes" if "units is installed" in d.get("error", "") else d')"
 
+# Whose account and group a unit has (security row 83): the site's file is the server's account's to write, the unit root's.
+F=$T/sites.d/sv1.test.toml; cp -p $F $T/sv1.keep; su -s /bin/sh agensio -c "sed -i 's/^user = \"s1\"/&\ngroup = \"disk\"/' $F"
+check "a group that is not the account's, in a file of the server's account: no unit is installed with it" "409 yes no" \
+  "$(service sv1.test install) $(j '"yes" if "its application would run as s1, which is not in group" in d.get("error", "") else d') $(grep -q '^Group=disk' /etc/systemd/system/agensio-app-s1.service && echo yes || echo no)"
+su -s /bin/sh agensio -c "sed -i 's/^group = \"disk\"/group = \"docker\"/' $F"; getent group docker > /dev/null && echo "FAIL this image has the group docker"
+check "nor with a group that does not exist yet: the unit would have it on the day somebody makes it" "409 yes no" \
+  "$(service sv1.test install) $(j '"yes" if "which is not in group" in d.get("error", "") else d') $(grep -q '^Group=docker' /etc/systemd/system/agensio-app-s1.service && echo yes || echo no)"
+check "stopping what is installed still works" "200" "$(service sv1.test stop)"
+cp -p $T/sv1.keep $F; service sv1.test start > /dev/null
+
 # Deleted with its files: its units are stopped and removed first.
 ctl site-delete sv1.test --files --yes --reason svc > $T/out; RC=$?
 check "site-delete --files: the units stopped and removed, then the files into the trash" "0 yes no no no" "$RC $(j '"yes" if any("units were stopped and removed" in x for x in d.get("done", [])) else d') $([ -e /etc/systemd/system/agensio-app-s1.service ] && echo yes || echo no) $([ -e /etc/systemd/system/agensio-schedule-sv1.test.timer ] && echo yes || echo no) $(systemctl is-active -q agensio-queue-s1.service && echo yes || echo no)"

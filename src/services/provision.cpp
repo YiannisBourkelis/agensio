@@ -1427,6 +1427,10 @@ json::Value service_op(const json::Value& req, const Config& cfg) {
     // Nor a unit for server.user under another name of its uid (service_unit refuses the name itself; 0.1.0-alpha.156).
     if (const struct passwd* pw = site->user.empty() ? nullptr : ::getpwnam(site->user.c_str()); pw && is_server_account(fresh, site->user, pw->pw_uid))
         return fail("user " + server_user_refusal(site->user, fresh.user));
+    // Nor a unit for an account or a group that the site's file may not name (0.1.0-alpha.176). What is installed can still
+    // be started and stopped: root wrote it.
+    if (const std::string why = action == "install" ? account_refusal(fresh, *site, system_facts(), "application") : std::string(); !why.empty())
+        return fail("site " + key + ": " + why);
     const json::Value render = control::service_unit(*site, fresh);
     const std::vector<control::RenderedUnit> units = control::rendered_units(render);
     if (units.empty()) return fail(render.get("error").empty() ? "site " + key + " has no unit agensio renders" : std::string(render.get("error")));

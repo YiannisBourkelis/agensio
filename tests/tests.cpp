@@ -6923,6 +6923,23 @@ static void test_cgi_scripts() {
     CHECK(refused(theirs, "web1, which has a login shell: ") && hosting_errors(own, facts).empty());
     theirs.owner_files.insert(theirs.sites[0].source);
     CHECK(hosting_errors(theirs, facts).empty());
+    // PHP the same: root writes the pool from the file (0.1.0-alpha.176). A static site's account runs nothing, and a pool
+    // of the administrator's own (a socket in the site's php table) is not agensio's to write.
+    auto php = [&](const std::string& site) {
+        std::ofstream(dir / "p.toml") << "[server]\nworkers = 1\nuser = \"agensio\"\nphp_version = \"8.4\"\n[log]\naccess = \"off\"\n[[site]]\nserver_name = [\"old.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"web\"\n" + site;
+        Config c = load_config(dir / "p.toml");
+        c.sites[0].source = (dir / "sites.d" / "x.toml").string();
+        return c;
+    };
+    const Config page = php("app = \"php\"\nuser = \"web1\"\n"), page_disk = php("app = \"php\"\nuser = \"web1\"\ngroup = \"disk\"\n");
+    CHECK(refused(page, "site old.test: its PHP would run as web1, which has a login shell: in a file that the server's own account can change ("));
+    CHECK(hosting_errors(page, facts)[0].account);  // `agensio pools` by hand stops at it too
+    home = "/var/www/web1", shell = "/usr/sbin/nologin";
+    CHECK(refused(page, ("web1, which has another home than " + page.state_dir + "/web1 (if it was made for this site, as root: ").c_str()) && refused(page, ("usermod -d " + page.state_dir + "/web1 web1").c_str()));
+    CHECK(hosting_errors(php("app = \"static\"\nuser = \"web1\"\n"), facts).empty());
+    CHECK(hosting_errors(php("app = \"php\"\nuser = \"web1\"\nphp = { socket = \"127.0.0.1:9000\" }\n"), facts).empty());
+    home = page.state_dir + "/web1";
+    CHECK(hosting_errors(page, facts).empty() && refused(page_disk, "its PHP would run as web1, which is not in group 'disk': "));
     CHECK(starts_as_root(own, facts) && cgi_account_notice(own, facts).empty());
     // Started by an ordinary account every script has that account, which is said and not refused; its `-t` of a server
     // that will start as root (server.user is another account) judges as that one.
@@ -7072,10 +7089,10 @@ static void test_hosting_rules() {
     {
         const auto errs = hosting_errors(cfg, facts);
         CHECK(std::count_if(errs.begin(), errs.end(), [](const HostingError& e) {
-                  return e.message.find("the account the server runs as") != std::string::npos && e.sites == std::vector<std::size_t>{0} && e.server_account;
+                  return e.message.find("the account the server runs as") != std::string::npos && e.sites == std::vector<std::size_t>{0} && e.account;
               }) == 1);
-        // The one rule `agensio pools` applies too (the others concern what it writes).
-        CHECK(std::count_if(errs.begin(), errs.end(), [](const HostingError& e) { return e.server_account; }) == 1);
+        // A rule `agensio pools` applies too (the others concern what it writes).
+        CHECK(std::count_if(errs.begin(), errs.end(), [](const HostingError& e) { return e.account; }) == 1);
     }
     cfg.sites[0].user = "agalias";
     CHECK(count_with("site shop: user 'agalias' has the uid of server.user (agensio), the account the server runs as; a site needs one of its own") == 1);

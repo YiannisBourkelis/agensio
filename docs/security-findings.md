@@ -24,12 +24,12 @@ protections of the control plane, row by row. Details of each entry here are in 
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 10 | A value is checked where it is written into another format: a request, a log line, a configuration file |
-| L | Root led by what an account can change | 7 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account |
+| L | Root led by what an account can change | 8 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root runs by a site's file is judged by whose file it is |
 | M | The control plane does more than was agreed | 12 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
 | N | What is the server's alone, open to others | 3 | An option that lets a socket share its port is off while the socket serves; who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors; and what a site runs never has the server's account (RFC 3875 9.5) |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-134 in all.
+135 in all.
 
 ## What they have in common
 
@@ -83,7 +83,7 @@ A dash in the lists below means the changelog does not say.
 | I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
 | K | `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
-| L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh` | |
+| L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh`, `tests/cgi-user.sh` and `tests/services.sh` (whose account a site file may name) | |
 | M | `tests/control.sh`, `tests/files.sh`, `tests/control-spellings.py` | |
 | N | `tests/h3-quick-reloads.py`, `tests/control.sh` | |
 | O | `tests/upgrade-protocols.py`, row refused of `tests/answer-at-once.py`, the `Status:` rows of `tests/integration.sh` | an application's own protocol inside a tunnel: agensio does not read it |
@@ -284,6 +284,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | L5 | alpha.156 | A site without an account ran its tasks as the server's | test server |
 | L6 | alpha.174 | Somebody who already had the server's own account could become root: at a start, root changed the owner of what a link in that account's folders named, or wrote through it | while working |
 | L7 | alpha.174 | A start gave the folder of the control socket to the server's account, the system's `/run` too when the socket was put directly in it | while working |
+| L8 | alpha.176 | Somebody who already had the server's own account could become as good as root: root wrote a site's PHP pool, and installed its application's unit, with the account and group that the site's file named, a person's or the group of the disks too (CWE-269) | reading: N3's fix, by a second reader |
 
 ### M. The control plane does more than was agreed
 

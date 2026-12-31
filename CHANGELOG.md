@@ -74,6 +74,21 @@
   only an account made for sites (a nologin shell, its home below agensio's state folder); a file of root's names any
   account but root. A server started by an ordinary account goes on running scripts as that account, and says so. No other
   request goes through changed code. Nothing else to configure.
+- **Security: a site file that agensio can change names only an account made for sites.** Where agensio is started as root,
+  root makes a site's PHP pool from the `user` and `group` in its site file, and installs its application's service from
+  them. The folder of these files, `sites.d`, belongs to agensio's own account, so that the control plane can write there.
+  Somebody who had already taken over agensio itself could have named a person's account there, or a group like `docker`,
+  and would have been as good as root. No visitor and no site could do it. Now such a file names an account made for sites, with a
+  nologin shell and its home below agensio's state folder, and a group of that account, as CGI sites do (the entry
+  above); a file of root's names any account. `agensio ctl site-create` has always made such accounts. **Before updating,
+  look at yours**:
+  `grep -rhoP '^\s*user\s*=\s*[\x22\x27]\K[^\x22\x27]+' /etc/agensio/sites.d | sort -u | xargs -n1 getent passwd`. A PHP site
+  whose account has another home than `/var/lib/agensio/NAME`, or a login shell, is not served after the update; the others
+  are, and `agensio -t` says why. Another home is put right as root with `usermod -d /var/lib/agensio/NAME NAME`, which
+  changes the account's entry in `/etc/passwd` and moves no file. For an account somebody logs in with, give the site one of
+  its own, or put the site into the main file. A static site may keep any account. A dry run of `site-create` and
+  `site-update` says it too (`account_not_for_sites`). No RFC speaks of it. No request goes through changed code, and a reload of 2,000 PHP sites
+  takes as long as before (`bench/results/accounts-20261231-131536.md`).
 - **A CGI script's answer ends when the script does.** One that left a job in the background kept its visitor waiting until that
   job had ended, or until the 504 after `read_timeout`. Now the visitor has the answer at once and the job goes on. And a
   timeout, a visitor who leaves and a stop of the server end everything the script had started, before the script alone (RFC

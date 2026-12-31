@@ -199,6 +199,7 @@ scripts/asan-root-check.sh                 # by hand, not part of the release ch
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
+bench/php/accounts.sh BASE_BINARY          # `-t`, a start and a reload of 2,000 PHP sites with an account each (root in the devbox, a minute and a half)
 build/agensio_bench_regex                  # the redirect and refuse matchers beside the same rules as regular expressions (lib/linre); --rewrite: the rewrite rules' tables alone
 lib/linre/tests/diff.sh BUILD_DIR          # lib/linre against RE2 on every core, in agensio-devbox:regex (bench/docker/Dockerfile.devbox-regex)
 docker build -t agensio-devbox:apps -f bench/docker/Dockerfile.devbox-apps bench/docker   # for tests/wordpress-multisite.sh, prestashop-install.sh, magento-install.sh (MariaDB, Composer)
@@ -2228,7 +2229,11 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    (CVE-2021-21703) and suEXEC (CVE-2007-1741) was root trusting what a lesser account could write. Second rule, found by
    an independent reading of this very change: `sites.d` is the server's account's to write, so what root does by a site
    file asks whose file it is (`Config::owner_files`, judged on the descriptor the text is read from): one that is not
-   root's names only an account made for sites, with that account's groups (`not_a_site_account`). `tests/cgi-user.sh`.
+   root's names only an account made for sites, with that account's groups. One function says it, `account_refusal`, for
+   CGI scripts, PHP pools (`hosting_errors`) and units (the helper's `service_op`), and `account_problem` for a file about to be written (`control::preflight`); a static site
+   runs nothing as its account and is left alone (L8 of the findings). It is judged at a load and costs none:
+   `login` of `system_facts` answers from the record `user` has just read (`bench/php/accounts.sh`, 2,000 sites).
+   `tests/cgi-user.sh`, `tests/provision.sh`, `tests/services.sh`.
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

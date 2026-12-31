@@ -134,7 +134,7 @@ it sends eleven requests that are none, and the root process goes on. The kernel
 sockets, accept, copy and wait, and the kernel's own calls.
 
 **A taken-over `agensio` process** can have a program run as the account of a site, as it can through a site's PHP
-pool: the server is what asks for the scripts. It cannot have one run as root, nor as a person's account or with
+pool, which has the same rule about accounts since the same version: the server is what asks for the scripts. It cannot have one run as root, nor as a person's account or with
 the group of the disks, which would be as good as root: it can write a site file, and that is what the last rule of
 section 4 is for. An independent reading of the code found that rule missing, before release.
 

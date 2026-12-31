@@ -81,6 +81,15 @@ ServerAccount server_account(const Config& cfg, const HostFacts& facts);
 // What keeps an account from being one made for sites, by agensio or by hand: a shell that opens no session and
 // <state_dir>/NAME as its home. "" for one that is: "has a login shell" and the like for a person's or a service's.
 std::string not_a_site_account(const Config& cfg, const std::string& name, const std::string& home, const std::string& shell);
+// Why the site's file may not give it its `user` and `group`, `what` ("PHP", "application") being what root would run as
+// them; "" when it may. sites.d is the server's to write, so a server that was taken over could name any account there, a
+// person's or one with the group of the disks, and be as good as root. A file that is not root's (Config::owner_files)
+// names an account made for sites, with a group that account is in; one of root's names what root likes. Asked wherever
+// root runs something by a site file: its PHP pool and its CGI scripts (hosting_errors), its units (the helper).
+std::string account_refusal(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what);
+// The same whoever's the file is now: for one the server is about to write (control::preflight). An account or a group that
+// does not exist is no better than a foreign one: a unit written with it would wait for the day somebody makes it.
+std::string account_problem(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what);
 
 // Whether a server of this configuration changes accounts, so that a site's CGI scripts run as its `user`: this process
 // started as root, or an ordinary account looks at the configuration of a server that does (`-t`: server.user is another).
@@ -112,9 +121,10 @@ struct HostingError {
     // gave; "" for every other rule. isolate_hosting sets no site aside for it (2026-10-22).
     std::string credential;
     FileFacts facts;
-    // A site whose user is server.user (rule 1, 0.1.0-alpha.156): the one rule `agensio pools` applies too, since no pool
-    // it writes could fix it and the pool would run the site's PHP as the server's own account.
-    bool server_account = false;
+    // The site's account is one its code may not run as: server.user (rule 1, 0.1.0-alpha.156), or one its file may not name
+    // (account_refusal, 0.1.0-alpha.176). `agensio pools` applies these rules too: no pool it writes could fix them, and the
+    // pool would run the site's PHP as that account.
+    bool account = false;
 };
 std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& facts);
 // The hosting rules applied the way site files load (docs/design-site-operations.md 26, step

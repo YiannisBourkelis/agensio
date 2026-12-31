@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -146,18 +147,21 @@ HostFacts system_facts() {
     };
     // The account database through accounts.hpp, each answer a copy of its own: these run on worker 0
     // and on the control plane's threads at once (the memory-safety review of 2026-11-19, M17).
-    f.user = [](const std::string& name, unsigned& uid, unsigned& gid) {
-        const auto u = accounts::user_named(name);
-        if (!u) return false;
-        uid = u->uid;
-        gid = u->gid;
+    // `login` answers from the record `user` read last when it is the same account's: the rules ask one after the other
+    // for every site, and /etc/passwd is read from its start for each question.
+    const auto last = std::make_shared<std::optional<accounts::User>>();
+    f.user = [last](const std::string& name, unsigned& uid, unsigned& gid) {
+        *last = accounts::user_named(name);
+        if (!*last) return false;
+        uid = (*last)->uid;
+        gid = (*last)->gid;
         return true;
     };
-    f.login = [](const std::string& name, std::string& home, std::string& shell) {
-        auto u = accounts::user_named(name);
-        if (!u) return false;
-        home = std::move(u->home);
-        shell = std::move(u->shell);
+    f.login = [last](const std::string& name, std::string& home, std::string& shell) {
+        if (!*last || (*last)->name != name) *last = accounts::user_named(name);
+        if (!*last) return false;
+        home = (*last)->home;
+        shell = (*last)->shell;
         return true;
     };
     f.group = [](const std::string& name, unsigned& gid) {
@@ -192,6 +196,31 @@ std::string not_a_site_account(const Config& cfg, const std::string& name, const
     if (!shell.ends_with("/nologin") && !shell.ends_with("/false")) return "has a login shell";
     const std::string expected = cfg.state_dir + "/" + name;
     return home == expected ? std::string() : "has another home than " + expected;
+}
+
+std::string account_refusal(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what) {
+    if (site.source.empty() || site.source == cfg.config_path.string() || cfg.owner_files.contains(site.source)) return {};
+    return account_problem(cfg, site, facts, what);
+}
+
+std::string account_problem(const Config& cfg, const SiteConfig& site, const HostFacts& facts, std::string_view what) {
+    std::string home, shell, why;
+    unsigned uid = 0, own = 0, gid = 0;
+    if (site.user.empty() || !facts.login) return {};
+    if (!facts.login(site.user, home, shell)) {
+        why = "does not exist";
+    } else if (why = not_a_site_account(cfg, site.user, home, shell); !why.empty()) {
+        if (!why.starts_with("has a login"))
+            why += " (if it was made for this site, as root: usermod -d " + cfg.state_dir + "/" + site.user + " " + site.user + ")";
+    } else if (!site.group.empty() && facts.user(site.user, uid, own)) {
+        const bool there = facts.group(site.group, gid);
+        const auto in = there && gid != own ? facts.groups(site.user, own) : std::vector<unsigned>{own};
+        if (!there || std::find(in.begin(), in.end(), gid) == in.end()) why = "is not in group '" + site.group + "'";
+    }
+    if (why.empty()) return {};
+    return "its " + std::string(what) + " would run as " + site.user + ", which " + why + ": in a file that the server's own account can change (" +
+           site.source + ") a site has an account made for sites, with a nologin shell and " + cfg.state_dir +
+           "/NAME as its home, and that account's groups; another one only in a file that root alone can change";
 }
 
 bool starts_as_root(const Config& cfg, const HostFacts& facts) {
@@ -352,18 +381,10 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
                 "): give the site an account of its own");
             continue;
         }
-        // sites.d is the server's to write. A file of its own may give a site an account made for sites, with that
-        // account's groups, and no other: a server process that was taken over would choose a person's, or the group of the
-        // disks, and be root with it.
-        if (site.cgi_locations && scripts_change && facts.login && site.source != cfg.config_path.string() && !cfg.owner_files.contains(site.source)) {
-            std::string home, shell, why;
-            if (facts.login(site.user, home, shell)) why = not_a_site_account(cfg, site.user, home, shell);
-            if (const auto in = facts.groups(site.user, primary); why.empty() && std::find(in.begin(), in.end(), sf.gid) == in.end())
-                why = "is not in group '" + site.group + "'";
-            if (!why.empty()) {
-                add(sf.name + ": its CGI scripts would run as " + site.user + ", which " + why + ": in a file that the server's own account can change (" +
-                    site.source + ") a site has an account made for sites, with a nologin shell and " + cfg.state_dir +
-                    "/NAME as its home, and that account's groups; another one only in a file that root alone can change");
+        // Where root runs the site's code as that account; a static site's account runs nothing.
+        if (scripts_change && (site.cgi_locations || site.pool.generated)) {
+            if (const std::string why = account_refusal(cfg, site, facts, site.pool.generated ? "PHP" : "CGI scripts"); !why.empty()) {
+                errors.push_back({sf.name + ": " + why, scope, {}, {}, true});
                 continue;
             }
         }

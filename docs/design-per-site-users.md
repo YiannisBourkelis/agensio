@@ -131,6 +131,10 @@ For every site with `user`:
 
 1. The user and group exist, and the user is not `server.user` (by name or by uid): the
    site's PHP would run as the server's own account (0.1.0-alpha.156, the alpha.155 trial).
+   In a site file that the server's own account can change, as the control plane's are, the user is
+   one made for sites (nologin, home `<state_dir>/NAME`) and the group one of its own
+   (0.1.0-alpha.176): root writes the pool from that file, so a taken-over server could have had
+   PHP run as a person or with the group of the disks. A file of root's names any account.
 2. The site root and everything `open_basedir` names are owned by the site user or
    root, and are not writable by other users (no group or world write bits unless the
    group is the site's own group). The root itself (and the project above a Laravel

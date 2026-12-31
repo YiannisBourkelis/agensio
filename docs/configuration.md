@@ -2772,6 +2772,9 @@ mode, and what was expected (what a refusal does follows the list):
 - the root, an `open_basedir` entry or the folder of a CGI location is not owned by the user (or
   root), or is writable by other users;
 - `user` or `group` is root's on a site with a CGI location (0.1.0-alpha.176; section 13);
+- the site's file is one that the server's own account can change, and its `user` was not made for sites or `group` is
+  not a group of that account's (0.1.0-alpha.176; "Whose account a site file may name" below). Only where root runs
+  something as that account, a PHP pool or CGI scripts: a static site and one that only proxies are left alone;
 - the root (or the project above a Laravel `public/`) cannot be read by the server's
   account: the fix it prints is `chown <user>:<server group> ROOT && chmod 2750 ROOT`,
   the layout `site-create` prescribes;
@@ -2791,6 +2794,24 @@ mode, and what was expected (what a refusal does follows the list):
 
 Sites without `user` are not checked, so a single-tenant machine changes nothing, but for one rule: on
 a server started as root a site with a CGI location needs a `user`, the account its scripts run as (section 13).
+
+**Whose account a site file may name** (0.1.0-alpha.176, on a server started as root). `sites.d` belongs to the server's
+own account, so that the control plane can write there, and root makes a site's PHP pool, starts its CGI scripts and
+installs its application's unit from what such a file says. So a server that somebody had taken over could name a
+person's account there, or a group such as `disk` or `docker`, and be as good as root. The rule is by whose file it is:
+
+| the site is in | `user` may be | `group` may be |
+|---|---|---|
+| the main file, or a file of the main file's owner (root) that nobody else can change | any account but the server's own, and for CGI scripts root | any group, for CGI scripts but root's |
+| any other file: what the control plane writes, and one in `sites.d` that is not root's | an account made for sites: a nologin shell, and `<state_dir>/NAME` as its home | a group of that account's |
+
+`agensio ctl site-create` makes such accounts, and so does the `useradd` line it gives. An account made by hand with another
+home becomes one with a line as root, which changes its entry in `/etc/passwd` and moves no file:
+`usermod -d /var/lib/agensio/web35 web35`. Then a reload. An account somebody logs in with (SFTP with a shell, say) stays as
+it is: the site gets an account of its own, or stands in the main file. `agensio -t`, health (`hosting_rule`) and the
+answers of `site-create` and `site-update`, a dry run's too (`account_not_for_sites`), name the account and the reason. A
+`site-update` writes the site's file again as the server's own, so it judges that one, also when root has taken the
+file over.
 
 A site file under `sites.d/` whose site breaks a rule is set aside like a file with an error
 (section 12c), and the other sites load: `agensio -t` warns (`--strict` fails), health reports
@@ -3499,10 +3520,8 @@ the control socket and every site. Since then, on a server started as root:
 - a site with a CGI location and no `user` is refused, with the line to write; so are a `user` or `group` that is
   root's, and a folder of scripts that another account owns or may write in (the hosting rules of section 11: the site's
   file is set aside and the other sites go on, in the main file the start is refused);
-- a site file that the server's own account can change (section 8c: what the control plane writes, and any file in
-  `sites.d` that is not root's) names only an account made for sites, with a nologin shell and `<state_dir>/NAME` as its
-  home, as `agensio ctl site-create` makes them, and a `group` of that account. A file that root alone can change names
-  any account but root's;
+- a site file that the server's own account can change names only an account made for sites, as for PHP (section 11,
+  "Whose account a site file may name"). A file that root alone can change names any account but root's;
 - the scripts are started by a small process of root's, `agensio cgi-starter`, which runs only while a site has a CGI
   location. It reads nothing that a visitor or a site sends; `docs/design-cgi.md` says how it works and why. A script it
   could not start is a `502` whose log line has the system's reason (`Permission denied`: the file has no execute bit). If
@@ -4544,7 +4563,7 @@ with `--out FILE`, never with `>` (section 18).
 | `reload` | operator | the same as `agensio reload`: validate the file on disk, bind, switch; 409 with the reason when refused, nothing changed then |
 | `logs-reopen` | operator | reopen every log file (what `SIGUSR1` does) |
 | `site-create` | admin | writes `sites.d/<domain>.toml`, validates, reloads. Fields: `domain`, `aliases`, `https` (`auto`, `none`, or `{cert, key}`), `redirect_http` (default true: plain HTTP redirects; false is `http = "serve"`, refused with `hsts`), `hsts`, `canonical` (the domain or an alias the other names redirect to; `""` clears it), `redirects` (path redirects, section 14b: a list of `{from, to, status, match, remainder, query, cache}`, sent whole), `user` (an account name; `no_user: true` or JSON `null` for none; the words null, none, nil and system accounts are refused, never turned into commands), `group`, `app`, or `from_preset` in its place (the site's own copy of the wordpress, laravel, drupal or grav preset, below), `root`, `upstream`, `project` (app = django or wagtail: the project's Python package), `php_socket`, `php_children`, `php_version`, `listen_plain`, `listen_tls`, `rules` (an application's own server guidelines as bounded rules, below). Until `https`, `root` (or `upstream`), `app`, `user` and, for a Django site, `project` are decided it answers 422 with the open questions and a suggestion each (a user name from the domain, the app the files under root suggest); when the account or the root directory does not exist it answers 409 with the commands to run as root and waits for the same command again. A new site is HTTPS-only, one block for both schemes: its plain port redirects (the site's `http`). |
-| `site-create` answers | | 422 with `needs` while decisions are open; 409 `prerequisites missing` with `problems` (every one at once, each with a `code`, a `detail` and its `run_as_root` command: `missing_account`, `missing_group`, `root_missing`, `root_unreadable`, `certificate_missing`, `certificate_not_loaded`: with your own `cert` and `key`, a file that is no certificate, another certificate's key or one the server's account cannot read, with root's lines for the last; since 0.1.0-alpha.167 a dry run says it, before it answered `ok`) plus the flat `run_as_root` list; 409 `listen_unbound` when the site would take an address below 1024 the server does not hold (the main file's `listen_tls` and `listen_plain` with a restart, or a port above 1023, under `run_as_root`; before 0.1.0-alpha.120 a 202 promised a restart the reload could not keep); 201 with `next_steps` (separate commands: `agensio pools`, then the php-fpm reload) and `warnings` (among them a certificate of yours that leaves out a name of the site or has expired). `dry_run: true` runs every check and returns the file that would be written without writing or reloading |
+| `site-create` answers | | 422 with `needs` while decisions are open; 409 `prerequisites missing` with `problems` (every one at once, each with a `code`, a `detail` and its `run_as_root` command: `missing_account`, `missing_group`, `account_not_for_sites`: the PHP of this site may not run as that account (section 11), `root_missing`, `root_unreadable`, `certificate_missing`, `certificate_not_loaded`: with your own `cert` and `key`, a file that is no certificate, another certificate's key or one the server's account cannot read, with root's lines for the last; since 0.1.0-alpha.167 a dry run says it, before it answered `ok`) plus the flat `run_as_root` list; 409 `listen_unbound` when the site would take an address below 1024 the server does not hold (the main file's `listen_tls` and `listen_plain` with a restart, or a port above 1023, under `run_as_root`; before 0.1.0-alpha.120 a 202 promised a restart the reload could not keep); 201 with `next_steps` (separate commands: `agensio pools`, then the php-fpm reload) and `warnings` (among them a certificate of yours that leaves out a name of the site or has expired). `dry_run: true` runs every check and returns the file that would be written without writing or reloading |
 | `site-update NAME` | admin | the same fields but `domain` on a site `site-create` wrote (the file carries its spec on its first line); a site keeps the name it was made with, and another name is `aliases` and `canonical`, or a new site; a hand-written file is refused with 409, edit it yourself. It writes the file in this version's form whatever fields it is given, none included, also when the file was set aside (a form an earlier version wrote that this one refuses); a hand-written file set aside is refused with 409, naming the file and the loader's error. `settings = {key: value}` (CLI `--set KEY=VALUE`, repeatable) sets the per-site limits: `max_body_size` (any site), and for a PHP site with its own user (a generated pool) `memory_limit`, `max_execution_time`, `max_input_time`, `children`, `pm`, `max_requests`. Each value is checked against `[control] site_limits` and refused above it naming the key, the value and the ceiling; a key outside that list (`extra`, `open_basedir`, any ini name) is refused as unknown, whatever it is. The answer's `done` lists what was written and reloaded: the site file and agensio, and the php-fpm pool and php-fpm when a pool key changed (a php-fpm reload briefly affects every PHP site unless `process_control_timeout` is set) |
 | `site-disable NAME`, `site-enable NAME` | admin | renames the file to `.disabled` and back, reloads |
 | `site-delete NAME [--files]` | admin | removes the file (a `.bak` stays) and sets the site's root additions file aside the same way (`<domain>.root.toml.bak`, still root's; `root_additions_set_aside` in the answer), reloads; never touches the root or the account. With `--files` (`files: true`) everything of the site goes into root's trash first (below): its directory, the account's state directory (or the site's virtualenv when another site shares the account), its access log with its rotations, its environment file, and the site file's text into the entry's manifest; refused while the site's service runs (with the `systemctl` lines for root) or when the directory is not below `sites_root`; a reload that fails afterwards puts everything back. The account is kept |
