@@ -62,6 +62,7 @@
 #include "control/sites.hpp"
 #include "services/provision.hpp"
 #include "services/archive.hpp"
+#include "services/cgi_starter.hpp"
 #include "services/fetch.hpp"
 #include "services/install.hpp"
 #include "services/json.hpp"
@@ -6823,6 +6824,116 @@ static void test_appenv() {
         CHECK(later.find("C was readable by others") != std::string::npos && later.find("\"warn\"") != std::string::npos);
     }
 #endif
+    fs::remove_all(dir);
+}
+
+// CGI scripts as their site's account (docs/design-cgi.md): what a script is asked for with, and who may have one.
+static void test_cgi_scripts() {
+    namespace fs = std::filesystem;
+    // The text between the worker and the process that becomes the script.
+    std::string wire;
+    cgi::encode_script(wire, "/srv/a", {"/bin/sh", "/srv/a/x.cgi"}, {"A=1", "B=", std::string("C=2\0D=3", 7)});
+    std::uint32_t size = 0;
+    std::memcpy(&size, wire.data(), cgi::kScriptHead);
+    CHECK(size == wire.size() - cgi::kScriptHead);
+    std::string text = wire.substr(cgi::kScriptHead);
+    cgi::Script sc;
+    CHECK(cgi::parse_script(text, sc) && std::string(sc.cwd) == "/srv/a" && sc.argv.size() == 3 && std::string(sc.argv[1]) == "/srv/a/x.cgi" && !sc.argv[2]);
+    CHECK(sc.env.size() == 4 && std::string(sc.env[1]) == "B=" && std::string(sc.env[2]) == "C=2" && !sc.env[3]);  // a NUL ends a value, never starts another
+    // Cut anywhere it is refused or ends inside itself: every pointer into it, every list ended (the sanitizer build reads them).
+    for (std::size_t n = 0; n <= text.size(); ++n) {
+        std::string cut = text.substr(0, n);
+        cgi::Script part;
+        if (!cgi::parse_script(cut, part)) continue;
+        std::size_t read = std::strlen(part.cwd) + 1;
+        for (const char* a : part.argv) read += (a ? std::strlen(a) : 0) + 1;
+        for (const char* e : part.env) read += e ? std::strlen(e) + 1 : 0;
+        CHECK(read == n && !part.argv.back() && !part.env.back());
+    }
+    for (const std::string& bad : {std::string(), std::string("x"), std::string("\0", 1), std::string("\0\0", 2), std::string("/\0\0", 3), std::string("/\0/bin/x\0", 9)}) {
+        std::string t = bad;
+        cgi::Script none;
+        CHECK(!cgi::parse_script(t, none));
+    }
+
+    const fs::path dir = fs::temp_directory_path() / ("agensio-cgi-unit-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "web");
+    fs::create_directories(dir / "cgi");
+    auto load = [&](const std::string& server, const std::string& site, const char* name = "c.toml") {
+        std::ofstream(dir / name) << "[server]\nworkers = 1\n" + server + "[log]\naccess = \"off\"\n[[site]]\nserver_name = [\"old.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"web\"\n" + site +
+                                         "[[site.location]]\npath = \"/cgi-bin/\"\nalias = \"" + (dir / "cgi").string() + "\"\ncgi = {}\n";
+        return load_config(dir / name);
+    };
+    const Config own = load("user = \"agensio\"\n", "user = \"web1\"\n");
+    const Config with_group = load("user = \"agensio\"\n", "user = \"web1\"\ngroup = \"team\"\n");
+    const Config nobody = load("user = \"agensio\"\n", "");
+    CHECK(cgi::socket_name(own.sites[0]) == "web1.sock" && cgi::socket_name(with_group.sites[0]) == "web1.team.sock" && cgi::socket_name(nobody.sites[0]) == "@server.sock");
+    CHECK(!cgi::adds_account(own, own) && cgi::adds_account(own, with_group) && cgi::adds_account(Config{}, own) && !cgi::adds_account(own, Config{}));
+
+    // Who may have one: a server that becomes another account gives each script its site's, never its own, never root.
+    HostFacts facts;
+    facts.started_as = 0;
+    facts.user = [](const std::string& n, unsigned& uid, unsigned& gid) {
+        for (const auto& [name, id] : std::map<std::string, unsigned>{{"agensio", 33}, {"web1", 1001}, {"root", 0}, {"toor", 0}})
+            if (n == name) { uid = gid = id; return true; }
+        return false;
+    };
+    facts.user_name = [](unsigned uid) { return uid == 1005 ? std::string("anna") : std::string(); };
+    facts.group_name = [](unsigned) { return std::string("agensio"); };
+    facts.group = [](const std::string& n, unsigned& gid) { gid = n == "agensio" ? 33 : n == "team" ? 1050 : 0; return n != "none"; };
+    std::map<std::string, FileFacts> files;
+    facts.stat = [&](const std::string& path, FileFacts& out) {
+        const auto it = files.find(path);
+        if (it != files.end()) out = it->second;
+        return it != files.end();
+    };
+    auto refused = [&](const Config& cfg, const char* needle) {
+        const auto errs = hosting_errors(cfg, facts);
+        return errs.size() == 1 && errs[0].message.find(needle) != std::string::npos && errs[0].sites == std::vector<std::size_t>{0};
+    };
+    CHECK(hosting_errors(own, facts).empty() && hosting_errors(with_group, facts).empty());
+    CHECK(refused(nobody, "site old.test: its CGI scripts have no account to run as: add user = \"NAME\" to its [[site]], an account"));
+    Config managed = nobody;
+    managed.sites[0].managed = true;
+    CHECK(refused(managed, "agensio ctl site-update old.test --user NAME --yes gives the site one, an account"));
+    const Config root = load("user = \"agensio\"\n", "user = \"root\"\n"), toor = load("user = \"agensio\"\n", "user = \"toor\"\n");
+    const Config wheel = load("user = \"agensio\"\n", "user = \"web1\"\ngroup = \"wheel\"\n");
+    CHECK(refused(root, "would run as root") && refused(toor, "would run as root") && refused(wheel, "would run as root (user 'web1', group gid 0)"));
+    const std::string scripts = own.sites[0].locations[0].alias.empty() ? own.sites[0].locations[1].alias : own.sites[0].locations[0].alias;
+    files[scripts] = {true, 1002, 33, 0750};
+    CHECK(refused(own, "CGI folder") && refused(own, "expected owner web1"));
+    files[scripts] = {true, 1001, 33, 0757};
+    CHECK(refused(own, "is writable by other users"));
+    files[scripts] = {true, 0, 0, 0755};  // root's: the site runs them and cannot change them
+    CHECK(hosting_errors(own, facts).empty());
+    // A file that the server's own account can write names only an account made for sites, with that account's groups; one of
+    // the main file's owner any but root's.
+    std::string home = own.state_dir + "/web1", shell = "/usr/sbin/nologin";
+    facts.login = [&](const std::string&, std::string& h, std::string& sh) { h = home; sh = shell; return true; };
+    facts.groups = [](const std::string&, unsigned gid) { return std::vector<unsigned>{gid, 1050}; };
+    Config theirs = own, with_disk = load("user = \"agensio\"\n", "user = \"web1\"\ngroup = \"disk\"\n"), member = with_group;
+    facts.group = [](const std::string& n, unsigned& gid) { gid = n == "agensio" ? 33 : n == "team" ? 1050 : n == "disk" ? 6 : 0; return n != "none"; };
+    CHECK(hosting_errors(with_disk, facts).empty());
+    for (Config* c : {&theirs, &with_disk, &member}) c->sites[0].source = (dir / "sites.d" / "x.toml").string();
+    CHECK(hosting_errors(theirs, facts).empty() && hosting_errors(member, facts).empty());
+    CHECK(refused(with_disk, "would run as web1, which is not in group 'disk': in a file that the server's own account can change ("));
+    home = "/home/web1";
+    CHECK(refused(theirs, "web1, which has another home than ") && hosting_errors(own, facts).empty());
+    shell = "/bin/bash";
+    CHECK(refused(theirs, "web1, which has a login shell: ") && hosting_errors(own, facts).empty());
+    theirs.owner_files.insert(theirs.sites[0].source);
+    CHECK(hosting_errors(theirs, facts).empty());
+    CHECK(starts_as_root(own, facts) && cgi_account_notice(own, facts).empty());
+    // Started by an ordinary account every script has that account, which is said and not refused; its `-t` of a server
+    // that will start as root (server.user is another account) judges as that one.
+    const Config plain = load("", "");
+    facts.started_as = 1005;
+    CHECK(!starts_as_root(plain, facts) && hosting_errors(plain, facts).empty());
+    CHECK(cgi_account_notice(plain, facts).starts_with("the CGI scripts run as anna, the account agensio itself runs as (site old.test): "));
+    CHECK(starts_as_root(nobody, facts) && refused(nobody, "no account to run as") && cgi_account_notice(nobody, facts).empty());
+    facts.started_as = 33;  // server.user itself: it changes nothing
+    CHECK(!starts_as_root(nobody, facts) && cgi_account_notice(nobody, facts).starts_with("the CGI scripts run as uid 33, "));
+    CHECK(cgi_account_notice(Config{}, facts).empty());
     fs::remove_all(dir);
 }
 
@@ -24120,6 +24231,16 @@ static void test_log_placement() {
         CHECK(held(c, "g.toml").find("letters, digits") != npos);
         CHECK(c.sites.size() == 4 && c.held_back.size() == 3);
     }
+    // A link to the owner's file is not the owner's word, and a FIFO is set aside at once: nobody writes to it.
+    fs::create_symlink(dir / "sites.d" / "a.toml", dir / "l.toml");
+    CHECK(::mkfifo((dir / "p.toml").c_str(), 0644) == 0);
+    write(main, "include = [\"sites.d/a.toml\", \"l.toml\", \"p.toml\"]\n" + head(user_line).substr(head(user_line).find("[server]")), rw_r);
+    {
+        const Config c = load_config(main);
+        const Config::HeldBack *link = c.held((dir / "l.toml").string()), *fifo = c.held((dir / "p.toml").string());
+        CHECK(c.owner_files.size() == 1 && c.sites.size() == 1 && link && link->error.find("names its access log in") != npos && fifo &&
+              fifo->error.find("cannot be read") != npos);
+    }
     // Without server.user there is no boundary: every file is the owner's word; the plain name still holds.
     write(main, head(""), rw_r);
     {
@@ -25600,6 +25721,7 @@ int main() {
     test_app_ports();
     test_appenv();
     test_hosting_rules();
+    test_cgi_scripts();
     test_proxy();
     test_range();
     test_json();

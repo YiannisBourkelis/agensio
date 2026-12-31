@@ -174,9 +174,6 @@ public:
                      std::size_t after, unsigned tried_mask);
     void mark_failure(const UpstreamAddress& a, const UpstreamOptions& opts, std::string& note);
     void mark_success(const UpstreamAddress& a, std::string& note);
-    // A CGI child that had not exited when its exchange ended: reaped by the tick, killed
-    // after ten seconds of not exiting.
-    void reap_later(long pid);
 #ifdef AGENSIO_HAS_TLS
     // One client context per distinct verify/CA setup, built on first use (system store or
     // the configured bundle). Returns nullptr with `error` set when the CA cannot be loaded.
@@ -227,7 +224,6 @@ private:
     std::vector<std::vector<char>> spares_;  // read buffers no connection holds, each kReadBuffer bytes
     std::unordered_map<std::string, Health> health_;
     std::unordered_map<const void*, unsigned> rotation_;  // round-robin position per group
-    std::vector<std::pair<long, std::chrono::steady_clock::time_point>> children_;  // pids to reap, since when
 #ifdef AGENSIO_HAS_TLS
     std::unordered_map<std::string, std::unique_ptr<asio::ssl::context>> tls_contexts_;
 #endif
@@ -386,12 +382,12 @@ protected:
     // HTTP client declares none for an answer a transfer coding frames.
     virtual bool declared_length(std::uint64_t& out) const noexcept;
     // Opens the connection for a fresh slot: connects the socket (default) or, for CGI,
-    // spawns the process; ends with connected() or fail().
+    // asks for the process; ends with connected() or fail().
     virtual void connect();
     void connected();  // the connection is open: send the head
     // The whole request body went out (CGI shuts the child's stdin here).
     virtual void on_body_sent() {}
-    // The exchange is over, successfully or not (CGI reaps its child here).
+    // The exchange is over, successfully or not (CGI lets its script go here).
     virtual void on_end(bool ok) { (void)ok; }
     // For the error log: the table of the location's keys ("proxy", "fastcgi", "cgi") and what the
     // exchange talked to (the origin, the FastCGI socket, the script).

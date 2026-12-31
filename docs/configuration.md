@@ -2769,8 +2769,9 @@ mode, and what was expected (what a refusal does follows the list):
   and administers the control socket (0.1.0-alpha.156; `site-create` and `site-update` refuse
   it too, and `agensio pools` writes no pool while a site has it). A server with no
   `server.user`, run by one account for its own sites, gives them that account;
-- the root or an `open_basedir` entry is not owned by the user (or root), or is writable
-  by other users;
+- the root, an `open_basedir` entry or the folder of a CGI location is not owned by the user (or
+  root), or is writable by other users;
+- `user` or `group` is root's on a site with a CGI location (0.1.0-alpha.176; section 13);
 - the root (or the project above a Laravel `public/`) cannot be read by the server's
   account: the fix it prints is `chown <user>:<server group> ROOT && chmod 2750 ROOT`,
   the layout `site-create` prescribes;
@@ -2788,7 +2789,8 @@ mode, and what was expected (what a refusal does follows the list):
 - two sites with different users share a root (or nest one inside the other), an access
   log or a state directory.
 
-Sites without `user` are not checked, so a single-tenant machine changes nothing.
+Sites without `user` are not checked, so a single-tenant machine changes nothing, but for one rule: on
+a server started as root a site with a CGI location needs a `user`, the account its scripts run as (section 13).
 
 A site file under `sites.d/` whose site breaks a rule is set aside like a file with an error
 (section 12c), and the other sites load: `agensio -t` warns (`--strict` fails), health reports
@@ -3443,23 +3445,22 @@ variables the FastCGI handler sends (`REQUEST_METHOD`, `SCRIPT_NAME`, `PATH_INFO
 `QUERY_STRING`, `CONTENT_LENGTH`, `REMOTE_ADDR`, `HTTPS`, `HTTP_*` and the rest), the
 location's `env` entries, and a plain `PATH`. The request body is its stdin, its stdout
 is the response (a CGI head with `Status:` or `Location:`, then the body until it exits),
-its stderr goes to the error log. It runs as the server's own account, never as the site's `user`, and can do what
-that account can: only a script you would trust with the server belongs here. A `Status:` is `200` to `599`; anything else, also from PHP, is a
+its stderr goes to the error log. A `Status:` is `200` to `599`; anything else, also from PHP, is a
 502 whose error-log line names it (`100` to `199` are the server's to say, before an answer: RFC 9110
 15.2). The options are those of section 7 that a process has, with
 these defaults: `max_connections = 8` processes per worker and `queue_depth = 32` waiting
 (more are a 503 with `Retry-After`, `queue_wait` the longest wait and what `Retry-After` says,
 `priority_reserve` the share kept for
-`priority = true`), `read_timeout = 30` (no output for that long: the process is killed, 504, or
+`priority = true`), `read_timeout = 30` (no output for that long: the script is ended, 504, or
 a streamed answer cut), `send_timeout`, `head_max`, buffering and request buffering on
 (`buffer_max`, `buffer_file_max`, `request_buffer_max`). `buffering = false` sends the output as
 the script writes it, for an event stream or a long report (section 20). A pool's keys
 (`children`, `pm`, `version`, ...) and a socket's (`socket`, `keep_conn`, `connect_timeout`,
 `max_idle`, `idle_timeout`, `path_info`, ...) are refused in `cgi = { ... }`: a process has none
-of them, and before 0.1.0-alpha.142 they loaded and did nothing. Every other descriptor of the
-server is closed in the child. Not a fast path: a process per request is what CGI is.
+of them, and before 0.1.0-alpha.142 they loaded and did nothing. A script gets its input, its output
+and its error output, and no other descriptor of the server. Not a fast path: a process per request is what CGI is.
 
-A script the system does not start, because the server's account or its unit may have no more processes (`TasksMax`,
+A script the system does not start, because its account or the server's unit may have no more processes (`TasksMax`,
 `ulimit -u`) or no file descriptor is free, is a `502` with the system's reason in the error log, and its place goes to the
 next request (before 0.1.0-alpha.175 the place was lost, and after `max_connections` of them every script of that worker
 was a `503` until a restart).
@@ -3475,6 +3476,46 @@ neither side takes the other's bytes, and the answer is `504` after `send_timeou
 measured a 256 KB body unread under a 250 KB answer). Such a script reads its body first, or runs as
 an application of its own behind a proxy location (section 12), whose exchange does not depend on
 the order. Reading the output while the body is written is on the roadmap (D5b).
+
+**Whose account.** A script runs as the site's `user` (with its `group`, and the other groups of that account), as the
+site's PHP does: it reads and writes what that account may, and nothing of the server or of another site. RFC 3875 9.5
+asks for this: a script must not be able to interfere with the server, its configuration, documents or log files.
+
+```toml
+[[site]]
+server_name = ["tools.example.com"]
+root = "/var/www/tools.example.com/web"
+user = "tools"                                  # its scripts run as this account
+
+[[site.location]]
+path = "/cgi-bin/"
+alias = "/var/www/tools.example.com/cgi-bin"    # owned by tools (or root), writable by nobody else
+cgi = {}
+```
+
+Before 0.1.0-alpha.176 every script ran as the server's own account, whatever `user` said, and whoever took one over had
+the control socket and every site. Since then, on a server started as root:
+
+- a site with a CGI location and no `user` is refused, with the line to write; so are a `user` or `group` that is
+  root's, and a folder of scripts that another account owns or may write in (the hosting rules of section 11: the site's
+  file is set aside and the other sites go on, in the main file the start is refused);
+- a site file that the server's own account can change (section 8c: what the control plane writes, and any file in
+  `sites.d` that is not root's) names only an account made for sites, with a nologin shell and `<state_dir>/NAME` as its
+  home, as `agensio ctl site-create` makes them, and a `group` of that account. A file that root alone can change names
+  any account but root's;
+- the scripts are started by a small process of root's, `agensio cgi-starter`, which runs only while a site has a CGI
+  location. It reads nothing that a visitor or a site sends; `docs/design-cgi.md` says how it works and why. A script it
+  could not start is a `502` whose log line has the system's reason (`Permission denied`: the file has no execute bit). If
+  that process itself is killed, every script is a `502` whose log line says to reload, which starts it again;
+- a reload can add and remove such accounts. With `[control] provision = false` a new one waits for a restart, and the
+  reload says so.
+
+A server that an ordinary account starts cannot change accounts: every script has the account of the server, no `user` is
+asked for, and `agensio -t` and the error log say so.
+
+**The end of a script.** Its answer is over when the script ends; a job it left in the background goes on and holds
+nobody (before 0.1.0-alpha.176 the visitor waited for the job too). After a timeout, when the visitor leaves and when the
+server stops, the script is ended with everything it started. One that closes its output and works on has ten seconds.
 
 ## 14. TLS
 
@@ -5113,10 +5154,10 @@ http://control/v1/status` is the same call by hand.
 `agensio mcp` exposes the same commands to an AI agent host as Model Context Protocol
 tools, locally or over SSH: see `docs/mcp.md`.
 
-`agensio -t` on a shared host warns when a php-fpm pool, proxy origin or CGI location
-runs as the server's own user or as a member of the admin group: with everything under
-one account the peer-credential check cannot tell sites apart. Per-site users (section
-11) are what makes the control socket safe on a shared host.
+Per-site users (section 11) are what makes the control socket safe on a shared host: a program with the
+server's account, or one in the `admins` group, is an administrator there. So a site's `user` is never `server.user`,
+and a CGI site has a `user` (both refused at load). Which groups an account is in is yours to look after: agensio does not
+check that a site's account is in none of the `[control]` groups, nor in the server's own.
 
 ## 16. HTTP/2
 

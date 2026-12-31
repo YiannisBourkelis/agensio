@@ -1,10 +1,10 @@
-// CGI/1.1 as an upstream exchange (phase D5): the "connection" is a process. The child gets
-// one end of a socketpair as its stdin and stdout, so the request body goes out as plain
-// bytes (then the write side is shut to give it EOF) and its output comes back as a CGI
-// head plus a body that ends with the process's exit, the way an HTTP close-delimited body
-// does. Its stderr is captured for the error log. Everything else (pool cap and queue,
-// timeouts, buffering, spill, streaming) is UpstreamRequest's. One process per request,
-// nothing kept: legacy applications, not a fast path.
+// CGI/1.1 as an upstream exchange (phase D5): the "connection" is a process, which another process
+// starts as the site's account (services/cgi_starter.hpp). It gets one end of a socketpair as its
+// stdin and stdout, so the request body goes out as plain bytes (then the write side is shut to give
+// it EOF) and its output comes back as a CGI head plus a body that ends with the process's exit, the
+// way an HTTP close-delimited body does. Its stderr is captured for the error log. Everything else
+// (pool cap and queue, timeouts, buffering, spill, streaming) is UpstreamRequest's. One process per
+// request, nothing kept: legacy applications, not a fast path.
 #pragma once
 
 #include <string>
@@ -17,8 +17,9 @@ namespace agensio {
 
 class CgiRequest final : public UpstreamRequest {
 public:
-    CgiRequest(UpstreamPool& pool, const std::vector<UpstreamAddress>& group, const UpstreamOptions& options)
-        : UpstreamRequest(pool, group, options) {}
+    // `socket`: where the scripts of the site's account are asked for (cgi::ask).
+    CgiRequest(UpstreamPool& pool, const std::vector<UpstreamAddress>& group, const UpstreamOptions& options, std::string socket)
+        : UpstreamRequest(pool, group, options), socket_(std::move(socket)) {}
     ~CgiRequest() override;
 
     // `env`: the CGI variables as "NAME=value" strings; `argv`: the interpreter (if any)
@@ -31,9 +32,14 @@ public:
         begin(std::move(body), priority, false, std::move(done));
     }
 
+    // After a failure to start: whether anybody answered at `socket`.
+    bool asked() const noexcept { return asked_; }
+    const std::string& socket() const noexcept { return socket_; }
+
 private:
-    void connect() override;  // spawns the process instead of connecting a socket
-    void encode_head(std::string&) override {}
+    struct Script;
+    void connect() override;  // asks for the process instead of connecting a socket
+    void encode_head(std::string& out) override;
     void encode_body_chunk(std::string& out, std::string_view bytes, bool) override { out.append(bytes); }
     void on_body_sent() override;  // EOF on the child's stdin
     bool decode() override;
@@ -41,19 +47,22 @@ private:
     bool on_eof() override;
     bool body_optional() const noexcept override { return true; }
     bool keep_alive_ok() const noexcept override { return false; }
-    void on_end(bool ok) override;  // reap or kill the child
+    void on_end(bool ok) override;  // lets the script go, or ends it
     const char* kind() const noexcept override { return "cgi"; }
     std::string peer() const override { return argv_.empty() ? address().key : argv_.back(); }  // the script
     void read_stderr();
+    asio::error_code take_stderr();
+    void watch(const std::shared_ptr<Script>& script);
 
     std::vector<std::string> env_;
     std::vector<std::string> argv_;
     std::string cwd_;
-    long pid_ = 0;
+    std::string socket_;
+    bool asked_ = false;
 #ifndef _WIN32
+    std::shared_ptr<Script> script_;
     std::unique_ptr<asio::posix::stream_descriptor> stderr_;
 #endif
-    std::vector<char> errbuf_;
     static constexpr std::size_t kStderrCap = 64 * 1024;
 };
 

@@ -60,6 +60,31 @@
   CVE-2026-27589.
 - **Security: a new site on a unix socket waits for approval.** `site_create` with `upstream` `unix:/path` answers
   `pending: true`, as one with an application off the host does: agensio may open a socket that the one who asks may not.
+- **Security: a CGI script runs as its site's account, no longer as the server's.** A PHP page has always run as the
+  site's `user`. A CGI script (`cgi = { ... }` in a location) ran as the account of agensio itself, as the manual warned,
+  so somebody who took over one old script had the server's configuration, the control socket and every site. Now `user`
+  decides for both, as RFC 3875 9.5 asks: a script must not be able to interfere with the server, its configuration or its
+  log files. A small process of root's starts the scripts, `agensio cgi-starter`, and only when a site has a CGI location.
+  It reads nothing that a visitor or a site sends: a copy of it becomes the site's account first, and reads then. It was
+  so since CGI began, and only servers with a CGI location are concerned. **Before updating, look for one**:
+  `grep -rnE 'cgi *=|"cgi"' /etc/agensio`. Where agensio is started as root such a site needs its account, `user = "NAME"`
+  in its `[[site]]` (a managed site: `agensio ctl site-update DOMAIN --user NAME --yes`), and the folder of its scripts
+  must belong to that account or to root and be writable by nobody else. Without that the site is not served, the others
+  are, and `agensio -t` says what to write. A site file that agensio itself can change, as the control plane's are, names
+  only an account made for sites (a nologin shell, its home below agensio's state folder); a file of root's names any
+  account but root. A server started by an ordinary account goes on running scripts as that account, and says so. No other
+  request goes through changed code. Nothing else to configure.
+- **A CGI script's answer ends when the script does.** One that left a job in the background kept its visitor waiting until that
+  job had ended, or until the 504 after `read_timeout`. Now the visitor has the answer at once and the job goes on. And a
+  timeout, a visitor who leaves and a stop of the server end everything the script had started, before the script alone (RFC
+  3875 3.4).
+- **A CGI script that cannot be started says why in the error log**: `connect_error (Permission denied)` for a file without
+  its execute bit. Before, the line said that the script had ended without a header.
+- **What a CGI script writes to its error output is in the error log to the last word.** A line written just before the
+  script ended was mostly lost: of 1,500 small scripts about 160 lines were logged. Now all are.
+- **A CGI script starts as fast with a full file cache as with an empty one.** The web server copied the map of its whole
+  memory for each script. With 1.4 GB of files in the cache a small script was answered after 16 ms, and a page asked for
+  meanwhile waited 6 ms; now 0.36 ms and 0.03 ms (`bench/results/cgi-start-20261231-054921.md`).
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

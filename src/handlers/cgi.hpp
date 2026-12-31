@@ -13,6 +13,7 @@
 #include "config.hpp"
 #include "core/stream.hpp"
 #include "core/worker_state.hpp"
+#include "services/cgi_starter.hpp"
 #include "services/log.hpp"
 #include "upstream/cgi_client.hpp"
 
@@ -20,7 +21,10 @@ namespace agensio {
 
 class CgiHandler {
 public:
-    CgiHandler(const Config& cfg, ErrorLog& log) : cfg_(cfg), log_(log) {}
+    CgiHandler(const Config& cfg, ErrorLog& log) : cfg_(cfg), log_(log), folder_(cgi::folder(cfg)) {}
+
+    // Where the scripts are asked for, each account at its socket (services/cgi_starter.hpp).
+    const std::string& folder() const noexcept { return folder_; }
 
     // Starts the exchange for `loc` (kind cgi); ws.site, ws.path and s.conn are set.
     // `done` runs exactly once, when s.response is ready, possibly inside start() (404 for a
@@ -34,6 +38,7 @@ private:
 
     const Config& cfg_;
     ErrorLog& log_;
+    const std::string folder_;
 };
 
 }  // namespace agensio

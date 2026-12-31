@@ -127,9 +127,14 @@ std::string current_group_name() {
     return {};
 }
 
+#ifndef _WIN32
+static const long kStartedAs = static_cast<long>(::geteuid());  // before main, so before any drop
+#endif
+
 HostFacts system_facts() {
     HostFacts f;
 #ifndef _WIN32
+    f.started_as = kStartedAs;
     f.stat = [](const std::string& path, FileFacts& out) {
         struct stat st {};
         if (::stat(path.c_str(), &st) != 0) return false;
@@ -146,6 +151,13 @@ HostFacts system_facts() {
         if (!u) return false;
         uid = u->uid;
         gid = u->gid;
+        return true;
+    };
+    f.login = [](const std::string& name, std::string& home, std::string& shell) {
+        auto u = accounts::user_named(name);
+        if (!u) return false;
+        home = std::move(u->home);
+        shell = std::move(u->shell);
         return true;
     };
     f.group = [](const std::string& name, unsigned& gid) {
@@ -174,6 +186,26 @@ HostFacts system_facts() {
     f.user_name = [](unsigned) { return std::string(); };
 #endif
     return f;
+}
+
+std::string not_a_site_account(const Config& cfg, const std::string& name, const std::string& home, const std::string& shell) {
+    if (!shell.ends_with("/nologin") && !shell.ends_with("/false")) return "has a login shell";
+    const std::string expected = cfg.state_dir + "/" + name;
+    return home == expected ? std::string() : "has another home than " + expected;
+}
+
+bool starts_as_root(const Config& cfg, const HostFacts& facts) {
+    if (facts.started_as <= 0) return facts.started_as == 0;
+    unsigned uid = 0, gid = 0;
+    return !cfg.user.empty() && facts.user(cfg.user, uid, gid) && static_cast<long>(uid) != facts.started_as;
+}
+
+std::string cgi_account_notice(const Config& cfg, const HostFacts& facts) {
+    const auto site = std::find_if(cfg.sites.begin(), cfg.sites.end(), [](const SiteConfig& s) { return s.cgi_locations; });
+    if (site == cfg.sites.end() || facts.started_as < 0 || starts_as_root(cfg, facts)) return {};
+    const std::string name = facts.user_name ? facts.user_name(static_cast<unsigned>(facts.started_as)) : std::string();
+    return "the CGI scripts run as " + (name.empty() ? "uid " + std::to_string(facts.started_as) : name) + ", the account agensio itself runs as (site " +
+           site->server_names.front() + "): whoever takes a script over has all that agensio has. Started as root, with server.user, agensio runs each site's scripts as the site's user";
 }
 
 std::string server_user_refusal(std::string_view account, std::string_view server_user) {
@@ -252,6 +284,18 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
     std::vector<std::size_t> scope;
     auto add = [&](std::string message) { errors.push_back({std::move(message), scope, {}, {}}); };
     std::vector<SiteFacts> sites;
+    // A CGI script runs as its site's account and as no other: RFC 3875 9.5 asks that a script cannot interfere with the
+    // server, its configuration and its log files, which are server.user's (docs/design-cgi.md).
+    const bool scripts_change = starts_as_root(cfg, facts);
+    for (std::size_t i = 0; scripts_change && i < cfg.sites.size(); ++i) {
+        const SiteConfig& site = cfg.sites[i];
+        scope = {i};
+        if (site.cgi_locations && site.user.empty())
+            add("site " + site.server_names.front() + ": its CGI scripts have no account to run as: " +
+                (site.managed ? "agensio ctl site-update " + site.server_names.front() + " --user NAME --yes gives the site one" : "add user = \"NAME\" to its [[site]]") +
+                ", an account of the site's own, which its root and its scripts' folder belong to");
+    }
+    scope = {};
     bool any_user = false;
     for (const auto& site : cfg.sites) any_user = any_user || !site.user.empty();
     if (!any_user) return errors;
@@ -303,6 +347,26 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
             add(sf.name + ": group '" + site.group + "' does not exist");
             continue;
         }
+        if (site.cgi_locations && scripts_change && (sf.uid == 0 || sf.gid == 0)) {
+            add(sf.name + ": its CGI scripts would run as root (user '" + site.user + "'" + (sf.uid == 0 ? "" : ", group gid 0") +
+                "): give the site an account of its own");
+            continue;
+        }
+        // sites.d is the server's to write. A file of its own may give a site an account made for sites, with that
+        // account's groups, and no other: a server process that was taken over would choose a person's, or the group of the
+        // disks, and be root with it.
+        if (site.cgi_locations && scripts_change && facts.login && site.source != cfg.config_path.string() && !cfg.owner_files.contains(site.source)) {
+            std::string home, shell, why;
+            if (facts.login(site.user, home, shell)) why = not_a_site_account(cfg, site.user, home, shell);
+            if (const auto in = facts.groups(site.user, primary); why.empty() && std::find(in.begin(), in.end(), sf.gid) == in.end())
+                why = "is not in group '" + site.group + "'";
+            if (!why.empty()) {
+                add(sf.name + ": its CGI scripts would run as " + site.user + ", which " + why + ": in a file that the server's own account can change (" +
+                    site.source + ") a site has an account made for sites, with a nologin shell and " + cfg.state_dir +
+                    "/NAME as its home, and that account's groups; another one only in a file that root alone can change");
+                continue;
+            }
+        }
         sites.push_back(sf);
     }
 
@@ -340,6 +404,9 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
         const SiteConfig& site = *sf.site;
         scope = {sf.index};
         check_root(sf, site.root, "root", true);
+        for (const auto& loc : site.locations)
+            if (loc.kind == HandlerKind::cgi && scripts_change)
+                if (const std::string& dir = loc.alias.empty() ? loc.root : loc.alias; dir != site.root) check_root(sf, dir, "CGI folder", true);
         for (const auto& dir : site.pool.open_basedir)
             if (dir != site.root) check_root(sf, dir, "open_basedir entry", site.root.starts_with(dir + "/"));
         for (const auto& path : secret_paths(site)) check_secret(sf, path);

@@ -19,6 +19,7 @@
 #include "path.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
+#include "services/root_paths.hpp"
 #include "services/tasks.hpp"
 
 #include <algorithm>
@@ -1633,19 +1634,31 @@ struct RootAdditions {
     bool failed = false;  // a [[location]] of it did not load: its site's file names it (Config::HeldBack::additions)
 };
 
-// Whether `file` is the main configuration owner's word, as the main file is (docs/configuration.md 8c,
-// Config::owner_files): a regular file (no link) of the same uid, writable by nobody else. The test the
-// root additions files pass below; here it decides what a site file may name as its log. On Windows
-// every file.
-bool file_of_owner(const fs::path& file, const fs::path& main_file) noexcept {
+// An included file's text, and whether it is the main configuration owner's word, as the main file is (docs/configuration.md
+// 8c, Config::owner_files): a regular file (no link) of the same uid, writable by nobody else, the test the root additions
+// files pass below. It decides what a site file may name as its log and as the account of its CGI scripts, and the folder
+// may be the server's own, so both are asked of one descriptor: another file put at the path meanwhile changes neither. On
+// Windows every file is the owner's. False: not readable, or no regular file.
+bool read_included(const fs::path& file, const fs::path& main_file, std::string& text, bool& owners) {
 #ifndef _WIN32
+    rootpath::Fd in(::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
+    const bool link = !in;
+    if (link) in = rootpath::Fd(::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     struct stat fst {}, mst {};
-    if (::lstat(file.c_str(), &fst) != 0 || !S_ISREG(fst.st_mode) || ::stat(main_file.c_str(), &mst) != 0) return false;
-    return fst.st_uid == mst.st_uid && !(fst.st_mode & (S_IWGRP | S_IWOTH));
+    if (!in || ::fstat(in.get(), &fst) != 0 || !S_ISREG(fst.st_mode)) return false;
+    owners = !link && ::stat(main_file.c_str(), &mst) == 0 && fst.st_uid == mst.st_uid && !(fst.st_mode & (S_IWGRP | S_IWOTH));
+    char buf[16384];
+    for (;;) {
+        const ssize_t n = ::read(in.get(), buf, sizeof buf);
+        if (n > 0) text.append(buf, static_cast<std::size_t>(n));
+        else if (n == 0 || errno != EINTR) return n == 0;
+    }
 #else
-    (void)file;
     (void)main_file;
-    return true;
+    owners = true;
+    std::ifstream in(file, std::ios::binary);
+    text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return static_cast<bool>(in);
 #endif
 }
 
@@ -6153,14 +6166,11 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             const bool additions_name = name.size() > 10 && name.ends_with(".root.toml");
             order.emplace(file.string(), order.size());
             std::string text;
+            bool owners = false;
             const bool replaced = replace && file.lexically_normal() == replace->file.lexically_normal();
+            const bool read = read_included(file, cfg.config_path, text, owners) || replaced;
             {
-                if (replaced) {
-                    text = replace->text;
-                } else {
-                    std::ifstream in(file, std::ios::binary);
-                    text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                }
+                if (replaced) text = replace->text;
                 cfg.file_digests[file.string()] = file_digest(text);
                 if (text.starts_with("# agensio:managed ")) {  // sites.cpp kManagedMarker
                     cfg.managed_files.insert(file.string());
@@ -6168,11 +6178,12 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                 }
                 // A boundary exists where the server runs as `server.user` under a main file of root's;
                 // without one the server is whoever started it, and every file is the owner's word.
-                if (cfg.user.empty() || file_of_owner(file, cfg.config_path)) cfg.owner_files.insert(file.string());
+                if (cfg.user.empty() || owners) cfg.owner_files.insert(file.string());
             }
             toml::table sub;
             try {
-                sub = replaced ? toml::parse(text, file.string()) : toml::parse_file(file.string());
+                if (!read) throw toml::parse_error("cannot be read, or is no regular file", toml::source_region{});
+                sub = toml::parse(text, file.string());
             } catch (const toml::parse_error& e) {
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
                 if (additions_name)  // TOML's words alone said nothing of a table of the site pasted in (the alpha.162 report's F3)

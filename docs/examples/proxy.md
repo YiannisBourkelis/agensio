@@ -839,6 +839,7 @@ running next to the site.
 server_name = ["tools.example.com"]
 tls = { cert = "/etc/ssl/tools.example.com/fullchain.pem", key = "/etc/ssl/tools.example.com/privkey.pem" }
 root = "/var/www/tools.example.com/web"
+user = "tools"                                 # the scripts run as this account, never as the server's
 
 [[site.location]]
 path = "/cgi-bin/"
@@ -858,23 +859,32 @@ leading part of the path that names a file, the rest is `PATH_INFO`
 runs in the script's directory with the CGI variables, the location's `env` and a plain
 `PATH`; the request body is its standard input and its output is the answer; its standard
 error goes to the error log. At most 8 processes per worker and location run at once and 32
-wait (a `503` beyond); a script silent for 30 s is killed (`504`).
+wait (a `503` beyond); a script silent for 30 s is ended with what it started (`504`).
+
+The scripts run as the site's `user`, as its PHP does, so a script that somebody takes over has that
+site and nothing else. On a server started as root a CGI site without `user` is refused, and so is a
+folder of scripts that another account owns or may write in (`chown -R tools:agensio
+/var/www/tools.example.com`, directories `2750`).
 
 Easy to get wrong: every file under the location is run, a stylesheet or an image included, so
-keep only scripts there. A CGI location takes the site's `index` like any other, so without its
-own `index` a request for `/cgi-bin/` tries to run `index.html`. The process runs as the
-server's own account, never a site's `user`: on a shared host, keep CGI off the sites of other
-accounts.
+keep only scripts there; and a script without its execute bit is a `502` (`Permission denied` in the
+error log), unless the location names an `interpreter`.
 
 **Check it.**
 
 ```sh
+agensio -t -c /etc/agensio/agensio.toml                       # the account, the folders and their owners
 agensio ctl path-check tools.example.com /cgi-bin/report.cgi   # runs /cgi-bin/report.cgi
 curl -s https://tools.example.com/cgi-bin/report.cgi/2026 | head
 agensio ctl logs --level warn --since 1h | grep 'cgi '        # what the scripts wrote to standard error
 ```
 
 **On a managed site.** These locations go into the site's root additions file (see
-[one path of a PHP site](#one-path-of-a-php-site-sent-to-another-service)).
+[one path of a PHP site](#one-path-of-a-php-site-sent-to-another-service)). Their scripts run as the
+site's own account; a site made without one gets it first:
+
+```sh
+agensio ctl site-update tools.example.com --user tools --yes
+```
 
 **Reference:** [CGI](../configuration.md#13-cgi).

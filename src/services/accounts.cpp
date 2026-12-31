@@ -35,7 +35,8 @@ bool lookup(Call call, Key key, int size_name, Record& out, std::vector<char>& b
 }
 
 User user_of(const struct passwd& pw) {
-    return User{pw.pw_name ? pw.pw_name : "", static_cast<unsigned>(pw.pw_uid), static_cast<unsigned>(pw.pw_gid)};
+    const auto text = [](const char* s) { return std::string(s ? s : ""); };
+    return User{text(pw.pw_name), static_cast<unsigned>(pw.pw_uid), static_cast<unsigned>(pw.pw_gid), text(pw.pw_dir), text(pw.pw_shell)};
 }
 
 Group group_of(const struct group& gr) {

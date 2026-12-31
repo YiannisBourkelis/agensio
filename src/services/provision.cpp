@@ -41,6 +41,7 @@
 #include "services/authusers.hpp"
 #endif
 #include "services/archive.hpp"
+#include "services/cgi_starter.hpp"
 #include "services/fetch.hpp"
 #include "services/files.hpp"
 #include "services/history.hpp"
@@ -384,12 +385,8 @@ bool site_account(const Config& cfg, const std::string& name, uid_t& uid, gid_t&
         why = "account " + server_user_refusal(name, cfg.user);
         return false;
     }
-    if (!(shell.ends_with("/nologin") || shell.ends_with("/false"))) {
-        why = "account " + name + " has a login shell; only site accounts (nologin) can own a site";
-        return false;
-    }
-    if (!(home == cfg.state_dir + "/" + name)) {
-        why = "account " + name + "'s home is not " + cfg.state_dir + "/" + name + "; only site accounts can own a site";
+    if (const std::string other = not_a_site_account(cfg, name, home, shell); !other.empty()) {
+        why = "account " + name + " " + other + "; only an account made for sites (nologin, home " + cfg.state_dir + "/NAME) can own a site";
         return false;
     }
     uid = found_uid;
@@ -496,10 +493,27 @@ bool install_account(const Config& cfg, const std::string& site_root, const std:
     return site_account(cfg, owner, uid, gid, why);
 }
 
+// Closes every descriptor from 3 up but these, however high (a host can have more listeners and site logs than 1,024); the
+// second may be -1.
+void close_all_but(int keep, int other = -1) {
+    const int low = std::min(keep, other), high = std::max(keep, other);
+    const auto between = [](int first, unsigned last) {
+#if defined(__linux__) && defined(SYS_close_range)
+        if (static_cast<unsigned>(first) > last || ::syscall(SYS_close_range, static_cast<unsigned>(first), last, 0u) == 0) return;
+#endif
+        struct rlimit rl {};
+        const unsigned top = ::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? static_cast<unsigned>(rl.rlim_cur) : 1u << 20;
+        for (unsigned i = static_cast<unsigned>(first); i <= last && i < top; ++i) ::close(static_cast<int>(i));
+    };
+    if (low > 3) between(3, static_cast<unsigned>(low - 1));
+    if (high > 3) between(std::max(low + 1, 3), static_cast<unsigned>(high - 1));
+    between(std::max(high + 1, 3), ~0u);
+}
+
 // Runs `work` in a child that has become the given account (setgroups, setgid, setuid,
 // root not regainable); the reply comes back through a pipe as one JSON line. Bounded
 // by a deadline. `extra_fd` (an upload) is closed in the parent afterwards.
-json::Value run_as_account(uid_t uid, gid_t gid, int helper_fd, int extra_fd, const std::function<json::Value()>& work,
+json::Value run_as_account(uid_t uid, gid_t gid, int extra_fd, const std::function<json::Value()>& work,
                            std::chrono::seconds limit = std::chrono::minutes(20)) {
     json::Value reply = json::Value::object();
     int pipefd[2];
@@ -515,8 +529,7 @@ json::Value run_as_account(uid_t uid, gid_t gid, int helper_fd, int extra_fd, co
         return reply.set("ok", false).set("error", std::string("fork: ") + std::strerror(errno));
     }
     if (pid == 0) {
-        ::close(helper_fd);
-        ::close(pipefd[0]);
+        close_all_but(pipefd[1], extra_fd);  // the line to the server and the one to the process that starts scripts are root's
         ::umask(0);  // the extractor and the copy set exact modes; nothing else is created here
         json::Value out = json::Value::object();
         if (::setgroups(0, nullptr) != 0 || ::setgid(gid) != 0 || ::setuid(uid) != 0 || ::setuid(0) == 0 || ::geteuid() != uid)
@@ -561,7 +574,7 @@ json::Value run_as_account(uid_t uid, gid_t gid, int helper_fd, int extra_fd, co
 }
 
 // app_install: the site's account installs an archive (install::execute) in a child.
-json::Value app_install(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value app_install(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     const std::string target(req.get("target")), user(req.get("user")), upload(req.get("upload")), site_root(req.get("site_root"));
     uid_t uid = 0;
@@ -605,7 +618,7 @@ json::Value app_install(const json::Value& req, const Config& cfg, int helper_fd
             php_loaded.exact = v;
         }
     }
-    return run_as_account(uid, gid, helper_fd, upload_fd, [&] {
+    return run_as_account(uid, gid, upload_fd, [&] {
         install::Request r;
         r.php_app = std::string(req.get("php_app"));
         r.php_version = php_loaded.exact;
@@ -698,7 +711,9 @@ bool socket_accepts(const std::string& path) {
 // and put back when refused, and the versions that changed reloaded. Phase "full" (the default) writes and
 // removes; "up" writes and removes nothing, then waits for each written pool's socket, and puts a
 // version's files back (and reloads it again) when one does not come up; "start" is "full" plus the wait.
-json::Value pools_apply(const json::Value& req, const Config& cfg) {
+// Also the process that starts the CGI scripts, for the accounts of that configuration (docs/design-cgi.md): "up" adds
+// those that are new and keeps the others.
+json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter& scripts) {
     json::Value reply = json::Value::object();
     const std::string phase = req.get("phase").empty() ? std::string("full") : std::string(req.get("phase"));
     const auto t0 = std::chrono::steady_clock::now();
@@ -715,6 +730,12 @@ json::Value pools_apply(const json::Value& req, const Config& cfg) {
         PoolsOutcome po = write_pools(fresh, runtimes, false, log, [&](const php::Runtime& r) { return test_runtime(r, exec); }, phase != "up");
         bool failed = po.rc == 1;
         std::string text = log.str();
+        std::string started, refused;
+        if (!scripts.apply(fresh, cgi::folder(cfg), phase != "up", started, refused)) {
+            text += "error: " + refused + "\n";
+            failed = true;
+        }
+        if (!started.empty()) reply.set("cgi", started);
         std::vector<std::string> reloaded;
         for (const auto& v : po.changed) {
             const php::Runtime* r = php::find(runtimes, v);
@@ -782,7 +803,7 @@ json::Value pools_apply(const json::Value& req, const Config& cfg) {
 
 // file_copy (F9b): the site's account copies one of the site's files to another path of
 // the same site (install::copy_file) in a child; narrower than app_install in every way.
-json::Value file_copy(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value file_copy(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     const std::string site_root(req.get("site_root")), user(req.get("user"));
     uid_t uid = 0;
@@ -790,7 +811,7 @@ json::Value file_copy(const json::Value& req, const Config& cfg, int helper_fd) 
     std::string why;
     if (!install_account(cfg, site_root, user, uid, gid, why)) return reply.set("ok", false).set("error", why);
     if (uid == 0) return reply.set("ok", false).set("error", "refusing to copy as root");
-    return run_as_account(uid, gid, helper_fd, -1, [&] {
+    return run_as_account(uid, gid, -1, [&] {
         install::CopyRequest r;
         r.site_root = site_root;
         r.from = std::string(req.get("from"));
@@ -806,7 +827,7 @@ json::Value file_copy(const json::Value& req, const Config& cfg, int helper_fd) 
 // file_op (F12): one operation on a site's tree. The history's part (keep, list, restore) runs here,
 // as root, in <sites_root>/.history (root's alone); the account's part in a child after the drop, as
 // a copy does; the account comes from the site's directory, never root.
-json::Value file_op(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value file_op(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     files::Op op;
     if (std::string bad = files::parse(req, op); !bad.empty()) return reply.set("ok", false).set("error", bad);
@@ -825,7 +846,7 @@ json::Value file_op(const json::Value& req, const Config& cfg, int helper_fd) {
         ctx.place.settings.versions = static_cast<int>(req["history"]["versions"].num());
         ctx.place.settings.days = static_cast<int>(req["history"]["days"].num());
     }
-    return files::run(op, ctx, [&](const std::function<json::Value()>& work) { return run_as_account(uid, gid, helper_fd, -1, work, std::chrono::minutes(5)); });
+    return files::run(op, ctx, [&](const std::function<json::Value()>& work) { return run_as_account(uid, gid, -1, work, std::chrono::minutes(5)); });
 }
 
 // The account's home, <state_dir>/<account> (useradd gave it; for an account without a PHP
@@ -1389,7 +1410,7 @@ json::Value strings_json(const std::vector<std::string>& v) {
 // line is agensio's for this site (control::rendered_unit_site), never root's own unit or another site's. A Laravel Rust
 // or Go site's binary is checked first as the site's account, the way a task runs it: only the checksum the server's
 // ledger sent as approved starts.
-json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value service_op(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     auto fail = [&](std::string why) { return reply.set("ok", false).set("error", std::move(why)); };
     Config fresh;
@@ -1424,7 +1445,7 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
         if (!control::safe_path(site_root, why)) return fail("the site's directory: " + why);
         if (!install_account(cfg, site_root, site->user, uid, gid, why)) return fail(why);
         if (uid == 0) return fail("refusing to check a site's binary as root");
-        const json::Value checked = run_as_account(uid, gid, helper_fd, -1, [&] {
+        const json::Value checked = run_as_account(uid, gid, -1, [&] {
             const int fd = ::open(site_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             if (fd < 0) return json::Value::object().set("ok", false).set("error", site_root + ": " + std::strerror(errno));
             sitebinary::Facts b;
@@ -1576,7 +1597,7 @@ json::Value service_op(const json::Value& req, const Config& cfg, int helper_fd)
 // never through a link, never another account's file (that one is answered under `exposed`). The
 // site and the rule's findings come from the configuration and the files on disk, never the server's
 // word; nothing the rule does not flag is touched (a 0640 file of the site's own group stays).
-json::Value credentials_tighten(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value credentials_tighten(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     auto fail = [&](std::string why) { return reply.set("ok", false).set("error", std::move(why)); };
     Config fresh;
@@ -1608,7 +1629,7 @@ json::Value credentials_tighten(const json::Value& req, const Config& cfg, int h
     if (uid == 0) return fail("refusing to change a site's files as root");
     const struct passwd* pw = ::getpwuid(uid);
     const std::string account = pw ? pw->pw_name : std::to_string(uid);
-    json::Value out = run_as_account(uid, gid, helper_fd, -1, [&] {
+    json::Value out = run_as_account(uid, gid, -1, [&] {
         const int fd = ::open(site_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (fd < 0) return json::Value::object().set("ok", false).set("error", site_root + ": " + std::strerror(errno));
         json::Value r = tasks::sweep(fd, site_root, rel, {});
@@ -1618,7 +1639,7 @@ json::Value credentials_tighten(const json::Value& req, const Config& cfg, int h
     return out.set("account", account).set("site", site->server_names.front());
 }
 
-json::Value task_run(const json::Value& req, const Config& cfg, int helper_fd) {
+json::Value task_run(const json::Value& req, const Config& cfg) {
     json::Value reply = json::Value::object();
     auto fail = [&](std::string why) { return reply.set("ok", false).set("error", std::move(why)); };
     Config fresh;
@@ -1696,7 +1717,7 @@ json::Value task_run(const json::Value& req, const Config& cfg, int helper_fd) {
     tr.downloads_allowed = fresh.control.task_downloads;
     tr.dry_run = dry_run;
     tr.approved_sha256 = std::string(req.get("approved_sha256"));
-    json::Value out = run_as_account(uid, gid, helper_fd, -1, [&] { return tasks::execute(tr); }, std::chrono::seconds(tr.ctx.timeout + 120));
+    json::Value out = run_as_account(uid, gid, -1, [&] { return tasks::execute(tr); }, std::chrono::seconds(tr.ctx.timeout + 120));
     if (!est.notes.empty()) {  // the environment's directory or file, tightened on the way: said, not hidden
         json::Value notes = json::Value::array();
         for (const auto& n : est.notes) notes.push(n);
@@ -2339,21 +2360,6 @@ json::Value trash_expire(const Config& cfg) {
 
 }  // namespace
 
-// Closes every descriptor from 3 up but `keep`: all of them, however high (until 0.1.0-alpha.127 the
-// helper closed those below 1024 only, so a host whose listeners and site logs went past 1023 left
-// them open in root's helper and in the programs it starts).
-void close_all_but(int keep) {
-#if defined(__linux__) && defined(SYS_close_range)
-    if ((keep <= 3 || ::syscall(SYS_close_range, 3u, static_cast<unsigned>(keep - 1), 0u) == 0) &&
-        ::syscall(SYS_close_range, static_cast<unsigned>(keep + 1), ~0u, 0u) == 0)
-        return;
-#endif
-    struct rlimit rl {};
-    const long top = ::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? static_cast<long>(rl.rlim_cur) : 1L << 20;
-    for (long i = 3; i < top; ++i)
-        if (i != keep) ::close(static_cast<int>(i));
-}
-
 // The helper's loop: one JSON line in, one out, until the server closes its end.
 [[noreturn]] void helper_loop(int fd, const Config& cfg, provision::Role role, bool reader_apart) {
     // A root process that must not inherit the listeners or anything else: only the socket
@@ -2372,6 +2378,7 @@ void close_all_but(int keep) {
     // Approval codes are checked here, against root's files, with the wrong codes counted in this
     // process, which the server cannot reset (docs/design-site-operations.md 27.5).
     approvers::Checker approval_checker;
+    cgi::Starter scripts;  // its process goes when this one does
     std::string in;
     char buf[4096];
     for (;;) {
@@ -2463,11 +2470,11 @@ void close_all_but(int keep) {
                         reply.set("ok", false).set("error", e.what());
                     }
                 } else if (op == "pools_apply") {
-                    reply = pools_apply(req, cfg);
+                    reply = pools_apply(req, cfg, scripts);
                 } else if (op == "app_install") {
-                    reply = app_install(req, cfg, fd);
+                    reply = app_install(req, cfg);
                 } else if (op == "file_op") {
-                    reply = file_op(req, cfg, fd);
+                    reply = file_op(req, cfg);
                 } else if (op == "history_expire") {
                     history::Settings hs;
                     if (req["history"].is_object()) {
@@ -2476,11 +2483,11 @@ void close_all_but(int keep) {
                     }
                     reply = history::expire(history::dir_of(provision::sites_root(cfg)), 0, hs, std::time(nullptr));
                 } else if (op == "file_copy") {
-                    reply = file_copy(req, cfg, fd);
+                    reply = file_copy(req, cfg);
                 } else if (op == "task_run") {
-                    reply = task_run(req, cfg, fd);
+                    reply = task_run(req, cfg);
                 } else if (op == "credentials_tighten") {
-                    reply = credentials_tighten(req, cfg, fd);
+                    reply = credentials_tighten(req, cfg);
                 } else if (op == "env_read" || op == "env_write") {
                     reply = env_op(req, cfg);
 #ifdef AGENSIO_HAS_AUTH
@@ -2501,7 +2508,7 @@ void close_all_but(int keep) {
                 } else if (op == "app_status" || op == "app_logs") {
                     reply = app_op(req, cfg);
                 } else if (op == "service") {
-                    reply = service_op(req, cfg, fd);
+                    reply = service_op(req, cfg);
                 } else if (op == "app_check") {
                     reply = app_check(cfg);
                 } else if (op == "host_protection") {

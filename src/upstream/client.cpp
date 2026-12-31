@@ -18,8 +18,6 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <sys/wait.h>
-#include <csignal>
 #endif
 
 namespace agensio {
@@ -443,11 +441,6 @@ void UpstreamPool::unwatch(UpstreamRequest* req) noexcept {
     req->watch_index = SIZE_MAX;
 }
 
-void UpstreamPool::reap_later(long pid) {
-    children_.emplace_back(pid, std::chrono::steady_clock::now());
-    arm_tick();
-}
-
 // Kept connections idle past their upstream's idle_timeout are closed here, from the same
 // tick that watches deadlines: the oldest sit at the front of the list (release appends,
 // grant takes from the back), so the scan stops at the first one still young enough.
@@ -482,19 +475,6 @@ bool UpstreamPool::sweep_idle(std::chrono::steady_clock::time_point now) {
 
 void UpstreamPool::tick() {
     const auto now = std::chrono::steady_clock::now();
-#ifndef _WIN32
-    for (std::size_t i = 0; i < children_.size();) {
-        int status = 0;
-        const pid_t pid = static_cast<pid_t>(children_[i].first);
-        if (::waitpid(pid, &status, WNOHANG) == pid) {
-            children_[i] = children_.back();
-            children_.pop_back();
-            continue;
-        }
-        if (now - children_[i].second > std::chrono::seconds(10)) ::kill(pid, SIGKILL);
-        ++i;
-    }
-#endif
     // An overdue exchange unwatches itself (swap-remove), so the slot is re-examined.
     for (std::size_t i = 0; i < watched_.size();) {
         UpstreamRequest* r = watched_[i];
@@ -505,7 +485,7 @@ void UpstreamPool::tick() {
         }
     }
     const bool idle_left = sweep_idle(now);
-    if (watched_.empty() && children_.empty() && !idle_left) {
+    if (watched_.empty() && !idle_left) {
         ticking_ = false;
         return;
     }

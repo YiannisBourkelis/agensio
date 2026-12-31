@@ -2,11 +2,11 @@
 """CGI scripts whose process the system refuses to start: each failed start gives its place back.
 
 A worker runs at most `cgi.max_connections` scripts at once. A start fails when the account or the unit may have no
-more processes (fork: EAGAIN) or no descriptor is free (socketpair, pipe: EMFILE): 502, with the reason in the error
-log. Before 0.1.0-alpha.175 the place of each was lost: after as many as `max_connections` every script of that worker
+more processes (EAGAIN from the fork of the process that starts the scripts) or no descriptor is free (the server's
+socketpair and pipe: EMFILE): 502, with the reason in the error log. Before 0.1.0-alpha.175 the place of each was lost: after as many as `max_connections` every script of that worker
 was a 503, until a restart.
 
-One server with one worker and three places; the system's refusal is made with prlimit on the server's process:
+One server with one worker and three places; the system's refusal is made with prlimit on the process that asks:
 - processes, descriptors: five requests one after the other are each 502, and the first one after the limit is raised
   again is 200, as are three at once;
 - waiting: three slow scripts hold the places and six requests wait; processes are refused, the slow ones end, and
@@ -74,14 +74,20 @@ def main():
             assert server.poll() is None and time.monotonic() < end, "the server did not start:\n" + log.read_text()
             time.sleep(0.02)
 
+        def starter():
+            """The process that starts the scripts, the server's child."""
+            children = Path(f"/proc/{server.pid}/task/{server.pid}/children").read_text().split()
+            return next(int(p) for p in children if b"cgi-starter" in Path(f"/proc/{p}/cmdline").read_bytes())
+
         @contextmanager
         def limited(what, to):
-            soft, hard = resource.prlimit(server.pid, what)
-            resource.prlimit(server.pid, what, (to, hard))
+            asks = starter() if what == resource.RLIMIT_NPROC else server.pid
+            soft, hard = resource.prlimit(asks, what)
+            resource.prlimit(asks, what, (to, hard))
             try:
                 yield
             finally:
-                resource.prlimit(server.pid, what, (soft, hard))
+                resource.prlimit(asks, what, (soft, hard))
 
         def said(row, got, want):
             nonlocal failed

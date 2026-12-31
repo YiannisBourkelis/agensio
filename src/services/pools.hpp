@@ -59,6 +59,8 @@ struct HostFacts {
     // The groups `name` is in, `gid` included, as initgroups gives them (may be unset in tests:
     // then `gid` alone).
     std::function<std::vector<unsigned>(const std::string& name, unsigned gid)> groups;
+    std::function<bool(const std::string& name, std::string& home, std::string& shell)> login;  // may be unset in tests
+    long started_as = -1;  // the uid this process was started with, before any drop; -1: not said (the unit tests)
 };
 HostFacts system_facts();
 
@@ -76,6 +78,16 @@ struct ServerAccount {
 };
 ServerAccount server_account(const Config& cfg, const HostFacts& facts);
 
+// What keeps an account from being one made for sites, by agensio or by hand: a shell that opens no session and
+// <state_dir>/NAME as its home. "" for one that is: "has a login shell" and the like for a person's or a service's.
+std::string not_a_site_account(const Config& cfg, const std::string& name, const std::string& home, const std::string& shell);
+
+// Whether a server of this configuration changes accounts, so that a site's CGI scripts run as its `user`: this process
+// started as root, or an ordinary account looks at the configuration of a server that does (`-t`: server.user is another).
+bool starts_as_root(const Config& cfg, const HostFacts& facts);
+// For the sites with CGI scripts of a server that does not: whose account their scripts run as. "" when there is nothing to say.
+std::string cgi_account_notice(const Config& cfg, const HostFacts& facts);
+
 // Why a site's account is never the one the server runs as (server.user), `account` being that name or another name of
 // its uid: the site's PHP, tasks and units would run as the account that reads every site's configuration and
 // administers the control socket (0.1.0-alpha.156, the alpha.155 trial's F1). One text for the control plane, the
@@ -86,7 +98,9 @@ std::string server_user_refusal(std::string_view account, std::string_view serve
 // roots and open_basedir entries owned by the user (or root) and not writable by others;
 // secrets (.env, wp-config.php, .git, ...) not readable by others; the pool socket owned
 // by the user and agensio's group, mode 0660 at most; no two users sharing a root, socket,
-// state directory or log; logs not readable by other users. One message per failure,
+// state directory or log; logs not readable by other users. A site with CGI scripts has a
+// `user`, never root, and its scripts' folders are held to the rule for its root (RFC 3875 9.5:
+// a script must not be able to interfere with the server). One message per failure,
 // with the path and what was expected; empty when everything is in order.
 std::vector<std::string> check_hosting(const Config& cfg, const HostFacts& facts);
 // The same rules with the sites each concerns (indexes into cfg.sites): none for the server's

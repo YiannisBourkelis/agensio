@@ -42,7 +42,7 @@ set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 ROOT=$(pwd)
 JOBS=""; IMAGE=agensio-devbox:latest; HOST_IMAGE=agensio-devbox:host; KEEP=0
-ALL=(pools provision tasks control install trash files site-user protection start-links)
+ALL=(pools provision tasks control install trash files site-user protection start-links cgi-user)
 while getopts "j:i:k" opt; do
   case $opt in j) JOBS=$OPTARG ;; i) IMAGE=$OPTARG ;; k) KEEP=1 ;; *) sed -n '33,40p' "$0"; exit 2 ;; esac
 done

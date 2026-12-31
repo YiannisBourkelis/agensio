@@ -480,6 +480,11 @@ private:
     Dispatcher dispatcher_;
     AcmeManager acme_{error_log_};
     Provisioner provisioner_;
+    cgi::Starter scripts_;
+    // The process that starts CGI scripts where there is no root helper to look after it (services/cgi_starter.hpp).
+    void start_scripts(const Config& cfg, bool exactly);
+    bool accounts_settled() const;  // no account can be given or taken any more
+    std::string scripts_waiting(const Config& cfg) const;  // the sites whose scripts have no account before a restart, or ""
     std::string uploads_dir_;
     void arm_trash_expiry();
     void arm_log_expiry();

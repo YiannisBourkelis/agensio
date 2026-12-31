@@ -186,6 +186,7 @@ set(AGENSIO_CORE_SOURCES
   src/services/root_paths.cpp
   src/services/pools.cpp
   src/services/accounts.cpp
+  src/services/cgi_starter.cpp
   src/services/php_requirements.cpp
   src/services/php_runtimes.cpp
   src/control/php.cpp

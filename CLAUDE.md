@@ -31,8 +31,8 @@ code's layout, named in the release check for the owner, as alpha.159's 64-strea
 never added to `release-check.sh` or `release.sh` (the owner's decisions of 2026-12-02 and 2026-12-03: the
 alpha tags are frequent), two checks run by hand. `scripts/tsan-check.sh`: the unit tests and the
 integration and reload suites against the ThreadSanitizer build, about ten minutes.
-`scripts/asan-root-check.sh`: the ten suites that need root (pools, provision, tasks, control, install,
-trash, files, site-user, protection, start-links) against the sanitizer build, each as root in its own container on a
+`scripts/asan-root-check.sh`: the eleven suites that need root (pools, provision, tasks, control, install,
+trash, files, site-user, protection, start-links, cgi-user) against the sanitizer build, each as root in its own container on a
 copy of the tree, every report in a file; under a minute on a built tree, about five with the build. The
 list above runs the root suites on the release build only, and the helper's error output is `/dev/null`,
 so a sanitizer's report in it shows nowhere but in a file: the first such run found a use-after-free in
@@ -195,7 +195,7 @@ scripts/release-check.sh                   # the release workflow's build jobs o
 scripts/build-jobs.sh [BUILDS]             # the build jobs the scripts above and below start: a core each, or a free gigabyte each when that is less
 scripts/arch-check.sh                      # its arch row alone: the package from the working tree as the release job builds it
 scripts/tsan-check.sh                      # by hand, not part of the release check: unit, integration and reload under ThreadSanitizer (docker, ~10 min)
-scripts/asan-root-check.sh                 # by hand, not part of the release check: the ten root suites against the sanitizer build, reports in files (docker, ~1 min once built)
+scripts/asan-root-check.sh                 # by hand, not part of the release check: the eleven root suites against the sanitizer build, reports in files (docker, ~1 min once built)
 cmake -S . -B build -DAGENSIO_DEB_SUFFIX=deb13  # the release's Debian 13 .deb (version +deb13; HTTP/3 needs OpenSSL >= 3.5.1)
 bench/run.sh                               # 5 s per case; -d 15s for publishable numbers
 scripts/lint.sh && scripts/format.sh       # clang-tidy / clang-format
@@ -206,6 +206,7 @@ bench/rewrite/run.sh                       # rewrite rules beside nginx (with an
 bench/rewrite/reload.sh                    # a reload of 2,000 sites with rules and without: its time, the longest wait of a request meanwhile, memory
 bench/rewrite/calls.sh -B BASE_BINARY      # system calls and allocations a request with rules and without, beside a binary of the commit before
 bench/rewrite/instructions.sh BASE_BINARY  # instructions, cycles and L1i misses a request for both binaries (perf stat; root in agensio-devbox-perf, after bench/ab.sh <base> -A -P)
+bench/cgi.sh BASE_BINARY [NEW]             # what starting a CGI script costs, the page's own answer beside it and with a full cache; under a minute
 bench/layout.sh BASE_BINARY [-n NEW]       # the code-layout check before a tag: HTTP/3 and h2c, cycles, L1i misses and front-end stalls, server pinned (root in agensio-devbox-perf, after bench/ab.sh <base> -3)
 scripts/known-vulnerabilities.py update    # other servers' published vulnerabilities and which agensio was checked against, in which version (docs/known-vulnerabilities.md, made from tests/known-vulnerabilities/); todo, check, verify
 tests/outside/run.sh TOOL [BINARY]         # by hand, not part of the release check: http11probe, http-garden, testssl, h3spec, slowhttptest against a local agensio, a minute each, results in tests/outside/results/; stop at the first finding and review it with the owner
@@ -668,8 +669,13 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   locations `from: stream_paths`); `--stream-path`, `--set proxy_*`. PHP sites are refused: a
   front-controller route has no location to give, and a script's location stays in root additions.
   CGI (D5, `src/upstream/cgi_client.*`, `src/handlers/cgi.*`): the
-  exchange's connect step forks the script with a socketpair as stdin/stdout, so the
-  shared exchange code does the rest; processes capped and reaped per worker pool. A reset after
+  exchange's connect step asks the process that starts scripts for one as the site's `user`, with a socketpair
+  as its stdin/stdout, so the shared exchange code does the rest; processes capped per worker pool. That process
+  (alpha.176, `services/cgi_starter.*`, `docs/design-cgi.md`, item 11 of the hardening list) is `agensio cgi-starter`,
+  started by the root helper's `pools_apply` (phase `up` adds the new accounts, `start` and `full` give the exact list),
+  or by `Server::start_scripts` where there is no helper; a server not started as root has the same one without the
+  change of account. `on_end` closes the line to it, which ends the script and all it started; the line's own end is the
+  script's, and the answer's (`watch`). A reset after
   its output is its end, as EOF (`body_optional`: a script may exit with its body unread, RFC 3875
   4.2, and a unix socket closed with bytes unread resets its peer; a 502 until alpha.159), and a write
   of the body it refuses (a broken pipe, the body larger than the socket holds) ends the body and its
@@ -2208,6 +2214,21 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    lighttpd and Caddy do (the owner, 2026-12-31: a check of who opened it was built, measured, 4,000 cycles for each new
    PHP connection, and taken out: a site taken over gains another site's application only where that one relies on
    agensio's rules alone; `docs/configuration.md` 11 says so). `tests/control.sh`.
+
+11. **What a site runs never has the server's account** (2026-12-31, alpha.176, the owner's rule; `docs/design-cgi.md`,
+   `docs/security-findings.md` N3). RFC 3875 9.5: "The most common implementation of CGI invokes the script as a child
+   process using the same user and group as the server process. It should therefore be ensured that the script cannot
+   interfere with the server process, its configuration, documents or log files." agensio's account owns the
+   configuration and is an admin at the control socket, so new code that runs something of a site's (a script, a task, a
+   unit) runs it as the site's `user`; a CGI site without one is refused where the server starts as root. Rule for a root
+   process that a visitor's request reaches, `agensio cgi-starter` and any later one: **as root it reads nothing that comes
+   over its sockets**, from a visitor, a site or the server; a copy of it takes the account first, for good, and reads then. And
+   it holds nothing of the server's: agensio's program started afresh, never a fork of the server. (No visitor's request
+   reaches the root helper, which reads the server's requests and checks each again.) What broke in php-fpm
+   (CVE-2021-21703) and suEXEC (CVE-2007-1741) was root trusting what a lesser account could write. Second rule, found by
+   an independent reading of this very change: `sites.d` is the server's account's to write, so what root does by a site
+   file asks whose file it is (`Config::owner_files`, judged on the descriptor the text is read from): one that is not
+   root's names only an account made for sites, with that account's groups (`not_a_site_account`). `tests/cgi-user.sh`.
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

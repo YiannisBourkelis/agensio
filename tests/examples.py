@@ -7,8 +7,8 @@ Every recipe is a `## ` heading in a category file. For each one:
     scratch tree and created there (directories, a certificate, a users file), and accounts or
     groups this machine does not have are replaced by the test's own (a [server] user is dropped
     instead, so that account runs the server and the sites take it). The only warnings allowed
-    are an unreachable php-fpm or origin (no test machine runs the recipe's application) and the
-    ones the recipe declares with a `# expect: TEXT` line; `# expect-error: TEXT` declares a
+    are an unreachable php-fpm or origin (no test machine runs the recipe's application), that
+    CGI scripts run as that one account, and the ones the recipe declares with a `# expect: TEXT` line; `# expect-error: TEXT` declares a
     configuration the recipe shows being refused;
   - every `agensio ctl COMMAND --flag` of its ```sh blocks names a command and flags that
     `agensio ctl --help` lists;
@@ -182,7 +182,7 @@ def prepare(text, base):
 # A recipe's upstream this machine does not offer it, which `-t` names and the recipe cannot help: none
 # there, or a socket this account may not open (a running system php-fpm's /run/php/php-fpm.sock,
 # www-data's 0660: the CI runner, where installing php8.3-fpm starts it).
-UNREACHABLE = re.compile(r"(fastcgi|proxy) upstream .*(Connection refused|No such file or directory|nothing is listening|Permission denied)")
+UNREACHABLE = re.compile(r"(fastcgi|proxy) upstream .*(Connection refused|No such file or directory|nothing is listening|Permission denied)|the CGI scripts run as ")
 
 ctl_help = subprocess.run([BIN, "ctl", "--help"], capture_output=True, text=True)
 ctl_help = ctl_help.stdout + ctl_help.stderr

@@ -26,6 +26,7 @@
 #include "control/approvals.hpp"
 #include "control/reference.hpp"
 #include "services/approvers.hpp"
+#include "services/cgi_starter.hpp"
 #include "services/files.hpp"
 #include "core/strings.hpp"
 #include "services/json.hpp"
@@ -419,6 +420,7 @@ int approver_command(int argc, char** argv, int i) {
 
 // NOLINTNEXTLINE(bugprone-exception-escape): everything that can throw is inside the try blocks below.
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "cgi-starter") return agensio::cgi::starter_main(argc - 2, argv + 2);  // the server's own (services/cgi_starter.hpp)
     std::filesystem::path config_path;
     bool test_only = false;
     bool explain = false;
@@ -1961,6 +1963,7 @@ int main(int argc, char** argv) {
         if (!hosting_errors.empty()) return 1;
         for (const auto& w : agensio::check_upstreams(cfg))
             std::cerr << "warning: " << w << "\n";
+        if (const std::string own = agensio::cgi_account_notice(cfg, agensio::system_facts()); !own.empty()) std::cerr << "warning: " << own << "\n";
         for (const auto& p : agensio::tls_read_problems(cfg, agensio::system_facts()))  // read as root here, as the account on reload
             std::cerr << "warning: " << p.message << "; fix: " << p.fix << "\n";
         for (const auto& o : cfg.orphan_additions)

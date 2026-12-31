@@ -18,6 +18,7 @@ struct User {
     std::string name;
     unsigned uid = 0;
     unsigned gid = 0;  // the primary group
+    std::string home, shell;
 };
 
 struct Group {

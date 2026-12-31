@@ -185,6 +185,7 @@ Server::Server(Config cfg)
         for (const auto& d : gen->cfg.order_decided) error_log_.warn(served_record_absence(gen->cfg) + ": load order decided: " + d);
     }
     log_notices(access_notices(gen->cfg));
+    if (const std::string own = cgi_account_notice(gen->cfg, system_facts()); !own.empty()) error_log_.warn(own);
 #ifdef AGENSIO_HAS_TLS
     log_notices(certificate_notices(gen->cfg, gen->certificates));
     cert_stamps_ = std::move(gen->cert_stamps);
@@ -1926,10 +1927,38 @@ void Server::start_accept(Acceptor& acc) {
 }
 
 namespace {
-bool any_generated_pool(const Config& cfg) {
-    return std::any_of(cfg.sites.begin(), cfg.sites.end(), [](const SiteConfig& s) { return s.pool.generated; });
+// What the helper's pools_apply looks after: a php-fpm pool of a site's own, CGI scripts.
+bool code_runs_as_accounts(const Config& cfg) {
+    return std::any_of(cfg.sites.begin(), cfg.sites.end(), [](const SiteConfig& s) { return s.pool.generated || s.cgi_locations; });
 }
 }  // namespace
+
+// Without the root helper the server starts the CGI scripts' process itself: at the start, while it may still be root, and
+// at every reload where it changes no account.
+void Server::start_scripts(const Config& cfg, bool exactly) {
+    if (provisioner_.available() || accounts_settled()) return;
+    std::string said, why;
+    if (!scripts_.apply(cfg, cgi_handler_.folder(), exactly, said, why)) error_log_.error(why);
+    if (!said.empty()) error_log_.info(said);
+}
+
+bool Server::accounts_settled() const {
+#ifdef _WIN32
+    return true;
+#else
+    return ::geteuid() != 0 && system_facts().started_as == 0;  // was root, and is no more
+#endif
+}
+
+std::string Server::scripts_waiting(const Config& cfg) const {
+    std::string sites;
+    if (!provisioner_.available() && accounts_settled())
+        for (const auto& s : cfg.sites)
+            if (s.cgi_locations && !scripts_.serves(s)) sites += (sites.empty() ? "" : ", ") + s.server_names.front() + " (" + s.user + ")";
+    return sites.empty() ? sites
+                         : "the CGI scripts of " + sites + " wait for a restart (systemctl restart agensio): without the root helper "
+                           "([control] provision) only the start can give them their account";
+}
 
 void Server::run() {
     fd_limit_ = raise_open_file_limit();
@@ -1967,6 +1996,7 @@ void Server::run() {
     asio::signal_set hup(workers_[0]->ctx, SIGHUP);
     asio::signal_set reopen(workers_[0]->ctx, SIGUSR1);
 #endif
+    start_scripts(gen_->cfg, true);
     write_pid_file();
     drop_privileges();  // ports are bound and logs open: nothing else needs root
     record_served();    // as the server's account, which every reload writes it as
@@ -1976,12 +2006,13 @@ void Server::run() {
     // configuration assigns, and the written pools' sockets awaited, before the listeners accept (a
     // client connecting meanwhile waits in the backlog); a start whose files match changes nothing.
     // Covers what no reload sees: an upgrade that changed the pool files, an edit before a restart.
-    if (provisioner_.available() && any_generated_pool(gen_->cfg)) {
+    if (provisioner_.available() && code_runs_as_accounts(gen_->cfg)) {
         const json::Value r = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "start"));
         const std::string out(r.get("output"));
         if (!r["ok"].boolean()) error_log_.error("php-fpm pools at start: " + std::string(r.get("error")) + (out.empty() ? "" : " (" + out + ")"));
         else if (out.find("pools up to date") != std::string::npos) error_log_.info("php-fpm pools at start: up to date");
-        else error_log_.warn("php-fpm pools at start: " + out);
+        else if (!out.empty()) error_log_.warn("php-fpm pools at start: " + out);
+        if (const std::string cgi(r.get("cgi")); !cgi.empty()) error_log_.info(cgi);
     }
     // A credential left readable while the server was down (2026-10-22): made private before accepting.
     if (provisioner_.available() && !gen_->cfg.exposed_credentials.empty()) log_tightened(gen_->cfg, tighten_credentials(gen_->cfg), "start");
@@ -2917,11 +2948,15 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
     }
     std::size_t bound = 0, closed = 0;
     std::string err;
-    if (!switch_to(gen, err, bound, closed, true)) {
+    start_scripts(gen->cfg, false);
+    const bool switched = switch_to(gen, err, bound, closed, true);
+    start_scripts(gen_->cfg, true);
+    if (!switched) {
         error = err;
         error_log_.error("reload refused: " + err);
         return false;
     }
+    if (const std::string w = scripts_waiting(gen->cfg); !w.empty()) error_log_.warn("reload: " + w);
     record_served();
 #ifdef AGENSIO_HAS_TLS
     cert_stamps_ = std::move(gen->cert_stamps);
@@ -2948,7 +2983,7 @@ bool Server::reload(std::string& error, std::string_view must_load) {
         error_log_.error("reload refused: " + error);
         return false;
     }
-    const bool had_pools = any_generated_pool(gen_->cfg);
+    const bool had_pools = code_runs_as_accounts(gen_->cfg);
     auto gen = prepare_reload(error, must_load);
     if (!gen || !commit_reload(gen, error)) return false;
     pools_after(had_pools, nullptr);  // the pools follow, off the workers
@@ -2996,7 +3031,7 @@ void Server::log_tightened(const Config& cfg, const json::Value& results, std::s
 }
 
 void Server::pools_after(bool had_pools, std::function<void(json::Value)> done) {
-    if (!provisioner_.available() || (!had_pools && !any_generated_pool(gen_->cfg))) {
+    if (!provisioner_.available() || (!had_pools && !code_runs_as_accounts(gen_->cfg))) {
         if (done) done(json::Value());
         return;
     }
@@ -3005,7 +3040,8 @@ void Server::pools_after(bool had_pools, std::function<void(json::Value)> done) 
     auto finish = [this, done](const json::Value& r) {
         const std::string out(r.get("output"));
         if (!r["ok"].boolean()) error_log_.error("php-fpm pools: " + std::string(r.get("error")));
-        else if (out.find("pools up to date") == std::string::npos) error_log_.info("php-fpm pools: " + out);
+        else if (!out.empty() && out.find("pools up to date") == std::string::npos) error_log_.info("php-fpm pools: " + out);
+        if (const std::string cgi(r.get("cgi")); !cgi.empty()) error_log_.info(cgi);
         if (done) done(r);
     };
     const bool started = spawn("the php-fpm pools' full phase", [this, finish] {
@@ -3025,25 +3061,27 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
         done(first);
         return;
     }
-    const bool had_pools = any_generated_pool(gen_->cfg);
+    const bool had_pools = code_runs_as_accounts(gen_->cfg);
     std::shared_ptr<Generation> gen = prepare_reload(first.error, must_load);
     if (!gen) {
         done(first);
         return;
     }
     const bool tighten = provisioner_.available() && !gen->cfg.exposed_credentials.empty();
-    if (!provisioner_.available() || (!had_pools && !any_generated_pool(gen->cfg) && !tighten)) {
+    if (!provisioner_.available() || (!had_pools && !code_runs_as_accounts(gen->cfg) && !tighten)) {
         first.ok = commit_reload(gen, first.error);
+        if (const std::string w = scripts_waiting(gen_->cfg); first.ok && !w.empty()) first.warnings.push_back(w);
         done(first);
         return;
     }
     reloading_ = true;
     const std::vector<PoolSwitch> switches = pool_switches(gen_->cfg, gen->cfg);
+    const bool scripts = cgi::adds_account(gen_->cfg, gen->cfg);
     const std::shared_ptr<const Generation> base = gen_;
     // A switch that throws (logged) answers 500 and one no thread takes 503, the running configuration
     // standing either way; the pools then go as the configuration on disk says, which the caller has put
     // back (the memory-safety review of 2026-11-19, M19).
-    const bool started = spawn("the reload's PHP switch", [this, gen, base, switches, opts, tighten, must_load = std::move(must_load), done]() mutable {
+    const bool started = spawn("the reload's PHP switch", [this, gen, base, switches, scripts, opts, tighten, must_load = std::move(must_load), done]() mutable {
         const bool ran = logging_exceptions(error_log_, "the reload's PHP switch", "answered 500, the running configuration stands", [&] {
             // A credential an update left readable (2026-10-22): made private before the switch, whatever
             // the reload's outcome, since the file is on disk either way.
@@ -3086,7 +3124,9 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                 if (blocking)
                     refusal = json::Value::object().set("problems", std::move(problems)).set("run_as_root", std::move(lines)).set("cut_requests", cuts)
                                   .set("ignore_requirements", needs);
-                else up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up"));
+            }
+            if (refusal.is_null() && (!switches.empty() || scripts)) {
+                up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up"));
             }
             asio::post(workers_[0]->ctx, [this, gen, base, refusal, up, warnings, tightened, must_load, done]() mutable {
                 log_tightened(gen->cfg, tightened, "reload");
@@ -3105,7 +3145,7 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                 json::Value pools = json::Value::object();
                 if (!up.is_null()) pools.set("up", up);
                 if (!up.is_null() && !up["ok"].boolean()) {  // the helper put that version's files back
-                    out.error = "the new PHP pools did not come up: " + std::string(up.get("error"));
+                    out.error = "what the new sites' code runs in did not come up: " + std::string(up.get("error"));
                     out.pools = pools;
                     error_log_.error("reload refused: " + out.error);
                     end_reload(done, std::move(out));

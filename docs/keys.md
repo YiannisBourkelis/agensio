@@ -69,7 +69,7 @@ section of `docs/configuration.md` that explains the key.
 | `group` | string | the user's primary group | The group the server runs as; per-site sockets and directories grant it access. | restart | file | 11 |
 | `php_version` | string (major.minor) | the newest installed | The PHP version of every site that names none (php = { version }). Without it such sites follow the newest PHP installed, so installing a newer one moves them at the next reload; health's php_default_unpinned says so. | reload + agensio pools | file | 7b |
 | `pools_run` | path | /run/php (Linux) | Where the generated pools listen (agensio-<user>-<8 hex of the domain>-<version>.sock). | reload | file | 11 |
-| `state_dir` | path | /var/lib/agensio | Per-site PHP state (<user>/php/<domain>/tmp and sessions), the ACME storage, the uploads store, and .server/served: the record of the site files served, which a start ranks conflicts by. | reload | file | 11 |
+| `state_dir` | path | /var/lib/agensio | Per-site PHP state (<user>/php/<domain>/tmp and sessions), the ACME storage, the uploads store, and .server/: the record of the site files served, which a start ranks conflicts by, and the sockets CGI scripts are asked for at. | reload | file | 11 |
 | `strict_users` | bool | false | Every site must name a user; a site without one is a configuration error, except one that only redirects. For hosts where isolation is mandatory. | reload | file | 11 |
 | `pid_file` | path | /run/agensio.pid (Linux) | Written at start; agensio reload signals it. "" disables it. | restart | file | 12b |
 ## `[server] acme`
@@ -195,7 +195,7 @@ section of `docs/configuration.md` that explains the key.
 | `login_paths` | list of URL paths | (the preset's own) | Where the application's login form or authenticating API is posted to (/login, /api/token), on top of the preset's known paths (wordpress /wp-login.php and /xmlrpc.php, drupal /user/login, laravel /login and /cp/auth/login, grav /admin, redmine /login, django and wagtail /admin/login/). Nothing is served or refused by it: the fail2ban jail agensio ctl protection renders counts attempts there (ten in ten minutes bans for an hour). A login routed through the query string is written with it, matched from the query's start: /?controller=AuthController&action=check (Kanboard), /?_task=login (Roundcube), /ucp.php?mode=login (phpBB). Plain paths, a query of letters, digits and ._~/=&+:-, at most 16. | reload | site-create (login_paths) | 18 |
 | `index` | list | ["index.html"] (presets set their own) | Files tried for a directory request. | reload | site file | 1 |
 | `try_files` | list | preset-dependent | What to try for a path: $uri, $uri/, a fallback such as /index.php?$query_string, or =404. | reload | site file | 6 |
-| `user` | string | "" | The account the site's PHP runs as, in its own pool; also who owns its files. What makes a shared host safe. Never server.user: such a site is set aside. | reload (agensio pools / the helper writes the pool) | site-create (user, no_user) | 11 |
+| `user` | string | "" | The account the site's PHP runs as, in its own pool, and its CGI scripts; also who owns its files. What makes a shared host safe. Never server.user: such a site is set aside, and so is one with a CGI location and no user on a server started as root. | reload (agensio pools / the helper writes the pool) | site-create (user, no_user) | 11 |
 | `group` | string | the user's primary group | The site's group. | reload | site-create (group) | 11 |
 | `access_log` | path | [log] access | This site's own access log, or "off"; a site with a user gets <log directory>/sites/<domain>.log, readable by it. A site file the server's account can write (a managed one) may name only sites/<name>.log there; a file of the main configuration's owner any path (8c). | reload | site file | 8c |
 | `access_log_exclude_paths` | list of URL paths | none | Requests under these paths write no line in the site's access log, and the error log's lines about them name no client address: for a promise such as a privacy notice's ("the server keeps no record of these requests"). Prefixes from /: /healthz covers itself and whole segments below it (never /healthzx), /api/notices/ everything below it, in the capitalisation written, on every method; matched on the cleaned path, so /api/notices/../../wp-login.php is still logged. Never / (access_log = "off" for that) and never a path the fail2ban jails count: a login path (the preset's and the site's own), a path a [[site.auth]] password protects or a [[site.access]] rule restricts. At most 16. On a managed site a change that adds or widens one waits for approval. | reload | site-create (access_log_exclude_paths) | 8b |
@@ -359,7 +359,7 @@ section of `docs/configuration.md` that explains the key.
 | `fastcgi` | table | the site's php | fastcgi = { socket, read_timeout, ... }: FastCGI for this location (handler = "fastcgi"), the keys of php = {}; without it the site's php table. | reload | site file | 7 |
 | `upstream` | URL or list | (none) | Proxy this location to an origin. A path in it (http://127.0.0.1:3000/v2/) takes the place of the location's: /api/x asks for /v2/x. Without it, handler = "proxy" uses the site's upstream and asks for the page the site would. | reload | site file | 12 |
 | `proxy` | table | the site's | Proxy policy for this location. | reload | site file | 12 |
-| `cgi` | table | (none) | cgi = { interpreter, env, buffering, read_timeout, ... }: run scripts here as CGI processes, the keys of cgi = {}. | reload | site file | 13 |
+| `cgi` | table | (none) | cgi = { interpreter, env, buffering, read_timeout, ... }: run scripts here as CGI processes, each as the site's user, the keys of cgi = {}. | reload | site file | 13 |
 ## `root additions file`
 
 | key | type | default | meaning | applies | via | doc |
@@ -442,7 +442,7 @@ section of `docs/configuration.md` that explains the key.
 | `head_max` | size | 64KB | Longest head (the script's header lines) accepted: 502 beyond. | reload | site file | 13 |
 | `request_buffering` | bool | true | Collect the request body (memory, then a temp file) before starting the script; false feeds it to the script's stdin as it arrives. | reload | site file | 13 |
 | `request_buffer_max` | size | 256KB | Request body kept in memory up to this, spilled above. | reload | site file | 13 |
-| `read_timeout` | seconds | 30 | Waiting for the script's output: 504 and the process killed beyond (a streamed answer is cut). | reload | site file | 13 |
+| `read_timeout` | seconds | 30 | Waiting for the script's output: 504 beyond (a streamed answer is cut), and the script ended with what it started. | reload | site file | 13 |
 | `send_timeout` | seconds | 30 | Writing the request body to the script's stdin. | reload | site file | 13 |
 | `max_connections` | int | 8 | Scripts running at once per worker; the rest wait in the queue. | reload | site file | 13 |
 | `queue_depth` | int | 32 | Requests waiting for a process per worker; 503 beyond. | reload | site file | 13 |

@@ -91,7 +91,7 @@ void CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& 
     const Request& req = s.request;
     // Made before the body is collected, so that the caller holds it and can cancel it from the start
     // (FcgiHandler::start says what went wrong without it, until 0.1.0-alpha.151).
-    held = x->req = std::make_shared<CgiRequest>(pool, loc.cgi.addresses, opts);
+    held = x->req = std::make_shared<CgiRequest>(pool, loc.cgi.addresses, opts, folder_ + "/" + cgi::socket_name(site));
 
     auto launch = [this, x](bool ok) {
         if (!ok) {  // the body could not be spooled: upstream_error already answered 502
@@ -152,13 +152,18 @@ void CgiHandler::finish(Exchange& x, UpstreamResult& res) {
                 break;
             case UpstreamFailure::read_timeout:
                 msg += ": no output for " + std::to_string(x.loc->cgi.options.read_timeout.count() / 1000) +
-                       " s (cgi.read_timeout); the process was killed";
+                       " s (cgi.read_timeout); the script was ended with what it had started";
                 break;
             case UpstreamFailure::short_body:
                 msg += ": the script declared Content-Length " + std::to_string(res.script_declared) + " and sent " +
                        std::to_string(res.script_sent) + " bytes (it ended early, or the length it set is wrong); answered 502";
                 break;
             case UpstreamFailure::bad_response_head: msg += bad_status_text(res.status); break;
+            case UpstreamFailure::connect_error:
+                if (!x.req->asked() && (res.error == std::errc::no_such_file_or_directory || res.error == std::errc::connection_refused))
+                    msg += ": nobody starts the scripts of this account at " + x.req->socket() +
+                           "; reload agensio, or restart it where [control] provision = false";
+                break;
             default: msg += limit_text(res.failure, x.loc->cgi.options, "cgi", "processes of this location"); break;
         }
         log_.error(msg);
