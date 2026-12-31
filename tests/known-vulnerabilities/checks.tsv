@@ -201,3 +201,29 @@
 2026-12-30	0.1.0-alpha.176	CVE-2026-42926	none	read	applications are asked over HTTP/1.1, FastCGI and CGI alone, and no setting writes a request's body
 2026-12-30	0.1.0-alpha.176	CVE-2026-40701	none	read	client certificates are not asked for, so nothing asks an OCSP responder
 2026-12-30	0.1.0-alpha.176	CVE-2026-30851	fixed	test	a visitor named the user on paths without a password, through the field the rule's key `forward_user` wrote elsewhere (B9 of `security-findings.md`); `request_headers` with `$remote_user` replaces it; `tests/verified-user.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-23918	safe	test	a stream reset before the server had taken it up: requests of 13 kinds, each reset in ten shapes and at five moments over HTTP/2 and in eight over HTTP/3; no report of a sanitizer, and every application takes its full number of requests afterwards: row early-reset of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-33555	safe	test	bodies shorter and longer than their content-length, ended in four ways, over HTTP/2 and HTTP/3 to eight places: never answered as good, and nothing of one is the next request to the application: row lengths of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-33523	safe	test	eleven odd bytes and line ends in the reason of an application's, a FastCGI and a CGI script's status line: the visitor gets agensio's own words for the status, or a 502: row reasons of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-33007	safe	test	26 odd `Authorization` fields, each twice, before and after the right one: 401 or 400, and the server lives: row passwords of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-33006	safe	read	no Digest authentication; the hash of a password is compared in constant time (`auth::equal`), and an unknown user is checked against a real entry, so a name takes the same time to refuse
+2026-12-30	0.1.0-alpha.176	CVE-2026-30852	safe	test	a visitor's text that spells a variable, `$host` or `{env.HOME}`, reaches the application and the logs as it was sent: row text of `tests/flaws-2026-05.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-27590	safe	test	594 names of letters that grow in small letters, before `.php`, with a path behind and without: PHP is given the file asked for, or nothing: row split-path of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-27589	fixed	test	a site whose application was the control socket gave its visitors an administrator's commands (N2 of `security-findings.md`): the socket refuses agensio's own process, which connects there only for a visitor; `tests/control.sh`. A web page cannot reach the socket: it is no port
+2026-12-30	0.1.0-alpha.176	CVE-2026-27588	safe	test	a site of 150 names behind a password, each name asked for in four spellings over every protocol: always that site's 401: row host-list of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-27587	safe	test	a rule whose path has a percent escape is refused at load, in all eight kinds of rule: row escapes of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-27586	safe	test	client certificates are not asked for; the relatives are: an application's authority file and a site's users file broken in seven ways each, at a start, before the first request and at a reload: nothing is trusted and nobody let in: row fails-closed of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-27585	safe	test	22 patterns with `*`, `?`, `[`, `{` and `\` in the address of a refused file: never its text; files with these in their names are sent: row globs of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-1642	safe	test	a whole answer in plain text sent by somebody on the way at eight moments of the connection to an https application: none of it reaches a visitor: row before-tls of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2025-61684	safe	test	684 QUIC frames of every type, with fields drawn at random, too large, cut and missing: each ends its own connection or is taken, and another visitor is answered all the time: row frames of `tests/flaws-2026-04.py`
+2026-12-30	0.1.0-alpha.176	CVE-2026-34032	none	read	no AJP
+2026-12-30	0.1.0-alpha.176	CVE-2026-33857	none	read	no AJP
+2026-12-30	0.1.0-alpha.176	CVE-2026-28780	none	read	no AJP
+2026-12-30	0.1.0-alpha.176	CVE-2026-29169	none	read	no WebDAV
+2026-12-30	0.1.0-alpha.176	CVE-2026-29168	none	read	no OCSP stapling; the ACME client reads at most 1 MB of an answer
+2026-12-30	0.1.0-alpha.176	CVE-2026-24072	none	read	a `.htaccess` file is never read to answer a request, and a rule has no expressions that read files
+2026-12-30	0.1.0-alpha.176	CVE-2026-32647	none	read	no mp4 streaming
+2026-12-30	0.1.0-alpha.176	CVE-2026-27784	none	read	no mp4 streaming
+2026-12-30	0.1.0-alpha.176	CVE-2026-28755	none	read	client certificates are not asked for, and no TCP proxy
+2026-12-30	0.1.0-alpha.176	CVE-2026-28753	none	read	no mail proxy
+2026-12-30	0.1.0-alpha.176	CVE-2026-27651	none	read	no mail proxy
+2026-12-30	0.1.0-alpha.176	CVE-2026-27654	none	read	no WebDAV
