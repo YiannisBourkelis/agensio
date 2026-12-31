@@ -4672,6 +4672,7 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
                                "[mime_types] gives " + key + " the type " + t.type + ", which browsers run scripts in: a file of that " +
                                    (key[0] == '/' ? std::string("path") : std::string("ending")) +
                                    " a visitor can upload becomes a page or a script on the site's origin; keep it to files the sites' owners write"});
+    for (const auto& a : cfg.accounts_in_server_group) out.push_back({"site_account_in_server_group", "warning", a.site, a.message, a.fix});
     for (const auto& site : cfg.sites) {
         const std::string& name = site.server_names.front();
         // A path listed as public that the site's own refuse pattern answers 404 (2026-10-17): the two

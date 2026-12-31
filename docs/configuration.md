@@ -2813,6 +2813,19 @@ answers of `site-create` and `site-update`, a dry run's too (`account_not_for_si
 `site-update` writes the site's file again as the server's own, so it judges that one, also when root has taken the
 file over.
 
+**An account in the server's own group** (0.1.0-alpha.176) is a warning, and the site is served. A site's folder is
+`<user>:<server group> 2750` and its PHP socket `0660`, so that the server can read the one and connect to the other: any
+account in the server's group can do both too, with every site, and reads what else that group may, the main file among
+it. A site's application needs none of it. agensio never puts an account there; an administrator may have, as some
+guides advise (`usermod -aG www-data web1`, where agensio runs as `www-data`). `agensio -t`, the error log at a start and
+a reload, and health (`site_account_in_server_group`) name each such account once, with the line that puts it right:
+
+```sh
+gpasswd -d web1 agensio            # as root; then reload php-fpm, restart the site's service if it has one, reload agensio
+```
+
+What runs already keeps its groups until it is started again, hence the reload of php-fpm.
+
 A site file under `sites.d/` whose site breaks a rule is set aside like a file with an error
 (section 12c), and the other sites load: `agensio -t` warns (`--strict` fails), health reports
 `hosting_rule` with the site, the path and the fix. **A site is served only by a version that

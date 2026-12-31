@@ -89,6 +89,12 @@
   its own, or put the site into the main file. A static site may keep any account. A dry run of `site-create` and
   `site-update` says it too (`account_not_for_sites`). No RFC speaks of it. No request goes through changed code, and a reload of 2,000 PHP sites
   takes as long as before (`bench/results/accounts-20261231-131536.md`).
+- **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
+  server has to read the one and connect to the other. An account put there by hand can do the same with every
+  site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one
+  there, but some guides for other servers do (`usermod -aG`). `agensio -t`, the error log and health
+  (`site_account_in_server_group`) now name such an account and give the line that takes it out. It is a warning only: the
+  site is served as before. No request goes through changed code. Nothing to configure.
 - **A CGI script's answer ends when the script does.** One that left a job in the background kept its visitor waiting until that
   job had ended, or until the 504 after `read_timeout`. Now the visitor has the answer at once and the job goes on. And a
   timeout, a visitor who leaves and a stop of the server end everything the script had started, before the script alone (RFC

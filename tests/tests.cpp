@@ -6941,6 +6941,34 @@ static void test_cgi_scripts() {
     home = page.state_dir + "/web1";
     CHECK(hosting_errors(page, facts).empty() && refused(page_disk, "its PHP would run as web1, which is not in group 'disk': "));
     CHECK(starts_as_root(own, facts) && cgi_account_notice(own, facts).empty());
+    // An account in the server's own group reads every site's files: said once for the account, and no site is set aside.
+    std::vector<std::string> members = {"anna", "agensio"};
+    facts.members = [&](unsigned gid) { return gid == 33 ? members : std::vector<std::string>{}; };
+    auto shared = [&](Config c) {
+        const bool served = isolate_hosting(c, facts, nullptr).empty() && c.held_back.empty() && !c.sites.empty();
+        std::string out = served ? "" : "refused ";
+        for (const AccessNotice& n : access_notices(c))
+            if (n.code == "site_account_in_server_group") out += n.severity + " " + n.site + ": " + n.text + "; " + n.fix;
+        return out;
+    };
+    CHECK(shared(page).empty() && shared(own).empty());
+    members.push_back("web1");
+    const std::string said = "warning old.test: site old.test: what runs as its account web1 is in the group agensio, the server's own: it can read what agensio can of every "
+                             "other site and send requests to their PHP; ";
+    CHECK(shared(page) == said + "as root: gpasswd -d web1 agensio, then reload php-fpm, restart the site's service if it has one, and reload agensio");
+    Config two = page;
+    two.sites.push_back(two.sites[0]);
+    two.sites[1].server_names = {"new.test"};
+    CHECK(shared(two) == shared(page));
+    members.pop_back();
+    Config by_key = own;  // the main file's, which may name any group
+    by_key.sites[0].group = "agensio";
+    CHECK(shared(by_key) == said + "take group = \"agensio\" out of the site's file, then reload php-fpm, restart the site's service if it has one, and reload agensio");
+    const auto apart = facts.user;
+    facts.user = [&](const std::string& n, unsigned& uid, unsigned& gid) { const bool ok = apart(n, uid, gid); if (n == "web1") gid = 33; return ok; };
+    CHECK(shared(own) == said + "as root: usermod -g GROUP web1, with a group of the account's own, then reload php-fpm, restart the site's service if it has one, and reload agensio");
+    CHECK(shared(load("", "user = \"web1\"\n")).empty());  // no server.user: one account serves its own sites
+    facts.user = apart;
     // Started by an ordinary account every script has that account, which is said and not refused; its `-t` of a server
     // that will start as root (server.user is another account) judges as that one.
     const Config plain = load("", "");

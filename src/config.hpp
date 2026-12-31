@@ -742,6 +742,12 @@ struct Config {
         std::string message;  // the rule's own words, with the fix
     };
     std::vector<ExposedCredential> exposed_credentials;
+    // Sites whose account is in the server's own group, one site for each account (services/pools.hpp isolate_hosting); said
+    // by access_notices, so by -t, the error log and health.
+    struct InServerGroup {
+        std::string site, message, fix;
+    };
+    std::vector<InServerGroup> accounts_in_server_group;
     // A digest of each loaded file's text: a reload tells a file it already runs unchanged from
     // a newcomer when two of them conflict (the running one keeps its place).
     std::map<std::string, std::size_t> file_digests;
@@ -844,6 +850,7 @@ struct AccessNotice {
                            // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, redirect_chain, redirect_soft_404,
                            // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link,
                            // alias_script_location, suffix_location_not_asked, script_not_run, ending_refused, location_refused,
+                           // site_account_in_server_group,
                            // certificate_names_missing, certificate_not_yet_valid, certificate_expired, certificate_not_checked (services/certificates.hpp)
     std::string severity;  // "warning" or "info"
     std::string site, text;

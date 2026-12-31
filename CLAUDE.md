@@ -2234,6 +2234,8 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    CGI scripts, PHP pools (`hosting_errors`) and units (the helper's `service_op`), and `account_problem` for a file about to be written (`control::preflight`); a static site
    runs nothing as its account and is left alone (L8 of the findings). It is judged at a load and costs none:
    `login` of `system_facts` answers from the record `user` has just read (`bench/php/accounts.sh`, 2,000 sites).
+   A site's account in the server's own group, by an administrator's hand, reads every site's files and reaches their PHP: a
+   warning, never a refusal (the owner; `Config::accounts_in_server_group`, `site_account_in_server_group`).
    `tests/cgi-user.sh`, `tests/provision.sh`, `tests/services.sh`.
 
 Still to do (roadmap phases E and H): request-body

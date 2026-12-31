@@ -59,6 +59,7 @@ struct HostFacts {
     // The groups `name` is in, `gid` included, as initgroups gives them (may be unset in tests:
     // then `gid` alone).
     std::function<std::vector<unsigned>(const std::string& name, unsigned gid)> groups;
+    std::function<std::vector<std::string>(unsigned gid)> members;  // a group's listed ones (may be unset in tests)
     std::function<bool(const std::string& name, std::string& home, std::string& shell)> login;  // may be unset in tests
     long started_as = -1;  // the uid this process was started with, before any drop; -1: not said (the unit tests)
 };
@@ -125,6 +126,9 @@ struct HostingError {
     // (account_refusal, 0.1.0-alpha.176). `agensio pools` applies these rules too: no pool it writes could fix them, and the
     // pool would run the site's PHP as that account.
     bool account = false;
+    // The account is in the server's own group: only a warning, and this is what to do about it; "" for every other rule.
+    // isolate_hosting puts it into cfg.accounts_in_server_group and sets no site aside.
+    std::string advice;
 };
 std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& facts);
 // The hosting rules applied the way site files load (docs/design-site-operations.md 26, step
@@ -132,7 +136,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
 // sites load; with `running` (a reload) a served site keeps its running version only when that
 // version passes every rule now, so a root opened to others takes the site down at the next
 // reload while an edit that breaks a rule keeps the version that passes. A credential file
-// readable by others sets nothing aside: it goes into cfg.exposed_credentials (2026-10-22).
+// readable by others sets nothing aside: it goes into cfg.exposed_credentials (2026-10-22); nor does an
+// account in the server's group (cfg.accounts_in_server_group, 0.1.0-alpha.176).
 // Returns what refuses the whole configuration: the server's own account, and a rule only the
 // main file's sites break (the main file is all or nothing).
 std::vector<std::string> isolate_hosting(Config& cfg, const HostFacts& facts, const Config* running);

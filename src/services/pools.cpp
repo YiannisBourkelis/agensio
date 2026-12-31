@@ -186,6 +186,10 @@ HostFacts system_facts() {
         return u ? u->name : std::string();
     };
     f.groups = [](const std::string& name, unsigned gid) { return accounts::groups_of(name, gid); };
+    f.members = [](unsigned gid) {
+        auto g = accounts::group_with_gid(gid);
+        return g ? std::move(g->members) : std::vector<std::string>();
+    };
 #else
     f.user_name = [](unsigned) { return std::string(); };
 #endif
@@ -350,6 +354,24 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
     // trial's F1). A server with no server.user, run by one account for its own sites, gives them that account.
     unsigned server_uid = 0, server_primary = 0;
     const bool server_uid_known = !cfg.user.empty() && facts.user(cfg.user, server_uid, server_primary);
+    // Who is in the server's own group, each said once: a site's root is its account's with that group and mode 2750, and so
+    // is a PHP socket with 0660, for the server to read and to connect, so a member has what the server has of every site.
+    const bool shared_group = server_uid_known && have_agensio_gid && facts.members;
+    const auto listed = shared_group ? facts.members(agensio_gid) : std::vector<std::string>();
+    const std::set<std::string> in_server_group(listed.begin(), listed.end());
+    std::set<std::string> said;
+    auto in_the_server_group = [&](const SiteFacts& sf, unsigned primary) {
+        const std::string& user = sf.site->user;
+        const bool member = in_server_group.contains(user);
+        if (!shared_group || (!member && primary != agensio_gid && sf.gid != agensio_gid) || !said.insert(user).second) return;
+        errors.push_back({sf.name + ": what runs as its account " + user + " is in the group " + agensio_group +
+                              ", the server's own: it can read what agensio can of every other site and send requests to their PHP",
+                          {sf.index}, {}, {}, false,
+                          (primary == agensio_gid ? "as root: usermod -g GROUP " + user + ", with a group of the account's own"
+                           : member               ? "as root: gpasswd -d " + user + " " + agensio_group
+                                                  : "take group = \"" + sf.site->group + "\" out of the site's file") +
+                              ", then reload php-fpm, restart the site's service if it has one, and reload agensio"});
+    };
     for (std::size_t i = 0; i < cfg.sites.size(); ++i) {
         const SiteConfig& site = cfg.sites[i];
         if (site.user.empty()) continue;
@@ -388,6 +410,7 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
                 continue;
             }
         }
+        in_the_server_group(sf, primary);
         sites.push_back(sf);
     }
 
@@ -513,7 +536,7 @@ std::vector<std::string> isolate_hosting(Config& cfg, const HostFacts& facts, co
             // A credential readable by others sets nothing aside (2026-10-22): a site stopped makes the
             // file no more private, and an update (`cp .env.example .env`) took the site down at the
             // next reload, whatever caused it. It is listed below, for the helper and for health.
-            if (!e.credential.empty() || host_wide(c, e)) continue;
+            if (!e.credential.empty() || !e.advice.empty() || host_wide(c, e)) continue;
             // A pair with one of the main file's sites: the other one's file yields.
             std::vector<std::size_t> in_files;
             for (const std::size_t i : e.sites)
@@ -527,10 +550,13 @@ std::vector<std::string> isolate_hosting(Config& cfg, const HostFacts& facts, co
         if (auto b = before.find(h.file); b == before.end() || b->second != h.error) h.hosting = true;
     std::vector<std::string> out;
     cfg.exposed_credentials.clear();
+    cfg.accounts_in_server_group.clear();
     for (auto& e : hosting_errors(cfg, facts)) {
         if (!e.credential.empty()) {
             const std::string site = e.sites.empty() ? std::string() : cfg.sites[e.sites[0]].server_names.front();
             cfg.exposed_credentials.push_back({site, e.credential, e.facts.is_dir, e.facts.mode, e.facts.uid, e.facts.gid, std::move(e.message)});
+        } else if (!e.advice.empty()) {
+            cfg.accounts_in_server_group.push_back({cfg.sites[e.sites[0]].server_names.front(), std::move(e.message), std::move(e.advice)});
         } else if (host_wide(cfg, e)) {
             out.push_back(std::move(e.message));
         }

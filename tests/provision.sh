@@ -335,6 +335,12 @@ names owns php 'user = "owns"\ngroup = "disk"'
 check "nor a group that is not the account's" "[] yes" "[$(pool owns)] $(held owns "its PHP would run as owns, which is not in group 'disk'")"
 names owns php 'user = "owns"'
 check "an account made for sites: its pool written, its PHP runs as it" "[owns owns] owns" "[$(pool owns)] $(curl -sS -H 'Host: owns.test' http://127.0.0.1:18196/whose.php)"
+# In the server's own group, by an administrator's hand, it reads every site's files and reaches their PHP: said, never refused.
+grouped() { echo "$("$BIN" -t -c $T/agensio.toml 2>&1 | grep -c 'warning: site owns.test: what runs as its account owns is in the group agensio') $(grep -c 'what runs as its account owns is in the group agensio' $T/logs/error.log) $("$BIN" ctl health --socket $CS | grep -c '"code":"site_account_in_server_group"') $(curl -sS -H 'Host: owns.test' http://127.0.0.1:18196/whose.php)"; }
+before=$(grouped); gpasswd -a owns agensio > /dev/null; gated "$BIN" ctl reload --yes --reason account --socket $CS > /dev/null 2>&1; there=$(grouped)
+gpasswd -d owns agensio > /dev/null; gated "$BIN" ctl reload --yes --reason account --socket $CS > /dev/null 2>&1
+check "an account somebody put into the server's group: a warning by -t, the error log and health, the site is served; none once it is out" \
+  "0 0 0 owns | 1 1 1 owns | 0 1 0 owns" "$before | $there | $(grouped)"
 names misc static 'user = "misc"'
 check "a static site may have any account but the server's: nothing runs as it" "[] 200" "[$(pool misc)] $(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: misc.test' http://127.0.0.1:18196/page.html)"
 rm -f $T/sites.d/boss.test.toml

@@ -40,7 +40,9 @@ User user_of(const struct passwd& pw) {
 }
 
 Group group_of(const struct group& gr) {
-    return Group{gr.gr_name ? gr.gr_name : "", static_cast<unsigned>(gr.gr_gid)};
+    Group g{gr.gr_name ? gr.gr_name : "", static_cast<unsigned>(gr.gr_gid), {}};
+    for (char* const* m = gr.gr_mem; m && *m; ++m) g.members.emplace_back(*m);
+    return g;
 }
 
 }  // namespace

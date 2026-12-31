@@ -24,6 +24,7 @@ struct User {
 struct Group {
     std::string name;
     unsigned gid = 0;
+    std::vector<std::string> members;  // those the group's own record lists, not the accounts whose primary group it is
 };
 
 std::optional<User> user_named(const std::string& name);
