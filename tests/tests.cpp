@@ -15746,9 +15746,16 @@ static void test_root_commands() {
     put(base / "up;touch pwned" / "aXb c" );
     put(base / "other" / "g");
     ::chmod(base.c_str(), 0777);  // of nobody alone, whoever runs this
+    // Folders beside the way that nobody may read, as others' in /tmp are: the command looks into none, and so succeeds.
+    for (const auto& p : {base / "closed", base / "up;touch pwned" / "closed"}) {
+        fs::create_directories(p);
+        ::chmod(p.c_str(), 0);
+    }
     const std::string group = ":" + std::to_string(::getegid());
     std::string command = change_command(odd, group, "g+r", true);
     CHECK(command.starts_with("find ") && command.find(" ! -type l -prune -execdir chgrp -R ") != std::string::npos);
+    CHECK(command.ends_with(" \\; -o ! -path " + base.string() + " ! -path " + shell_word((base / "up;touch pwned").string()) + " ! -path " +
+                            shell_word((base / "up;touch pwned" / "a\\*b \\[c]").string()) + " -prune"));
     CHECK(run(command) == 0 && mode(odd / "f") == 0640 && mode(base / "up;touch pwned" / "aXb c") == 0600 && !fs::exists(base / "pwned"));
     // The same folder with a link in its place, and one on the way to it: nothing behind either is changed.
     fs::rename(odd, base / "moved");
@@ -15775,6 +15782,7 @@ static void test_root_commands() {
     CHECK(run(layout_command(base / "site" / "in [1]" / "way" / "sub", own)) == 0 && mode(base / "other" / "sub") == 0700);
     CHECK(layout_command("/no-such-folder/x y", "web1:agensio") ==
           "chown web1:agensio '/no-such-folder/x y' && chmod 2750 '/no-such-folder/x y' && find '/no-such-folder/x y' -mindepth 1 -type d -execdir chown -h web1:agensio {} + -execdir chmod 2750 {} +");
+    for (const auto& p : {base / "closed", base / "up;touch pwned" / "closed"}) ::chmod(p.c_str(), 0700);
     fs::remove_all(base, ec);
 #endif
 }

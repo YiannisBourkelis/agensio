@@ -200,8 +200,9 @@
   `site_create` give lines to paste as root, such as the `chgrp` for files that agensio cannot read. A folder's name stood in
   them as it was, so one called `a; COMMAND` was a command that root ran when the line was pasted unread. A site's own account can make such a
   folder, and so can a visitor where an application lets visitors name folders. Now every name is quoted. And where a
-  site's account could put a link in the way, the line begins with `find` and changes nothing behind a link, so some lines
-  are longer than before. No RFC speaks of it, no request is slower. Nothing to configure.
+  site's account could put a link in the way, the line begins with `find`, looks only into the folders on its way and changes
+  nothing behind a link, so some lines are longer than before. No RFC speaks of it, no request is slower. Nothing to
+  configure.
 - **Security: files that root loads are made from the configuration file, not from the server's answer.** `agensio ctl site-unit NAME
   --out FILE` and `agensio ctl protection --out FILE` write a systemd unit, the firewall's rules or fail2ban's jail as root, and
   wrote what the running server answered. Somebody who had already taken over agensio's own account could have answered with a unit of their own, which

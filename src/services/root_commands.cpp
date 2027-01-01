@@ -26,6 +26,15 @@ std::string path_pattern(const std::filesystem::path& path, bool under = false) 
     }
     return shell_word(pattern + (under ? "/*" : ""));
 }
+
+// The end of such a command: of the folders beside the way from `top` to `below`, find looks into none. They are not the
+// command's, there may be very many, and one that it cannot read would make the whole command fail after its work was done.
+std::string nowhere_else(const std::filesystem::path& top, const std::filesystem::path& below) {
+    std::string out = " -o";
+    std::filesystem::path at = top;
+    for (const auto& folder : below.parent_path()) out += " ! -path " + path_pattern(at /= folder);
+    return out + " -prune";
+}
 }  // namespace
 
 std::string change_command(const std::filesystem::path& path, std::string_view owner, std::string_view mode, bool tree) {
@@ -41,10 +50,10 @@ std::string change_command(const std::filesystem::path& path, std::string_view o
         const std::string what = " " + shell_word(path.string());
         return (own.empty() ? "" : own + what) + (own.empty() || set.empty() ? "" : " && ") + (set.empty() ? "" : set + what);
     }
-    std::string out = "find " + shell_word(top.string()) + " -path " + path_pattern(top / below) + " ! -type l -prune";
+    std::string out = "find " + shell_word(top.string()) + " -mindepth 1 -path " + path_pattern(top / below) + " ! -type l -prune";
     for (const std::string& c : {own, set})
         if (!c.empty()) out += " -execdir " + c + " {} \\;";
-    return out;
+    return out + nowhere_else(top, below);
 }
 
 std::string layout_command(const std::filesystem::path& top, std::string_view owner) {
@@ -55,7 +64,8 @@ std::string layout_command(const std::filesystem::path& top, std::string_view ow
     // find begins above `top` where somebody could put a link on the way to it; else `top` is done by itself, since some
     // finds give -execdir the wrong name for the folder they begin with.
     const std::string folders = " -type d -execdir chown -h " + shell_word(owner) + " {} + -execdir chmod 2750 {} +";
-    if (!below.empty()) return "find " + shell_word(from.string()) + " \\( -path " + path_pattern(from / below) + " -o -path " + path_pattern(from / below, true) + " \\)" + folders;
+    if (!below.empty())
+        return "find " + shell_word(from.string()) + " -mindepth 1 \\( -path " + path_pattern(from / below) + " -o -path " + path_pattern(from / below, true) + " \\)" + folders + nowhere_else(from, below);
     return change_command(top, owner, "2750") + " && find " + shell_word(top.string()) + " -mindepth 1" + folders;
 }
 

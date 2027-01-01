@@ -14,8 +14,9 @@ std::string shell_word(std::string_view word);
 
 // The command that gives what stands at `path` this owner ("web1", "web1:agensio", ":agensio" for the group alone; empty: it
 // stays) and this mode (as chmod takes it; empty: it stays); with `tree` everything below it too. Where an account other than
-// root could put a link on the way, `find` walks from the first folder it cannot replace and changes what it finds there,
-// and nothing where a link is. (find's -execdir is GNU's and the BSDs'; BusyBox has none: docs/install.md 2.)
+// root could put a link on the way, `find` walks from the first folder it cannot replace to `path`, looks into no other
+// folder, and changes what it finds there, nothing where a link is. (find's -execdir is GNU's and the BSDs'; BusyBox has
+// none: docs/install.md 2.)
 std::string change_command(const std::filesystem::path& path, std::string_view owner, std::string_view mode, bool tree = false);
 
 // The same for every folder at and below `top`, the files as they are: what a site's directories need (2750, the server's group).
