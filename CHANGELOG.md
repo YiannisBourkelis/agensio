@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.176
+## 0.1.0-alpha.176 (2027-01-01)
 
 - **Over HTTP/3, a table instruction that can never be taken closes the connection; it was waited for.** A client may ask
   the server to remember header fields of its requests, in a table of at most 4 KB (QPACK). When it announced a text
