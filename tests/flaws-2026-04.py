@@ -429,8 +429,8 @@ class Added(socketserver.BaseRequestHandler):
             self.request.sendall(out.read())
             self.add("in the answer")
             tls.write(b"the good")
-            self.request.sendall(out.read())
-            self.add("behind the answer")
+            # In one piece: text that comes a moment later meets the next request, and is then text before its answer, a 502.
+            self.request.sendall(out.read() + (EVIL if self.server.when == "behind the answer" else b""))
 
 
 def on_the_way(root):

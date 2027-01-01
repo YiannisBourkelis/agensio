@@ -543,8 +543,9 @@ done
 D=$O/closeddir/sites.d; mkdir -p "$D" "$O/closeddir/state"; site good.test 18339 "$T/www/b" > "$D/good.toml"
 { printf 'include = ["sites.d/*.toml"]\n[server]\nstate_dir = "%s/state"\n[log]\naccess = "off"\nerror = "%s/error.log"\n' "$O/closeddir" "$O/closeddir"; site main.test 18339 "$T/www/a"; } > "$O/closeddir/a.toml"
 "$BIN" -c "$O/closeddir/a.toml" > /dev/null 2>&1 < /dev/null & S=$!
-for _ in $(seq 1 40); do [ -n "$(body good.test 18339)" ] && break; sleep 0.1; done
-chmod 0 "$D"; kill -HUP $S; sleep 0.5; "$BIN" -t -c "$O/closeddir/a.toml" > "$O/closeddir/t" 2>&1; E=$?
+for _ in $(seq 1 150); do [ "$(body good.test 18339)" = "site b" ] && break; sleep 0.1; done
+chmod 0 "$D"; kill -HUP $S; for _ in $(seq 1 50); do grep -qs 'reload refused' "$O/closeddir/error.log" && break; sleep 0.1; done
+"$BIN" -t -c "$O/closeddir/a.toml" > "$O/closeddir/t" 2>&1; E=$?
 check "a folder of site files that the server may not read refuses the reload: every site goes on, and -t names it" "site b 1 1 1" \
   "$(body good.test 18339) $(grep -c 'reload refused: .*cannot read .*sites.d: Permission denied' "$O/closeddir/error.log") $E $(grep -c 'cannot read .*sites.d: Permission denied' "$O/closeddir/t")"
 chmod 700 "$D"; kill $S; wait $S 2>/dev/null
