@@ -232,6 +232,9 @@ mkdir "$(dirname "$S")/zoe.sock.new"; site zoe 'user = "zoe"' "$T/zoe/web" "$T/z
 check "one that cannot start for a new account leaves the others their scripts" "yes tools" "$(says 'zoe.sock') $(get tools /cgi-bin/who.cgi | cut -d' ' -f1)"
 rmdir "$(dirname "$S")/zoe.sock.new"; reload
 check "and the next reload starts it" yes "$(until_ '[ "$(code zoe /cgi-bin/who.cgi)" = 200 ]')"
+cp "$R/tools.example.com.toml" "$T/tools.toml"; echo 'refsue = 1' >> "$R/tools.example.com.toml"; reload; says 'tools.example.com.toml set aside' > /dev/null; sleep 0.4
+check "a site whose file has an error since goes on in the version that ran, its scripts too" "tools tools" "$(get tools /cgi-bin/who.cgi | cut -d' ' -f1,2)"
+cp "$T/tools.toml" "$R/tools.example.com.toml"; reload; sleep 0.3
 
 # ---- which account a file may name: sites.d is the server's to write, so a server that was taken over could name any
 # there, in a file of root's too: whoever can write a folder can rename such a file into it.

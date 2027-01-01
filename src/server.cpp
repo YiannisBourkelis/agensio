@@ -57,6 +57,7 @@
 
 #include "file.hpp"
 #include "http1/connection.hpp"
+#include "net/free_bind.hpp"
 #include "response.hpp"
 
 #ifdef AGENSIO_HAS_TLS
@@ -1749,6 +1750,7 @@ void Server::open_acceptor_socket(Acceptor& acc, const Listener& listener, bool 
     s.open(listener.endpoint.protocol());
     s.set_option(asio::socket_base::reuse_address(true));
     if (reuse_port) s.set_option(reuse_port_option(true));
+    free_bind(static_cast<int>(s.native_handle()), listener.endpoint.address().is_v6());
     if (listener.endpoint.address().is_v6()) {
         // [::] takes IPv4 too, except next to an IPv4 listener on its port without SO_REUSEPORT,
         // where the two could not both bind (macOS, reuse_port = "off"; the cookbook report of
@@ -1939,7 +1941,8 @@ bool code_runs_as_accounts(const Config& cfg) {
 void Server::start_scripts(const Config& cfg, bool exactly) {
     if (provisioner_.available() || accounts_settled()) return;
     std::string said, why;
-    if (!scripts_.apply(cfg, cgi_handler_.folder(), exactly, said, why)) error_log_.error(why);
+    const std::set<std::string> no_other;
+    if (!scripts_.apply(cfg, cgi_handler_.folder(), exactly ? &no_other : nullptr, said, why)) error_log_.error(why);
     if (!said.empty()) error_log_.info(said);
 }
 
@@ -2887,7 +2890,7 @@ void Server::arm_certificate_watch() {
 #endif
 }
 
-std::shared_ptr<Generation> Server::prepare_reload(std::string& error, std::string_view must_load) {
+std::shared_ptr<Generation> Server::prepare_reload(std::string& error, std::string_view must_load, const std::map<std::string, std::string>& no_php, Config* loaded) {
     auto refuse = [&](const std::string& why) -> std::shared_ptr<Generation> {
         error = why;
         error_log_.error("reload refused: " + why);
@@ -2895,7 +2898,13 @@ std::shared_ptr<Generation> Server::prepare_reload(std::string& error, std::stri
     };
     Config fresh;
     try {
-        fresh = load_config(cfg_.config_path, &gen_->cfg);  // a file set aside keeps its running version
+        fresh = loaded ? std::move(*loaded) : load_config(cfg_.config_path, &gen_->cfg);  // a file set aside keeps its running version
+        set_aside_until_clean(fresh, &gen_->cfg, [&](const Config& c) -> std::optional<SiteConflict> {
+            for (std::size_t i = 0; i < c.sites.size(); ++i)
+                if (const auto it = no_php.find(c.sites[i].source); it != no_php.end() && !c.sites[i].carried) return SiteConflict{i, SiteConflict::npos, it->second};
+            return first_site_conflict(c);  // the version that ran may have a name that another file took in the same edit
+        });
+        for (auto& h : fresh.held_back) h.php = no_php.count(h.file) != 0;
         // The hosting rules the same way (design section 26, C2): a site that breaks one is set
         // aside, kept in its running version only when that version passes them now.
         const auto hosting = isolate_hosting(fresh, system_facts(), &gen_->cfg);
@@ -2918,24 +2927,17 @@ std::shared_ptr<Generation> Server::prepare_reload(std::string& error, std::stri
     gen->cache_carry = carry_cache_scopes(gen->cfg, gen_->cfg);
     // The certificates the same way (C3): a site whose pair does not load is set aside, a carried
     // one keeps the material the running generation loaded (a key the server can no longer read).
-    std::vector<std::string> kept_certificates;
     try {
         prepare_acme(gen->cfg);
-        kept_certificates = load_certificates(*gen, gen_.get());
+        gen->kept_certificates = load_certificates(*gen, gen_.get());
     } catch (const std::exception& e) {
         return refuse(e.what());
     }
-    const Config& loaded = gen->cfg;
     if (!must_load.empty()) {
         const std::string want = std::filesystem::path(must_load).lexically_normal().string();
-        for (const auto& h : loaded.held_back)
+        for (const auto& h : gen->cfg.held_back)
             if (std::filesystem::path(h.file).lexically_normal().string() == want) return refuse(h.error);
     }
-    for (const auto& h : loaded.held_back)
-        error_log_.error((h.site.empty() ? h.file : "site " + h.site + " of " + h.file) + " set aside: " + h.error +
-                         (h.site.empty() ? (h.carried ? " (the version loaded before keeps serving its sites)" : " (its sites are not served)")
-                                         : (h.carried ? " (the version loaded before keeps serving it)" : " (it is not served; the file's other sites are)")));
-    for (const auto& k : kept_certificates) error_log_.warn(k);
     return gen;
 }
 
@@ -2959,6 +2961,11 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
     }
     if (const std::string w = scripts_waiting(gen->cfg); !w.empty()) error_log_.warn("reload: " + w);
     record_served();
+    for (const auto& h : gen->cfg.held_back)
+        error_log_.error((h.site.empty() ? h.file : "site " + h.site + " of " + h.file) + " set aside: " + h.error +
+                         (h.site.empty() ? (h.carried ? " (the version loaded before keeps serving its sites)" : " (its sites are not served)")
+                                         : (h.carried ? " (the version loaded before keeps serving it)" : " (it is not served; the file's other sites are)")));
+    for (const auto& k : gen->kept_certificates) error_log_.warn(k);
 #ifdef AGENSIO_HAS_TLS
     cert_stamps_ = std::move(gen->cert_stamps);
 #endif
@@ -2976,24 +2983,6 @@ bool Server::commit_reload(const std::shared_ptr<Generation>& gen, std::string& 
 #ifdef AGENSIO_HAS_TLS
     log_notices(certificate_notices(gen->cfg, gen->certificates));
 #endif
-    return true;
-}
-
-bool Server::reload(std::string& error, std::string_view must_load) {
-    if (reloading_) {  // one at a time (docs/design-php-versions.md 6.1)
-        error = "another reload is switching PHP pools; try again in a moment";
-        error_log_.error("reload refused: " + error);
-        return false;
-    }
-    const bool had_pools = code_runs_as_accounts(gen_->cfg);
-    auto gen = prepare_reload(error, must_load);
-    if (!gen || !commit_reload(gen, error)) return false;
-    pools_after(had_pools, nullptr);  // the pools follow, off the workers
-    if (provisioner_.available() && !gen->cfg.exposed_credentials.empty())  // and the credentials, off the workers too
-        spawn("the credentials' tightening after a reload", [this, gen] {
-            json::Value r = tighten_credentials(gen->cfg);
-            asio::post(workers_[0]->ctx, [this, gen, r] { log_tightened(gen->cfg, r, "reload"); });
-        });
     return true;
 }
 
@@ -3032,6 +3021,13 @@ void Server::log_tightened(const Config& cfg, const json::Value& results, std::s
     }
 }
 
+// The site files a configuration set aside, for the root helper, which reads the files itself.
+static json::Value files_aside(const Config& cfg) {
+    json::Value out = json::Value::array();
+    for (const auto& h : cfg.held_back) out.push(h.file);
+    return out;
+}
+
 void Server::pools_after(bool had_pools, std::function<void(json::Value)> done) {
     if (!provisioner_.available() || (!had_pools && !code_runs_as_accounts(gen_->cfg))) {
         if (done) done(json::Value());
@@ -3046,10 +3042,16 @@ void Server::pools_after(bool had_pools, std::function<void(json::Value)> done) 
         if (const std::string cgi(r.get("cgi")); !cgi.empty()) error_log_.info(cgi);
         if (done) done(r);
     };
-    const bool started = spawn("the php-fpm pools' full phase", [this, finish] {
+    json::Value running = json::Value::array();
+    for (const auto& s : gen_->cfg.sites) {
+        if (s.pool.generated) running.push(s.pool.version + "/" + s.pool.name);
+        if (s.cgi_locations) running.push(cgi::socket_name(s));
+    }
+    const json::Value ask = json::Value::object().set("op", "pools_apply").set("phase", "full").set("without", files_aside(gen_->cfg)).set("running", std::move(running));
+    const bool started = spawn("the php-fpm pools' full phase", [this, finish, ask] {
         json::Value r;
         if (!logging_exceptions(error_log_, "the php-fpm pools' full phase", "the reload stands, the pools as they were left",
-                                [&] { r = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "full")); }))
+                                [&] { r = provisioner_.request(ask); }))
             r = json::Value::object().set("ok", false).set("error", "internal error in the full phase, logged; health names the pools left behind");
         asio::post(workers_[0]->ctx, [finish, r] { finish(r); });
     });
@@ -3078,12 +3080,14 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
     }
     reloading_ = true;
     const std::vector<PoolSwitch> switches = pool_switches(gen_->cfg, gen->cfg);
-    const bool scripts = cgi::adds_account(gen_->cfg, gen->cfg);
+    std::set<std::string> concerned = changed_pools(gen_->cfg, gen->cfg);  // whose PHP this reload adds, moves or changes: only theirs can stop it
+    const bool others = cgi::adds_account(gen_->cfg, gen->cfg) || !concerned.empty();
+    for (const auto& s : switches) concerned.insert(s.source);
     const std::shared_ptr<const Generation> base = gen_;
     // A switch that throws (logged) answers 500 and one no thread takes 503, the running configuration
     // standing either way; the pools then go as the configuration on disk says, which the caller has put
     // back (the memory-safety review of 2026-11-19, M19).
-    const bool started = spawn("the reload's PHP switch", [this, gen, base, switches, scripts, opts, tighten, must_load = std::move(must_load), done]() mutable {
+    const bool started = spawn("the reload's PHP switch", [this, gen, base, switches, concerned, others, opts, tighten, must_load = std::move(must_load), done]() mutable {
         const bool ran = logging_exceptions(error_log_, "the reload's PHP switch", "answered 500, the running configuration stands", [&] {
             // A credential an update left readable (2026-10-22): made private before the switch, whatever
             // the reload's outcome, since the file is on disk either way.
@@ -3092,6 +3096,11 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
             // php-fpm.conf and asks systemd for its service's state. Then the new pools up.
             json::Value refusal, up;
             std::vector<std::string> warnings;
+            // A site whose PHP cannot come up is set aside like one whose file does not load (docs/configuration.md 12c), and
+            // the others go on; only the site this reload is for, and one of the main file, refuse it.
+            std::map<std::string, std::string> aside;
+            const std::string must = std::filesystem::path(must_load).lexically_normal().string(), main_file = gen->cfg.config_path.string();
+            const auto refuses = [&](const std::string& file) { return file == main_file || std::filesystem::path(file).lexically_normal().string() == must; };
             if (!switches.empty()) {
                 const auto runtimes = php::discover(gen->cfg, php::system_fs());
                 const php::Exec exec = php::system_exec();
@@ -3116,6 +3125,10 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                         warnings.push_back(p.message);
                         continue;
                     }
+                    if (!refuses(p.source)) {
+                        aside.emplace(p.source, p.message + (p.run_as_root.empty() ? "" : "; as root: " + p.run_as_root));
+                        continue;
+                    }
                     blocking = true;
                     cuts = cuts || p.cut_requests;
                     needs = needs || p.requirements;
@@ -3127,10 +3140,21 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                     refusal = json::Value::object().set("problems", std::move(problems)).set("run_as_root", std::move(lines)).set("cut_requests", cuts)
                                   .set("ignore_requirements", needs);
             }
-            if (refusal.is_null() && (!switches.empty() || scripts)) {
-                up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up"));
+            std::string failed;  // why the whole reload is
+            if (refusal.is_null() && (!switches.empty() || others)) {
+                json::Value without = files_aside(gen->cfg);
+                for (const auto& [file, why] : aside) without.push(file);
+                up = provisioner_.request(json::Value::object().set("op", "pools_apply").set("phase", "up").set("without", std::move(without)));
+                if (!up["ok"].boolean() && (up["other"].boolean() || up["refused"].items().empty()))
+                    failed = up.get("error").empty() ? "the helper gave no reason" : std::string(up.get("error"));
+                for (const auto& r : up["refused"].items()) {
+                    const std::string file(r.get("file")), why(r.get("error"));
+                    if (!concerned.contains(file)) warnings.push_back(file + ": " + why);  // broken before this reload, and as it was
+                    else if (refuses(file)) failed = why;
+                    else aside.emplace(file, why);
+                }
             }
-            asio::post(workers_[0]->ctx, [this, gen, base, refusal, up, warnings, tightened, must_load, done]() mutable {
+            asio::post(workers_[0]->ctx, [this, gen, base, refusal, up, failed, aside, warnings, tightened, must_load, done]() mutable {
                 log_tightened(gen->cfg, tightened, "reload");
                 ReloadOutcome out;
                 out.warnings = warnings;
@@ -3146,8 +3170,8 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                 }
                 json::Value pools = json::Value::object();
                 if (!up.is_null()) pools.set("up", up);
-                if (!up.is_null() && !up["ok"].boolean()) {  // the helper put that version's files back
-                    out.error = "what the new sites' code runs in did not come up: " + std::string(up.get("error"));
+                if (!failed.empty()) {  // the helper put the files back
+                    out.error = "what the new sites' code runs in did not come up: " + failed;
                     out.pools = pools;
                     error_log_.error("reload refused: " + out.error);
                     end_reload(done, std::move(out));
@@ -3155,13 +3179,14 @@ void Server::reload_async(std::string must_load, ReloadOptions opts, std::functi
                     return;
                 }
                 std::shared_ptr<Generation> g = gen;
-                if (gen_ != base) g = prepare_reload(out.error, must_load);  // a certificate refresh switched meanwhile
+                if (gen_ != base || !aside.empty()) g = prepare_reload(out.error, must_load, aside, &gen->cfg);  // or a certificate refresh switched meanwhile
                 if (!g || !commit_reload(g, out.error)) {
                     out.pools = pools;
                     end_reload(done, std::move(out));  // the caller puts its file back first
-                    pools_after(true, nullptr);    // then the new pools go again
+                    pools_after(true, nullptr);  // then the new pools go again
                     return;
                 }
+                for (const auto& [file, why] : aside) out.warnings.push_back(file + " is set aside: " + why);
                 pools_after(true, [this, out, pools, done](json::Value full) mutable {
                     if (!full.is_null()) pools.set("full", full);
                     out.ok = true;

@@ -2106,6 +2106,13 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                                   "the error names there, then agensio -t and agensio reload; the other sites are not affected. That file holds "
                                   "[[location]] tables only: a response field, a redirect or anything else a field of the site covers goes through "
                                   "site_update once the site loads";
+        if (h.php) {  // the file loads: what it asks of PHP does not come up (Server::reload_async)
+            SiteSpec spec;
+            add("error", "site_file_held_back", read_managed(h.file, spec) ? spec.domain : std::string(), std::move(msg),
+                "correct the PHP setting or version the message names in " + name + " (a managed site: site_update), or install and start that version (php_versions gives root's line), "
+                "then reload; the other sites are not affected");
+            return;
+        }
         if (h.hosting)
             add("error", "hosting_rule", "", std::move(msg),
                 "fix what the message names (an owner, a mode, or the site's account), then reload; the other sites are not affected");

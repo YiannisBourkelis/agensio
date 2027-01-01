@@ -895,7 +895,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
             std::string note, message = "configuration reloaded";
             for (const auto& h : backend_->running().held_back) {
                 held.push(json::Value::object().set("file", h.file).set("site", h.site.empty() ? json::Value() : json::Value(h.site)).set("error", h.error)
-                              .set("keeps_running_version", h.carried).set("hosting_rule", h.hosting).set("certificate", h.certificate));
+                              .set("keeps_running_version", h.carried).set("hosting_rule", h.hosting).set("certificate", h.certificate).set("php", h.php));
                 note += "; set aside: " + (h.site.empty() ? h.file : "site " + h.site + " of " + h.file) + ": " + h.error;
             }
             if (!held.items().empty()) message += "; site files set aside, see held_back";
@@ -1961,10 +1961,8 @@ void ControlHandler::reload_then(std::string must_load, ReloadOptions opts, bool
         backend_->reload_async(std::move(must_load), opts, std::move(then));
         return;
     }
-    ReloadOutcome o;
-    o.ok = backend_->reload_now(o.error, must_load);
-    if (o.ok && backend_->provision_available())
-        o.pools = json::Value::object().set("full", backend_->provision(json::Value::object().set("op", "pools_apply").set("phase", "full")));
+    ReloadOutcome o;  // nobody to wait for the answer: no connection of the socket comes this way
+    o.error = "a reload needs a caller that waits for its end";
     then(std::move(o));
 }
 
@@ -2003,7 +2001,7 @@ void ControlHandler::pool_report(Stream& s, const ReloadOutcome& o, std::string_
     char secs[32];
     if (!up.is_null()) {
         std::snprintf(secs, sizeof secs, "%.1f", up["seconds"].num());
-        done.push(pool + " up before agensio switched to it (" + secs + " s): " + text(up));
+        done.push(pool + " up before agensio switched (" + secs + " s): " + text(up));
     }
     bool applied = !up.is_null();
     if (!full.is_null()) {
@@ -2493,7 +2491,7 @@ std::string ControlHandler::checked_preview(std::string_view path, std::string_v
     if (action.empty() || action == "create") {  // a site file: its diff, or the whole new file
         const std::string file(checked.get("file")), after(checked.get("would_write"));
         std::string before;
-        if (std::ifstream in(file); in) before.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        read_site_file(file, before);
         std::string t = (before.empty() ? "write " : "change ") + file + "\n";
         for (const auto& w : checked["warnings"].items()) t += "  note: " + std::string(w.is_string() ? w.str() : w.dump()) + "\n";
         return t + control::unified_diff(before, after, 0);
@@ -3733,6 +3731,10 @@ void ControlHandler::site_auth_user_change(Stream& s, std::string_view name, con
     audit_peer(s, what, "user " + change.user + ": " + planned);
     const Config& cfg = backend_->running();
     const bool used = authusers::used_by(cfg, authusers::file_of(authusers::dir_of(cfg.config_path), key));
+    if (used && busy(s)) {
+        done();
+        return;
+    }
     backend_->auth_users_async(req, [this, &s, what = std::string(what), change, planned, used, key, done](json::Value r) {
         if (!r["ok"].boolean()) {
             audit_peer(s, what, "user " + change.user + ": refused: " + std::string(r.get("error")));
@@ -3750,29 +3752,33 @@ void ControlHandler::site_auth_user_change(Stream& s, std::string_view name, con
         json::Value steps = json::Value::array();
         json::Value warnings = json::Value::array();
         steps.push(action == "unchanged" ? "nothing to write: user " + change.user + " is already so" : "wrote " + std::string(r.get("file")));
-        if (action != "unchanged" && used) {
-            std::string error;
-            // The site's file must load with the new users file: set aside, it would keep the old users unannounced.
-            if (backend_->reload_now(error, control::site_file(backend_->running(), key).string())) {
+        const bool reload = action != "unchanged" && used;
+        auto answer = [this, &s, what, change, used, action, reload, r, steps, warnings, done](const ReloadOutcome& o, std::string result) mutable {
+            if (reload && o.ok) {
                 steps.push("reloaded: the change applies to the next request (a login remembered with an old password no longer matches)");
                 result += "; reloaded";
-            } else {
-                warnings.push("the reload failed, so the running server still has the users as they were: " + error);
-                result += "; reload failed: " + error;
+            } else if (reload) {
+                warnings.push("the password file is written and not in force: the reload was refused (" + o.error + "), so the running server has the users as they were; the next reload that succeeds puts it in force");
+                result += "; reload failed: " + o.error;
             }
-        }
-        audit_peer(s, what, "user " + change.user + ": " + result);
-        r.set("done", std::move(steps));
-        if (!warnings.items().empty()) r.set("warnings", std::move(warnings));
-        if (!r.get("password").empty())
-            r.set("hint", "the password above is answered this once and kept nowhere: give it to " + change.user +
-                              " now, by a channel other than this one when you can, and do not write it into a file, a ticket or a commit. A lost one is "
-                              "replaced (generate again), never recovered; the old one stops working at once");
-        else if (!used && action != "unchanged" && action != "deleted")
-            r.set("hint", "no [[site.auth]] rule of the site reads this file yet, so nobody is asked for this password: site_update with rules.auth "
-                          "(agensio ctl site-update NAME --auth /) puts one in front of a path");
-        reply(s, 200, r);
-        done();
+            audit_peer(s, what, "user " + change.user + ": " + result);
+            r.set("done", std::move(steps));
+            if (!warnings.items().empty()) r.set("warnings", std::move(warnings));
+            if (!r.get("password").empty())
+                r.set("hint", "the password above is answered this once and kept nowhere: give it to " + change.user +
+                                  " now, by a channel other than this one when you can, and do not write it into a file, a ticket or a commit. A lost one is "
+                                  "replaced (generate again), never recovered; the old one stops working at once");
+            else if (!used && action != "unchanged" && action != "deleted")
+                r.set("hint", "no [[site.auth]] rule of the site reads this file yet, so nobody is asked for this password: site_update with rules.auth "
+                              "(agensio ctl site-update NAME --auth /) puts one in front of a path");
+            reply(s, 200, r);
+            done();
+        };
+        // The site's file must load with the new users file: set aside, it would keep the old users unannounced.
+        if (!reload) answer(ReloadOutcome{}, std::move(result));
+        else
+            backend_->reload_async(control::site_file(backend_->running(), key).string(), ReloadOptions{},
+                                   [answer = std::move(answer), result](const ReloadOutcome& o) mutable { answer(o, result); });
     });
 #else
     (void)name;

@@ -17,6 +17,7 @@
 #include "handlers/fastcgi.hpp"
 #include "handlers/static.hpp"
 #include "file.hpp"
+#include "net/free_bind.hpp"
 #include "path.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
@@ -406,6 +407,25 @@ HostAddresses host_addresses() {
     return probe_host_addresses();  // each time: the host's addresses change after the start (DHCP, a bridge brought up)
 }
 
+// Whether the machine has the address of a listen line, asked of the kernel by a bind that sends nothing; true when it cannot
+// be asked. `known`: host_addresses().
+static bool address_here(const std::string& listen, const HostAddresses& known) {
+#ifndef _WIN32
+    std::string host, port;
+    asio::error_code ec;
+    if (!split_listen(listen, host, port)) return true;
+    const asio::ip::udp::endpoint ep(asio::ip::make_address(host, ec), 0);
+    if (ec || ep.address().is_unspecified()) return true;
+    const auto& list = ep.address().is_v6() ? known.ipv6 : known.ipv4;
+    if (std::find(list.begin(), list.end(), ep.address().to_string()) != list.end()) return true;
+    const rootpath::Fd fd(::socket(ep.protocol().family(), SOCK_DGRAM | SOCK_CLOEXEC, 0));
+    return !fd || ::bind(fd.get(), ep.data(), static_cast<socklen_t>(ep.size())) == 0 || errno != EADDRNOTAVAIL;
+#else
+    (void)listen;
+    return true;
+#endif
+}
+
 Ipv6Facts ipv6_facts() {
     if (g_ipv6_facts) return *g_ipv6_facts;
     static const Ipv6Facts probed = probe_ipv6();
@@ -578,6 +598,8 @@ void parse_proxy_policy(const toml::table& t, const fs::path& base_dir, Upstream
     }
 }
 
+constexpr double kMostSeconds = 366.0 * 86400;
+
 // `php = { ... }` (site) or `fastcgi = { ... }` (location): socket plus options, on top of `base`.
 void parse_fcgi_table(const toml::table& t, const fs::path& base_dir, FcgiConfig& out, const std::string& where) {
     if (auto sock = t["socket"].value<std::string>()) {
@@ -598,7 +620,7 @@ void parse_fcgi_table(const toml::table& t, const fs::path& base_dir, FcgiConfig
     out.options.keep_conn = t["keep_conn"].value_or(out.options.keep_conn);
     auto seconds = [&](const char* key, std::chrono::milliseconds& target) {
         if (auto v = t[key].value<double>()) {
-            if (*v <= 0) fail(where + "." + key + " must be positive");
+            if (!(*v > 0 && *v <= kMostSeconds)) fail(where + "." + key + " must be positive, a year at most (seconds)");  // nan too
             target = std::chrono::milliseconds(static_cast<long long>(*v * 1000));
         }
     };
@@ -623,7 +645,7 @@ void parse_fcgi_table(const toml::table& t, const fs::path& base_dir, FcgiConfig
     };
     count("max_idle", out.options.max_idle, 0, 1024);
     if (auto v = t["idle_timeout"].value<double>()) {  // 0 allowed: keep until the peer closes
-        if (*v < 0) fail(where + ".idle_timeout must not be negative");
+        if (!(*v >= 0 && *v <= kMostSeconds)) fail(where + ".idle_timeout must be 0 or positive, a year at most (seconds)");
         out.options.idle_timeout = std::chrono::milliseconds(static_cast<long long>(*v * 1000));
     }
     if (auto v = t["max_fails"].value<std::int64_t>()) {
@@ -634,7 +656,7 @@ void parse_fcgi_table(const toml::table& t, const fs::path& base_dir, FcgiConfig
     count("max_connections", out.options.max_connections, 1, 65536);
     count("queue_depth", out.options.queue_depth, 0, 1 << 20);
     if (auto v = t["priority_reserve"].value<double>()) {
-        if (*v < 0.0 || *v > 1.0) fail(where + ".priority_reserve must be in [0, 1]");
+        if (!(*v >= 0.0 && *v <= 1.0)) fail(where + ".priority_reserve must be in [0, 1]");
         out.options.priority_reserve = *v;
     }
 }
@@ -1526,7 +1548,7 @@ std::string pool_name(const std::string& user, std::string_view domain) {
 // in a file its master loads as root (the memory-safety review of 2026-11-19, N8).
 static bool pool_text_ok(std::string_view text) {
     for (unsigned char c : text)
-        if (c < 0x20 || c == 0x7f) return false;
+        if (c < 0x20 || c == 0x7f || c == '\'') return false;  // ini_text (services/pools.cpp) quotes a path with it
     return true;
 }
 
@@ -1567,12 +1589,12 @@ void parse_pool(const toml::table* php, const fs::path& base_dir, const Config& 
             fail(w + ".version must be a PHP version as major.minor (\"8.4\"), not \"" + pool.version + "\"");
         if (!pool.version.empty()) pool.version_from = "site";
         pool.memory_limit = (*php)["memory_limit"].value_or(pool.memory_limit);
-        if (!pool_text_ok(pool.memory_limit)) fail(w + ".memory_limit holds a control character, which the pool file cannot carry");
+        if (!pool_text_ok(pool.memory_limit)) fail(w + ".memory_limit holds a control character or a single quote, which the pool file cannot carry");
         pool.pm = to_lower((*php)["pm"].value_or(pool.pm));
         if (pool.pm != "static" && pool.pm != "dynamic" && pool.pm != "ondemand")
             fail(w + ".pm must be \"static\", \"dynamic\" or \"ondemand\"");
         for (const auto& text : string_list((*php)["open_basedir"], (w + ".open_basedir").c_str())) {
-            if (!pool_text_ok(text)) fail(w + ".open_basedir: an entry holds a control character, which the pool file cannot carry");
+            if (!pool_text_ok(text)) fail(w + ".open_basedir: an entry holds a control character or a single quote, which the pool file cannot carry");
             pool.open_basedir.push_back(resolve(base_dir, text).string());
         }
         for (const auto& [k, v] : headers_of((*php)["extra"].as_table(), w + ".extra"))  // same shape: name = "value"
@@ -1588,7 +1610,7 @@ void parse_pool(const toml::table* php, const fs::path& base_dir, const Config& 
     // A catch-all's or a wildcard's directory without the '*' a shell would expand: '_', which no host name holds.
     pool.state_dir = cfg.state_dir + "/" + site.user + "/php/" + (domain.starts_with('*') ? "_" + domain.substr(1) : domain);
     if (!pool_text_ok(project_root) || !pool_text_ok(pool.state_dir))
-        fail(where + ": its root or its state directory holds a control character, which its php-fpm pool file cannot carry");
+        fail(where + ": its root or its state directory holds a control character or a single quote, which its php-fpm pool file cannot carry");
     if (pool.open_basedir.empty())
         pool.open_basedir = {project_root, pool.state_dir + "/tmp", pool.state_dir + "/sessions"};
     if (site.php.configured) return;  // an existing pool: nothing generated, the socket is theirs
@@ -1679,13 +1701,15 @@ struct Included {
 Included read_included(const fs::path& file, const fs::path& folder, unsigned owner) {
     Included f;
     const fs::path path = folder.empty() ? file : folder / file.filename();
+    f.uid = owner;  // until it is seen
     rootpath::Fd in(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
-    f.link = !in;
+    f.link = !in && errno == ELOOP;
     if (f.link) in = rootpath::Fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     struct stat st {};
-    if (!in || ::fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) return f;
-    f.uid = st.st_uid;
+    if ((in ? ::fstat(in.get(), &st) : ::stat(path.c_str(), &st)) != 0) return f;
+    f.uid = st.st_uid;  // of one that cannot be read too: whose it is decides what it may stop
     f.mode = st.st_mode;
+    if (!in || !S_ISREG(st.st_mode)) return f;
     f.owners = !folder.empty() && !f.link && f.uid == owner && (f.mode & (S_IWGRP | S_IWOTH)) == 0;
     f.read = rootpath::read_text(in, kSiteFileMax, f.text);
     return f;
@@ -2323,7 +2347,7 @@ void add_given_rules(SiteConfig& site, const std::string& where) {
 std::shared_ptr<const AuthUserFile> load_auth_users(const fs::path& file, Config& cfg, const std::string& w) {
     const std::string key = file.lexically_normal().string();
     if (const auto it = cfg.auth_files.find(key); it != cfg.auth_files.end()) return it->second;
-    const int fd = ::open(key.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    const int fd = ::open(key.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);  // a pipe is told below, not waited for
     if (fd < 0)
         fail(w + ".users: cannot open " + key + ": " + std::strerror(errno) + (errno == ELOOP ? " (a symlink is not followed)" : ""));
     struct Closer {
@@ -3758,16 +3782,26 @@ std::vector<fs::path> expand_include(const fs::path& base_dir, const std::string
     }
     fs::path dir = p.parent_path();
     std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return out;  // an empty include directory is not an error
+    // No folder is no error, one that cannot be read is: a reload would go on without its sites.
+    const auto unreadable = [&] { fail("include " + pattern + ": cannot read " + dir.string() + ": " + ec.message()); };
+    const fs::file_type kind = fs::status(dir, ec).type();
+    if (kind == fs::file_type::none) unreadable();
+    if (kind != fs::file_type::directory) return out;
+    ec.clear();
     auto star = name.find('*');
     std::string prefix = name.substr(0, star), suffix = name.substr(star + 1);
-    for (auto& entry : fs::directory_iterator(dir, ec)) {
-        if (!entry.is_regular_file()) continue;
+    // Without a throw: one entry that cannot be looked at (a link to itself, one into a closed folder) stopped every start and
+    // reload. It goes on to its reader, which names it.
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry& entry = *it;
+        std::error_code why;
+        if (const fs::file_type type = entry.status(why).type(); type != fs::file_type::regular && type != fs::file_type::none) continue;
         std::string fn = entry.path().filename().string();
         if (fn.size() >= prefix.size() + suffix.size() && fn.compare(0, prefix.size(), prefix) == 0 &&
             fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0)
             out.push_back(entry.path());
     }
+    if (ec) unreadable();
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -4887,7 +4921,21 @@ std::vector<AccessNotice> access_notices(const Config& cfg) {
     // takes what no more specific socket does, so only 0.0.0.0:P takes every IPv4 connection (a site on
     // 127.0.0.1:P takes loopback alone); without it [::]:P is opened IPv6-only beside any IPv4 listener.
     const bool families_routed = kernel_routes_families(cfg);
+    // An address this machine does not have (net/free_bind.hpp): once, with the sites on it.
+    std::map<std::string, std::vector<const SiteConfig*>> on;
+    for (const auto& site : cfg.sites)
+        for (const auto* list : {&site.listen, &site.http_listen})
+            for (const auto& l : *list) on[l].push_back(&site);
     const HostAddresses host = host_addresses();
+    for (const auto& [listen, sites] : on) {
+        if (address_here(listen, host)) continue;
+        const std::string name = sites.front()->server_names.front(), others = sites.size() > 1 ? " and " + std::to_string(sites.size() - 1) + " more" : "";
+        out.push_back({"listen_address_missing", "warning", name,
+                       display_listen(listen) + ", where " + name + others + " listens, is an address this machine does not have: " +
+                           (kFreeBind ? "nobody reaches the site there until it does" : "the server cannot start with it"),
+                       "correct the address (site_update listen_tls, listen_plain, or listen_default for the server's; else the listen line in " + sites.front()->source +
+                           "), or give it to the machine; one that comes up later needs no reload"});
+    }
     // An IPv4 address of a site's own that cuts other sites of its port off IPv4: 0.0.0.0 always; with
     // SO_REUSEPORT also the host's one IPv4 address outside visitors reach (the alpha.121 report: a
     // site on the VPS's only public address cut the others off and nothing said so), since the kernel
@@ -6163,7 +6211,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     cfg.cache_sendfile_min_size =
         size_node(cache["sendfile_min_size"], cfg.cache_sendfile_min_size, "cache.sendfile_min_size");
     if (auto f = cache["evict_fraction"].value<double>()) {
-        if (*f <= 0.0 || *f > 1.0) fail("cache.evict_fraction must be in (0, 1]");
+        if (!(*f > 0.0 && *f <= 1.0)) fail("cache.evict_fraction must be in (0, 1]");
         cfg.cache_evict_fraction = *f;
     }
     if (auto r = cache["revalidate_interval"].value<std::int64_t>()) {
@@ -6208,6 +6256,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     std::vector<SiteFile> site_files;
     struct FailedAdditions {
         std::string file, error;
+        bool foreign = false;  // known not to be the owner's file, whose word it is not
         bool claimed = false;  // a site of that name was parsed
     };
     std::map<std::string, FailedAdditions> failed_additions;  // the site's name -> the additions file that did not load
@@ -6243,6 +6292,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             // A boundary exists where the server runs as `server.user` under a main file of root's;
             // without one the server is whoever started it, and every file is the owner's word.
             if (cfg.user.empty()) in.owners = true;
+            const bool foreign = in.link || in.uid != owner;
             const std::string& text = in.text;
             cfg.file_digests[file.string()] = file_digest(text);
             if (text.starts_with("# agensio:managed ")) {  // sites.cpp kManagedMarker
@@ -6260,7 +6310,8 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                         file.string(), site_table_error(e.description(), text, e.source().begin.line)
                                            ? error + " (" + std::string(kAdditionsHold) + ": a table of the site, [[site.response_headers]] say, goes in the "
                                                                                          "site's own file, through site_update on a managed site)"
-                                           : error};
+                                           : error,
+                        foreign};
                 else {
                     hold(file.string(), error);
                     bool unread = false;
@@ -6274,7 +6325,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
                 try {
                     additions.push_back(parse_root_additions(std::move(sub), in, file, cfg.config_path, owner));
                 } catch (const std::exception& e) {
-                    failed_additions[domain] = {file.string(), e.what()};
+                    failed_additions[domain] = {file.string(), e.what(), foreign};
                 }
                 continue;
             }
@@ -6312,9 +6363,14 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     for (const auto& text : cfg.trusted_proxies_text)
         if (const std::string why = trusted_entry(text, cfg, cfg.trusted_proxies); !why.empty()) fail("server.trusted_proxies: " + why);
     parse_sites_from(root, base_dir, cfg, path.filename().string(), &additions, cfg.config_path.string(), true);
-    for (const auto& site : cfg.sites)  // the main file's sites share its fate
-        if (auto f = failed_additions.find(site.server_names.front()); f != failed_additions.end())
-            fail(site.server_names.front() + ": its root additions file could not be loaded: " + f->second.error);
+    // The main file's sites share its fate. A file that is not its owner's says nothing about them, or whoever may write the
+    // folder could stop every start: it is named, and the site is what the main file says.
+    for (const auto& site : cfg.sites)
+        if (auto f = failed_additions.find(site.server_names.front()); f != failed_additions.end()) {
+            if (!f->second.foreign) fail(site.server_names.front() + ": its root additions file could not be loaded: " + f->second.error);
+            f->second.claimed = true;
+            hold(f->second.file, f->second.error + "; " + site.server_names.front() + ", a site of the main file, is served without it");
+        }
     for (auto& [sub, file, owners] : site_files) {
         const std::size_t before = cfg.sites.size();
         std::string additions_failed;  // the root additions file the error is in, if it is
@@ -6367,16 +6423,15 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     // finding 1). Without it (the first start, a lost state directory) load order decides.
     if (use_record && !running) {
         const fs::path record = served_record(cfg);
-        std::ifstream in(record);
-        std::string line;
-        cfg.served_record_read = static_cast<bool>(in);
-        if (!in) {  // absent, or this account may not read it (a -t that is not root)
+        std::string text, line;
+        cfg.served_record_read = read_site_file(record, text);
+        if (!cfg.served_record_read) {  // absent, or this account may not read it (a -t that is not root)
             std::error_code ec;
             const bool there = fs::exists(record, ec);
             if (ec) cfg.served_record_problem = ec.message();
-            else if (there) cfg.served_record_problem = "this account cannot open it";
+            else if (there) cfg.served_record_problem = fs::is_regular_file(record, ec) ? "this account cannot open it" : "it is no regular file";
         }
-        while (in && std::getline(in, line)) {
+        for (std::istringstream in(text); std::getline(in, line);) {
             const std::size_t sp = line.find(' ');
             if (sp == std::string::npos || sp == 0) continue;
             std::size_t digest = 0;

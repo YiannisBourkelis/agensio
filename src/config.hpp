@@ -145,6 +145,7 @@ struct PhpPool {
     unsigned max_input_time = 60;
     std::vector<std::string> open_basedir;                      // default: project root, tmp, sessions
     std::vector<std::pair<std::string, std::string>> extra;    // php_admin_value passthrough
+    bool operator==(const PhpPool&) const = default;
 };
 
 // [[site.access]] (2026-10-07, docs/configuration.md 19, docs/design-site-operations.md 22):
@@ -721,6 +722,7 @@ struct Config {
         // not load, or a [[location]] of it did not. Root's to correct, which no site_update writes (the
         // alpha.161 upgrade on the test VPS: health sent the user to site-update, and the site stayed down).
         std::string additions{};
+        bool php = false;  // set aside because its PHP did not come up at this reload (Server::reload_async)
     };
     std::vector<HeldBack> held_back;
     // The compiled [[site.rewrite]] lists of this configuration, by their rules as written
@@ -847,7 +849,7 @@ std::string site_trusted_entry(const std::string& text, const Config& cfg, std::
 struct AccessNotice {
     std::string code;      // access_allows_proxy, access_loopback, access_ipv4_only, access_single_ipv6, access_site_restricted,
                            // exact_rule_proxied_script, auth_plain_http, auth_users_mixed_methods, php_keep_conn_ondemand,
-                           // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, redirect_chain, redirect_soft_404,
+                           // php_keep_conn_exceeds_children, listen_ipv6_only, listen_ipv4_only, listen_family_split, listen_address_missing, redirect_chain, redirect_soft_404,
                            // redirect_under_protection, redirect_skips_validation, public_archive_refused, log_path_link,
                            // alias_script_location, suffix_location_not_asked, script_not_run, ending_refused, location_refused,
                            // site_account_in_server_group, root_file_writable (services/pools.hpp main_file_notices),
@@ -1244,6 +1246,8 @@ struct SiteConflict {
 // files and by isolate_hosting (services/pools.hpp) for the hosting rules.
 void set_aside_until_clean(Config& cfg, const Config* running,
                            const std::function<std::optional<SiteConflict>(const Config&)>& find);
+// What two site files cannot both have (a name on one address, a catch-all, protocols, a pool): the first such.
+std::optional<SiteConflict> first_site_conflict(const Config& cfg);
 // What the next load would say about a [[site.auth]] users file: "" when it loads, else the
 // loader's own refusal (missing, a symlink, another owner than the main configuration's,
 // writable by group or others, readable by others, over 1 MB, a line it cannot read). Health

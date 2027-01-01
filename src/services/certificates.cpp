@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <chrono>
 #include <filesystem>
 #include <optional>
@@ -76,18 +77,69 @@ CertificateDates certificate_waiting(std::time_t next_first, std::time_t served_
 }
 
 #ifdef AGENSIO_HAS_TLS
+namespace {
+template <class T, void (*Free)(T*)>
+struct Freed {
+    void operator()(T* p) const noexcept { Free(p); }
+};
+using X509Ptr = std::unique_ptr<X509, Freed<X509, X509_free>>;
+using KeyPtr = std::unique_ptr<EVP_PKEY, Freed<EVP_PKEY, EVP_PKEY_free>>;
+using BioPtr = std::unique_ptr<BIO, Freed<BIO, BIO_free_all>>;
+
+// The certificate of `pem` and the ones behind it into the context, where SSL_CTX_use_certificate_chain_file puts a file's
+// (keep_certificate reads them there); false with OpenSSL's error. Nobody is asked for a password at a terminal.
+bool use_chain(SSL_CTX* to, std::string_view pem) {
+    const auto no_password = [](char*, int, int, void*) { return -1; };
+    ERR_clear_error();
+    const BioPtr in(BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())));
+    const X509Ptr leaf(in ? PEM_read_bio_X509_AUX(in.get(), nullptr, no_password, nullptr) : nullptr);
+    if (!leaf || SSL_CTX_use_certificate(to, leaf.get()) != 1) return false;
+    for (;;) {
+        const X509Ptr next(PEM_read_bio_X509(in.get(), nullptr, no_password, nullptr));
+        if (!next) break;
+        if (SSL_CTX_add1_chain_cert(to, next.get()) != 1) return false;
+    }
+    const auto end = ERR_peek_last_error();
+    if (ERR_GET_LIB(end) != ERR_LIB_PEM || ERR_GET_REASON(end) != PEM_R_NO_START_LINE) return false;
+    ERR_clear_error();
+    return true;
+}
+
+// A file of a pair, read without waiting (a pipe in its place would hold the worker that looks each hour); false and why.
+bool read_pem(const std::filesystem::path& file, std::string& text, std::string& why) {
+    errno = 0;
+    if (read_regular_file(file.string(), 1024 * 1024, text)) return true;
+    why = errno != 0 ? std::strerror(errno) : "it is no regular file";
+    return false;
+}
+}  // namespace
+
 // One certificate and key pair from its files: nullptr and why when it does not load, with what
 // the server's account lacks after the privilege drop and root's commands (step T1).
 std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, const TlsConfig& t, std::string& error) {
     auto ctx = std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
+    // A key with a password is never asked for at a terminal: `-t` there waited for somebody to type it, and a start as a
+    // service has nobody.
+    bool asked = false;
+    SSL_CTX_set_default_passwd_cb(ctx->native_handle(), [](char*, int, int, void* told) {
+        if (told) *static_cast<bool*>(told) = true;
+        return -1;
+    });
+    SSL_CTX_set_default_passwd_cb_userdata(ctx->native_handle(), &asked);
     asio::error_code ec;
-    ctx->use_certificate_chain_file(t.cert.string(), ec);
-    if (ec) error = "certificate " + t.cert.string() + ": " + ec.message();
+    std::string pem, why;
+    if (read_pem(t.cert, pem, why) && !use_chain(ctx->native_handle(), pem))
+        why = asio::error_code(static_cast<int>(ERR_get_error()), asio::error::get_ssl_category()).message();
+    if (!why.empty()) error = "certificate " + t.cert.string() + ": " + why;
     else {
-        ctx->use_private_key_file(t.key.string(), asio::ssl::context::pem, ec);  // also checks it is the certificate's key
-        if (ec) error = "key " + t.key.string() + ": " + ec.message();
+        if (read_pem(t.key, pem, why)) ctx->use_private_key(asio::buffer(pem), asio::ssl::context::pem, ec);  // also checks it is the certificate's key
+        if (ec) why = ec.message();
+        if (asked) why = "it has a password, which nobody types when a server starts; `openssl pkey -in KEY -out NEW` writes it without one";
+        if (!why.empty()) error = "key " + t.key.string() + ": " + why;
+        OPENSSL_cleanse(pem.data(), pem.size());
     }
-    if (!ec) return ctx;
+    SSL_CTX_set_default_passwd_cb_userdata(ctx->native_handle(), nullptr);
+    if (why.empty()) return ctx;
     ERR_clear_error();
     const HostFacts facts = system_facts();
     for (const auto& file : {t.cert.string(), t.key.string()}) {
@@ -161,14 +213,6 @@ namespace {
 constexpr std::string_view kKeptPrefix = "certificate-";
 constexpr std::size_t kKeptMax = 1024 * 1024;
 
-template <class T, void (*Free)(T*)>
-struct Freed {
-    void operator()(T* p) const noexcept { Free(p); }
-};
-using X509Ptr = std::unique_ptr<X509, Freed<X509, X509_free>>;
-using KeyPtr = std::unique_ptr<EVP_PKEY, Freed<EVP_PKEY, EVP_PKEY_free>>;
-using BioPtr = std::unique_ptr<BIO, Freed<BIO, BIO_free_all>>;
-
 // The text of a kept copy, "" when it is not one the server's account wrote for itself.
 std::string kept_text(const Config& cfg, const std::filesystem::path& path) {
     std::string text;
@@ -233,16 +277,9 @@ std::shared_ptr<asio::ssl::context> kept_certificate(const Config& cfg, const Tl
     if (text.empty()) return nullptr;
     auto ctx = std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
     SSL_CTX* const to = ctx->native_handle();
-    const auto no_password = [](char*, int, int, void*) { return -1; };  // never asked of a terminal
-    const BioPtr certs(BIO_new_mem_buf(text.data(), static_cast<int>(text.size()))), key(BIO_new_mem_buf(text.data(), static_cast<int>(text.size())));
-    const X509Ptr leaf(PEM_read_bio_X509(certs.get(), nullptr, no_password, nullptr));
-    const KeyPtr own(PEM_read_bio_PrivateKey(key.get(), nullptr, no_password, nullptr));
-    bool ok = leaf && own && SSL_CTX_use_certificate(to, leaf.get()) == 1 && SSL_CTX_use_PrivateKey(to, own.get()) == 1 && SSL_CTX_check_private_key(to) == 1;
-    while (ok) {
-        const X509Ptr next(PEM_read_bio_X509(certs.get(), nullptr, no_password, nullptr));
-        if (!next) break;
-        ok = SSL_CTX_add1_chain_cert(to, next.get()) == 1;
-    }
+    const BioPtr key(BIO_new_mem_buf(text.data(), static_cast<int>(text.size())));
+    const KeyPtr own(PEM_read_bio_PrivateKey(key.get(), nullptr, [](char*, int, int, void*) { return -1; }, nullptr));
+    const bool ok = own && use_chain(to, text) && SSL_CTX_use_PrivateKey(to, own.get()) == 1 && SSL_CTX_check_private_key(to) == 1;
     ERR_clear_error();
     OPENSSL_cleanse(text.data(), text.size());
     return ok ? ctx : nullptr;
@@ -286,7 +323,7 @@ std::vector<AccessNotice> check_certificates(Config& cfg, const Config* running)
 #ifndef _WIN32
                              if (!judge_unreadable)
                                  for (const auto& f : {t.cert, t.key}) {
-                                     const int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC);
+                                     const int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
                                      if (fd >= 0) ::close(fd);
                                      else if (errno == EACCES) {
                                          notes.push_back({"certificate_not_checked", "info", {},

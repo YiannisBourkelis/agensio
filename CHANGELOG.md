@@ -182,6 +182,29 @@
 - **Two changes at the same moment do not mix.** When a second change of a site came while the first was being put in force, the
   file "restored" after a refusal could be the other change's. Now the second is refused with 409 before anything of it is done; send
   it again a moment later.
+- **Security: one odd file of one site stops that site alone.** `docs/configuration.md` 12c promises it, and some things still kept
+  every site down at the next start, or refused every later reload: in `sites.d` a link to itself, a link into a closed folder, or
+  a file that says it adds to a site of the main file and is not root's; a pipe in place of a password file or of agensio's
+  record of its site files; a certificate's key with a password, for which `agensio -t` waited; and what the entries below say. Now
+  each is named, and its own site set aside or, where that is enough, served without it. It took a mistake of root's or
+  somebody who already had agensio's own account, never a visitor. No request goes through changed code. Nothing to configure.
+- **An address the machine does not have stops no site.** A site whose `listen` names one, mistyped or not up yet when the machine
+  boots, refused the start of all of them, and `agensio -t` had said that all was well. Now agensio starts, the others are
+  served, and that site is reached there as soon as the machine has the address, without a reload (Linux; the kernel's
+  `IP_FREEBIND`, as HAProxy and systemd offer it). `agensio -t`, the error log and health name it (`listen_address_missing`). A
+  port another program holds still refuses the start, as with nginx and Apache.
+- **A site whose PHP does not come up is set aside alone.** A value php-fpm refuses, or a PHP version that is not installed, in one
+  site's file refused every reload, whatever the reload was for, and kept the new pools of all sites of that version away. Now
+  that site goes on in the version that ran, with its pool, the reload does the rest, and the error log and health give php-fpm's
+  message. A change of that site itself, by `site_update`, is refused as before. The pool of a site whose account was
+  deleted made php-fpm refuse everything too, and php-fpm would not have started again: agensio now takes it out.
+- **`agensio -t` asks all applications at the same time whether they answer.** It asked one after another, a second each, and
+  systemd gives a start 90 seconds: about ninety applications that were down kept agensio down. Now it takes a second for up to
+  256 of them, and five at most.
+- **A folder's name with a `;` works with PHP.** In php-fpm's file a `;` begins a comment, so PHP was told half of the path and answered
+  "No input file specified". Names with such characters are written in quotes now; a name with a single quote is refused with the
+  reason. A time such as `read_timeout = inf` or `nan`, or one above a year, is refused too, and two proxied sites
+  of two accounts without a `root` no longer count as sites in one folder.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

@@ -496,6 +496,72 @@ for _ in $(seq 1 60); do [ "$(which7)" = new ] && break; sleep 0.1; done
 check "a certificate renewed on disk, then a reload that is refused: the next check loads it all the same" "refused good new" "$REFUSED $(which7)"
 kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev/null; stop7
 
+# One odd file reaches no other site (0.1.0-alpha.176): each of these stopped the start, `-t` (which the unit runs before
+# it) or every later reload. Beside a good site each, side by side: a reload brings it in, then another file; then -t; then
+# a start. A line says: -t's exit within five seconds, whether it names the file, and whether the good site answers after
+# the start, after the reload, and the other file's site after its own.
+O=$T/odd; mkdir -p "$O"
+odd() {  # name port "what puts it there", with $D for the folder and $P for the port
+  local d=$O/$1 P=$2 D=$O/$1/sites.d s t e
+  mkdir -p "$D" "$d/logs" "$d/state"
+  printf 'include = ["sites.d/*.toml"]\n[server]\nworkers = 1\npid_file = "%s/pid"\nstate_dir = "%s/state"\n[log]\naccess = "off"\nerror = "%s/logs/error.log"\n' "$d" "$d" "$d" > "$d/a.toml"
+  site main.test "$P" "$T/www/a" >> "$d/a.toml"; site good.test "$P" "$T/www/b" > "$D/good.toml"
+  up() { for _ in $(seq 1 40); do [ "$(body good.test "$P")" = "site b" ] && { echo good; return; }; kill -0 "$1" 2>/dev/null || break; sleep 0.1; done; echo down; }
+  "$BIN" -c "$d/a.toml" > "$d/out" 2>&1 < /dev/null & s=$!
+  up $s > /dev/null; eval "$3"; kill -HUP $s; sleep 0.7
+  site other.test "$P" "$T/www/c" > "$D/other.toml"; kill -HUP $s; sleep 0.7
+  local after; after="$(body good.test "$P") $(body other.test "$P")"
+  kill -9 $s; wait $s 2>/dev/null; eval "$3"
+  timeout -k 1 5 script -qec "$BIN -t -c $d/a.toml" /dev/null < /dev/null > "$d/t" 2>&1; e=$?
+  "$BIN" -c "$d/a.toml" >> "$d/out" 2>&1 < /dev/null & s=$!
+  t=$(up $s); kill -9 $s 2>/dev/null; wait $s 2>/dev/null
+  echo "$e $(grep -q "${4:-odd.toml}" "$d/t" && echo named) $t $after" > "$d/line"
+}
+mkdir -p "$O/shut"; echo x > "$O/shut/x"; chmod 0 "$O/shut"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -keyout "$O/k.pem" -out "$O/c.pem" -days 30 -subj /CN=odd.test -passout pass:abcdef 2>/dev/null
+mkfifo "$O/pipe"; chmod 640 "$O/pipe"
+(  # in a shell of its own: its `wait` is for these alone, not for the server above
+  odd loop 18330 'ln -sf odd.toml "$D/odd.toml"' &
+  odd closed 18331 'ln -sf "$O/shut/x" "$D/odd.toml"' &
+  odd additions 18332 'echo "site = \"main.test\"" > "$O/add.toml"; ln -sf "$O/add.toml" "$D/odd.toml"' &
+  odd users 18333 'site odd.test $P "$T/www/a2" "[[site.auth]]
+path = \"/\"
+users = \"$O/pipe\"" > "$D/odd.toml"' &
+  odd address 18334 'site odd.test $P "$T/www/a2" | sed "s/127.0.0.1:$P/203.0.113.1:$P/" > "$D/odd.toml"' 203.0.113.1 &
+  odd password 18335 'site odd.test 18336 "$T/www/a2" "tls = { cert = \"$O/c.pem\", key = \"$O/k.pem\" }" > "$D/odd.toml"' 'has a password' &
+  odd record 18337 'mkdir -p "$O/record/state/.server"; rm -f "$O/record/state/.server/served"; mkfifo "$O/record/state/.server/served"' 'is OK' &
+  wait
+)
+chmod 700 "$O/shut"
+for c in "loop:a link to itself" "closed:a link into a folder the account cannot enter" "additions:root additions that are a link, for a site of the main file" \
+         "users:a password file that is a pipe" "address:an address the machine does not have" "password:a key with a password, -t at a terminal" \
+         "record:a pipe in place of the record of served files"; do
+  check "one odd file reaches no other site: ${c#*:}" "0 named good site b site c" "$(cat "$O/${c%%:*}/line" 2>/dev/null)"
+done
+# The folder of the site files itself: not there is no fault, one the server may not read is, or a reload went on without its sites.
+D=$O/closeddir/sites.d; mkdir -p "$D" "$O/closeddir/state"; site good.test 18339 "$T/www/b" > "$D/good.toml"
+{ printf 'include = ["sites.d/*.toml"]\n[server]\nstate_dir = "%s/state"\n[log]\naccess = "off"\nerror = "%s/error.log"\n' "$O/closeddir" "$O/closeddir"; site main.test 18339 "$T/www/a"; } > "$O/closeddir/a.toml"
+"$BIN" -c "$O/closeddir/a.toml" > /dev/null 2>&1 < /dev/null & S=$!
+for _ in $(seq 1 40); do [ -n "$(body good.test 18339)" ] && break; sleep 0.1; done
+chmod 0 "$D"; kill -HUP $S; sleep 0.5; "$BIN" -t -c "$O/closeddir/a.toml" > "$O/closeddir/t" 2>&1; E=$?
+check "a folder of site files that the server may not read refuses the reload: every site goes on, and -t names it" "site b 1 1 1" \
+  "$(body good.test 18339) $(grep -c 'reload refused: .*cannot read .*sites.d: Permission denied' "$O/closeddir/error.log") $E $(grep -c 'cannot read .*sites.d: Permission denied' "$O/closeddir/t")"
+chmod 700 "$D"; kill $S; wait $S 2>/dev/null
+# Applications that never answer are asked together, not one after another (a second each): the unit's -t has 90 seconds.
+python3 - <<'PY' & SILENT=$!
+import socket, time
+kept = []
+for p in range(18340, 18346):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", p)); s.listen(0); kept.append(s)
+    for _ in range(4):
+        c = socket.socket(); c.setblocking(False); c.connect_ex(("127.0.0.1", p)); kept.append(c)
+time.sleep(30)
+PY
+mkdir -p "$O/silent"; { printf '[log]\naccess = "off"\nerror = "stderr"\n'
+  for p in 0 1 2 3 4 5; do printf '[[site]]\nserver_name = "p%s.test"\nlisten = ["127.0.0.1:18346"]\napp = "proxy"\nupstream = "http://127.0.0.1:1834%s"\n' $p $p; done; } > "$O/silent/a.toml"
+sleep 0.5; B=$(date +%s%N); "$BIN" -t -c "$O/silent/a.toml" > "$O/silent/t" 2>&1; MS=$((($(date +%s%N) - B) / 1000000)); kill $SILENT 2>/dev/null; wait $SILENT 2>/dev/null
+check "six applications that never answer: -t names each and is done in two seconds" "6 yes" "$(grep -c 'upstream 127.0.0.1:1834[0-5]' "$O/silent/t") $([ $MS -lt 2000 ] && echo yes || echo "$MS ms")"
+
 # A broken main file still refuses the reload, as before: the main file is all or nothing.
 cp "$T/agensio.toml" "$T/agensio.toml.good"
 printf 'workres = 2\n' >> "$T/agensio.toml"

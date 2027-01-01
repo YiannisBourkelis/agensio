@@ -11,6 +11,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,10 +51,10 @@ inline constexpr std::size_t kScriptMax = 4 * 1024 * 1024;  // beyond it: "Argum
 class Starter {
 public:
     // Starts the process for the accounts of the configuration's CGI sites, or for others when they changed: the new one
-    // takes the sockets over, the old one ends with its last script. `exactly` false: the accounts it had stay beside the
-    // new ones, for a reload whose configuration is not served yet. False: `why`, and the one before stays. `said`: what
-    // was done, "" for nothing.
-    bool apply(const Config& cfg, const std::string& folder, bool exactly, std::string& said, std::string& why);
+    // takes the sockets over, the old one ends with its last script. Of the accounts it had, those of `stay` (socket_name)
+    // stay beside them; null: all of them, for a reload whose configuration is not served yet. False: `why`, and the one
+    // before stays. `said`: what was done, "" for nothing.
+    bool apply(const Config& cfg, const std::string& folder, const std::set<std::string>* stay, std::string& said, std::string& why);
     bool serves(const SiteConfig& site) const { return accounts_.contains(socket_name(site)); }
 
 private:

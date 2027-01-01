@@ -11,6 +11,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <optional>
+#include <set>
+#include <span>
 #include <utility>
 
 #ifndef _WIN32
@@ -170,51 +173,65 @@ bool parse_upstream_address(std::string_view text, UpstreamAddress& out, std::st
 // ---- config-time check ----
 
 std::vector<std::string> check_upstreams(const Config& cfg) {
-    std::vector<std::string> warnings;
-    std::vector<std::string> seen;
+    // All at once, 256 connections at a time with a second for each lot and five in all: one after another, each silent one
+    // took a second, and about ninety passed the time systemd gives a start.
+    constexpr std::size_t kLot = 256;
+    constexpr int kLots = 5;
+    struct Ask {
+        const UpstreamAddress* address;
+        std::string who;  // "fastcgi upstream KEY (site location '/x')"
+        bool fcgi;
+        std::optional<asio::generic::stream_protocol::socket> socket;
+        asio::error_code ec = asio::error::timed_out;
+    };
+    std::vector<Ask> asks;
+    std::set<std::string_view> seen;
     for (const auto& site : cfg.sites)
         for (const auto& loc : site.locations) {
             if (loc.kind == HandlerKind::static_ || loc.kind == HandlerKind::cgi) continue;
             const bool fcgi = loc.kind == HandlerKind::fastcgi;
-            for (const UpstreamAddress& a : fcgi ? loc.fastcgi.addresses : loc.proxy.addresses) {
-            if (std::find(seen.begin(), seen.end(), a.key) != seen.end()) continue;
-            seen.push_back(a.key);
-            asio::io_context ctx;
-            asio::generic::stream_protocol::socket s(ctx);
-            asio::error_code ec;
-            bool done = false;
-            auto on_connect = [&](const asio::error_code& e) {
-                ec = e;
-                done = true;
+            for (const UpstreamAddress& a : fcgi ? loc.fastcgi.addresses : loc.proxy.addresses)
+                if (seen.insert(a.key).second)
+                    asks.push_back({&a, std::string(fcgi ? "fastcgi" : "proxy") + " upstream " + a.key + " (" + site.server_names.front() + " location '" + loc.path + "')", fcgi, {}});
+        }
+    std::vector<std::string> warnings;
+    for (std::size_t from = 0; from < asks.size(); from += kLot) {
+        if (from == kLot * kLots) {
+            warnings.push_back(std::to_string(asks.size() - from) + " more upstreams were not asked: the first " + std::to_string(from) + " took this check's time");
+            break;
+        }
+        asio::io_context ctx;
+        const std::span<Ask> lot = std::span(asks).subspan(from, std::min(kLot, asks.size() - from));
+        for (Ask& ask : lot) {
+            const UpstreamAddress& a = *ask.address;
+            auto& s = ask.socket.emplace(ctx);
+            const auto connect = [&](const auto& ep) {
+                asio::error_code ec;
+                s.open(asio::generic::stream_protocol(ep.protocol()), ec);
+                if (ec) ask.ec = ec;
+                else s.async_connect(ep, [&ask](const asio::error_code& e) { ask.ec = e; });
             };
-            if (a.unix) {
+            if (!a.unix) connect(asio::ip::tcp::endpoint(asio::ip::make_address(a.host), a.port));
 #ifdef ASIO_HAS_LOCAL_SOCKETS
-                asio::local::stream_protocol::endpoint ep(a.path);
-                s.open(asio::generic::stream_protocol(ep.protocol()), ec);
-                if (!ec) s.async_connect(ep, on_connect);
+            else connect(asio::local::stream_protocol::endpoint(a.path));
 #else
-                ec = asio::error::operation_not_supported;
+            else ask.ec = asio::error::operation_not_supported;
 #endif
-            } else {
-                asio::ip::tcp::endpoint ep(asio::ip::make_address(a.host), a.port);
-                s.open(asio::generic::stream_protocol(ep.protocol()), ec);
-                if (!ec) s.async_connect(ep, on_connect);
-            }
-            if (!ec && !done) {
-                ctx.run_for(std::chrono::seconds(1));
-                if (!done) ec = asio::error::timed_out;
-            }
+        }
+        ctx.run_for(std::chrono::seconds(1));
+        for (Ask& ask : lot) {
+            ask.socket.reset();
+            const asio::error_code ec = ask.ec;
             if (!ec) continue;
             std::string hint = ec.message();
             const bool os = ec.category() == asio::system_category() || ec.category() == std::system_category();
             const int v = os ? ec.value() : 0;
-            if (v == ENOENT) hint += fcgi ? "; is php-fpm running and is its `listen` this path?" : "; is the upstream running?";
+            if (v == ENOENT) hint += ask.fcgi ? "; is php-fpm running and is its `listen` this path?" : "; is the upstream running?";
             else if (v == EACCES || v == EPERM) hint += "; check the socket's owner, group and mode";
             else if (v == ECONNREFUSED) hint += "; nothing is listening there";
-            warnings.push_back(std::string(fcgi ? "fastcgi" : "proxy") + " upstream " + a.key + " (" +
-                               site.server_names.front() + " location '" + loc.path + "'): " + hint);
-            }
+            warnings.push_back(ask.who + ": " + hint);
         }
+    }
     return warnings;
 }
 

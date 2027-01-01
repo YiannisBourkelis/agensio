@@ -1475,7 +1475,7 @@ agensio ctl site grav.example.com | grep -A4 '"php"'        # version 8.5, versi
 ```
 
 **On a managed site.** `site-update` with `--php-version` runs the switch: the answer's `done`
-names the pool with its version, up before agensio switched to it, and how long each phase took.
+names the pool with its version, up before agensio switched, and how long each phase took.
 A refusal lists the problems and root's line. `--cut-requests` goes ahead when the only problem is
 a missing `process_control_timeout`, cutting the requests in flight.
 

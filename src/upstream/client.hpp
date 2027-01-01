@@ -106,7 +106,7 @@ using UpstreamConnectionPtr = std::unique_ptr<UpstreamConnection, UpstreamConnec
 class UpstreamRequest;
 struct Config;
 
-// `agensio -t`: tries to connect to every upstream (1 s each) and returns one warning line
+// `agensio -t`: tries to connect to every upstream (all at once, five seconds at most) and returns one warning line
 // per unreachable one, naming the reason (missing socket, permission, refused). Warnings,
 // not errors: the upstream may legitimately start after us.
 std::vector<std::string> check_upstreams(const Config& cfg);

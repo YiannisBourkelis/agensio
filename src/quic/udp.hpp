@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "core/inline_steps.hpp"
+#include "net/free_bind.hpp"
 #include "quic/crypto.hpp"
 #include "quic/packet.hpp"
 #include "quic/stateless.hpp"
@@ -365,6 +366,7 @@ public:
         const int on = 1;
         if (shared) share_port(true);
         if (reuse_port) ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+        free_bind(fd, ep.protocol() == asio::ip::udp::v6());
         if (::setsockopt(fd, SOL_UDP, UDP_GRO, &on, sizeof on) != 0) gro_ = false;
         // 4 MB asked for both directions; the kernel grants at most net.core.rmem_max /
         // wmem_max (208 KB on an untuned Linux), and a burst of handshakes larger than the

@@ -320,6 +320,13 @@ its built-in default to a site that names none, opened when the first such site 
 both. A reload that finds them changed keeps the running addresses and names the keys, as it does
 for every restart-only key.
 
+An address the machine does not have, mistyped or not up yet at a boot, stops nothing: the
+listener waits for it, nobody reaches the site there until the machine has it, and from then on
+they do, without a reload. `agensio -t`, the error log and health name it
+(`listen_address_missing`). This is the kernel's `IP_FREEBIND`, on Linux; elsewhere the start
+fails, as it did everywhere before 0.1.0-alpha.176. A port another program holds still refuses the
+start or the reload.
+
 A site's own `listen` replaces the server's whole, for a site that owns one address of a host with
 several (`listen = ["203.0.113.5:443"]`), a loopback-only one, or another port; it is not a way to
 choose a family. The kernel hands a connection to the most specific socket before a byte is read,
@@ -2103,8 +2110,11 @@ php = { version = "8.5" }        # this site's own
 - **`agensio pools`** makes every version's pool directory hold exactly the pools the configuration
   gives it: it writes each site's file into its version's directory, removes every other file it
   generated there (a site gone, or moved to another version), and, run as root, tests each
-  directory that changed with that version's own `php-fpm -t` before anything reloads it. A
-  directory php-fpm refuses is put back as it was, with php-fpm's message. It prints the reload of
+  directory that changed with that version's own `php-fpm -t` before anything reloads it. A pool
+  php-fpm refuses is put back as it was, alone, with php-fpm's message, and the others come up
+  (before 0.1.0-alpha.176 one refused pool kept every new pool of its version away). One it refuses
+  as it was too, its account deleted since, is taken out: php-fpm would not start with it. A site whose
+  new pool could not be placed keeps the one it had. It prints the reload of
   each version it changed (`systemctl reload php8.5-fpm`); the provisioning helper, which runs it
   after `site_create` and `site_update`, reloads them itself.
 - **A version that is not installed** does not stop the server: the site loads, its pool is not
@@ -2126,18 +2136,23 @@ helper (agensio started as root):
      its `php-fpm.conf` names);
    - both versions' `php-fpm.conf` set `process_control_timeout`.
 
-   A failed preflight changes nothing and says why. It gives root `systemctl enable --now php8.5-fpm`
-   for a stopped php-fpm, or the line to add to `php-fpm.conf`. On the control plane a missing
+   A failed preflight changes nothing and says why. The site that `site_update` was asked to change,
+   and one written in the main file, refuses the reload. Any other site, one whose file somebody
+   edited by hand, is set aside alone: it stays on 8.4 and the rest of the reload goes on (12c). The
+   message gives root `systemctl enable --now php8.5-fpm` for a stopped php-fpm, or the line to add to `php-fpm.conf`. On the control plane a missing
    `process_control_timeout` is a refusal that `cut_requests: true` (`--cut-requests`) overrides; on
    a SIGHUP it is a warning in the error log.
 2. **The new pool comes up beside the old one**: written into 8.5's directory, tested with
    `php-fpm8.5 -t`, 8.5 reloaded, its socket awaited (at most 30 s; php-fpm brings a new pool up once
    the children it has finish what they are doing). A test that fails, or a socket that does not
-   come up, puts 8.5's files back, and the site never leaves 8.4.
+   come up, puts that site's file back, and the site never leaves 8.4; the other sites as in step 1.
+   A changed value of a pool that stays where it is (`memory_limit`, `extra`) is tested in this step
+   too, so a site php-fpm refuses for it is named and goes on with the values it had.
 3. **agensio switches**: its new configuration sends the site to the 8.5 socket. Requests already
    running finish on 8.4.
 4. **The old pool goes**: removed from 8.4's directory, 8.4 reloaded, its requests in flight finishing
-   within `process_control_timeout`.
+   within `process_control_timeout`. A pool that a site still runs in is never removed, whatever the
+   files on disk say by then, a file that is set aside included.
 
 The answer lists what each phase did and how long it took. Switching back is the same switch.
 Changing `[server] php_version` moves every site that follows it in one switch. Two things are slower
@@ -2730,7 +2745,7 @@ Pool keys in `php = { ... }`, all optional:
 | `max_execution_time` | 60 | seconds |
 | `max_input_time` | 60 | seconds, how long a request body may take to arrive |
 | `version` | `[server] php_version`, else the newest installed | the site's PHP version (section 7b): its pool goes into that version's php-fpm |
-| `open_basedir` | project, tmp, sessions | replaces the default list |
+| `open_basedir` | project, tmp, sessions | replaces the default list; a folder's name may hold any character but a single quote |
 | `extra` | none | `{ "date.timezone" = "Europe/Athens" }` becomes `php_admin_value[...]` lines |
 
 **Why `ondemand` is the default** (2026-09-21, a live host): with `static`, every site
@@ -3281,7 +3296,7 @@ and the connection is closed with them. (In 0.1.0-alpha.173 and before, a connec
 such bytes were the next visitor's answer.) A GET or HEAD whose kept connection is closed just as the request goes out is
 retried once on a fresh one. An origin that is down gives 502, a timeout 504, a full
 queue 503; each is logged with the reason and appears in the JSON access log as
-`upstream`. `agensio -t` connects to every origin once and warns when it cannot, and
+`upstream`. `agensio -t` connects to every origin once, to all at the same time, and warns when it cannot, and
 `-t --explain` prints the effective policy of every proxy location.
 
 Not here on purpose: separate buffer-size knobs (nginx's `proxy_buffer_size`,
@@ -3319,7 +3334,7 @@ Nothing is interrupted:
   same connection;
 - a connection on a listen address that was removed serves its current request, then is
   told `Connection: close`; the address stops accepting at once;
-- a broken main file or a port that cannot be bound refuses the whole reload, with the
+- a broken main file or a port another program holds refuses the whole reload, with the
   reason in the error log, and the old configuration keeps serving; a broken site file
   under `sites.d/`, or a site whose certificate cannot be loaded, is set aside instead and
   the other sites' changes apply (12c).
@@ -3369,8 +3384,14 @@ What sets a file aside:
 
 - an error in it: TOML syntax, an unknown key (`unknown key 'refsue' (did you mean
   'refuse'?)`), a value out of range, a preset that does not fit;
+- a file that is no ordinary one: a link to itself or into a folder that is closed, one above
+  16 MB. It is named and set aside; before 0.1.0-alpha.176 such a link refused the start;
 - a certificate and key pair that does not load (section 14): a site that was serving keeps
-  the certificate it loaded before, a new one is not served;
+  the certificate it loaded before, a new one is not served. A key with a password is such a one:
+  nobody is there to type it at a start, so agensio never asks (`docs/tls.md`);
+- PHP that does not come up at a reload: a value php-fpm refuses, a version that is not installed
+  (section 7b). The version that ran goes on with the pool it had. The message is php-fpm's. At a
+  start there is no such version: the site is served, its PHP answers 502, and health says why;
 - an access log that cannot be opened (8c): a link planted below the log directory, a file the
   server's account cannot create on a reload, a path a file the server's account can write may not
   name; a site that was serving keeps the log it opened before. This is the one cause that sets aside
@@ -3378,7 +3399,9 @@ What sets a file aside:
 - something its sites need that does not load: the site's root additions file (section 15;
   a site is never served without the locations root added, which may be the ones that
   protect it), or a users file of a `[[site.auth]]` rule (19b). An additions file that does
-  not load and names no site is named itself. Health's fix for a site set aside by its
+  not load and names no site is named itself. One that is not root's sets a site of `sites.d`
+  aside, and for a site of the main file is left out and named, since only root adds to that
+  file's sites. Health's fix for a site set aside by its
   additions file names that file, root's to correct, since no `site_update` writes it
   (before 0.1.0-alpha.162 it said `site-update`, which renders the managed file alone);
 - a hosting rule its site breaks (section 11: a root others can write into, a socket of
@@ -3448,7 +3471,12 @@ agensio ctl health                                 # site_file_held_back, with t
 ```
 
 What still refuses the whole start or reload: the main file, a site in it, the server's own
-account (section 11), a listen address that cannot be bound.
+account (section 11), a port that another program holds.
+
+Nothing of one site makes the others wait, either. A pipe in place of a password file, of a
+certificate or of the record below is refused at once, never read; and `agensio -t`, which the
+unit runs before each start, asks all applications together whether they answer, a second each and
+five seconds in all, where it asked one after another before 0.1.0-alpha.176.
 
 **The record of the site files served.** So that a restart decides a conflict between site files
 the way the last reload did, the server keeps a small file, `<state_dir>/.server/served`

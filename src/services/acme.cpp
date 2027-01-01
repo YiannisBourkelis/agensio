@@ -83,14 +83,12 @@ std::string key_to_pem(EVP_PKEY* key) {
 Pkey key_from_pem(const std::string& pem) {
     Bio bio(BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size())));
     if (!bio) return nullptr;
-    return Pkey(PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr));
+    // A key with a password is refused, never asked for at the terminal a server was started from.
+    return Pkey(PEM_read_bio_PrivateKey(bio.get(), nullptr, [](char*, int, int, void*) { return -1; }, nullptr));
 }
 
 bool read_file(const fs::path& p, std::string& out) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return true;
+    return read_regular_file(p.string(), 1024 * 1024, out);
 }
 
 // Writes `data` to a sibling temp file with `mode` and renames it over `p`.

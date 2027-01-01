@@ -2444,6 +2444,14 @@ static void test_listen_defaults() {
                                         "[[site]]\nserver_name = [\"t.test\"]\n" + root + "tls = \"auto\"\n"
                                         "[[site]]\nserver_name = [\"own.test\"]\nlisten = [\"192.0.2.10:8080\"]\n" + root);
         CHECK(codes_of(two).find("listen_") == std::string::npos);
+        // An address the machine does not have stops nothing and is said, once for all its sites (0.1.0-alpha.176); the
+        // machine is asked for one that host_addresses does not list, as loopback.
+        const Config far = load("far.toml", "[[site]]\nserver_name = [\"far.test\"]\nlisten = [\"203.0.113.9:8080\", \"127.0.0.1:8080\"]\n" + root +
+                                                "[[site]]\nserver_name = [\"far2.test\"]\nlisten = [\"203.0.113.9:8080\"]\n" + root);
+        const auto far_notes = access_notices(far);
+        const auto missing = std::find_if(far_notes.begin(), far_notes.end(), [](const AccessNotice& n) { return n.code == "listen_address_missing"; });
+        CHECK(missing != far_notes.end() && missing->severity == "warning" && missing->text.starts_with("203.0.113.9:8080, where far.test and 1 more listens, is an address this machine does not have") &&
+              std::count_if(far_notes.begin(), far_notes.end(), [](const AccessNotice& n) { return n.code == "listen_address_missing"; }) == 1);
         // The advice can be followed (the alpha.123 report, problem C). With a managed site cut off, no site
         // is told to list the address (a managed site takes one address per kind), and a hand-written site
         // that joined it is told why the hand-back is the way, never to list it; with only hand-written
@@ -4283,6 +4291,14 @@ static void test_pools() {
         CHECK(refused(R"(open_basedir = ["/srv/app\n[global]"])", "open_basedir"));
         CHECK(refused(R"(extra = { "date.timezone" = "UTC\rerror_log = /tmp/x" })", "date.timezone"));
         CHECK(refused(R"(extra = { "date\ttimezone" = "UTC" })", "extra"));
+        // A quote ends what the pool file has in quotes, a folder's name with a `;` or a bracket in it (0.1.0-alpha.176).
+        CHECK(refused(R"(open_basedir = ["/srv/it's"])", "open_basedir"));
+        write("semi.toml", server + shop + "php = { open_basedir = [\"/srv/a;b (old)\"] }\n");
+        const Config semi = load_config(dir / "semi.toml");
+        const std::string pool_text = render_pool(semi, semi.sites[0], "agensio");
+        const std::size_t at = pool_text.find("php_admin_value[open_basedir] = '");
+        CHECK(at != std::string::npos && pool_text.substr(at, pool_text.find('\n', at) - at).ends_with("'") && pool_text.find("/srv/a;b (old)", at) < pool_text.find('\n', at));
+        CHECK(pool_text.find("php_admin_value[upload_tmp_dir] = " + d + "/state/") != std::string::npos);
     }
     // Derived socket, connections sized to children / workers, project root in open_basedir; no
     // keep-alive to an ondemand pool (the default pm): php-fpm forks a child per event on its socket
@@ -4386,8 +4402,10 @@ static void test_pools() {
     w = write_pools(moved, rts, false, mv, {}, false);
     // (shop's file is written too: its first line names the main file, another one here)
     CHECK(w.rc == 3 && w.changed == std::vector<std::string>{"9.9"} && fs::exists(blog98) && fs::is_regular_file(blog99) && w.written.size() == 2 &&
-          std::count(w.written.begin(), w.written.end(), std::pair<std::string, std::string>{"9.9", d + "/run/agensio-web2-60bcabf1-9.9.sock"}) == 1);
-    restore_pools(w, "9.9", mv);
+          std::count_if(w.written.begin(), w.written.end(), [&](const PoolsOutcome::Written& f) {
+              return f.version == "9.9" && f.socket == d + "/run/agensio-web2-60bcabf1-9.9.sock" && f.file == blog99.string();
+          }) == 1);
+    for (const PoolsOutcome::Written& f : w.written) restore_pool(w, f.file, mv);
     CHECK(!fs::exists(blog99) && fs::exists(blog98) && mv.str().find("put back " + blog99.string()) != std::string::npos);
     CHECK(write_pools(moved, rts, false, mv, {}, false).rc == 3 && fs::is_regular_file(blog99));
     w = write_pools(moved, rts, false, mv);
@@ -4486,12 +4504,53 @@ static void test_pools() {
         std::vector<std::string> tested;
         w = write_pools(cfg, rts, false, tl, [&](const php::Runtime& r) {
             tested.push_back(r.version);
-            return r.version == "9.9" ? std::string("ERROR: [pool agensio-web2-60bcabf1] cannot get uid for user 'web2'") : std::string();
+            return r.version == "9.9" ? std::string("ERROR: No pool defined. at least one pool section must be specified in config file") : std::string();
         });
         CHECK(w.rc == 1 && w.changed == std::vector<std::string>{"9.8"} && tested == both && fs::is_regular_file(blog98) && fs::is_regular_file(blog99));
-        CHECK(tl.str().find("cannot get uid for user 'web2'") != std::string::npos && tl.str().find("put back") != std::string::npos);
+        CHECK(tl.str().find("No pool defined") != std::string::npos && tl.str().find("put back") != std::string::npos);
         w = write_pools(cfg, rts, false, tl);
         CHECK(w.rc == 3 && w.changed == std::vector<std::string>{"9.9"} && !fs::exists(blog99));
+        CHECK(!w.other && w.refused.empty());
+    }
+    // One pool of several refused: its own file goes back alone, the others of that version come up, and whose site file it
+    // is, is said. A refusal that names no pool of ours puts all of them back, and is no one site's (0.1.0-alpha.176).
+    {
+        Config three = cfg;
+        three.sites.push_back(cfg.sites[0]);  // a third site, on shop's version
+        three.sites.back().server_names = {"third"};
+        three.sites.back().source = "third.toml";
+        three.sites.back().pool.name = "agensio-web1-11111111";
+        three.sites.back().pool.socket = d + "/run/agensio-web1-11111111-9.9.sock";
+        three.sites.back().pool.state_dir = d + "/state/web1/php/third";
+        three.sites[0].source = "shop.toml";
+        three.sites[0].pool.memory_limit = "300M";
+        const fs::path third = dir / "pool.d" / "agensio-web1-11111111.conf";
+        const auto text = [](const fs::path& f) { std::ifstream in(f); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        const std::string before = text(shop_pool);
+        std::ostringstream tl;
+        int asked = 0;
+        w = write_pools(three, rts, false, tl, [&](const php::Runtime&) {
+            ++asked;
+            return text(shop_pool).find("300M") != std::string::npos ? "Unable to include " + shop_pool.string() + " from /etc/php-fpm.conf at line 20" : std::string();
+        });
+        CHECK(w.rc == 1 && asked == 2 && !w.other && w.refused.size() == 1 && w.refused.count("shop.toml") == 1 && w.changed == std::vector<std::string>{"9.9"});
+        CHECK(text(shop_pool) == before && fs::exists(third) && w.written.size() == 1 && w.written[0].socket.ends_with("11111111-9.9.sock"));
+        // Refused with the file it had before too (its account deleted, say): that one is taken out, since php-fpm would not
+        // start with it. A php-fpm that names it for ever is not asked for ever, and has everything back.
+        asked = 0;
+        three.sites[0].pool.memory_limit = "301M";
+        w = write_pools(three, rts, false, tl, [&](const php::Runtime&) {
+            ++asked;
+            return fs::exists(shop_pool) ? "ERROR: [pool " + shop_pool.stem().string() + "] cannot get uid for user 'web1'" : std::string();
+        });
+        CHECK(w.rc == 1 && asked == 3 && !w.other && w.refused.count("shop.toml") == 1 && !fs::exists(shop_pool) && fs::exists(third));
+        std::ofstream(shop_pool) << before;
+        w = write_pools(three, rts, false, tl, [&](const php::Runtime&) { return "ERROR: [pool " + shop_pool.stem().string() + "] cannot get uid for user 'web1'"; });
+        CHECK(w.rc == 1 && w.refused.count("shop.toml") == 1 && text(shop_pool) == before && fs::exists(third));
+        fs::remove(third);
+        // Refused for a reason of php-fpm's own: everything back, and it is the matter of the sites the pools were for.
+        w = write_pools(three, rts, false, tl, [](const php::Runtime&) { return std::string("ERROR: unknown entry 'no_such'"); });
+        CHECK(w.rc == 1 && !w.other && w.refused.size() == 2 && w.refused.count("shop.toml") == 1 && w.changed.empty() && text(shop_pool) == before && !fs::exists(third));
     }
     // A pool file of a loose mode (the alpha.94 report: written under root's umask 0002) is set to 0644
     // even when its text is current, which needs no php-fpm reload; --dry-run says it would and leaves
@@ -4532,6 +4591,11 @@ static void test_pools() {
         std::ostringstream kept;
         CHECK(write_pools(held, rts, false, kept).rc != 1 && fs::exists(blog98) &&
               kept.str().find("kept every other pool: 1 site file(s) set aside") != std::string::npos);
+        // A server that says what its sites run in has the rest go all the same.
+        std::ostringstream told;
+        const std::set<std::string> none, blog{"9.8/" + blog98.stem().string()};
+        CHECK(write_pools(held, rts, true, told, {}, true, &blog).rc != 1 && told.str().find("would remove " + blog98.string()) == std::string::npos);
+        CHECK(write_pools(held, rts, true, told, {}, true, &none).rc != 1 && told.str().find("would remove " + blog98.string()) != std::string::npos);
     }
     w = write_pools(one, rts, false, log);
     CHECK(w.rc == 3 && w.changed == std::vector<std::string>{"9.8"} && !fs::exists(blog98) && fs::exists(shop_pool));
@@ -4579,6 +4643,10 @@ static void test_pools() {
     CHECK(refused("nouser.toml", server + "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"blog\"\nphp = { socket = \"unix:/x.sock\", children = 4 }\n", "need 'user'"));
     CHECK(refused("badname.toml", server + "[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"blog\"\nuser = \"../web1\"\n", "not a valid account name"));
     CHECK(refused("badpm.toml", server + shop + "php = { pm = \"forever\" }\n", "pm must be"));
+    // A time that is no number, or that no clock holds (0.1.0-alpha.176: `nan` and `inf` are numbers of TOML).
+    for (const char* t : {"connect_timeout = nan", "read_timeout = inf", "read_timeout = 1e30", "connect_timeout = 0", "send_timeout = -1"})
+        CHECK(refused("time.toml", server + shop + "php = { " + t + " }\n", "must be positive, a year at most"));
+    CHECK(refused("time.toml", server + shop + "php = { idle_timeout = nan }\n", "must be 0 or positive"));
     CHECK(refused("strict.toml", "[server]\nstrict_users = true\n[[site]]\nlisten = [\"127.0.0.1:1\"]\nroot = \"blog\"\n", "'user' is required"));
     // A site that only redirects serves nothing and runs nothing: it needs no user under
     // strict_users (the cookbook's finding, alpha.71: until alpha.76 site-create wrote one for an
@@ -7040,6 +7108,14 @@ static void test_hosting_rules() {
     files["/var/log/agensio"] = file(33, 33, 0750, true);
     files["/var/log/agensio/shop.log"] = file(33, 1001, 0640);
     CHECK(check_hosting(cfg, facts).empty());
+    // Two accounts' sites without a folder, both proxied, have no folder in common (0.1.0-alpha.176).
+    {
+        const auto roots = std::pair(cfg.sites[0].root, cfg.sites[1].root);
+        cfg.sites[0].root.clear();
+        cfg.sites[1].root.clear();
+        CHECK(count_with("nested or equal roots") == 0);
+        std::tie(cfg.sites[0].root, cfg.sites[1].root) = roots;
+    }
     // Each rule, one failure at a time.
     files[app + "/public"] = file(1003, 1001, 0750, true);
     CHECK(count_with("expected owner web1") == 1);
@@ -10154,6 +10230,8 @@ static void test_control_sites() {
         CHECK(v(R"({"op":"log_own","file":"/var/log/agensio/sites/a.test.log","group":"shop"})").empty());
         CHECK(!v(R"({"op":"log_own","file":"/etc/shadow","group":"shop"})").empty() && !v(R"({"op":"log_own","file":"/var/log/agensio/x.txt","group":"shop"})").empty());
         // service_restart is gone (2026-11-03, docs/configuration.md 1c): a restart is root's, so the helper refuses it as unknown.
+        CHECK(v(R"({"op":"pools_apply","phase":"up","without":["/etc/agensio/sites.d/a.toml"],"running":["8.4/agensio-w1-11111111"]})").empty() &&
+              !v(R"({"op":"pools_apply","without":"a"})").empty() && !v(R"({"op":"pools_apply","running":"a"})").empty());
         CHECK(v(R"({"op":"pools_apply"})").empty() && !v(R"({"op":"service_restart"})").empty() && !v(R"({"op":"shell","cmd":"id"})").empty());
         // A site's environment: a host name and, for a write, a change the rules accept.
         CHECK(v(R"({"op":"env_read","site":"a.test"})").empty() && v(R"({"op":"env_write","site":"a.test","generate":["SECRET_KEY_BASE"]})").empty() &&
@@ -11053,6 +11131,12 @@ static void test_files_never_wait() {
     {
         std::string text = "kept";
         const auto took = beside_fifo(fifo, [&] { CHECK(!read_regular_file(fifo, 4096, text)); });
+#ifdef AGENSIO_HAS_TLS
+        // Nor by the check of the certificates each hour, which runs on worker 0 (0.1.0-alpha.176).
+        std::string why;
+        CHECK(beside_fifo(fifo, [&] { CHECK(!load_certificate_pair(Config{}, TlsConfig{fifo, fifo}, why)); }) < std::chrono::seconds(1));
+        CHECK_EQ(why, "certificate " + fifo + ": it is no regular file");
+#endif
         CHECK(took < limit && text.empty());
         CHECK(read_regular_file((dir / "plain.txt").string(), 4096, text) && text == "hello");
         CHECK(read_regular_file((dir / "plain.txt").string(), 2, text) && text == "he");

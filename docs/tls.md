@@ -158,8 +158,11 @@ application's own removed (0.1.0-alpha.104; [redirects.md](redirects.md) 4.2). W
 ### 3.1 The files
 
 `cert` is the certificate followed by the intermediates (`fullchain.pem`), `key` its private
-key, both PEM. The certificate must cover every name in `server_name`: a request for a name it
-does not cover is answered `421`, over HTTP/1.1, HTTP/2 and HTTP/3 alike. Its names are the DNS
+key, both PEM. The key has no password: nobody is there to type it when the server starts.
+`openssl pkey -in KEY -out NEW` writes one without, and `agensio -t` says so for a key that has one
+(before 0.1.0-alpha.176 it waited for somebody to type it). The certificate must cover every name in
+`server_name`: a request for a name it does not cover is answered `421`, over HTTP/1.1, HTTP/2 and
+HTTP/3 alike. Its names are the DNS
 names and addresses of its subjectAltName; the subject's CN counts only for a certificate whose
 subjectAltName holds no DNS name, every CN of it, each read as text whatever its encoding, as
 RFC 6125 and OpenSSL 3 read one. Browsers ignore the CN altogether, and so does OpenSSL 4 by

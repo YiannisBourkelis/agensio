@@ -194,7 +194,8 @@ including the one root line that makes it graceful.
   - for a site moving between versions, both versions' `php-fpm.conf` set
     `process_control_timeout`.
   
-  A failed preflight refuses the reload and changes nothing. On the control plane a missing
+  A failed preflight refuses the reload and changes nothing (since 0.1.0-alpha.176 only for the site the reload is
+  for and one of the main file: another site's file is set aside alone, as `docs/configuration.md` 12c has it). On the control plane a missing
   `process_control_timeout` is a refusal that `cut_requests: true` overrides; on a SIGHUP it is a
   warning in the error log, since nobody is there to answer.
 - **A version without a systemd unit** (Alpine, a build root named in `[php.runtimes]`, the test
@@ -203,8 +204,16 @@ including the one root line that makes it graceful.
   signalling it.
 - **The wait**: each written pool's socket must accept a connection. php-fpm brings a new pool up
   only after its running children finish, within `process_control_timeout`, so the wait is at most
-  30 s. A socket that does not come up puts that version's files back, reloads it again, and refuses
-  the reload.
+  30 s. A socket that does not come up puts its site's file back, reloads that version again, and
+  refuses the site (before 0.1.0-alpha.176 the whole version's files, and the reload).
+- **What the helper is told** (0.1.0-alpha.176). It reads the files on disk, and the server may be serving
+  something else: a file it set aside for a reason of its own (a certificate, a log, PHP that did not come
+  up), a reload refused at its last step. So the full phase carries two lists: `without`, every file the
+  server set aside, for which nothing is written, and `running`, each pool and each account for CGI
+  scripts that the served sites use, none of which is removed. A start and `agensio pools` by hand have no
+  such list: they remove no pool while a file is set aside.
+- **One way to reload.** Every reload goes this way, a changed password's too, which before 0.1.0-alpha.176
+  took a plain reload of its own and could bring in what the one before it had set aside.
 
 ### 6.2 At a start
 

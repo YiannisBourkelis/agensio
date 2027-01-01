@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <functional>
 #include <ostream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@ std::string render_pool(const Config& cfg, const SiteConfig& site, const std::st
 struct GeneratedPool {
     std::string name;  // "agensio-<user>-<8 hex>", the file is <name>.conf
     std::string site;  // the site's first name
+    std::string source;  // the file it is written in
     std::string user;
     std::string group;
     std::string state_dir;  // <state_dir>/<user>/php/<domain>
@@ -185,35 +188,44 @@ constexpr unsigned secret_dir_mode(unsigned mode) noexcept { return (mode & 0201
 // `changed` names the versions to reload, those tested clean among them. `remove_others` false is
 // the switch's up phase (docs/design-php-versions.md 6.1): the pools the configuration gives each
 // version are written and nothing is removed, so the old pool of a site moving to another version
-// keeps serving until agensio has switched.
+// keeps serving until agensio has switched. `in_use`: the pools the running server uses, VERSION/NAME each,
+// never taken for stale whatever the configuration on disk says; nor is any while a site's own could not be placed.
 struct PoolsOutcome {
     int rc = 0;
     std::vector<std::string> changed;
-    std::vector<std::pair<std::string, std::string>> written;  // version and socket of each pool whose file was written
+    struct Written {
+        std::string version, socket, source;  // `source`: the site's file
+        std::filesystem::path file;
+    };
+    std::vector<Written> written;  // each pool whose file was written
     struct Before {
         std::string version;
         std::filesystem::path file;
         std::string text;  // "" when the file did not exist
     };
-    std::vector<Before> before;  // what each file written or removed held, for restore_pools
+    std::vector<Before> before;  // what each file written or removed held, for restore_pool
+    std::map<std::string, std::string> refused;  // the file of each site whose pool could not be placed, and why
+    bool other = false;                          // something failed that is no one site's
 };
 // "" when the runtime's configuration tests clean, else php-fpm's own message.
 using PoolTest = std::function<std::string(const php::Runtime&)>;
 PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& runtimes, bool dry_run, std::ostream& out, const PoolTest& test = {},
-                         bool remove_others = true);
-// Puts back what `o` changed in one version's directory: the up phase's socket that did not come up.
-void restore_pools(const PoolsOutcome& o, const std::string& version, std::ostream& out);
+                         bool remove_others = true, const std::set<std::string>* in_use = nullptr);
+// Puts one file back as it was before `o`: the up phase's pool whose socket did not come up.
+void restore_pool(const PoolsOutcome& o, const std::filesystem::path& file, std::ostream& out);
 
 // The switch around a reload (docs/design-php-versions.md 6, 6.1). A site of `fresh` whose generated
 // pool listens on a socket no pool of `running` has: a new site (`from` ""), or one moving to another
 // version or account (`moving`), whose new pool must come up before agensio sends it there.
 struct PoolSwitch {
-    std::string site, from, to;
+    std::string site, source, from, to;
     bool moving = false;
     std::string app;                // the site's preset, for its requirements
     std::vector<std::string> dirs;  // where its files declare their PHP (the project, the served root)
 };
 std::vector<PoolSwitch> pool_switches(const Config& running, const Config& fresh);
+// The files of the sites whose pool stays where it is and gets other lines: they are tried before the server switches, like a new pool.
+std::set<std::string> changed_pools(const Config& running, const Config& fresh);
 // What the preflight reads, behind functions so the unit tests describe a machine.
 struct PreflightFacts {
     std::function<std::string(const php::Runtime&)> unit_state;  // systemd's ActiveState of its unit, "" unknown
@@ -234,7 +246,7 @@ struct PreflightFacts {
 // (a recommended extension, a version newer than it was tested on, an extension the current version
 // loads and the target does not, and for a new site everything): said, never refused.
 struct PreflightProblem {
-    std::string site, message, run_as_root;
+    std::string site, source, message, run_as_root;
     bool cut_requests = false;
     bool requirements = false;
     bool warning = false;

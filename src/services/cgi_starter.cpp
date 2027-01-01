@@ -84,7 +84,7 @@ bool parse_script(std::string& text, Script& out) {
 #ifdef _WIN32
 std::string folder(const Config&) { return {}; }
 int ask(const std::string&, int, int) noexcept { return -1; }
-bool Starter::apply(const Config&, const std::string&, bool, std::string&, std::string&) { return true; }
+bool Starter::apply(const Config&, const std::string&, const std::set<std::string>*, std::string&, std::string&) { return true; }
 int starter_main(int, char**) { return 2; }
 #else
 
@@ -504,7 +504,7 @@ bool Starter::launch(std::vector<std::string> args, Process& out, std::string& w
     return false;
 }
 
-bool Starter::apply(const Config& cfg, const std::string& folder, bool exactly, std::string& said, std::string& why) {
+bool Starter::apply(const Config& cfg, const std::string& folder, const std::set<std::string>* stay, std::string& said, std::string& why) {
     std::erase_if(finishing_, [](const Process& p) { return ended(p); });
     const bool root = ::geteuid() == 0;
     std::map<std::string, std::string> wanted;
@@ -526,7 +526,8 @@ bool Starter::apply(const Config& cfg, const std::string& folder, bool exactly, 
         }
         wanted.emplace(name, std::move(account));
     }
-    if (!exactly) wanted.insert(accounts_.begin(), accounts_.end());
+    for (const auto& had : accounts_)
+        if (!stay || stay->contains(had.first)) wanted.insert(had);
     const bool gone = now_.line && ended(now_);
     if (wanted == accounts_ && !gone && !failed_) return true;
     Process next;

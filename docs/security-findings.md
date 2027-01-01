@@ -28,8 +28,9 @@ protections of the control plane, row by row. Details of each entry here are in 
 | M | The control plane does more than was agreed | 16 | What waits for a person's code is decided by what the change can do, not by what the request says of itself: the site as it would be is compared with the site as it is, asking the functions that judge a visitor's request; the check and the change find what they are about by the same lookup, and what was approved is asked again when it runs |
 | N | What is the server's alone, open to others | 3 | An option that lets a socket share its port is off while the socket serves; who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors; and what a site runs never has the server's account (RFC 3875 9.5) |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
+| P | One site's mistake stops the others | 1 | A site file is judged alone: whatever is odd in it, or in what it names (a link, a pipe, an address, a value another program refuses), sets its own site aside, never the start, another site's reload or their PHP |
 
-143 in all.
+144 in all.
 
 ## What they have in common
 
@@ -87,6 +88,7 @@ A dash in the lists below means the changelog does not say.
 | M | `tests/control.sh`, `tests/files.sh`, `tests/control-spellings.py` | |
 | N | `tests/h3-quick-reloads.py`, `tests/control.sh` | |
 | O | `tests/upgrade-protocols.py`, row refused of `tests/answer-at-once.py`, the `Status:` rows of `tests/integration.sh` | an application's own protocol inside a tunnel: agensio does not read it |
+| P | `tests/isolation.sh` (its odd files, each beside a good site), rows of `tests/provision.sh` and `tests/cgi-user.sh` | a port another program holds stops the start, as with nginx and Apache |
 
 What would close the most, in this order. These are proposals; nothing of them is built or decided. (The first one of
 2026-12-28, a busy server stopped and reloaded at random moments, is built: `tests/stop-under-work.py` found D15 and
@@ -325,3 +327,9 @@ A rule judged one reading of an address; the file system, a script or an applica
 |---|---|---|---|
 | O1 | alpha.174 | A visitor could ask a proxied application to switch to HTTP/2 and then ask it for any page, past `refuse`, the address and password rules and the access log (CWE-444, the same as Traefik's CVE-2026-88008); only with an application that agrees to the switch | another server's |
 | O2 | alpha.175 | A PHP or CGI script could answer `101` where nothing was switched: a proxy in front of agensio then joined the visitor to it, past the rules of the one in front; only with such a script on the site | another server's |
+
+### P. One site's mistake stops the others
+
+| | Fixed in | What could happen | Found by |
+|---|---|---|---|
+| P1 | alpha.176 | One odd file of one site kept every site down at the next start, or refused every later reload: a link to itself, a pipe as a password file, an address the machine does not have, a value php-fpm refuses, a key with a password (CWE-703); by a mistake of root's, or by whoever already had the server's own account, never by a visitor | reading: the audit of the configuration files of 2026-12-31 |

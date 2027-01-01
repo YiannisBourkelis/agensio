@@ -283,9 +283,11 @@ std::string validate(const json::Value& req, const Config& cfg) {
         if (!valid_trash_entry(req.get("entry"))) return op + ": entry must be a trash entry's name (<domain>-<date>-<time>)";
         return "";
     }
-    if (op == "pools_apply") {  // the phases of docs/design-php-versions.md 6.1 and 6.2; nothing else is taken
+    if (op == "pools_apply") {  // the phases of docs/design-php-versions.md 6.1 and 6.2, and files whose pools stay as they are
         const std::string phase(req.get("phase"));
         if (!phase.empty() && phase != "full" && phase != "up" && phase != "start") return "pools_apply: phase must be full, up or start";
+        for (const char* list : {"without", "running"})
+            if (!req[list].is_null() && req[list].type() != json::Value::Type::array) return std::string("pools_apply: ") + list + " must be a list";
         return "";
     }
     if (op == "approval_check") {
@@ -715,7 +717,10 @@ bool socket_accepts(const std::string& path) {
 // rules, then every version's pool directory as it assigns them, each changed one tested by its own php-fpm
 // and put back when refused, and the versions that changed reloaded. Phase "full" (the default) writes and
 // removes; "up" writes and removes nothing, then waits for each written pool's socket, and puts a
-// version's files back (and reloads it again) when one does not come up; "start" is "full" plus the wait.
+// file back (and reloads its version again) when it does not come up, that site refused and no other; "start" is "full"
+// plus the wait. `without`: the site files the server set aside, whatever for, which this reading may not see (a log, a
+// certificate, a pool that did not come up): nothing of theirs is written. `running`: what the sites it serves now run their
+// code in (pools VERSION/NAME, the sockets of CGI accounts), never taken away: after a refused reload the files say otherwise.
 // Also the process that starts the CGI scripts, for the accounts of that configuration (docs/design-cgi.md): "up" adds
 // those that are new and keeps the others.
 json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter& scripts) {
@@ -723,25 +728,36 @@ json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter&
     const std::string phase = req.get("phase").empty() ? std::string("full") : std::string(req.get("phase"));
     const auto t0 = std::chrono::steady_clock::now();
     try {
-        // A site that breaks a hosting rule is left out (design section 26, C2) and write_pools keeps
-        // every pool while a file is set aside; the server's own account and the main file's sites still
-        // refuse it.
+        // A site that breaks a hosting rule is left out (design section 26, C2); the server's own account and
+        // the main file's sites still refuse it.
         Config fresh = load_config(cfg.config_path, nullptr, true);  // as the server would start
         const auto errors = isolate_hosting(fresh, system_facts(), nullptr);
         if (!errors.empty()) return reply.set("ok", false).set("error", "hosting rules: " + errors.front());
+        for (const auto& f : req["without"].items())
+            if (std::erase_if(fresh.sites, [&](const SiteConfig& s) { return s.source == f.str() && s.source != fresh.config_path.string(); }))
+                fresh.held_back.push_back({std::string(f.str()), "set aside by the server", true});
+        std::set<std::string> running;
+        const bool told = req["running"].is_array();  // a start does not say: then nothing goes while a file is set aside
+        for (const auto& name : req["running"].items()) running.emplace(name.str());
         const auto runtimes = php::discover(fresh, php::system_fs());
         const php::Exec exec = [&](const std::string& path, const std::vector<std::string>& args, std::string& o) { return run(path.c_str(), args, o); };
         std::ostringstream log;
-        PoolsOutcome po = write_pools(fresh, runtimes, false, log, [&](const php::Runtime& r) { return test_runtime(r, exec); }, phase != "up");
+        PoolsOutcome po = write_pools(fresh, runtimes, false, log, [&](const php::Runtime& r) { return test_runtime(r, exec); }, phase != "up", told ? &running : nullptr);
         bool failed = po.rc == 1;
         std::string text = log.str();
         std::string started, refused;
-        if (!scripts.apply(fresh, cgi::folder(cfg), phase != "up", started, refused)) {
+        if (!scripts.apply(fresh, cgi::folder(cfg), phase != "up" && (told || fresh.held_back.empty()) ? &running : nullptr, started, refused)) {
             text += "error: " + refused + "\n";
-            failed = true;
+            failed = po.other = true;
         }
         if (!started.empty()) reply.set("cgi", started);
         std::vector<std::string> reloaded;
+        std::vector<PoolsOutcome::Written> down;  // did not come up: that site's, no other's
+        const auto not_up = [&](const PoolsOutcome::Written& w, const std::string& why) {
+            down.push_back(w);
+            po.refused.emplace(w.source, why);
+            failed = true;
+        };
         for (const auto& v : po.changed) {
             const php::Runtime* r = php::find(runtimes, v);
             if (!r) continue;
@@ -758,6 +774,9 @@ json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter&
             case Reload::failed:
                 text += "error: " + why + "\n";
                 failed = true;
+                for (const auto& w : po.written)
+                    if (w.version == v) not_up(w, "the PHP pool of its site does not come up: " + why);
+                if (down.empty() || down.back().version != v) po.other = true;
                 break;
             }
         }
@@ -766,8 +785,8 @@ json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter&
         json::Value waited = json::Value::array();
         if (phase != "full") {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-            std::set<std::string> down;
-            for (const auto& [v, sock] : po.written) {
+            for (const auto& w : po.written) {
+                const std::string &v = w.version, &sock = w.socket;
                 if (std::find(reloaded.begin(), reloaded.end(), v) == reloaded.end()) continue;
                 const auto w0 = std::chrono::steady_clock::now();
                 bool up = socket_accepts(sock);
@@ -778,24 +797,32 @@ json::Value pools_apply(const json::Value& req, const Config& cfg, cgi::Starter&
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count();
                 waited.push(json::Value::object().set("version", v).set("socket", sock).set("up", up).set("ms", ms));
                 if (!up) {
-                    text += "error: " + sock + " did not come up within 30 s of PHP " + v + "'s reload\n";
-                    down.insert(v);
-                    failed = true;
+                    const std::string why = sock + " did not come up within 30 s of PHP " + v + "'s reload";
+                    text += "error: " + why + "\n";
+                    not_up(w, why);
                 }
             }
-            if (phase == "up")
-                for (const auto& v : down) {  // the site never leaves its old pool: this version as it was
-                    std::ostringstream back;
-                    restore_pools(po, v, back);
-                    text += back.str();
-                    std::string why;
-                    if (const php::Runtime* r = php::find(runtimes, v)) reload_runtime(*r, why);
-                }
+        }
+        if (phase == "up") {  // the site never leaves its old pool: its file as it was
+            std::set<std::string> again;
+            std::ostringstream back;
+            for (const auto& w : down) {
+                restore_pool(po, w.file, back);
+                again.insert(w.version);
+            }
+            text += back.str();
+            std::string why;
+            for (const auto& v : again)
+                if (const php::Runtime* r = php::find(runtimes, v)) reload_runtime(*r, why);
         }
         json::Value versions = json::Value::array();
         for (const auto& v : reloaded) versions.push(v);
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         reply.set("ok", !failed).set("output", text).set("phase", phase).set("reloaded", std::move(versions)).set("waited", std::move(waited)).set("seconds", secs);
+        // The site files whose own pools could not be placed; `other`: something failed besides.
+        json::Value refusals = json::Value::array();
+        for (const auto& [file, error] : po.refused) refusals.push(json::Value::object().set("file", file).set("error", error));
+        reply.set("refused", std::move(refusals)).set("other", po.other);
         if (failed) {  // the first thing that could not be done; the output has the rest
             const std::size_t at = text.find("error: ");
             reply.set("error", at == std::string::npos ? std::string("agensio pools failed") : text.substr(at + 7, text.find('\n', at) - at - 7));

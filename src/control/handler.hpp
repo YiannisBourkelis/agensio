@@ -68,12 +68,11 @@ struct ControlBackend {
     // php_versions (docs/configuration.md 7b): the PHP versions installed and installable, gathered
     // on a thread (their programs run), through the helper as root when it is free; on worker 0 after.
     virtual void php_versions_async(std::function<void(json::Value)> done) = 0;
-    // Mutations (F3). Each returns false with `error` when refused; nothing changed then.
+    // Mutations (F3): the change's reload, done or refused (ReloadOutcome::error); nothing changed when refused.
     // `must_load`: the site file the change wrote; the reload is refused if that file would be
     // set aside (docs/design-site-operations.md 26), so a change is never reported done for a
     // site that is not served. Other files set aside keep their last good version.
-    virtual bool reload_now(std::string& error, std::string_view must_load = {}) = 0;
-    // The same with the PHP pools around it (docs/design-php-versions.md 6.1): a site's new pool comes up
+    // The PHP pools go around it (docs/design-php-versions.md 6.1): a site's new pool comes up
     // before agensio sends it there, the pools no site has any more go after; the phases run off the
     // workers and `done` runs on worker 0. `opts`: go ahead though a version's reload would cut the
     // requests in flight (no process_control_timeout), or though the application's requirements are not met.
@@ -227,9 +226,8 @@ private:
     void upload_receive(Stream& s, std::string_view name, std::function<void()> done);
     json::Value uploads_list();
     bool busy(Stream& s);  // answered: a reload is under way
-    // The reload of a change (docs/design-php-versions.md 6.1): with a caller that can wait, the PHP pools
-    // around it off the workers (backend reload_async); without, the plain reload and the pools applied
-    // after it. `then` runs on worker 0 either way.
+    // The reload of a change (docs/design-php-versions.md 6.1), the PHP pools around it off the workers
+    // (backend reload_async), for a caller that can wait; one that cannot is refused. `then` runs on worker 0.
     void reload_then(std::string must_load, ReloadOptions opts, bool can_wait, std::function<void(ReloadOutcome)> then);
     // The answer for a refused reload: `message`, the reload's error, and a preflight's problems, root's
     // lines and whether cut_requests would let it go ahead.

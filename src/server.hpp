@@ -195,6 +195,7 @@ struct Generation {
     // generation serves, not before: a reload that is refused has loaded nothing.
     std::map<std::string, std::string> cert_stamps;
 #endif
+    std::vector<std::string> kept_certificates;  // which site keeps the certificate it had, and why, for the reload's log
     SiteConfig control_site;             // the control listener's synthetic site (stable address for its router)
     std::unique_ptr<Listener> control;   // present when [control] is enabled
     // A reload's generation: what the file cache kept from the one before (carry_cache_scopes), for
@@ -224,14 +225,9 @@ public:
     // upstream exchanges and tunnels in flight finish on the configuration they started
     // with; keep-alive connections pick the new one up at their next request. A bad file
     // or a port that cannot be bound is logged and the current configuration keeps serving.
-    void reload() {
-        std::string ignored;
-        reload(ignored);
-    }
     // `must_load`: a site file that must load (the control plane's own change): its being set
     // aside refuses the reload; any other file set aside keeps its last good version.
-    bool reload(std::string& error, std::string_view must_load = {});
-    // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): loaded and checked here
+    // The PHP pools go around it (docs/design-php-versions.md 6.1): loaded and checked here
     // on worker 0; with the helper, the preflight and the new pools' up phase off the workers, the switch
     // back on worker 0, then the full phase off them again. One at a time: another is refused while it
     // runs. `done` runs on worker 0.
@@ -271,10 +267,12 @@ private:
     bool switch_to(const std::shared_ptr<Generation>& gen, std::string& error, std::size_t& bound, std::size_t& closed, bool logs);
     // A reload's halves: the configuration loaded and its certificates (null with `error` when refused),
     // and the switch to it with what a reload logs.
-    std::shared_ptr<Generation> prepare_reload(std::string& error, std::string_view must_load);
+    // `no_php`: site files whose PHP did not come up and why; they are set aside too.
+    std::shared_ptr<Generation> prepare_reload(std::string& error, std::string_view must_load, const std::map<std::string, std::string>& no_php = {}, Config* loaded = nullptr);
     bool commit_reload(const std::shared_ptr<Generation>& gen, std::string& error);
     // The helper's full phase on a thread (every version's pool directory as the configuration on disk
-    // assigns it), `done` on worker 0; nothing without the helper or generated pools.
+    // assigns it, but for what the running one uses and the files it set aside), `done` on worker 0; nothing without the
+    // helper or generated pools.
     void pools_after(bool had_pools, std::function<void(json::Value)> done);
     // The control plane's slow work and the hourly expiries, off the workers (the memory-safety review
     // of 2026-11-19, M19: an exception on such a thread ended the server through std::terminate, with no
@@ -427,7 +425,6 @@ private:
     void logs_async(std::string target, std::function<void(json::Value)> done) override;
     void php_versions_async(std::function<void(json::Value)> done) override;
     json::Value health_with(const std::vector<control::Finding>& more);
-    bool reload_now(std::string& error, std::string_view must_load = {}) override { return reload(error, must_load); }
     std::vector<std::string> restart_pending() override {
         std::vector<std::string> keys = control::restart_needed(gen_->cfg, cfg_);
         for (const auto& w : h3_waiting_)

@@ -36,6 +36,15 @@ std::string join(const std::vector<std::string>& parts, char sep) {
     return out;
 }
 
+// A path as the pool file takes it: in single quotes, which PHP reads as it stands, where it holds a character with a meaning
+// there (a `;` begins a comment, so a folder's name with one cut open_basedir short). No path has a quote (config.cpp).
+std::string ini_text(const std::string& path) {
+    const bool plain = std::all_of(path.begin(), path.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || std::string_view("/._-:@%+,*").find(static_cast<char>(c)) != std::string_view::npos;
+    });
+    return plain ? path : "'" + path + "'";
+}
+
 // php.ini shorthand for the body limit: whole megabytes when it divides, else bytes.
 std::string ini_size(std::size_t bytes) {
     const std::size_t mb = 1024 * 1024;
@@ -74,10 +83,10 @@ std::string render_pool(const Config& cfg, const SiteConfig& site, const std::st
     o << "catch_workers_output = yes\n";
     o << "clear_env = yes\n";
     o << "env[PATH] = /usr/local/bin:/usr/bin:/bin\n";
-    o << "php_admin_value[open_basedir] = " << join(p.open_basedir, ':') << "\n";
-    o << "php_admin_value[upload_tmp_dir] = " << p.state_dir << "/tmp\n";
-    o << "php_admin_value[sys_temp_dir] = " << p.state_dir << "/tmp\n";
-    o << "php_admin_value[session.save_path] = " << p.state_dir << "/sessions\n";
+    o << "php_admin_value[open_basedir] = " << ini_text(join(p.open_basedir, ':')) << "\n";
+    o << "php_admin_value[upload_tmp_dir] = " << ini_text(p.state_dir + "/tmp") << "\n";
+    o << "php_admin_value[sys_temp_dir] = " << ini_text(p.state_dir + "/tmp") << "\n";
+    o << "php_admin_value[session.save_path] = " << ini_text(p.state_dir + "/sessions") << "\n";
     o << "php_admin_value[memory_limit] = " << p.memory_limit << "\n";
     o << "php_admin_value[max_execution_time] = " << p.max_execution_time << "\n";
     o << "php_admin_value[max_input_time] = " << p.max_input_time << "\n";
@@ -92,7 +101,7 @@ std::vector<GeneratedPool> generated_pools(const Config& cfg, const std::string&
     std::vector<GeneratedPool> out;
     for (const auto& site : cfg.sites)
         if (site.pool.generated)
-            out.push_back({site.pool.name, site.server_names.front(), site.user, site.group.empty() ? site.user : site.group, site.pool.state_dir,
+            out.push_back({site.pool.name, site.server_names.front(), site.source, site.user, site.group.empty() ? site.user : site.group, site.pool.state_dir,
                            site.pool.version, site.pool.socket, render_pool(cfg, site, agensio_group)});
     return out;
 }
@@ -543,7 +552,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
             if (a.user == b.user) continue;
             scope = {sites[i].index, sites[j].index};
             const std::string pair = sites[i].name + " (" + a.user + ") and " + b.server_names.front() + " (" + b.user + ")";
-            if (a.root == b.root || a.root.starts_with(b.root + "/") || b.root.starts_with(a.root + "/"))
+            // A proxied site may have no folder at all.
+            if (!a.root.empty() && !b.root.empty() && (a.root == b.root || a.root.starts_with(b.root + "/") || b.root.starts_with(a.root + "/")))
                 add(pair + " have different users but nested or equal roots " + a.root + " and " + b.root);
             if (!a.access_log.empty() && a.access_log == b.access_log)
                 add(pair + " have different users but the same access log " + a.access_log);
@@ -680,8 +690,18 @@ std::vector<TlsReadProblem> tls_read_problems(const Config& cfg, const HostFacts
     return out;
 }
 
+static void put_back(const PoolsOutcome::Before& b, std::ostream& out) {
+    std::error_code ec;
+    if (b.text.empty()) fs::remove(b.file, ec);
+    else if (const std::string w = write_file_atomic(b.file.string(), b.text); !w.empty()) {
+        out << "error: " << w << "\n";
+        return;
+    }
+    out << "put back " << b.file.string() << (b.text.empty() ? " (removed: it was new)" : "") << "\n";
+}
+
 PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& runtimes, bool dry_run, std::ostream& out, const PoolTest& test,
-                         bool remove_others) {
+                         bool remove_others, const std::set<std::string>* in_use) {
     PoolsOutcome res;
 #ifdef _WIN32
     (void)cfg;
@@ -689,6 +709,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
     (void)dry_run;
     (void)test;
     (void)remove_others;
+    (void)in_use;
     out << "error: generated php-fpm pools are not supported on Windows\n";
     res.rc = 1;
     return res;
@@ -697,6 +718,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
     if (agensio_group.empty()) {
         out << "error: cannot determine the group the server runs as; set server.user or server.group\n";
         res.rc = 1;
+        res.other = true;
         return res;
     }
     std::error_code ec;
@@ -707,21 +729,26 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
     // refuses the result, or by the caller when a written pool's socket does not come up.
     std::set<std::string> touched;  // versions whose pool directory changed
     std::size_t placed = 0;
+    std::set<std::string> unplaced;  // "-<hash of the site's name>" of each site whose pool could not be placed
+    const auto refused = [&](const GeneratedPool& p, const std::string& why) {
+        out << "error: " << why << "\n";
+        res.refused.emplace(p.source, why);
+        unplaced.insert(p.name.substr(p.name.rfind('-')));
+        failed = true;
+    };
 
     for (const auto& p : pools) {
         const php::Runtime* rt = p.version.empty() ? nullptr : php::find(runtimes, p.version);
         if (!rt) {
-            out << "error: site " << p.site
-                << (p.version.empty() ? std::string(" names no PHP version and none is installed")
-                                      : " runs PHP " + p.version + ", which is not installed (php_versions lists what is and what can be)")
-                << "; its pool " << p.name << " is not written\n";
-            failed = true;
+            refused(p, "site " + p.site +
+                           (p.version.empty() ? std::string(" names no PHP version and none is installed")
+                                              : " runs PHP " + p.version + ", which is not installed (php_versions lists what is and what can be)") +
+                           "; its pool " + p.name + " is not written");
             continue;
         }
         const fs::path dir = rt->pools;
         if (!fs::is_directory(dir, ec)) {
-            out << "error: PHP " << p.version << "'s pool directory " << dir.string() << " does not exist; site " << p.site << "'s pool is not written\n";
-            failed = true;
+            refused(p, "PHP " + p.version + "'s pool directory " + dir.string() + " does not exist; site " + p.site + "'s pool is not written");
             continue;
         }
         // State directories: the account's, its php/, the site's, then tmp/ and sessions/, each 0700 and
@@ -768,8 +795,8 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         };
         enum class Step { entered, absent, refused };
         const auto refuse = [&](const std::string& d, const std::string& why) {
-            out << "error: " << d << why << "; site " << p.site << "'s pool is not written\n";
-            failed = dirs_failed = true;
+            refused(p, d + why + "; site " + p.site + "'s pool is not written");
+            dirs_failed = true;
             return Step::refused;
         };
         // `d` (`leaf` below `parent`): made when missing, opened into `into`, given to the account
@@ -839,8 +866,7 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         std::string current;
         if (std::ifstream in(file); in) current.assign(std::istreambuf_iterator<char>(in), {});
         if (!current.empty() && !current.starts_with(kHeader)) {
-            out << "error: " << file.string() << " exists and was not generated by agensio; remove it or rename the user\n";
-            failed = true;
+            refused(p, file.string() + " exists and was not generated by agensio; remove it or rename the user");
             continue;
         }
         ++placed;
@@ -849,63 +875,108 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         struct stat st {};
         const bool loose = !current.empty() && ::stat(file.c_str(), &st) == 0 && (st.st_mode & 022) != 0;
         if (current == p.text && !loose) continue;
-        out << (current != p.text ? verb : dry_run ? "would fix the mode of" : "fixed the mode of") << " " << file.string()
-            << (current != p.text ? " (site " + p.site + ", PHP " + p.version + ")" : "") << "\n";
-        if (current != p.text) {  // a mode alone needs no php-fpm reload, and is not stale
-            touched.insert(p.version);
-            res.before.push_back({p.version, file, current});
-            res.written.emplace_back(p.version, p.socket);
-        }
-        if (dry_run) continue;
         // Whole or not at all, 0644 whatever the umask (the alpha.94 report): the file php-fpm reads is
         // the old one or the new one, never a half one.
-        if (const std::string why = write_file_atomic(file.string(), p.text); !why.empty()) {
-            out << "error: " << why << "\n";
-            failed = true;
+        if (const std::string why = dry_run ? std::string() : write_file_atomic(file.string(), p.text); !why.empty()) {
+            refused(p, why);
+            continue;
         }
+        out << (current != p.text ? verb : dry_run ? "would fix the mode of" : "fixed the mode of") << " " << file.string()
+            << (current != p.text ? " (site " + p.site + ", PHP " + p.version + ")" : "") << "\n";
+        if (current == p.text) continue;  // a mode alone needs no php-fpm reload, and is not stale
+        touched.insert(p.version);
+        res.before.push_back({p.version, file, current});
+        res.written.push_back({p.version, p.socket, p.source, file});
     }
 
+    const auto generated = [](const fs::path& file, std::string& text) {  // a pool file of ours, and what it holds
+        const std::string name = file.filename().string();
+        if (!name.starts_with("agensio-") || !name.ends_with(".conf")) return false;
+        std::ifstream in(file);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+        return text.starts_with(kHeader);
+    };
+    // Each directory that changed is tested by its own php-fpm before it may be reloaded, so a reload never meets a
+    // configuration that stops the master. php-fpm's refusal names the pool, by its file or its name: a file of this run goes
+    // back as it was, alone, one that stood there already (its account deleted since) is taken out, since php-fpm would not
+    // even start with it, and the rest is tested again. A refusal that names none of ours puts them all back, and is that of
+    // the sites they were for.
+    std::set<std::string> as_before;  // versions that php-fpm refuses for a reason that names none of ours
+    const auto settle = [&](const php::Runtime& rt) {
+        std::string why = !dry_run && test ? test(rt) : std::string();
+        std::set<fs::path> gone;  // taken out here: each file is put back once and taken out once at most
+        const auto named = [&](const fs::path& file) { return !gone.contains(file) && why.find(file.stem().string()) != std::string::npos; };
+        while (!why.empty()) {
+            const auto ours = std::find_if(res.before.begin(), res.before.end(), [&](const PoolsOutcome::Before& b) { return b.version == rt.version && named(b.file); });
+            fs::path file;
+            std::string text;
+            if (ours != res.before.end()) {
+                file = ours->file;
+                put_back(*ours, out);
+                res.before.erase(ours);
+                std::erase_if(res.written, [&](const PoolsOutcome::Written& w) { return w.file == file; });
+            } else {
+                for (const auto& entry : fs::directory_iterator(rt.pools, ec))
+                    if (named(entry.path()) && generated(entry.path(), text)) file = entry.path();
+                if (file.empty() || !generated(file, text) || !fs::remove(file, ec)) break;
+                res.before.push_back({rt.version, file, text});
+                gone.insert(file);
+                out << "removed " << file.string() << ": php-fpm " << rt.version << " refuses it (" << why << "), and would not start with it\n";
+            }
+            const auto pool = std::find_if(pools.begin(), pools.end(), [&](const GeneratedPool& g) { return g.version == rt.version && g.name + ".conf" == file.filename().string(); });
+            if (pool != pools.end()) refused(*pool, "php-fpm " + rt.version + " refuses the pool of site " + pool->site + " (" + why + ")");
+            why = test(rt);
+        }
+        if (why.empty()) return;
+        as_before.insert(rt.version);
+        const std::string refusal = "php-fpm " + rt.version + " refuses its configuration with these pools (" + why + ")";
+        bool whose = false;
+        for (const auto& w : res.written)
+            if (w.version == rt.version) {
+                whose = true;
+                const std::string name = w.file.stem().string();
+                res.refused.emplace(w.source, refusal);
+                unplaced.insert(name.substr(name.rfind('-')));
+            }
+        for (auto it = res.before.rbegin(); it != res.before.rend(); ++it)
+            if (it->version == rt.version) put_back(*it, out);
+        std::erase_if(res.before, [&](const PoolsOutcome::Before& b) { return b.version == rt.version; });
+        std::erase_if(res.written, [&](const PoolsOutcome::Written& w) { return w.version == rt.version; });
+        out << "error: " << refusal << "; its pool files are put back as they were and it is not reloaded\n";
+        res.other = res.other || !whose;
+        failed = true;
+    };
+    for (const auto& rt : runtimes)
+        if (touched.count(rt.version)) settle(rt);
+
     // Files agensio generated that no site assigns to that directory: a site gone, renamed, or moved to
-    // another version. While a site file is set aside (design section 26) its sites are not in `cfg`,
-    // whether a running version of them serves or not, so no pool file is taken for stale: removing one
-    // would stop the PHP of a site that keeps its last good version.
+    // another version. The sites of a file set aside (design section 26) are not in `cfg`, and a running version of
+    // them may serve: `in_use` names what the server's sites run in, and without that list no pool is taken for stale.
+    // A site whose pool could not be placed keeps the one it had, in another version's directory or under another account.
     if (!remove_others) {
-    } else if (!cfg.held_back.empty()) {
+    } else if (!in_use && !cfg.held_back.empty()) {
         out << "kept every other pool: " << cfg.held_back.size() << " site file(s) set aside, their pools stay until they load\n";
     } else {
         for (const auto& rt : runtimes) {
-            if (!fs::is_directory(rt.pools, ec)) continue;
+            if (as_before.contains(rt.version) || !fs::is_directory(rt.pools, ec)) continue;
+            bool gone = false;
             for (const auto& entry : fs::directory_iterator(rt.pools, ec)) {
-                const std::string name = entry.path().filename().string();
-                if (!name.starts_with("agensio-") || !name.ends_with(".conf")) continue;
-                const bool wanted = std::any_of(pools.begin(), pools.end(), [&](const GeneratedPool& p) { return p.version == rt.version && name == p.name + ".conf"; });
-                if (wanted) continue;
-                std::ifstream in(entry.path());
-                const std::string text((std::istreambuf_iterator<char>(in)), {});
-                if (!text.starts_with(kHeader)) continue;
+                const std::string name = entry.path().stem().string();
+                const bool wanted = (in_use && in_use->contains(rt.version + "/" + name)) || (name.rfind('-') != std::string::npos && unplaced.contains(name.substr(name.rfind('-')))) ||
+                                    std::any_of(pools.begin(), pools.end(), [&](const GeneratedPool& p) { return p.version == rt.version && name == p.name; });
+                std::string text;
+                if (wanted || !generated(entry.path(), text)) continue;
                 touched.insert(rt.version);
+                gone = true;
                 res.before.push_back({rt.version, entry.path(), text});
                 out << (dry_run ? "would remove " : "removed ") << entry.path().string() << "\n";
                 if (!dry_run) fs::remove(entry.path(), ec);
             }
+            if (gone) settle(rt);
         }
     }
-
-    // Each directory that changed is tested by its own php-fpm before it may be reloaded; a refusal puts
-    // that directory back as it was, so a reload never meets a configuration that stops the master.
-    for (const auto& rt : runtimes) {
-        if (!touched.count(rt.version)) continue;
-        if (!dry_run && test)
-            if (const std::string why = test(rt); !why.empty()) {
-                restore_pools(res, rt.version, out);
-                std::erase_if(res.written, [&](const auto& w) { return w.first == rt.version; });
-                out << "error: php-fpm " << rt.version << " refuses its configuration with these pools (" << why
-                    << "); its pool files are put back as they were and it is not reloaded\n";
-                failed = true;
-                continue;
-            }
-        res.changed.push_back(rt.version);
-    }
+    for (const auto& rt : runtimes)
+        if (std::any_of(res.before.begin(), res.before.end(), [&](const PoolsOutcome::Before& b) { return b.version == rt.version; })) res.changed.push_back(rt.version);
     if (touched.empty() && !failed) out << "pools up to date (" << placed << ")\n";
     else if (!dry_run)
         for (const auto& v : res.changed)
@@ -915,17 +986,21 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
 #endif
 }
 
-void restore_pools(const PoolsOutcome& o, const std::string& version, std::ostream& out) {
-    std::error_code ec;
-    for (auto it = o.before.rbegin(); it != o.before.rend(); ++it) {
-        if (it->version != version) continue;
-        if (it->text.empty()) fs::remove(it->file, ec);
-        else if (const std::string w = write_file_atomic(it->file.string(), it->text); !w.empty()) {
-            out << "error: " << w << "\n";
-            continue;
-        }
-        out << "put back " << it->file.string() << (it->text.empty() ? " (removed: it was new)" : "") << "\n";
-    }
+void restore_pool(const PoolsOutcome& o, const fs::path& file, std::ostream& out) {
+    for (const auto& b : o.before)
+        if (b.file == file) put_back(b, out);
+}
+
+std::set<std::string> changed_pools(const Config& running, const Config& fresh) {
+    std::map<std::string, const SiteConfig*> now;
+    for (const auto& s : running.sites)
+        if (s.pool.generated) now[s.pool.socket] = &s;
+    std::set<std::string> out;
+    for (const auto& s : fresh.sites)
+        if (const auto it = s.pool.generated ? now.find(s.pool.socket) : now.end();
+            it != now.end() && (s.pool != it->second->pool || body_limit_of(s, fresh) != body_limit_of(*it->second, running) || s.group != it->second->group))
+            out.insert(s.source);
+    return out;
 }
 
 std::vector<PoolSwitch> pool_switches(const Config& running, const Config& fresh) {
@@ -935,7 +1010,7 @@ std::vector<PoolSwitch> pool_switches(const Config& running, const Config& fresh
     std::vector<PoolSwitch> out;
     for (const auto& s : fresh.sites) {
         if (!s.pool.generated || sockets.count(s.pool.socket)) continue;
-        PoolSwitch w{s.server_names.front(), "", s.pool.version, false, application(s), {}};
+        PoolSwitch w{s.server_names.front(), s.source, "", s.pool.version, false, application(s), {}};
         if (!s.project_root.empty()) w.dirs.push_back(s.project_root);
         if (s.root != s.project_root) w.dirs.push_back(s.root);
         for (const auto& r : running.sites)
@@ -953,7 +1028,7 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
     for (const auto& w : switches) {
         const php::Runtime* to = w.to.empty() ? nullptr : php::find(runtimes, w.to);
         if (!to) {
-            out.push_back({w.site, "site " + w.site + (w.to.empty() ? std::string(" runs PHP and no PHP version is installed") : " would run PHP " + w.to + ", which is not installed") +
+            out.push_back({w.site, w.source, "site " + w.site + (w.to.empty() ? std::string(" runs PHP and no PHP version is installed") : " would run PHP " + w.to + ", which is not installed") +
                                        "; php_versions lists what is and what the repositories offer",
                            "", false});
             continue;
@@ -972,19 +1047,19 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
             };
             const std::string what = w.app.empty() ? std::string("its application") : w.app;
             if (c.outside)
-                out.push_back({w.site, "site " + w.site + "'s " + what + " needs PHP " + c.range + ", and " + w.to + " is " +
+                out.push_back({w.site, w.source, "site " + w.site + "'s " + what + " needs PHP " + c.range + ", and " + w.to + " is " +
                                            (to_loaded.exact.empty() ? w.to : to_loaded.exact) + "; choose a version php_versions lists within it",
                                "", false, w.moving, !w.moving});
             if (!c.missing.empty())
-                out.push_back({w.site, "site " + w.site + "'s " + what + " requires the PHP extension" + (c.missing.size() == 1 ? " " : "s ") + list(c.missing) +
+                out.push_back({w.site, w.source, "site " + w.site + "'s " + what + " requires the PHP extension" + (c.missing.size() == 1 ? " " : "s ") + list(c.missing) +
                                            ", which PHP " + w.to + "'s php-fpm does not load (php_versions lists what each version loads)",
                                "", false, w.moving, !w.moving});
             if (!c.missing_recommended.empty())
-                out.push_back({w.site, "site " + w.site + "'s " + what + " recommends the PHP extension" + (c.missing_recommended.size() == 1 ? " " : "s ") +
+                out.push_back({w.site, w.source, "site " + w.site + "'s " + what + " recommends the PHP extension" + (c.missing_recommended.size() == 1 ? " " : "s ") +
                                            list(c.missing_recommended) + ", which PHP " + w.to + " does not load",
                                "", false, false, true});
             if (c.untested && table)
-                out.push_back({w.site, "PHP " + w.to + " is newer than " + table->app + " says it supports (" + table->tested + ")", "", false, false, true});
+                out.push_back({w.site, w.source, "PHP " + w.to + " is newer than " + table->app + " says it supports (" + table->tested + ")", "", false, false, true});
             // What the version it leaves loads and the target does not: a plugin may need one no requirement names.
             if (w.moving)
                 if (const php::Runtime* from = w.from.empty() ? nullptr : php::find(runtimes, w.from); from && from != to && to_loaded.known) {
@@ -993,7 +1068,7 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
                     for (const auto& m : from_loaded.modules)
                         if (std::find(to_loaded.modules.begin(), to_loaded.modules.end(), m) == to_loaded.modules.end()) lost.push_back(m);
                     if (!lost.empty())
-                        out.push_back({w.site, "PHP " + w.from + " loads " + list(lost) + ", which " + w.to +
+                        out.push_back({w.site, w.source, "PHP " + w.from + " loads " + list(lost) + ", which " + w.to +
                                                    " does not: the site's plugins or code may use " + (lost.size() == 1 ? "it" : "them"),
                                        "", false, false, true});
                 }
@@ -1002,11 +1077,11 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
         const std::string state = !to->unit.empty() && facts.unit_state ? facts.unit_state(*to) : std::string();
         if (!state.empty()) {
             if (state != "active" && state != "reloading")
-                out.push_back({w.site, "PHP " + w.to + "'s php-fpm (" + to->unit + ") is " + state + ", so site " + w.site +
+                out.push_back({w.site, w.source, "PHP " + w.to + "'s php-fpm (" + to->unit + ") is " + state + ", so site " + w.site +
                                            "'s new pool cannot come up; agensio does not start services",
                                "systemctl enable --now " + to->unit, false});
         } else if (facts.running && !facts.running(*to)) {
-            out.push_back({w.site, "PHP " + w.to + "'s php-fpm is not running (no master in the pid file " + to->conf +
+            out.push_back({w.site, w.source, "PHP " + w.to + "'s php-fpm is not running (no master in the pid file " + to->conf +
                                        " names), so site " + w.site + "'s new pool cannot come up; agensio does not start it",
                            to->unit.empty() ? to->fpm + " -y " + to->conf : "systemctl enable --now " + to->unit, false});
         }
@@ -1020,7 +1095,7 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
             if (!confs.empty()) {
                 std::string list;
                 for (std::size_t i = 0; i < confs.size(); ++i) list += (i ? " and " : "") + confs[i];
-                out.push_back({w.site, "moving site " + w.site + " from PHP " + w.from + " to " + w.to + " reloads " + (w.from == w.to ? "its" : "both versions'") +
+                out.push_back({w.site, w.source, "moving site " + w.site + " from PHP " + w.from + " to " + w.to + " reloads " + (w.from == w.to ? "its" : "both versions'") +
                                            " php-fpm, and " + list + (confs.size() == 1 ? " sets" : " set") +
                                            " no process_control_timeout, so a reload cuts the PHP requests in flight on every site it runs: add "
                                            "process_control_timeout = 10s to the [global] section of " + list + " and reload once, or switch anyway with cut_requests",
