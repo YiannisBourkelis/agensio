@@ -16,12 +16,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
+#include <set>
 #include <sstream>
 
 #include "services/appenv.hpp"
@@ -2313,11 +2315,16 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
     return with_sum(std::move(out));
 }
 
-bool read_managed(const fs::path& file, SiteSpec& out) {
-    std::string text, err;
-    if (!read_site_file(file, text) || !text.starts_with(kManagedMarker)) return false;
+bool parse_managed(std::string_view text, SiteSpec& out) {
+    if (!text.starts_with(kManagedMarker)) return false;
     json::Value v;
+    std::string err;
     return json::parse(text.substr(kManagedMarker.size(), text.find('\n') - kManagedMarker.size()), v, err) && SiteSpec::from_json(v, out);
+}
+
+bool read_managed(const fs::path& file, SiteSpec& out) {
+    std::string text;
+    return read_site_file(file, text) && parse_managed(text, out);
 }
 
 fs::path sites_dir(const Config& cfg) { return cfg.config_path.parent_path() / "sites.d"; }
@@ -2763,15 +2770,17 @@ std::vector<unsigned> listening_tcp_ports() {
     return out;
 }
 
-unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listening) {
-    if (!cfg.control.app_port_low) return 0;
-    std::vector<unsigned> taken = listening;
-    const auto note = [&](const UpstreamConfig& u) {
-        for (const auto& a : u.addresses)
-            if (!a.unix && a.port) taken.push_back(a.port);
-        if (u.configured && !u.address.unix && u.address.port) taken.push_back(u.address.port);
-    };
+std::map<unsigned, std::string> ports_of_sites(const Config& cfg) {
+    std::map<unsigned, std::string> out;
+    std::set<std::string> served;
     for (const auto& s : cfg.sites) {
+        const std::string name = s.server_names.empty() ? s.source : s.server_names.front();
+        const auto note = [&](const UpstreamConfig& u) {
+            for (const auto& a : u.addresses)
+                if (!a.unix && a.port) out.emplace(a.port, name);
+            if (u.configured && !u.address.unix && u.address.port) out.emplace(u.address.port, name);
+        };
+        served.insert(fs::path(s.source).lexically_normal().string());
         note(s.proxy);
         note(s.php);
         for (const auto& l : s.locations) {
@@ -2779,9 +2788,27 @@ unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listeni
             note(l.fastcgi);
         }
     }
-    std::sort(taken.begin(), taken.end());
+    // A file that is not served may not load, or is nobody's to parse here: every number after a colon counts.
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(sites_dir(cfg), ec)) {
+        const fs::path file = entry.path().lexically_normal();
+        const fs::path site = file.extension() == ".disabled" ? file.stem() : file.filename();
+        std::string text;
+        if (site.extension() != ".toml" || served.contains(file.string()) || !read_site_file(file, text)) continue;
+        for (std::size_t at = text.find(':'); at != std::string::npos; at = text.find(':', at + 1)) {
+            unsigned port = 0;
+            const auto r = std::from_chars(text.data() + at + 1, text.data() + text.size(), port);
+            if (r.ec == std::errc() && port > 0 && port <= 65535) out.emplace(port, site.stem().string());
+        }
+    }
+    return out;
+}
+
+unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listening) {
+    if (!cfg.control.app_port_low) return 0;
+    const std::map<unsigned, std::string> taken = ports_of_sites(cfg);
     for (unsigned p = cfg.control.app_port_low; p <= cfg.control.app_port_high; ++p)
-        if (!std::binary_search(taken.begin(), taken.end(), p)) return p;
+        if (!taken.contains(p) && std::find(listening.begin(), listening.end(), p) == listening.end()) return p;
     return 0;
 }
 

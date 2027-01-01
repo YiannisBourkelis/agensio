@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-alpha.177 (unreleased)
+
+- **Security: a site of an application that is deleted and made again without its rules waits for a person's code.**
+  The entry of alpha.176 about what a site becomes said so for every site. It held for static and PHP sites only. A site whose
+  application runs from its folder (`rails`, `node`, `django` and the like) could be deleted and made again over the same
+  files at once, and without the address and password rules it had: agensio gives such a site its port, so nothing in the
+  request waited. Now a new site of this kind waits too when its folder is not empty. Two neighbours are closed with it.
+  The port of a site that is disabled stays its own; before, a new site could be given it, and its visitors then reached the
+  application once the other site was enabled. And a site brought back from the trash waits when another site has its
+  application's port by now. An account with the admin role could do it, such as an AI agent that manages the server; never a
+  visitor. Reported by the test VPS (alpha.176, F2). No RFC speaks of it. No request goes through changed code.
+  Nothing to configure.
+
 ## 0.1.0-alpha.176 (2027-01-01)
 
 - **Over HTTP/3, a table instruction that can never be taken closes the connection; it was waited for.** A client may ask

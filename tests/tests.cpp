@@ -5270,6 +5270,20 @@ static void test_app_ports() {
     CHECK(c.control.app_port_low == 9000 && c.control.app_port_high == 9003);
     // The site's and the location's upstreams are taken, whatever their address; so is what listens.
     CHECK(control::assign_app_port(c, {}) == 9002 && control::assign_app_port(c, {9002}) == 9003 && control::assign_app_port(c, {9002, 9003}) == 0);
+    // So is the port of a site whose file is there and not served (the alpha.176 report, F2): one disabled, one set aside, written by
+    // hand too. Given to another site, both would have one application once the first is back. A deleted site's copy holds none.
+    fs::create_directories(dir / "sites.d");
+    const fs::path off = dir / "sites.d" / "off.test.toml.disabled", held = dir / "sites.d" / "held.test.toml";
+    std::ofstream(off) << "[[site]]\nserver_name = [\"off.test\"]\nupstream = \"http://127.0.0.1:9002\"\n";
+    CHECK(control::assign_app_port(c, {}) == 9003);
+    std::ofstream(held) << "[[site]\nupstream = \"http://127.0.0.1:9003\"\n";
+    CHECK(control::assign_app_port(c, {}) == 0);
+    fs::rename(off, dir / "sites.d" / "off.test.toml.bak");
+#ifndef _WIN32
+    CHECK(::mkfifo(off.c_str(), 0600) == 0);  // never waited for
+#endif
+    CHECK(control::assign_app_port(c, {}) == 9002);
+    fs::remove_all(dir / "sites.d");
     CHECK(load("[control]\napp_ports = \"\"\n" + sites).control.app_port_low == 0 && control::assign_app_port(load("[control]\napp_ports = \"\"\n" + sites), {}) == 0);
     for (const char* bad : {"80-90", "9000-8000", "9000", "x-y", "9000-70000", "-9000"})
         CHECK(refused("[control]\napp_ports = \"" + std::string(bad) + "\"\n" + sites, "control.app_ports must be"));
@@ -14479,6 +14493,24 @@ static void test_pending_changes() {
     // site_update against the managed spec: what runs, where visitors go, what opens.
     const auto update = [](const std::string& text, const control::SiteSpec* was) { return site_reasons(was, text); };
     const auto create = [](const std::string& text, control::RootState root) { return site_reasons(nullptr, text, {}, root); };
+    // A new application site on a port the server gives out (the alpha.176 report, F2): free on a new or empty root; over files it
+    // would run a program that is there, a site deleted and made again without its rules among them, so it waits as a PHP site does.
+    {
+        Config ports;
+        ports.control.app_port_low = 8100;
+        ports.control.app_port_high = 8199;
+        const auto app = [&](const char* name, control::RootState root) {
+            return site_reasons(nullptr, std::string(R"({"domain":"n.test","app":")") + name + R"(","root":"/srv/n","user":"n","https":"none")" + (python_app(name) ? R"(,"project":"shop"})" : "}"), ports, root);
+        };
+        for (const char* name : {"node", "rails", "redmine", "django", "wagtail", "laravel-rust", "laravel-go"}) {
+            CHECK(app(name, control::RootState::empty).empty());
+            CHECK(app(name, control::RootState::holds_files) ==
+                  "the directory /srv/n is not empty, and once the site exists its application is what stands there: look through it before you approve | ");
+            CHECK(app(name, control::RootState::unreadable).find("the directory /srv/n exists and the server cannot read it") == 0);
+        }
+    }
+    CHECK(control::url_port("http://127.0.0.1:3000") == 3000 && control::url_port("https://[::1]:8443/v2/?a=:9") == 8443 && control::url_port("http://localhost/:80") == 0 &&
+          control::url_port("") == 0);
     control::SiteSpec cur;
     cur.domain = "a.test";
     cur.aliases = {"www.a.test"};
@@ -14790,9 +14822,10 @@ static void test_pending_changes() {
     CHECK(create(R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web exists and the server cannot read it, and once the site exists everything it serves to anyone comes "
           "from there, PHP files as their source: look through it before you approve | ");
-    cctx = control::RootState::holds_files;  // a static or PHP site's root only: an application server's create is not judged by it
+    cctx = control::RootState::holds_files;  // an application with a unit runs from its root; behind a proxy site's nothing is known to
     const std::string reached = "opens what listens at http://127.0.0.1:3000 to the site's visitors: a program of this host may count on nobody outside reaching it | ";
-    CHECK_EQ(create(R"({"domain":"n.test","app":"rails","root":"/srv/www/n.test/app","upstream":"http://127.0.0.1:3000"})", cctx), reached);
+    CHECK_EQ(create(R"({"domain":"n.test","app":"rails","root":"/srv/www/n.test/app","upstream":"http://127.0.0.1:3000"})", cctx),
+             "the directory /srv/www/n.test/app is not empty, and once the site exists its application is what stands there: look through it before you approve | " + reached);
     CHECK_EQ(create(R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:3000","root":"/srv/www/n.test/web"})", cctx), reached);
     cctx = control::RootState::empty;
     // A program of this host whoever asks for the site names (0.1.0-alpha.176: free before, so a site deleted and made again

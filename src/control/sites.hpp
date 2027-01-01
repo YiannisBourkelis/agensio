@@ -6,8 +6,9 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
-#include <optional>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -227,9 +228,12 @@ struct ApplyContext {
 // The TCP ports a socket listens on in this host's network namespace, any address (/proc/net/tcp and tcp6, state LISTEN);
 // empty where /proc has none (macOS).
 std::vector<unsigned> listening_tcp_ports();
-// The lowest port of [control] app_ports that no upstream of `cfg` names (a site's or a location's, proxy or FastCGI, on
-// any address) and no socket in `listening` holds; 0 when the range is off or every port is taken
-// (docs/design-site-operations.md 28.11).
+// The ports that belong to a site, each with its name: those the upstreams of `cfg` name (a site's or a location's, proxy or
+// FastCGI, on any address), and every one named in the file of a site that is not served, disabled or set aside. Two sites on
+// one port have one application, and it answers the visitors of each past the rules of the other (the alpha.176 report, F2).
+std::map<unsigned, std::string> ports_of_sites(const Config& cfg);
+// The lowest port of [control] app_ports that is no site's (ports_of_sites) and no socket in `listening` holds; 0 when the
+// range is off or every port is taken (docs/design-site-operations.md 28.11).
 unsigned assign_app_port(const Config& cfg, const std::vector<unsigned>& listening);
 std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, SiteSpec& spec, std::string& error, ApplyContext& ctx);
 std::string utc_minute(std::time_t t);  // "2026-10-19 01:35 UTC"
@@ -289,6 +293,7 @@ std::vector<std::string> certificate_warnings(const SiteSpec& spec, std::time_t 
 std::vector<std::string> spec_listen(const SiteSpec& spec, const Config& cfg, std::vector<std::string>& plain, bool& by_default);
 // Reads the spec back from a managed file; false for a hand-written file.
 bool read_managed(const std::filesystem::path& file, SiteSpec& out);
+bool parse_managed(std::string_view text, SiteSpec& out);  // the same of a file's text
 
 // <config dir>/sites.d and the file of a domain there.
 std::filesystem::path sites_dir(const Config& cfg);

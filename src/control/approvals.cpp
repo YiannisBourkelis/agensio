@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <deque>
 #include <filesystem>
 
@@ -446,6 +447,15 @@ std::string url_host(std::string_view url) {
     }
     for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return host;
+}
+
+unsigned url_port(std::string_view url) {
+    if (const std::size_t scheme = url.find("://"); scheme != std::string_view::npos) url.remove_prefix(scheme + 3);
+    url = url.substr(0, url.find_first_of("/?#"));
+    const std::size_t colon = url.rfind(':');
+    unsigned port = 0;
+    if (colon != std::string_view::npos) std::from_chars(url.data() + colon + 1, url.data() + url.size(), port);
+    return port;
 }
 
 // A socket's file permissions keep it from most of the host's programs, and agensio's account may be let in where the

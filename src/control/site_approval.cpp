@@ -124,10 +124,13 @@ void where_its_files_are(Change& c) {
     if (!c.before) {
         // Over a root that is not empty (2026-11-06, the owner's decision, and the alpha.135 report, F1 and F3): one read of
         // the root decides and nothing is walked, so no layout of the tree keeps a file from the person approving, and the
-        // reason names none; a new or empty root is free.
-        if ((php_app(is.app) || is.app == "static") && c.facts.root != RootState::empty)
+        // reason names none; a new or empty root is free. An application's too (the alpha.176 report, F2): over what is there, a site
+        // on a port the server gives out is one deleted a moment ago, made again without its address and password rules.
+        if ((php_app(is.app) || is.app == "static" || service_app(is.app)) && c.facts.root != RootState::empty)
             c.say("the directory " + is.root + (c.facts.root == RootState::unreadable ? " exists and the server cannot read it" : " is not empty") + ", and once the site exists " +
-                  (is.app == "static" ? "everything it serves to anyone comes from there, PHP files as their source" : "everything it serves or runs as PHP comes from there") +
+                  (is.app == "static"      ? "everything it serves to anyone comes from there, PHP files as their source"
+                   : service_app(is.app) ? "its application is what stands there"
+                                         : "everything it serves or runs as PHP comes from there") +
                   ": look through it before you approve");
         return;
     }

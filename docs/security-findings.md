@@ -25,12 +25,12 @@ protections of the control plane, row by row. Details of each entry here are in 
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 12 | A value is checked where it is written into another format: a request, a log line, a configuration file; and no key of the configuration takes a line break, whatever it is for; a command printed for root is written by `services/root_commands.hpp`, where a name is one word |
 | L | Root led by what an account can change | 13 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root does by a site's file is judged by whose file it is, and a file is root's when its folders are too; a command of root's takes no configuration from the folder it is started in, and what root loads is made from the configuration on disk, never from the server's answer |
-| M | The control plane does more than was agreed | 16 | What waits for a person's code is decided by what the change can do, not by what the request says of itself: the site as it would be is compared with the site as it is, asking the functions that judge a visitor's request; the check and the change find what they are about by the same lookup, and what was approved is asked again when it runs |
+| M | The control plane does more than was agreed | 17 | What waits for a person's code is decided by what the change can do, not by what the request says of itself: the site as it would be is compared with the site as it is, asking the functions that judge a visitor's request; the check and the change find what they are about by the same lookup, and what was approved is asked again when it runs |
 | N | What is the server's alone, open to others | 3 | An option that lets a socket share its port is off while the socket serves; who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors; and what a site runs never has the server's account (RFC 3875 9.5) |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 | P | One site's mistake stops the others | 1 | A site file is judged alone: whatever is odd in it, or in what it names (a link, a pipe, an address, a value another program refuses), sets its own site aside, never the start, another site's reload or their PHP |
 
-148 in all.
+149 in all.
 
 ## What they have in common
 
@@ -316,6 +316,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | M14 | alpha.176 | Whoever may create sites could have the files of deleted sites served, without a person's code: a new site could have its folder in the trash (CWE-552) | reading: the audit of the configuration files of 2026-12-31 |
 | M15 | alpha.176 | Whoever may change sites could open what an address or password rule covered, send a site's PHP requests to another machine, run a site as another site's account or put a new site before a program of the host that nobody outside may reach, without a person's code: the request's fields were judged one by one, and these were not among them (CWE-863) | reading: the audit of the configuration files of 2026-12-31 |
 | M16 | alpha.176 | A change a person had approved ran on the site as it had become meanwhile, and could take away a protection added after they read it (CWE-367) | reading: the audit of the configuration files of 2026-12-31 |
+| M17 | alpha.177 | Whoever may create and delete sites could have an application answer without the address and password rules of its site, without a person's code: the site deleted and made again over the same files, or a new site on the port of a disabled one or of one in the trash (CWE-863) | test server (the first); while working (the other two) |
 
 ### N. What is the server's alone, open to others
 

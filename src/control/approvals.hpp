@@ -34,7 +34,7 @@ std::string escape_line(std::string_view text);
 // (static answers 404), a configuration file ("config" or "settings" in its name) before any other.
 inline constexpr std::size_t kPhpScanEntries = 5000;
 std::string php_example(const std::string& root);
-// What a static or PHP site's site_create finds at its root: nothing there (no directory, or an empty one), entries
+// What the site_create of a static, PHP or application site finds at its root: nothing there (no directory, or an empty one), entries
 // (any, dot names too), or something the server cannot read or reach, so not known to be empty. One directory read, no walk.
 enum class RootState { empty, holds_files, unreadable };
 RootState root_state(const std::string& root);
@@ -114,6 +114,7 @@ bool upstream_is_socket(std::string_view upstream);
 bool upstream_off_host(std::string_view upstream);
 // The host of an http(s) URL, lower-case, without the port; "" for anything else.
 std::string url_host(std::string_view url);
+unsigned url_port(std::string_view url);  // the one it names, 0 when none
 
 // The change from `before` to `after` as a unified diff of lines (3 lines of context, hunks with
 // @@ -l,s +l,s @@), at most `max_lines` lines of it with the count of the rest; a file replaced

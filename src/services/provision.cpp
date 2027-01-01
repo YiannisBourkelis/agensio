@@ -31,6 +31,7 @@
 #include <sstream>
 #include <thread>
 
+#include "control/approvals.hpp"
 #include "control/commands.hpp"
 #include "control/php.hpp"
 #include "control/protection.hpp"
@@ -2158,6 +2159,14 @@ json::Value site_restore(const json::Value& req, const Config& cfg) {
     gid_t server_gid = 0;
     if (const struct group* gr = ::getgrnam((fresh.group.empty() ? fresh.user : fresh.group).c_str())) server_gid = gr->gr_gid;
     else if (const struct passwd* pw = ::getpwnam(fresh.user.c_str())) server_gid = pw->pw_gid;
+    // Last, since a person is asked only about a restore that would go through: the port its application answers on may be another
+    // site's by now ([control] app_ports). The server asks, and comes back with the site the answer was about.
+    if (control::SiteSpec spec; control::parse_managed(m["site_file"].get("text"), spec) && !control::upstream_is_socket(spec.upstream) && !control::upstream_off_host(spec.upstream)) {
+        const auto ports = control::ports_of_sites(fresh);
+        if (const auto with = ports.find(control::url_port(spec.upstream)); with != ports.end() && with->second != req.get("port_with"))
+            return fail("the application of " + domain + " answers on port " + std::to_string(with->first) + ", by now the port of " + with->second + " too: while it runs, visitors of " +
+                        with->second + " may reach it past the address and password rules of " + domain).set("port_with", with->second);
+    }
     json::Value restored = json::Value::array();
     std::size_t done = 0;
     for (; done < pieces.size(); ++done) {

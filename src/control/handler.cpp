@@ -973,7 +973,7 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
             reply(s, 400, json::Value::object().set("error", "not a trash entry's name (trash lists them: <domain>-<date>-<time>)"));
             return false;
         }
-        if (action == "restore") trash_restore(s, name, what, std::move(done));
+        if (action == "restore") trash_restore(s, ws, path, name, body, what, std::move(done));
         else trash_delete(s, name, what, std::move(done));
         return true;
     }
@@ -1231,14 +1231,26 @@ void ControlHandler::trash_list(Stream& s, std::function<void()> done) {
     });
 }
 
-void ControlHandler::trash_restore(Stream& s, std::string_view entry, std::string_view what, std::function<void()> done) {
+// `port_with`: the site that has the port of this one's application too, as a person approved it; "" at first.
+void ControlHandler::trash_restore(Stream& s, WorkerState& ws, std::string_view path, std::string_view entry, const json::Value& body, std::string_view what,
+                                   std::function<void()> done, std::string_view port_with) {
     if (!backend_->provision_available()) {
         reply(s, 409, json::Value::object().set("error", "the trash is the provisioning helper's (agensio started as root with [control] provision)"));
         done();
         return;
     }
-    audit_peer(s, what, "restoring from the trash");
-    backend_->provision_async(json::Value::object().set("op", "site_restore").set("entry", std::string(entry)), [this, &s, what = std::string(what), done](json::Value r) {
+    if (port_with.empty()) audit_peer(s, what, "restoring from the trash");
+    backend_->provision_async(json::Value::object().set("op", "site_restore").set("entry", std::string(entry)).set("port_with", std::string(port_with)),
+                              [this, &s, &ws, path = std::string(path), entry = std::string(entry), body, what = std::string(what), done,
+                               approved = approving_ ? approving_->id : std::string()](json::Value r) mutable {
+        if (const std::string with(r.get("port_with")); !r["ok"].boolean() && !with.empty()) {  // nothing moved: a person is asked first
+            approving_ = approved.empty() ? nullptr : approvals_.find(approved, std::time(nullptr));  // run_approved set it for the call that asked
+            const auto answered = gate(s, ws, path, "restore", body, {std::string(r.get("error"))}, done);
+            if (answered) done();
+            else trash_restore(s, ws, path, entry, body, what, done, with);
+            approving_ = nullptr;
+            return;
+        }
         if (!r["ok"].boolean()) {
             audit_peer(s, what, "refused: " + std::string(r.get("error")));
             reply(s, 409, r);
@@ -1823,8 +1835,8 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
     }
     control::SiteChangeFacts facts;
     facts.port_assigned = assigned_port != 0;
-    // Whether a new PHP or static site would serve, or run, files already there: one read of the root.
-    if (php_app(spec.app) || spec.app == "static") facts.root = control::root_state(spec.root);
+    // Whether a new site would serve, or run, files already there: one read of the root.
+    if (php_app(spec.app) || spec.app == "static" || service_app(spec.app)) facts.root = control::root_state(spec.root);
     if (const auto answered = gate(s, ws, "/v1/sites", "", body, control::site_approval_reasons(nullptr, spec, cfg, facts), finish)) return *answered;
     if (!body["dry_run"].boolean() && busy(s)) return false;
     // Every problem at once, so the caller fixes all of them and retries once.

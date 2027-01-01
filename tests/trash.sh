@@ -16,7 +16,7 @@ BIN=$(readlink -f "${1:-build/agensio}")
 T=$(mktemp -d /tmp/agensio-trash.XXXXXX); chmod 755 "$T"
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { for b in systemctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in t1 t2; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T"; }
+cleanup() { for b in systemctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in t1 t2 na nb nc; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www $T/default; chown agensio:agensio $T/sites.d $T/logs $T/state; chmod 751 $T/state
@@ -35,6 +35,7 @@ level = "info"
 socket = "$T/run/control.sock"
 audit = "$T/logs/audit.log"
 sites_root = "$T/www"
+app_ports = "18511-18519"
 [[site]]
 server_name = ["*"]
 listen = ["127.0.0.1:18597"]
@@ -178,6 +179,26 @@ mkdir -p $T/state/t2/venvs/l.test; echo env > $T/state/t2/venvs/l.test/file; cho
 ctl site-delete l.test --files --yes --reason trash > $T/out; E7=$(j 'd["entry"]'); ctl site-delete m.test --files --yes --reason trash > /dev/null
 check "a site restored after its account's folder went into the trash with another: the folders made again are the account's" "no True env t2 700 t2" \
   "$([ -e $T/state/t2 ] && echo yes || echo no) $(ctl site-restore $E7 --yes --reason trash > $T/out; j 'd["ok"] if d.get("ok") else d') $(cat $T/state/t2/venvs/l.test/file) $(stat -c '%U %a' $T/state/t2) $(stat -c %U $T/state/t2/venvs)"
+# Applications on ports that the server gives out (the alpha.176 report, F2). A site's address and password rules are all that
+# keeps its application from visitors, so what gives a visitor another way to it waits for a person's code: the site deleted
+# and made again over its files, and another site on its port. `raw` says what an account without the code gets.
+raw() { "$BIN" ctl "$@" --yes --reason trash --socket $CS > $T/out; j '"waits" if d.get("pending") else "done" if d.get("ok") else d'; }
+app() { raw site-create --domain $1.test --app node --root $T/www/$1.test/app --user $1 --https none --listen-plain 127.0.0.1:18500; }
+port() { grep '^upstream' $T/sites.d/$1.test.toml* 2>/dev/null | head -1 | grep -o '185[0-9]*'; }
+check "a new application site on an empty root is made at once, on the first port of app_ports" "done 18511" "$(app na) $(port na)"
+echo '{}' > $T/www/na.test/app/package.json; chown na $T/www/na.test/app/package.json; raw site-update na.test --restrict /=10.0.0.0/8 > /dev/null
+check "disabled, its port stays its own: another site gets the next one, and it comes back on its own" "done done 18512 done 18511" \
+  "$(raw site-disable na.test) $(app nb) $(port nb) $(raw site-enable na.test) $(port na)"
+check "deleted and made again over its files, without its address rule: waits for a person's code" "done waits yes" \
+  "$(raw site-delete na.test) $(app na) $(j '"yes" if "na.test/app is not empty" in d["needs_approval"][0] else d')"
+mv $T/sites.d/na.test.toml.bak $T/sites.d/na.test.toml; raw reload > /dev/null
+raw site-delete na.test --files > /dev/null; E8=$(j 'd["entry"]')
+check "in the trash, its port given to another site meanwhile: the restore waits, naming that site, and nothing moved" "done 18511 waits yes yes" \
+  "$(app nc) $(port nc) $(raw site-restore $E8) $(j '"yes" if "18511" in d["needs_approval"][0] and "nc.test" in d["needs_approval"][0] else d') $([ -d $TR/$E8 ] && [ ! -e $T/www/na.test ] && echo yes)"
+ID=$(j 'd["id"]')
+check "approved: it is back, with its rule" "True yes yes" \
+  "$(python3 "$(dirname "$0")/approve-code.py" $CS $T/agensio.toml "$BIN" $ID > $T/out; j 'd["results"][0]["result"].get("ok", d)') $([ -f $T/www/na.test/app/package.json ] && echo yes) $(grep -q 10.0.0.0/8 $T/sites.d/na.test.toml && echo yes)"
+for d in na nb nc; do raw site-delete $d.test > /dev/null; done
 if [ $FAKE = yes ]; then
   # A reload refused after the files moved: the main file gets a site that no hosting rule accepts while the helper asks for the
   # units, so the site and its files must come back.

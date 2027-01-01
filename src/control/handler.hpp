@@ -215,7 +215,8 @@ private:
     // back in step with them (the fail2ban jail file, the kept ruleset), empty when nothing
     // is installed or nothing changed for them.
     std::vector<std::string> protection_steps();
-    void trash_restore(Stream& s, std::string_view entry, std::string_view what, std::function<void()> done);
+    void trash_restore(Stream& s, WorkerState& ws, std::string_view path, std::string_view entry, const json::Value& body, std::string_view what,
+                       std::function<void()> done, std::string_view port_with = {});
     void trash_delete(Stream& s, std::string_view entry, std::string_view what, std::function<void()> done);
     void site_env_set(Stream& s, std::string_view name, const json::Value& body, std::string_view reason, std::function<void()> done);
     // A managed site's password users (2026-10-09, design section 25, step 4b): the listing (names,

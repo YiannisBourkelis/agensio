@@ -13,7 +13,7 @@ namespace agensio::control {
 
 // What the comparison needs from outside the two sites.
 struct SiteChangeFacts {
-    RootState root = RootState::empty;  // root_state of a new static or PHP site's root
+    RootState root = RootState::empty;  // root_state of a new static, PHP or application site's root
     bool port_assigned = false;         // [control] app_ports gave the application its port: nobody named it
 };
 
