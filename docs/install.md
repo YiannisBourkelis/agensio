@@ -16,11 +16,12 @@ explicitly in the configuration file.
 - **The configuration file can live anywhere** (`agensio -c FILE`), and every path in it
   may point anywhere. Relative paths in the file are resolved against the file's own
   directory, so a whole site can be moved with its configuration.
-- **Without `-c`** the binary looks, in order, for `./agensio.toml`,
-  `./config/agensio.toml`, `/etc/agensio/agensio.toml`,
+- **Without `-c`** the binary looks, in order, for `/etc/agensio/agensio.toml`,
   `/usr/local/etc/agensio/agensio.toml` and `/opt/homebrew/etc/agensio/agensio.toml`
   (*today*). `agensio reload`, `agensio -t` and `agensio pools` use the same search, so
-  on an installed system no command needs a path.
+  on an installed system no command needs a path. The current folder is never looked in
+  (since 0.1.0-alpha.176): root may be standing in a site's folder, whose account could
+  have put an `agensio.toml` there. A configuration anywhere else is named with `-c`.
 - **agensio creates only what it owns**: the pid file, its log files, the per-user state
   directories (`agensio pools`), the certificate store. It never creates document roots
   or site directories; it checks their ownership (`agensio -t`, section 3 of this guide

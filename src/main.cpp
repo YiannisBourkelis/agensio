@@ -51,8 +51,8 @@ void usage(std::ostream& out = std::cout) {
                  "       agensio approver-add NAME [--replace] [-c config.toml]   root, on the server: a person who approves the changes\n"
                  "                                      that wait (docs/approvals.md); prints the authenticator app's secret once\n"
                  "       agensio approver-remove NAME [-c config.toml] | agensio approvers [-c config.toml]\n"
-                 "  -c, --config FILE   configuration file (default: ./agensio.toml, ./config/agensio.toml,\n"
-                 "                      /etc/agensio/agensio.toml, /usr/local/etc/agensio/agensio.toml)\n"
+                 "  -c, --config FILE   configuration file (default: /etc/agensio/agensio.toml, then\n"
+                 "                      /usr/local/etc/agensio and /opt/homebrew/etc/agensio; never the current folder)\n"
                  "  -t, --test          check the configuration (FastCGI upstreams, certificate and key\n"
                  "                      pairs as the start loads them) and exit\n"
                  "      --explain       with -t: print the effective configuration after presets\n"
@@ -156,19 +156,21 @@ bool flag_value(int argc, char** argv, int& j, std::string& into, std::string_vi
     return true;
 }
 
-// Without -c: the working directory first (development), then the system locations, so
-// `agensio`, `agensio -t` and `agensio reload` need no arguments on an installed machine.
+// Without -c: the system's places alone, so `agensio`, `agensio -t` and `agensio reload` need no arguments on an
+// installed machine. Never the current folder (docs/security-findings.md L10): root may stand in a site's, whose account
+// can write a configuration there, and what a configuration says to run, root runs.
 std::filesystem::path default_config() {
-    for (const char* candidate : {"agensio.toml", "config/agensio.toml", "/etc/agensio/agensio.toml",
-                                  "/usr/local/etc/agensio/agensio.toml", "/opt/homebrew/etc/agensio/agensio.toml"}) {
+    static constexpr const char* kPlaces[] = {"/etc/agensio/agensio.toml", "/usr/local/etc/agensio/agensio.toml",
+                                              "/opt/homebrew/etc/agensio/agensio.toml"};
+    for (const char* place : kPlaces) {
         std::error_code ec;
-        if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        if (std::filesystem::is_regular_file(place, ec)) return place;
         // A file the account may not look at (/etc/agensio is root's and the group's, 0750): named, so
         // the loader says why. The alpha.119 report: an administrator outside the group typed `agensio`
         // and the filesystem_error of the throwing overload ended the process with SIGABRT.
-        if (ec == std::errc::permission_denied) return candidate;
+        if (ec == std::errc::permission_denied) return place;
     }
-    return "agensio.toml";
+    return kPlaces[0];   // the loader's error names it
 }
 
 #ifdef AGENSIO_HAS_AUTH

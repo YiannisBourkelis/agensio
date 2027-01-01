@@ -140,5 +140,23 @@ chmod 750 "$T/etc"; chmod 1777 "$B"; main > /dev/null
 check "a shared folder further up is not to be changed: the advice is another place" "0 1" "$(grep -c "chmod go-w $B" "$T/t") $(grep -c 'fix: keep it in a folder that root alone can change' "$T/t")"
 chmod 755 "$B"
 
+# Without -c the configuration is the system's, whatever folder root happens to stand in: a site's account may have put
+# one of its own there, and what a configuration says to run, root runs.
+if [ ! -e /etc/agensio ]; then
+  fresh here; mkdir -p "$T/shop/config" "$T/pools"; touch "$T/shop/php-fpm.conf"
+  printf '#!/bin/sh\nid -un >> "%s"\n' "$T/ran" > "$T/shop/prog"; chmod 755 "$T/shop/prog"; touch "$T/ran"; chmod 666 "$T/ran"
+  site() { printf '[log]\naccess = "off"\n[[site]]\nserver_name = "%s"\nlisten = ["127.0.0.1:18080"]\n' "$1"; }
+  { printf '[server]\nuser = "agensio"\n[php.runtimes."8.9"]\nfpm = "%s"\nconf = "%s"\npools = "%s"\n' "$T/shop/prog" "$T/shop/php-fpm.conf" "$T/pools"
+    site planted.example.com; printf 'root = "%s"\nuser = "daemon"\napp = "php"\nphp = { version = "8.9" }\n' "$T/shop"; } > "$T/shop/agensio.toml"
+  cp "$T/shop/agensio.toml" "$T/shop/config/"; chown -R daemon "$T/shop"
+  mkdir /etc/agensio; { printf '[server]\nuser = "agensio"\n'; site real.example.com; printf 'root = "%s/www"\n' "$T"; } > /etc/agensio/agensio.toml
+  cd "$T/shop"; "$BIN" -t > "$T/t" 2>&1; "$BIN" pools > "$T/p" 2>&1; "$BIN" protection > "$T/h" 2>&1; cd - > /dev/null
+  check "root's command in a site's folder reads /etc/agensio/agensio.toml: nothing of the folder is read or run" "1 0, ran: , pools: " \
+    "$(grep -c 'configuration /etc/agensio/agensio.toml is OK' "$T/t") $(cat "$T/t" "$T/p" "$T/h" | grep -c -e planted -e "$T/shop"), ran: $(cat "$T/ran"), pools: $(ls "$T/pools")"
+  rm -r /etc/agensio
+else
+  echo "skip the configuration in a site's folder: /etc/agensio exists on this host"
+fi
+
 echo "start-links: $pass passed, $fail failed"
 [ "$fail" = 0 ]

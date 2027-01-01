@@ -100,7 +100,9 @@ access_log = \"$T/logs/site8098.log\""
 fi
 curl -sS -o /dev/null "http://127.0.0.1:8098/?marker=reload-added-log"; sleep 1.3
 check "a log file the reload added receives the requests (no silent drop)" "1" "$(grep -c 'marker=reload-added-log' "$T/logs/site8098.log" 2>/dev/null)"
-check "reload with no arguments finds ./agensio.toml" "0" "$(cd "$T" && "$BIN" reload > /dev/null 2>&1; echo $?)"
+# Without -c only the system's places are looked at (docs/security-findings.md L10), never this folder. Asked of -t,
+# since a reload would reach the server of a machine that has one.
+check "without -c the agensio.toml of the current folder is not taken" "0" "$(cd "$T" && "$BIN" -t 2>&1 | grep -c -e "$T" -e ': agensio.toml')"
 check "new proxy location works" '{"ok":true,"service":"upstream"}' "$(curl -sS $B/slow/json)"
 check "reload logged" "yes" "$(grep -q 'reloaded .*2 site(s), 2 listener(s), 2 bound, 0 closed' "$T/logs/error.log" && echo yes)"
 

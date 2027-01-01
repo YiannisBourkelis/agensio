@@ -104,6 +104,14 @@
   main file that has a person's account and additions in `sites.d` stops the start, and the error names the file). No RFC speaks
   of it. No request goes through changed code. With 2,000 PHP sites a reload takes as long as before (2,037 ms, 2,034 before) and
   a start 1,655 ms, 1,634 before (`bench/results/accounts-20261231-164035.md`).
+- **Security: the configuration is never looked for in the current folder.** Without `-c`, `agensio` and its commands (`-t`,
+  `reload`, `pools`, `protection`, `ctl`) looked first for an `agensio.toml` in the folder they were started in. A site's account
+  can put one in its own folder, and an administrator who stood there as root and typed `agensio pools` or `agensio -t` had
+  root do what that file said, up to running a program of the account's. No visitor could do it, and nothing happened unless root
+  typed the command there. It was so since the first release. Now only `/etc/agensio/agensio.toml`, `/usr/local/etc/agensio/agensio.toml` and
+  `/opt/homebrew/etc/agensio/agensio.toml` are looked for, whoever runs the command. **A configuration anywhere else needs
+  `-c FILE`**, on a developer's machine too. An installed server has its file in `/etc/agensio` and nothing changes there. No RFC
+  speaks of it, no request is slower.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one
