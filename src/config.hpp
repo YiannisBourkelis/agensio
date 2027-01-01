@@ -725,6 +725,7 @@ struct Config {
         bool php = false;  // set aside because its PHP did not come up at this reload (Server::reload_async)
     };
     std::vector<HeldBack> held_back;
+    std::filesystem::path folder_to_come;  // while it loads: FileText::folder
     // The compiled [[site.rewrite]] lists of this configuration, by their rules as written
     // (docs/design-rewrite.md 9, "Reloads"): sites whose rules are the same text share one set, and a
     // reload takes the running configuration's sets with it, so a list that did not change is not
@@ -1213,10 +1214,13 @@ std::vector<std::string> upstream_origins(const UpstreamConfig& u);
 // `use_record`: at start and -t, without `running`, read the record of the site files served
 // (served_record) so a conflict between files is decided as the last reload decided it.
 // `replace`: a site file's text read in place of the file on disk (a site_update's dry run: what the next
-// reload would say of the file it would write, its root additions with it; 2026-12-21).
+// reload would say of the file it would write, its root additions with it; 2026-12-21), or of a new site's file, not there
+// yet; `folder` is the site's root where the change makes it, or gives it to the site's account, before that reload: taken
+// as there, and what this account may not look at in it as right.
 struct FileText {
     std::filesystem::path file;
     std::string text;
+    std::filesystem::path folder{};
 };
 Config load_config(const std::filesystem::path& path, const Config* running = nullptr, bool use_record = false, const FileText* replace = nullptr);
 

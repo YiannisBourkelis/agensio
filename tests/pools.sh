@@ -124,8 +124,9 @@ chgrp agensio $S2
 rc=0; "$BIN" -t -c $T/agensio.toml > $T/t2.out 2>&1 || rc=$?; check "-t passes again" "$rc $(grep -c 'configuration error' $T/t2.out || true)" "0 0"
 chown web1:web1 $T/web1/site/public
 "$BIN" -t -c $T/agensio.toml > $T/t.out 2>&1 || true
-check "-t refuses a root the server cannot read, names the fix" "$(grep -c 'site one: root .* cannot read it.*chown web1:agensio' $T/t.out)" "1"
-chown web1:agensio $T/web1/site/public
+check "-t refuses a root the server cannot read, names the fix" "$(grep -c 'site one: root .* cannot read it.*chown -h web1:agensio' $T/t.out)" "1"
+bash -c "$(sed -n "s/.*site one: root .* cannot read it.*server's group: //p" $T/t.out | head -n 1)"
+check "and the line puts it right" "web1 agensio 2750" "$(stat -c '%U %G %a' $T/web1/site/public)"
 
 # Start as root, drop to agensio, serve both sites through their own pools.
 "$BIN" -c $T/agensio.toml > $T/server.out 2>&1 &

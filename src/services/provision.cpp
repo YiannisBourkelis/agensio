@@ -50,6 +50,7 @@
 #include "services/log_retention.hpp"
 #include "services/tree.hpp"
 #include "services/pools.hpp"
+#include "services/root_commands.hpp"
 #include "services/root_paths.hpp"
 #include "services/dotenv.hpp"
 #include "services/sitebinary.hpp"
@@ -955,6 +956,7 @@ json::Value env_op(const json::Value& req, const Config& cfg) {
         std::string why;
         if (!install_account(cfg, project, site->user, uid, gid, why)) return fail(why);
         if (uid == 0) return fail("the site runs as root; its .env is not written for it");
+        if (why = account_refusal(fresh, *site, system_facts(), "application"); !why.empty()) return fail(why);
         if (!site->group.empty()) {
             const struct group* g = ::getgrnam(site->group.c_str());
             if (!g) return fail("the site's group " + site->group + " does not exist");
@@ -1444,12 +1446,8 @@ json::Value service_op(const json::Value& req, const Config& cfg) {
     if (!site) return fail("no site " + name + " in the configuration on disk");
     const std::string key = site->server_names.front();
     reply.set("site", key).set("action", action);
-    // Nor a unit for server.user under another name of its uid (service_unit refuses the name itself; 0.1.0-alpha.156).
-    if (const struct passwd* pw = site->user.empty() ? nullptr : ::getpwnam(site->user.c_str()); pw && is_server_account(fresh, site->user, pw->pw_uid))
-        return fail("user " + server_user_refusal(site->user, fresh.user));
-    // Nor a unit for an account or a group that the site's file may not name (0.1.0-alpha.176). What is installed can still
-    // be started and stopped: root wrote it.
-    if (const std::string why = action == "install" ? account_refusal(fresh, *site, system_facts(), "application") : std::string(); !why.empty())
+    // What is installed can still be started and stopped: root wrote it.
+    if (const std::string why = action == "install" ? control::unit_refusal(fresh, *site) : std::string(); !why.empty())
         return fail("site " + key + ": " + why);
     const json::Value render = control::service_unit(*site, fresh);
     const std::vector<control::RenderedUnit> units = control::rendered_units(render);
@@ -1995,12 +1993,12 @@ json::Value site_trash(const json::Value& req, const Config& cfg) {
         }
         if (!running.empty()) {
             json::Value cmds = json::Value::array();
-            for (const std::string& unit : units) cmds.push("systemctl disable --now " + unit).push("rm /etc/systemd/system/" + unit);
+            for (const std::string& unit : units) cmds.push("systemctl disable --now " + shell_word(unit)).push("rm " + shell_word("/etc/systemd/system/" + unit));
             return reply.set("ok", false).set("error", "the site's service " + running + ": its files cannot be moved while it runs from them")
                 .set("run_as_root", cmds.push("systemctl daemon-reload"));
         }
         if (!installed.empty()) {
-            for (const std::string& unit : installed) root_cmds.push("systemctl disable " + unit).push("rm /etc/systemd/system/" + unit);
+            for (const std::string& unit : installed) root_cmds.push("systemctl disable " + shell_word(unit)).push("rm " + shell_word("/etc/systemd/system/" + unit));
             root_cmds.push("systemctl daemon-reload");
         }
     }
@@ -2137,8 +2135,8 @@ json::Value site_restore(const json::Value& req, const Config& cfg) {
         if (!pw)
             return reply.set("ok", false)
                 .set("error", "the account " + account + " no longer exists, and the files belong to uid " + std::to_string(uid))
-                .set("run_as_root", json::Value::array().push("useradd --system --no-create-home --home-dir " + fresh.state_dir + "/" + account +
-                                                              " --shell /usr/sbin/nologin --uid " + std::to_string(uid) + " " + account));
+                .set("run_as_root", json::Value::array().push("useradd --system --no-create-home --home-dir " + shell_word(fresh.state_dir + "/" + account) +
+                                                              " --shell /usr/sbin/nologin --uid " + std::to_string(uid) + " " + shell_word(account)));
         if (pw->pw_uid != uid)
             return fail("the account " + account + " has uid " + std::to_string(pw->pw_uid) + " now, but the files belong to uid " + std::to_string(uid) +
                         "; a restore needs the same uid (chown the trash entry by hand, or recreate the account with --uid " + std::to_string(uid) + ")");

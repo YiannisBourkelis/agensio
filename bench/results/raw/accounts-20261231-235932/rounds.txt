@@ -1,0 +1,35 @@
+warm 0 check_ms 716 cpu_s 0.615 0.100
+warm 0 start_ms 13029
+warm 0 reload_ms 2169
+warm 0 reload_ms 2216
+warm 0 reload_ms 2172
+base 1 check_ms 722 cpu_s 0.634 0.088
+base 1 start_ms 1647
+base 1 reload_ms 2209
+base 1 reload_ms 2074
+base 1 reload_ms 2120
+new 1 check_ms 699 cpu_s 0.646 0.052
+new 1 start_ms 1646
+new 1 reload_ms 2188
+new 1 reload_ms 2166
+new 1 reload_ms 2179
+new 2 check_ms 706 cpu_s 0.650 0.052
+new 2 start_ms 1624
+new 2 reload_ms 2150
+new 2 reload_ms 2153
+new 2 reload_ms 2136
+base 2 check_ms 708 cpu_s 0.638 0.069
+base 2 start_ms 1635
+base 2 reload_ms 2140
+base 2 reload_ms 2076
+base 2 reload_ms 2187
+base 3 check_ms 728 cpu_s 0.636 0.089
+base 3 start_ms 1649
+base 3 reload_ms 2159
+base 3 reload_ms 2163
+base 3 reload_ms 2118
+new 3 check_ms 715 cpu_s 0.605 0.109
+new 3 start_ms 1637
+new 3 reload_ms 2149
+new 3 reload_ms 2168
+new 3 reload_ms 2133

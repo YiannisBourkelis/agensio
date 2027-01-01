@@ -2,6 +2,7 @@
 
 #include "control/sites.hpp"
 #include "services/accounts.hpp"
+#include "services/root_commands.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -928,7 +929,7 @@ std::vector<std::string> firewall_trial_commands(const ProtectionInput& in, bool
     const std::string file(kFirewallTrialFile);
     return {"agensio ctl protection --nft --out " + file, "nft -f " + file,
             "systemd-run --on-active=10min --collect --unit " + std::string(kFirewallTrialUnit) +
-                (back_to_kept ? " /usr/sbin/nft -f " + in.firewall_file : std::string(" /usr/sbin/nft delete table inet agensio"))};
+                (back_to_kept ? " /usr/sbin/nft -f " + shell_word(in.firewall_file) : std::string(" /usr/sbin/nft delete table inet agensio"))};
 }
 
 // `enable --now` starts nothing on a unit already active (a oneshot that stays active after boot), so
@@ -938,7 +939,7 @@ std::vector<std::string> firewall_trial_commands(const ProtectionInput& in, bool
 // exits 5, "not loaded": the step tolerates it, so a list run step by step, stopping at a failure,
 // goes on (the alpha.112 report).
 std::vector<std::string> firewall_keep_commands(const ProtectionInput& in) {
-    std::vector<std::string> out{"systemctl stop " + std::string(kFirewallTrialUnit) + ".timer || true", "agensio ctl protection --nft --out " + in.firewall_file};
+    std::vector<std::string> out{"systemctl stop " + std::string(kFirewallTrialUnit) + ".timer || true", "agensio ctl protection --nft --out " + shell_word(in.firewall_file)};
     if (in.firewall_file != kDefaultFirewallFile) {
         out.push_back("agensio ctl protection --unit --out /etc/systemd/system/" + std::string(kFirewallUnit));
         out.push_back("systemctl daemon-reload");

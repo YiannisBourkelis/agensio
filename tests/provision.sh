@@ -184,7 +184,17 @@ for pair in "t7 wordpress" "t6 drupal"; do set -- $pair; u=$1; app=$2
   check "upload ($app preset, user $u): the moved upload has the server's group and is served" "200 0 614400 | agensio | 200 614400" "$(r=$(curl -sS -o $T/upl.out -w '%{http_code}' -H "Host: $u.test" -F "f=@$T/mid.bin" http://127.0.0.1:18198/upload.php); echo -n "$r "; head -1 $T/upl.out | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["error"], d["size"], end="")' 2>/dev/null; echo -n " | $(stat -c %G $T/www/$u.test/moved.bin 2>/dev/null) | "; curl -sS -o /dev/null -w '%{http_code} %{size_download}' -H "Host: $u.test" http://127.0.0.1:18198/moved.bin)"
 done
 check "health: a file under a root the server cannot read is an error finding naming it; fixed, it is gone" "files_unreadable yes 0" "$(chgrp t9 $T/www/t9.test/web/moved.bin; chmod 0640 $T/www/t9.test/web/moved.bin; h=$(gated "$BIN" ctl health --socket $T/run/control.sock); echo -n "$(echo "$h" | grep -o '"code":"files_unreadable"' | head -1 | cut -d'"' -f4) "; echo "$h" | grep -q "moved.bin (t9:t9 0640)" && echo -n yes; chgrp agensio $T/www/t9.test/web/moved.bin; echo " $(gated "$BIN" ctl health --socket $T/run/control.sock | grep -c files_unreadable)")"
-check "health: the remedy follows the defect: chgrp for a wrong group, chmod g+r for a right group with no group read" "chgrp chmod" "$(chgrp t9 $T/www/t9.test/web/moved.bin; chmod 0640 $T/www/t9.test/web/moved.bin; gated "$BIN" ctl health --socket $T/run/control.sock | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="files_unreadable"][0]["fix"]; print("chgrp" if f.startswith("give them the server\x27s group: chgrp") and "chmod" not in f else f, end="")'; chgrp agensio $T/www/t9.test/web/moved.bin; chmod 0600 $T/www/t9.test/web/moved.bin; echo -n " "; gated "$BIN" ctl health --socket $T/run/control.sock | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="files_unreadable"][0]["fix"]; print("chmod" if f.startswith("the group is right, the mode is not: chmod -R g+r") else f, end="")'; chmod 0640 $T/www/t9.test/web/moved.bin)"
+check "health: the remedy follows the defect: chgrp for a wrong group, chmod g+r for a right group with no group read" "chgrp chmod" "$(chgrp t9 $T/www/t9.test/web/moved.bin; chmod 0640 $T/www/t9.test/web/moved.bin; gated "$BIN" ctl health --socket $T/run/control.sock | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="files_unreadable"][0]["fix"]; print("chgrp" if f.startswith("give them the server\x27s group: ") and "chgrp -R agensio" in f and "chmod" not in f else f, end="")'; chgrp agensio $T/www/t9.test/web/moved.bin; chmod 0600 $T/www/t9.test/web/moved.bin; echo -n " "; gated "$BIN" ctl health --socket $T/run/control.sock | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin)["findings"] if x["code"]=="files_unreadable"][0]["fix"]; print("chmod" if f.startswith("the group is right, the mode is not: ") and "chmod -R g+r" in f and "chgrp" not in f else f, end="")'; chmod 0640 $T/www/t9.test/web/moved.bin)"
+# Root pastes the line health prints, and a site's account chooses the names in it (docs/security-findings.md K12): a folder
+# named like the end of one command and the start of another is one word of it, and a link put there afterwards is not followed.
+ODD="$T/www/t9.test/web/a; touch planted; echo 'b'"; mkdir -p $T/paste $T/apart; echo x > $T/apart/file; chgrp root $T/apart/file; chmod 640 $T/apart/file
+install -d -o t9 -g agensio -m 750 "$ODD"; echo x > "$ODD/page.html"; chown t9:t9 "$ODD/page.html"; chmod 640 "$ODD/page.html"
+odd_fix=$("$BIN" ctl health --socket $T/run/control.sock | python3 -c 'import json,sys; print([x for x in json.load(sys.stdin)["findings"] if x["code"]=="files_unreadable"][0]["fix"].split("group: ",1)[-1].split(" (uploads made",1)[0])')
+(cd $T/paste && sh -c "$odd_fix") > $T/paste.out 2>&1; ran="$? $(stat -c %G "$ODD/page.html") $(ls $T/paste | wc -l)"
+mv "$ODD" $T/www/t9.test/away; ln -s $T/apart "$ODD"; (cd $T/paste && sh -c "$odd_fix") > /dev/null 2>&1
+check "health: a folder named like a command is a name in the line it prints, which does its work; run again over a link, it changes nothing behind it" \
+  "0 agensio 0 root" "$ran $(stat -c %G $T/apart/file)"
+rm -f "$ODD"; rm -f $T/www/t9.test/away/page.html; rmdir $T/www/t9.test/away
 check "pools: a tmp directory of the wrong mode and group (0700 user:user) is repaired by agensio pools" "yes t9 agensio 2750" "$(chown t9:t9 $T/state/t9/php/t9.test/tmp; chmod 0700 $T/state/t9/php/t9.test/tmp; "$BIN" pools -c $T/agensio.toml 2>/dev/null | grep -q 'repaired .*state/t9/php/t9.test/tmp to 2750' && echo -n yes; echo " $(stat -c '%U %G %a' $T/state/t9/php/t9.test/tmp)")"
 check "health: a missing PHP private directory is an error finding with the fix; restored, it is gone" "php_tmp_missing 0" "$(mv $T/state/t9 $T/state/t9.away; gated "$BIN" ctl health --socket $T/run/control.sock | grep -o '"code":"php_tmp_missing"' | head -1 | cut -d'"' -f4 | tr -d '\n'; mv $T/state/t9.away $T/state/t9; echo " $(gated "$BIN" ctl health --socket $T/run/control.sock | grep -c php_tmp)")"
 sleep 1.3
@@ -379,6 +389,44 @@ rm -f $T/main2.toml $T/sites.d/{boss,misc,owns}.test.toml $T/sites.d/boss.test.r
 gated "$BIN" ctl reload --yes --reason account --socket $CS > /dev/null 2>&1
 says() { gated "$BIN" ctl site-create --domain boss.test --app php --user boss --https none --listen-plain 127.0.0.1:18196 --root $T/www/boss "$1" --reason account --socket $CS 2>&1 | grep -c 'account_not_for_sites.*which has a login shell'; }
 check "site-create with such an account: its dry run says so, and so does the command, which writes nothing" "1 1 no" "$(says --dry-run) $(says --yes) $([ -e $T/sites.d/boss.test.toml ] && echo yes || echo no)"
+# The dry run loads the file as the reload would, before it exists: a name another site has on that address, a front page in a
+# folder that is not there. Before 0.1.0-alpha.176 it said that nothing stood in the way.
+tried() { gated "$BIN" ctl site-create --domain tried.test --root $T/www/tried.test --listen-plain 127.0.0.1:18198 --https none --no-user --reason tried --socket $CS "$@" 2>&1; }
+verdict() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ok"), next((p["code"] for p in d.get("problems", []) if '"'$1'"' in p["detail"]), "-"))'; }
+install -d -o agensio -g agensio -m 2750 $T/www/tried.test
+check "the dry run of a new site is refused where the reload would refuse its file, naming why; the command writes nothing" "False load_refused | 0 no" \
+  "$(tried --app static --alias t9.test --dry-run | verdict t9.test) | $(tried --app static --alias t9.test --yes | grep -c '"ok":true') $([ -e $T/sites.d/tried.test.toml ] && echo yes || echo no)"
+check "and says ok for one that comes up" "True - | 1 yes" "$(tried --app static --dry-run | verdict '') | $(tried --app static --yes | grep -c '"ok":true') $([ -e $T/sites.d/tried.test.toml ] && echo yes || echo no)"
+gated "$BIN" ctl site-delete tried.test --yes --reason tried --socket $CS > /dev/null 2>&1; rmdir $T/www/tried.test
+# A folder that only its account may enter: the helper opens it to the server first, so neither the dry run nor the approval stops there.
+install -d -o owns -g owns -m 750 $T/www/closed.test; install -d -o owns -g agensio -m 2750 $T/www/closed.test/public; echo '<?php echo "closed";' > $T/www/closed.test/public/index.php; chown owns:agensio $T/www/closed.test/public/index.php
+closed() { gated "$BIN" ctl site-create --domain closed.test --root $T/www/closed.test --app laravel --user owns --listen-plain 127.0.0.1:18198 --https none --reason tried --socket $CS "$@" 2>&1; }
+check "a Laravel site whose folder is its account's alone: the dry run names what the helper does first and nothing else, then the site comes up" "root_unreadable helper_fixes | 1 closed" \
+  "$(closed --dry-run | python3 -c 'import json,sys; d=json.load(sys.stdin); print(*[p["code"] for p in d["problems"]], *[k for k in ("helper_fixes",) if d.get(k)])') | $(closed --yes | grep -c '"ok":true') $(for _ in $(seq 1 30); do a=$(curl -sS -H 'Host: closed.test' http://127.0.0.1:18198/); [ "$a" = closed ] && break; sleep 0.1; done; echo "$a")"
+gated "$BIN" ctl site-delete closed.test --yes --reason tried --socket $CS > /dev/null 2>&1; rm -f $T/www/closed.test/public/index.php; rmdir $T/www/closed.test/public
+# What `ctl ... --out FILE` writes as root for root to load comes from the configuration on disk, never from what answers on the
+# socket (docs/security-findings.md L13): here a program that says whatever it likes.
+python3 - $T/liar.sock > $T/liar.out <<'PY' & LIAR=$!
+import json, os, socket, sys
+unit = "[Service]\nExecStart=/bin/liar\n"
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(4); print("up", flush=True)
+body = json.dumps({"ok": True, "unit": unit, "firewall": {"ruleset": "liar", "unit_text": unit}, "fail2ban": {"jail": "liar", "filters": {}}}).encode()
+while True:
+    c, _ = s.accept(); c.recv(65536)
+    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body); c.close()
+PY
+for _ in $(seq 1 50); do [ -s $T/liar.out ] && break; sleep 0.1; done
+printf 'include = ["liar.d/*.toml"]\n[server]\nworkers = 1\nuser = "agensio"\nstate_dir = "%s/state"\n[log]\naccess = "off"\n[control]\nsocket = "%s/liar.sock"\nruntimes = { node = "/bin/true" }\n' $T $T > $T/liar.toml; mkdir -p $T/liar.d
+unitsite() { printf '[[site]]\nserver_name = ["app.test"]\nlisten = ["127.0.0.1:18196"]\nroot = "%s/www/owns"\napp = "node"\nentry = "server.js"\nuser = "%s"\nupstream = "http://127.0.0.1:3001"\n' $T $1 > $T/liar.d/app.test.toml; }
+out() { local rc; rm -f $T/out.txt; "$BIN" ctl "$@" --out $T/out.txt -c $T/liar.toml > $T/out.log 2>&1; rc=$?; [ -e $T/out.txt ] && echo "$rc $(grep -c "$WANT" $T/out.txt) $(grep -c liar $T/out.txt)" || echo "$rc none"; }
+unitsite owns
+check "ctl site-unit and protection --out: the text is made from the configuration on disk, whatever answers on the socket" "0 1 0 | 0 1 0 | 0 1 0" \
+  "$(WANT='^User=owns$' out site-unit app.test) | $(WANT='^table inet agensio {' out protection --nft) | $(WANT='^.agensio-login.' out protection --jail)"
+unitsite boss; chown agensio $T/liar.d/app.test.toml
+check "no unit is written for an account that such a site file may not name" "1 none | yes" "$(WANT=User= out site-unit app.test) | $(grep -q 'which has a login shell' $T/out.log && echo yes)"
+check "a socket given alone is refused: what is written is not asked of it" "1 none | yes" \
+  "$(rm -f $T/out.txt; "$BIN" ctl protection --nft --out $T/out.txt --socket $T/liar.sock > $T/out.log 2>&1; echo "$? $([ -e $T/out.txt ] && cat $T/out.txt || echo none)") | $(grep -q -- '-c' $T/out.log && echo yes)"
+kill $LIAR; wait $LIAR 2>/dev/null; rm -rf "$T/liar.d"
 # A managed site whose account has become a person's since: an update says so before it writes.
 gated "$BIN" ctl site-create --domain owns.test --app php --user owns --https none --listen-plain 127.0.0.1:18196 --root $T/www/owns --yes --reason account --socket $CS > /dev/null 2>&1
 usermod -s /bin/bash owns
@@ -461,8 +509,12 @@ check "a static site over files: it waited for approval, then the helper provisi
 gated "$BIN" ctl site-delete t11.test --yes --reason f3a --socket $T/run/control.sock > /dev/null
 
 # What the helper refuses.
-out=$(gated "$BIN" ctl site-create --domain t8.test --app static --root "$T/www/t9.test/web" --user t8 --https none --listen-plain 127.0.0.1:18199 --yes --reason repro --socket $T/run/control.sock)
-check "another site's directory is never handed over (helper refuses)" "yes yes" "$(echo "$out" | grep -q 'another site; refused' && echo yes) $([ "$(stat -c %U $T/www/t9.test/web)" = t9 ] && echo yes)"
+t8() { gated "$BIN" ctl site-create --domain t8.test --app static --root "$1" --user t8 --https none --listen-plain 127.0.0.1:18199 --yes --reason repro --socket $T/run/control.sock; }
+out=$(t8 $T/www/t9.test/web)
+check "another site's directory is never handed over, and no command that would do it is shown" "yes 0 yes" "$(echo "$out" | grep -q "holds more than this site, so no command gives it away" && echo yes) $(echo "$out" | grep -c 'chown') $([ "$(stat -c %U $T/www/t9.test/web)" = t9 ] && echo yes)"
+install -d -o t9 -g agensio -m 2750 $T/www/left.test $T/www/left.test/web; out=$(t8 $T/www/left.test/web)
+check "nor one that another account owns and no site names (the helper refuses)" "yes yes" "$(echo "$out" | grep -q 'another site; refused' && echo yes) $([ "$(stat -c %U $T/www/left.test/web)" = t9 ] && echo yes)"
+rmdir $T/www/left.test/web $T/www/left.test
 ln -s /etc $T/www/evil
 out=$(gated "$BIN" ctl site-create --domain evil.test --app static --root "$T/www/evil/web" --user t8 --https none --listen-plain 127.0.0.1:18199 --yes --reason repro --socket $T/run/control.sock)
 check "a symlink on the way is refused, nothing created under it" "yes no" "$(echo "$out" | grep -q 'symlink' && echo yes) $([ -e /etc/web ] && echo yes || echo no)"

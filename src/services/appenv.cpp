@@ -2,6 +2,7 @@
 
 #include "config.hpp"
 #include "services/dotenv.hpp"
+#include "services/root_commands.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -369,7 +370,7 @@ std::string mode_text(mode_t m) {
 }
 // The command that makes a path its owner's alone, for the refusal's run_as_root.
 std::string own_command(const std::string& path, unsigned owner, const char* mode) {
-    return (owner == 0 ? "chown root:root " + path + " && " : std::string()) + "chmod " + mode + " " + path;
+    return change_command(path, owner == 0 ? "root:root" : "", mode);
 }
 
 bool fingerprint_key(int dfd, unsigned owner, std::string& key, bool create = true);
@@ -529,7 +530,7 @@ int open_dir(const std::string& dir, unsigned owner, Status& st) {
     if (fd < 0) {
         if (errno == ENOENT) return -2;
         st.error = dir + ": " + (errno == ELOOP || errno == ENOTDIR ? std::string("a symlink or not a directory; refused") : std::strerror(errno));
-        if (errno == ELOOP || errno == ENOTDIR) st.fix = "mv " + dir + " " + dir + ".refused && mkdir -m 0700 " + dir;
+        if (errno == ELOOP || errno == ENOTDIR) st.fix = "mv " + shell_word(dir) + " " + shell_word(dir + ".refused") + " && mkdir -m 0700 " + shell_word(dir);
         return -1;
     }
     struct stat sb {};
@@ -560,7 +561,7 @@ bool read_at(int dfd, const std::string& dir, std::string_view site, unsigned ow
     if (fd < 0) {
         if (errno == ENOENT) return true;
         st.error = path + ": " + (errno == ELOOP ? std::string("a symlink; refused") : std::strerror(errno));
-        st.fix = "rm " + path;
+        st.fix = "rm " + shell_word(path);
         return false;
     }
     st.exists = true;
@@ -570,7 +571,7 @@ bool read_at(int dfd, const std::string& dir, std::string_view site, unsigned ow
     if (::fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_uid != owner || sb.st_nlink != 1 || (sb.st_mode & 022) != 0 ||
         static_cast<std::size_t>(sb.st_size) > kMaxFile) {
         st.error = path + " must be a regular file with one link, " + whose(owner) + ", mode 0600, at most 64 KB; refused";
-        st.fix = sb.st_uid == owner && S_ISREG(sb.st_mode) && sb.st_nlink == 1 ? own_command(path, owner, "0600") + "   # after checking its content" : "rm " + path;
+        st.fix = sb.st_uid == owner && S_ISREG(sb.st_mode) && sb.st_nlink == 1 ? own_command(path, owner, "0600") + "   # after checking its content" : "rm " + shell_word(path);
         ::close(fd);
         return false;
     }
@@ -867,14 +868,14 @@ json::Value inspect(const std::string& dir, unsigned owner, const std::vector<st
         };
         const bool readable = (sb.st_mode & 044) != 0;
         if (S_ISLNK(sb.st_mode) || !S_ISREG(sb.st_mode)) {
-            add("warn", path + " is a symlink or not a regular file: every task of " + site + " is refused", "rm " + path);
+            add("warn", path + " is a symlink or not a regular file: every task of " + site + " is refused", "rm " + shell_word(path));
             continue;
         }
         if (sb.st_uid != owner || sb.st_nlink != 1 || (sb.st_mode & 022) != 0 || static_cast<std::size_t>(sb.st_size) > kMaxFile) {
             add("warn", path + " is uid " + std::to_string(sb.st_uid) + "'s, mode " + mode_text(sb.st_mode) + ", " + std::to_string(sb.st_nlink) +
                             " link(s): it must be " + whose(owner) + ", 0600, one link; every task of " + site + " is refused" +
                             (dir_open && readable ? leaked : ""),
-                sb.st_uid == owner && sb.st_nlink == 1 ? own_command(path, owner, "0600") + "   # after checking its content" : "rm " + path);
+                sb.st_uid == owner && sb.st_nlink == 1 ? own_command(path, owner, "0600") + "   # after checking its content" : "rm " + shell_word(path));
             continue;
         }
         // What a task would meet inside it: a line systemd reads otherwise, a refused name.

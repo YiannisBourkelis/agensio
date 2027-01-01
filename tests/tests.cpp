@@ -140,6 +140,7 @@
 #include "path.hpp"
 #include "services/copy_maker.hpp"
 #include "services/log.hpp"
+#include "services/root_commands.hpp"
 #include "upstream/fcgi.hpp"
 #include "core/spare_buffers.hpp"
 #include "upstream/http_client.hpp"
@@ -9913,6 +9914,24 @@ static void test_control_sites() {
             CHECK(refused(R"({"max_body_size":"10GB"})", true, "max_body_size: 10GB is above the ceiling 512MB"));
             CHECK(refused(R"({"memory_limit":"8G"})", true, "memory_limit: 8GB is above the ceiling 512MB"));
             CHECK(refused(R"({"children":1000})", true, "children: 1000 is above the ceiling 32"));
+            {   // php_children is that setting by another name: the same ceiling, the same whole numbers (0.1.0-alpha.176)
+                const auto asked = [&](const char* text, int& children) {
+                    json::Value body;
+                    SiteSpec spec = ok;
+                    std::string why;
+                    json::parse(text, body, e2);
+                    spec.user = "shop";
+                    spec.php_socket.clear();
+                    apply_request(body, loaded, spec, why);
+                    children = spec.php_children;
+                    return why;
+                };
+                int n = 0;
+                CHECK(asked(R"({"php_children":1000})", n).find("children: 1000 is above the ceiling 32") != std::string::npos && n == 0);
+                CHECK(asked(R"({"php_children":1e30})", n).find("above the ceiling 32") != std::string::npos && asked(R"({"php_children":2.5})", n).find("not a whole number") != std::string::npos);
+                CHECK(asked(R"({"php_children":4})", n).empty() && n == 4 && asked(R"({"php_children":4,"settings":{"children":6}})", n).empty() && n == 6);
+                CHECK(asked(R"({"php_children":0})", n).empty() && n == 0 && asked(R"({"php_children":4,"settings":{"memory_limit":"64M"}})", n).empty() && n == 4);
+            }
             CHECK(refused(R"({"max_execution_time":301})", true, "above the ceiling 300") && refused(R"({"children":0})", true, "below the minimum 1"));
             CHECK(refused(R"({"pm":"forever"})", true, "not one of static, dynamic, ondemand") && refused(R"({"children":"many"})", true, "whole number") && refused(R"({"max_body_size":"big"})", true, "not a size"));
             // Nothing outside the allowlist, whatever it is called: the ini keys that mean code
@@ -10161,6 +10180,31 @@ static void test_control_sites() {
         missing.root = (dir / "missing").string();
         const auto pre = prerequisites(missing, loaded);
         CHECK(pre.size() == 2 && pre[0].starts_with("useradd --system --no-create-home --home-dir /var/lib/agensio/no-such-user-zz") && pre[1].starts_with("mkdir -p"));
+        // A folder that holds more than the site is given away by no command (0.1.0-alpha.176): one of the system's, agensio's
+        // own, all the sites', another account's site.
+        {
+            Config more = loaded;
+            more.control.sites_root = "/srv/all/sites";
+            more.state_dir = "/opt/agensio/state";
+            SiteConfig theirs;
+            theirs.server_names = {"theirs.test"};
+            theirs.user = "theirs";
+            theirs.root = "/opt/theirs/web";
+            more.sites.push_back(theirs);
+            const auto gives = [&](const char* root) {
+                missing.root = root;
+                std::string all;
+                for (const auto& p : preflight(missing, more, true))
+                    if (p.code.starts_with("root_")) all += p.run_as_root + (p.fix.is_null() ? " by hand" : "");
+                return all;
+            };
+            for (const char* root : {"/", "/srv", "/etc/shop", "/usr/share/shop", "/var/shop", "/srv/all", "/srv/all/sites", "/opt/agensio", "/opt/agensio/state", "/opt/theirs", "/opt/theirs/web"})
+                CHECK(gives(root).find("chown") == std::string::npos && gives(root).ends_with(" by hand"));
+            for (const char* root : {"/srv/shop", "/srv/all/sites/shop.test/web", "/var/www/shop", "/opt/theirs/web/below", "/opt/their", "/home/shop/web"})
+                CHECK(gives(root).find(" && find ") != std::string::npos && gives(root).find("-execdir chown -h no-such-user-zz:") != std::string::npos && !gives(root).ends_with(" by hand"));
+            CHECK(gives("/srv/all/sites/shop.test/web").find("find /srv/all/sites/shop.test -mindepth 1 -type d") != std::string::npos);
+            missing.root = (dir / "missing").string();
+        }
         // Every problem in one answer, with a code each; a site's own privileged port the dropped server
         // does not hold blocks with the way (listen_unbound, 1c: the main file and a restart, or a port above
         // 1023), and is not a problem at all while the server is still root.
@@ -10275,7 +10319,7 @@ static void test_control_sites() {
         const auto steps = next_steps(pooled, pool_cfg, false);
         CHECK(steps.size() >= 2 && steps[0] == "agensio pools" && steps[1] == "systemctl reload php-fpm");
         for (const auto& st : steps) CHECK(st.find("&&") == std::string::npos);
-        CHECK(pre[1].find("-type d -exec chown no-such-user-zz:") != std::string::npos && pre[1].find("chmod 2750") != std::string::npos && pre[0].find("/var/www") == std::string::npos);
+        CHECK(pre[1].find("-type d -execdir chown -h no-such-user-zz:") != std::string::npos && pre[1].find("chmod 2750") != std::string::npos && pre[0].find("/var/www") == std::string::npos);
         // The port-80 note for auto certificates, and the body limit before the first upload.
         // A Laravel site on an existing pool without an account of its own: its artisan tasks are refused, one line says so (0.1.0-alpha.156).
         CHECK(next_steps(ok, loaded, false).size() == 3 && next_steps(ok, loaded, false)[1].starts_with("# shop.test runs under no account of its own") &&
@@ -15593,6 +15637,31 @@ static void test_load_refusal() {
     CHECK(noted && noted->header_notes.size() == 1 && noted->header_notes[0].first == "header_xss_protection");
     std::ifstream in(file);
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == site);
+    // A site's file that is not there yet, a create's dry run (0.1.0-alpha.176): loaded in its place among the others, with the
+    // root the change makes before the reload taken as there, and nothing else of it.
+    const auto fresh = [&](const char* domain, const std::string& name, const std::string& root, const char* app = "static") {
+        return control::load_refusal(cfg, control::site_file(cfg, domain),
+                                     "[[site]]\nserver_name = [\"" + name + "\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"" + root + "\"\napp = \"" + app + "\"\n", &loaded, (dir / "come").string());
+    };
+    CHECK(fresh("n.test", "n.test", (dir / "come").string()).empty() && control::find_site(loaded, "n.test") && loaded.sites.size() == 2);
+    CHECK(fresh("n.test", "p.test", (dir / "come").string()).find("p.test on 127.0.0.1:1 is claimed by two sites") != std::string::npos);
+    CHECK(fresh("n.test", "n.test", (dir / "nowhere").string()).find("is not a directory") != std::string::npos);
+    CHECK(fresh("n.test", "n.test", (dir / "come").string(), "laravel").find("come/public' is not a directory") != std::string::npos);
+    CHECK(!fs::exists(dir / "come") && !fs::exists(control::site_file(cfg, "n.test")));
+    // A root that is there and that this account may not look into, which the change opens to it: what lies inside is not
+    // known yet and is taken as written. Without the change it is refused, as the reload would.
+    if (::geteuid() != 0) {
+        fs::create_directories(dir / "shut" / "public");
+        fs::permissions(dir / "shut", fs::perms::none);
+        const std::string shut = (dir / "shut").string();
+        const std::string text = "[[site]]\nserver_name = [\"s.test\"]\nlisten = [\"127.0.0.1:1\"]\nroot = \"" + shut + "\"\napp = \"laravel\"\nphp = { socket = \"/run/php/s.sock\" }\n";
+        const fs::path file = control::site_file(cfg, "s.test");
+        CHECK(!control::load_refusal(cfg, file, text, &loaded).empty());
+        const std::string opened = control::load_refusal(cfg, file, text, &loaded, shut);
+        if (!opened.empty()) std::printf("shut: %s\n", opened.c_str());
+        CHECK(opened.empty());
+        fs::permissions(dir / "shut", fs::perms::owner_all);
+    }
     fs::remove_all(dir);
 }
 
@@ -15644,6 +15713,72 @@ static void test_additions_held_fix() {
 
 // Files root loads or runs, written by agensio itself (the alpha.94 report): whole or not at all, with
 // their own mode whatever the umask, and health naming one a group or anyone else may write.
+// The commands agensio gives root (0.1.0-alpha.176, K12): a name in one is a name and nothing more, and where an account could
+// put a link in the way the command changes nothing behind it. Each is run here as root would paste it.
+static void test_root_commands() {
+#ifndef _WIN32
+    namespace fs = std::filesystem;
+    CHECK(shell_word("/srv/www/a.test/up") == "/srv/www/a.test/up" && shell_word("web1:agensio") == "web1:agensio" && shell_word("") == "''");
+    CHECK(shell_word("a b") == "'a b'" && shell_word("x;id") == "'x;id'" && shell_word("$(id)") == "'$(id)'" && shell_word("it's") == "'it'\\''s'" && shell_word("a\\b") == "'a'\\\\'b'" &&
+          shell_word("a\nb") == "'a\nb'" &&
+          shell_word("~") == "'~'" && shell_word("*") == "'*'");
+    // Folders of root's alone all the way: the plain command.
+    CHECK(change_command("/no-such-folder/x", "web1:agensio", "2750") == "chown web1:agensio /no-such-folder/x && chmod 2750 /no-such-folder/x");
+    CHECK(change_command("/no-such-folder/x y", ":agensio", "g+r", true) == "chgrp -R agensio '/no-such-folder/x y' && chmod -R g+r '/no-such-folder/x y'");
+    CHECK(change_command("/no-such-folder/x", "", "600") == "chmod 600 /no-such-folder/x" && change_command("/no-such-folder/x", "web1", "") == "chown web1 /no-such-folder/x");
+    // One that everybody, or an account, can change on the way.
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path(ec) / ("agensio-root-commands-" + std::to_string(::getpid()));
+    fs::remove_all(base, ec);
+    const fs::path odd = base / "up;touch pwned" / "a*b [c]" / "it's $(touch pwned)";
+    fs::create_directories(odd);
+    fs::create_directories(base / "other");
+    const auto put = [](const fs::path& p) {
+        std::ofstream(p) << "x";
+        ::chmod(p.c_str(), 0600);
+    };
+    const auto mode = [](const fs::path& p) {
+        struct stat st {};
+        return ::stat(p.c_str(), &st) == 0 ? st.st_mode & 07777u : 0u;
+    };
+    const auto run = [&](const std::string& command) { return std::system(("cd " + base.string() + " && " + command).c_str()); };
+    put(odd / "f");
+    put(base / "up;touch pwned" / "aXb c" );
+    put(base / "other" / "g");
+    ::chmod(base.c_str(), 0777);  // of nobody alone, whoever runs this
+    const std::string group = ":" + std::to_string(::getegid());
+    std::string command = change_command(odd, group, "g+r", true);
+    CHECK(command.starts_with("find ") && command.find(" ! -type l -prune -execdir chgrp -R ") != std::string::npos);
+    CHECK(run(command) == 0 && mode(odd / "f") == 0640 && mode(base / "up;touch pwned" / "aXb c") == 0600 && !fs::exists(base / "pwned"));
+    // The same folder with a link in its place, and one on the way to it: nothing behind either is changed.
+    fs::rename(odd, base / "moved");
+    fs::create_directory_symlink(base / "other", odd);
+    CHECK(run(change_command(odd, group, "g+r", true)) == 0 && mode(base / "other" / "g") == 0600);
+    fs::create_directories(base / "site");
+    fs::create_directory_symlink(base, base / "site" / "way");
+    command = change_command(base / "site" / "way" / "other" / "g", group, "640");
+    CHECK(run(command) == 0 && mode(base / "other" / "g") == 0600);
+    CHECK(run(change_command(base / "other" / "g", group, "640")) == 0 && mode(base / "other" / "g") == 0640);
+    // A path written with .. in it.
+    CHECK(run(change_command(base / "site" / ".." / "other" / "g", group, "600")) == 0 && mode(base / "other" / "g") == 0600);
+    // A site's folders: the folders alone, no link followed, none on the way to them either.
+    const std::string own = std::to_string(::geteuid()) + ":" + std::to_string(::getegid());
+    fs::create_directories(base / "site" / "in [1]" / "two");
+    fs::create_directories(base / "other" / "sub");
+    for (const auto& p : {base / "other", base / "other" / "sub", base / "site-2"}) {
+        fs::create_directories(p);
+        ::chmod(p.c_str(), 0700);
+    }
+    CHECK(run(layout_command(base / "site", own)) == 0 && mode(base / "site") == 02750 && mode(base / "site" / "in [1]" / "two") == 02750 && mode(base / "site-2") == 0700 &&
+          mode(base / "other") == 0700);
+    fs::create_directory_symlink(base / "other", base / "site" / "in [1]" / "way");
+    CHECK(run(layout_command(base / "site" / "in [1]" / "way" / "sub", own)) == 0 && mode(base / "other" / "sub") == 0700);
+    CHECK(layout_command("/no-such-folder/x y", "web1:agensio") ==
+          "chown web1:agensio '/no-such-folder/x y' && chmod 2750 '/no-such-folder/x y' && find '/no-such-folder/x y' -mindepth 1 -type d -execdir chown -h web1:agensio {} + -execdir chmod 2750 {} +");
+    fs::remove_all(base, ec);
+#endif
+}
+
 static void test_root_files() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("agensio-rootfile-" + std::to_string(::getpid()));
@@ -18408,7 +18543,7 @@ static void test_tls_read() {
     in_ssl_cert = false;
     const std::string why = server_read_problem(cfg, facts, "/srv/x-ssl/private/k.pem", fix);
     CHECK(why == "the directory /srv/x-ssl/private is not searchable for it" &&
-          fix == "chgrp agensio /srv/x-ssl/private && chmod g+x /srv/x-ssl/private; chgrp agensio /srv/x-ssl/private/k.pem && chmod 640 /srv/x-ssl/private/k.pem");
+          fix == "chgrp agensio /srv/x-ssl/private && chmod g+x /srv/x-ssl/private && chgrp agensio /srv/x-ssl/private/k.pem && chmod 640 /srv/x-ssl/private/k.pem");
     // certbot's layout: live/ 0700 root, the key 0600 root.
     files["/srv/le"] = dir(0, 0, 0755);
     files["/srv/le/live"] = dir(0, 0, 0700);
@@ -26404,6 +26539,7 @@ int main() {
     test_pending_changes();
     test_site_file_change();
     test_every_field_has_its_approval();
+    test_root_commands();
     test_php_scan();
     test_site_files();
     test_header_suggestions();

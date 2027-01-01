@@ -43,8 +43,8 @@ agensio ctl protection --jail --out /etc/fail2ban/jail.d/agensio.conf
 fail2ban-client reload
 ```
 
-`--out` writes the jail whole and `0644` whatever root's umask, and leaves it as it was when the
-render fails; never a shell's `>`, which empties the file first, so a failed render left an empty
+`--out` makes the jail from the configuration file (`-c FILE` where it is not `/etc/agensio/agensio.toml`),
+writes it whole and `0644` whatever root's umask, and leaves it as it was when the render fails; never a shell's `>`, which empties the file first, so a failed render left an empty
 jail for the reload to load ([configuration.md](configuration.md) 18).
 
 The jail file is rendered from the sites that exist, so adding a site, a log or a login path

@@ -14,6 +14,7 @@
 
 #include "config.hpp"
 #include "services/appenv.hpp"
+#include "services/root_commands.hpp"
 
 namespace agensio::authusers {
 
@@ -93,7 +94,7 @@ bool read_users(int dfd, const std::string& path, const std::string& leaf, unsig
     const int fd = ::openat(dfd, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         if (errno == ENOENT) return true;
-        error = path + ": " + (errno == ELOOP ? std::string("a symlink; refused (remove it: rm " + path + ")") : std::strerror(errno));
+        error = path + ": " + (errno == ELOOP ? std::string("a symlink; refused (remove it: rm " + shell_word(path) + ")") : std::strerror(errno));
         return false;
     }
     struct stat sb {};

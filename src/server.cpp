@@ -17,6 +17,7 @@
 #include "services/accounts.hpp"
 #include "services/install.hpp"
 #include "services/pools.hpp"
+#include "services/root_commands.hpp"
 #include "services/root_paths.hpp"
 #include "services/provision.hpp"
 #include "services/appenv.hpp"
@@ -300,7 +301,7 @@ bool Server::isolate_logs(Config& cfg, const Config* running, std::string& error
         if (f.err == EACCES && ::geteuid() != 0) {
             const std::string user = cfg_.user.empty() ? std::string("agensio") : cfg_.user;
             const std::string group = site && !site->user.empty() ? (site->group.empty() ? site->user : site->group) : (cfg_.group.empty() ? user : cfg_.group);
-            return "; as root: install -o " + user + " -g " + group + " -m 0640 /dev/null " + f.path + ", then reload; or restart agensio, which creates it as root";
+            return "; as root: install -o " + shell_word(user) + " -g " + shell_word(group) + " -m 0640 /dev/null " + shell_word(f.path) + ", then reload; or restart agensio, which creates it as root";
         }
         return "";  // the walk's refusals carry their fix (a missing directory's too)
     };

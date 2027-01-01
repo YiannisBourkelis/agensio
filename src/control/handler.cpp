@@ -43,6 +43,7 @@
 #include "services/install.hpp"
 #include "services/pools.hpp"
 #include "services/provision.hpp"
+#include "services/root_commands.hpp"
 #include "services/sitebinary.hpp"
 #include "services/tasks.hpp"
 #include "services/totp.hpp"
@@ -114,7 +115,6 @@ constexpr std::size_t kBodyMax = 256 * 1024;
 
 // Defined further down, used by the request intake and the gate above them.
 const SiteConfig* env_site(const Config& cfg, std::string_view name, int& status, json::Value& refusal);
-std::string shell_word(const std::string& a);
 
 struct BodyRead {
     std::string data;
@@ -521,6 +521,8 @@ bool ControlHandler::handle_deferred(Stream& s, WorkerState& ws, std::string_vie
         if (!site) reply(s, 404, json::Value::object().set("error", "no such site").set("site", std::string(name)));
         else {
             json::Value u = control::service_unit(*site, backend_->running());
+            if (const std::string why = u["ok"].boolean() ? control::unit_refusal(backend_->running(), *site) : std::string(); !why.empty())
+                u = json::Value::object().set("ok", false).set("site", site->server_names.front()).set("error", why);
             reply(s, u["ok"].boolean() ? 200 : 409, u);
         }
     } else if (path.starts_with("/v1/sites/") && path.ends_with("/settings")) {
@@ -651,6 +653,18 @@ json::Value problems_json(const std::vector<control::Problem>& problems) {
         a.push(std::move(v));
     }
     return a;
+}
+
+// What the reload would refuse in the file of a change, for its dry run. A certificate that is not there is a problem named
+// already; a root the change makes or hands over first is judged as it will be.
+std::string refused_after(const std::vector<control::Problem>& problems, const Config& cfg, const std::filesystem::path& file, const std::string& text,
+                          const std::string& root, Config* loaded) {
+    bool first = false;
+    for (const auto& p : problems) {
+        if (p.code == "certificate_missing") return {};
+        first = first || p.code == "root_missing" || p.code == "root_unreadable";
+    }
+    return control::load_refusal(cfg, file, text, loaded, first ? root : std::string());
 }
 
 // Whether the provisioning helper fixes, in the real run, every problem that blocks the dry run (the account, the
@@ -1814,12 +1828,17 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
     if (const auto answered = gate(s, ws, "/v1/sites", "", body, control::site_approval_reasons(nullptr, spec, cfg, facts), finish)) return *answered;
     if (!body["dry_run"].boolean() && busy(s)) return false;
     // Every problem at once, so the caller fixes all of them and retries once.
-    const auto problems = control::preflight(spec, cfg, backend_->privileged());
-    bool blocking = false;
-    for (const auto& p : problems) blocking = blocking || p.blocks;
+    auto problems = control::preflight(spec, cfg, backend_->privileged());
     const bool dry_run = body["dry_run"].boolean();
     const auto file = control::site_file(cfg, spec.domain);
     const std::string rendered = control::render_site(spec, now_stamp());
+    // Loaded as the reload would load it, as an update's dry run is (before 0.1.0-alpha.176 a new site's answered ok for a
+    // file the reload then refused).
+    if (dry_run)
+        if (const std::string why = refused_after(problems, cfg, file, rendered, spec.root, nullptr); !why.empty())
+            problems.push_back({"load_refused", "the reload would refuse the file this change writes, so the site would not be created: " + why, "", true, json::Value()});
+    bool blocking = false;
+    for (const auto& p : problems) blocking = blocking || p.blocks;
     // With the provisioning helper, the blocking problems that have a fix are done here and
     // now instead of handed back as commands; what the helper refuses comes back as such.
     json::Value done = json::Value::array();
@@ -1931,7 +1950,7 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
             const bool handed = r["ok"].boolean() && facts.stat(spec.access_log, f) && facts.group(group, gid) && f.gid == gid && (f.mode & 0040);
             if (handed) done.push("log " + spec.access_log + " readable by " + spec.user + " (group " + group + ", 0640)");
             else warnings.push("the site's log " + spec.access_log + " is not readable by " + spec.user + (r["ok"].boolean() ? "" : " (the helper refused: " + std::string(r.get("error")) + ")") +
-                               "; as root: chown " + std::string(cfg.user.empty() ? "agensio" : cfg.user) + ":" + group + " " + spec.access_log + " && chmod 0640 " + spec.access_log);
+                               "; a restart gives it to group " + group + " when it is a file of agensio's own");
         }
         pool_report(s, o, spec.domain, what, done, steps);
         for (const auto& p : protection_steps()) steps.push_back(p);
@@ -2152,7 +2171,7 @@ bool ControlHandler::site_update(Stream& s, WorkerState& ws, std::string_view na
         // never asked about one that fails, since the queue stores what this answers ok.
         const std::string text = control::render_site(spec, now_stamp());
         Config loaded;
-        if (const std::string why = control::load_refusal(cfg, file, text, &loaded); !why.empty()) {
+        if (const std::string why = refused_after(problems, cfg, file, text, spec.root, &loaded); !why.empty()) {
             problems.push_back({"load_refused", "the reload would refuse the file this change writes, so the change would be undone: " + why, "", true, json::Value()});
             blocking = true;
         }
@@ -2326,7 +2345,7 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
             const std::string& env = *env_file;
             body.set("kept", json::Value::array().push("the site's environment " + env + (env_state == 1 ? "" : ", if it has one (the helper was busy and could not tell)") +
                                                         ": its secrets (SECRET_KEY_BASE and the like), kept as the site's directory and account are"))
-                .set("run_as_root", json::Value::array().push("rm -f " + env));
+                .set("run_as_root", json::Value::array().push("rm -f " + shell_word(env)));
             std::string names;
             for (const auto& n : env_exposed) names += (names.empty() ? "" : ", ") + n;
             const bool one = env_exposed.size() == 1;
@@ -2760,19 +2779,6 @@ void ControlHandler::site_files(Stream& s, std::string_view name, const json::Va
         done();
     });
 }
-
-namespace {
-
-// One argument as a shell would need it written, for the audit line (nothing is ever run
-// through a shell; the line should still read back as the exact argv).
-std::string shell_word(const std::string& a) {
-    if (!a.empty() && a.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./=:,+@%") == std::string::npos) return a;
-    std::string out = "'";
-    for (char c : a) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    return out + "'";
-}
-
-}  // namespace
 
 // site-task (F13): one named task of the site's preset, run as the site's account in the
 // site's directory, through the helper (or as this process's account without one). The

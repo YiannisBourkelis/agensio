@@ -557,7 +557,7 @@ check "while a deploy task runs, the minute's scheduled run is skipped (printed,
 rm -f $LV/releases/r2/slow
 ctl site-unit lv.test > $T/out
 check "site-unit renders the scheduler: two units, the service asking agensio as the server's account, nothing naming a release; --out writes the one it names" "scheduler 2 yes yes 0 2" \
-  "$(j 'd["kind"], len(d["units"])' | tr -d '(),' | tr -d "'") $(j '"yes" if "User=agensio" in d["units"][0]["unit"] and "ctl site-task lv.test schedule_run --scheduled" in d["units"][0]["unit"] and "releases" not in d["units"][0]["unit"] else d["units"][0]["unit"]') $(j '"yes" if "OnCalendar=*-*-* *:*:00" in d["units"][1]["unit"] else d["units"][1]["unit"]') $(mkdir -p $T/units; ctl site-unit lv.test --out $T/units/agensio-schedule-lv.test.timer > /dev/null; echo $?) $(ctl site-unit lv.test --out $T/units/other.timer > /dev/null 2>&1; echo $?)"
+  "$(j 'd["kind"], len(d["units"])' | tr -d '(),' | tr -d "'") $(j '"yes" if "User=agensio" in d["units"][0]["unit"] and "ctl site-task lv.test schedule_run --scheduled" in d["units"][0]["unit"] and "releases" not in d["units"][0]["unit"] else d["units"][0]["unit"]') $(j '"yes" if "OnCalendar=*-*-* *:*:00" in d["units"][1]["unit"] else d["units"][1]["unit"]') $(mkdir -p $T/units; ctl site-unit lv.test -c $T/agensio.toml --out $T/units/agensio-schedule-lv.test.timer > /dev/null; echo $?) $(ctl site-unit lv.test -c $T/agensio.toml --out $T/units/other.timer > /dev/null 2>&1; echo $?)"
 if [ -f /.dockerenv ] && [ "$(cat /proc/1/comm)" != systemd ]; then
   [ -e /usr/bin/systemctl ] && [ ! -e /usr/bin/systemctl.agensio-orig ] && mv /usr/bin/systemctl /usr/bin/systemctl.agensio-orig
   cat > /usr/bin/systemctl <<SH

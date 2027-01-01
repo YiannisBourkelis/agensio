@@ -54,7 +54,7 @@ create() { "$BIN" ctl site-create --domain t1.test --app php --root "$T/www/t1.t
 out=$(create); rc=$?
 check "site-create answers with commands to run as root (waiting)" "1 yes" "$rc $(echo "$out" | grep -q '"waiting":true' && echo yes)"
 cmds=$(echo "$out" | python3 -c 'import json,sys; [print(c) for c in json.load(sys.stdin)["run_as_root"]]')
-check "the commands create the account without a home in the docroot, and the layout with the server's group" "yes yes" "$(echo "$cmds" | grep -q 'useradd --system --no-create-home' && echo yes) $(echo "$cmds" | grep -q 'chown t1:agensio' && echo "$cmds" | grep -q 'chmod 2750' && echo yes)"
+check "the commands create the account without a home in the docroot, and the layout with the server's group" "yes yes" "$(echo "$cmds" | grep -q 'useradd --system --no-create-home' && echo yes) $(echo "$cmds" | grep -q 'chown -h t1:agensio' && echo "$cmds" | grep -q 'chmod 2750' && echo yes)"
 while IFS= read -r c; do bash -c "$c" || echo "command failed: $c"; done <<< "$cmds"
 check "the layout is t1:agensio 2750" "t1 agensio 2750" "$(stat -c '%U %G %a' $T/www/t1.test/web)"
 out=$(create); rc=$?

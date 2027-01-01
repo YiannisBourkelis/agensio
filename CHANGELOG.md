@@ -196,6 +196,28 @@
   site needs it**: `agensio ctl health` names such keys on the version you have (`tls_key_unreadable`), and after the update
   `agensio -t` says which site would be set aside, with the `chgrp` and `chmod` lines that open its key (certbot's keys are root's alone
   until you run them). Certificates that agensio gets itself (`tls = "auto"`) are its own and need nothing.
+- **Security: in a line that agensio prints for root, a name is only a name.** `agensio -t`, the error log, `agensio ctl health` and
+  `site_create` give lines to paste as root, such as the `chgrp` for files that agensio cannot read. A folder's name stood in
+  them as it was, so one called `a; COMMAND` was a command that root ran when the line was pasted unread. A site's own account can make such a
+  folder, and so can a visitor where an application lets visitors name folders. Now every name is quoted. And where a
+  site's account could put a link in the way, the line begins with `find` and changes nothing behind a link, so some lines
+  are longer than before. No RFC speaks of it, no request is slower. Nothing to configure.
+- **Security: files that root loads are made from the configuration file, not from the server's answer.** `agensio ctl site-unit NAME
+  --out FILE` and `agensio ctl protection --out FILE` write a systemd unit, the firewall's rules or fail2ban's jail as root, and
+  wrote what the running server answered. Somebody who had already taken over agensio's own account could have answered with a unit of their own, which
+  systemd runs as root. Never a visitor or a site's account. Now the command reads the configuration itself, `/etc/agensio/agensio.toml` or the
+  file after `-c`, and the server need not run. **If you use `--socket` with `--out`**, for a second server on the machine, name its
+  file with `-c` instead.
+- **The dry run of a new site says what the reload would refuse.** `site_create` with `dry_run` answered that all was well for a name that
+  another site has on the same address, or for a Laravel site whose folder has no `public/` yet, and the command itself was then
+  refused. Now the dry run loads the file as the reload will, as `site_update` does since 0.1.0-alpha.161, and answers `load_refused` with the reason.
+- **`php_children` in `site_create` obeys the server's limit.** It is the setting `children`, and root's ceiling for that one
+  (`[control] site_limits`) was not asked, so a site could be made with 5,000 PHP processes. Now both are checked alike. It is refused, too, for a site
+  without PHP or without an account of its own, where it did nothing.
+- **No command gives a site a folder that holds more than the site.** For a site with its files in `/srv`, in `/var/www` itself or in
+  a folder with another account's site in it, `site_create` answered with a `chown` of all of it. Now it says what is wrong and names a folder that would do.
+- **On Arch, `/var/log/agensio` is root's**, readable by agensio's group, as the Debian and Fedora packages have it; only
+  `sites/` in it belongs to agensio. `docs/install.md` says it for an installation by hand too.
 - **An address the machine does not have stops no site.** A site whose `listen` names one, mistyped or not up yet when the machine
   boots, refused the start of all of them, and `agensio -t` had said that all was well. Now agensio starts, the others are
   served, and that site is reached there as soon as the machine has the address, without a reload (Linux; the kernel's

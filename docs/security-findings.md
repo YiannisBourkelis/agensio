@@ -23,14 +23,14 @@ protections of the control plane, row by row. Details of each entry here are in 
 | H | Steps inside steps, without a bound | 4 | A step that can finish at once goes through `bind_inline`; a plain call that may lead to itself again counts as one (`InlineStep`); a walk keeps its own list instead of calling itself |
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
-| K | Text that steps out of its field | 11 | A value is checked where it is written into another format: a request, a log line, a configuration file; and no key of the configuration takes a line break, whatever it is for |
-| L | Root led by what an account can change | 12 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root does by a site's file is judged by whose file it is, and a file is root's when its folders are too; a command of root's takes no configuration from the folder it is started in |
+| K | Text that steps out of its field | 12 | A value is checked where it is written into another format: a request, a log line, a configuration file; and no key of the configuration takes a line break, whatever it is for; a command printed for root is written by `services/root_commands.hpp`, where a name is one word |
+| L | Root led by what an account can change | 13 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root does by a site's file is judged by whose file it is, and a file is root's when its folders are too; a command of root's takes no configuration from the folder it is started in, and what root loads is made from the configuration on disk, never from the server's answer |
 | M | The control plane does more than was agreed | 16 | What waits for a person's code is decided by what the change can do, not by what the request says of itself: the site as it would be is compared with the site as it is, asking the functions that judge a visitor's request; the check and the change find what they are about by the same lookup, and what was approved is asked again when it runs |
 | N | What is the server's alone, open to others | 3 | An option that lets a socket share its port is off while the socket serves; who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors; and what a site runs never has the server's account (RFC 3875 9.5) |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 | P | One site's mistake stops the others | 1 | A site file is judged alone: whatever is odd in it, or in what it names (a link, a pipe, an address, a value another program refuses), sets its own site aside, never the start, another site's reload or their PHP |
 
-145 in all.
+147 in all.
 
 ## What they have in common
 
@@ -83,8 +83,8 @@ A dash in the lists below means the changelog does not say.
 | H | `tests/tls-small-records.py`, `tests/long-queue.py`, one bound in `core/inline_steps.hpp` | |
 | I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
-| K | `test_no_key_takes_a_line_break` (every text key of the reference table), `test_site_names`, `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
-| L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system, a configuration in the current folder), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh`, `tests/cgi-user.sh` and `tests/services.sh` (whose account a site file may name; in `provision.sh` and `test_whose_file` whose file it is) | |
+| K | `test_no_key_takes_a_line_break` (every text key of the reference table), `test_site_names`, `test_root_commands` (each printed command is run, with odd names), `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
+| L | `tests/start-links.sh` (a link at every place root prepares at a start, a socket in a folder of the system, a configuration in the current folder), `tests/pools.sh`, `tests/provision.sh`, `tests/install.sh`, `tests/site-user.sh`, `tests/trash.sh`, `tests/cgi-user.sh` and `tests/services.sh` (whose account a site file may name; in `provision.sh` and `test_whose_file` whose file it is; in `provision.sh` what `--out` writes beside a server that answers something else) | |
 | M | `tests/control.sh`, `tests/files.sh`, `tests/control-spellings.py` | |
 | N | `tests/h3-quick-reloads.py`, `tests/control.sh` | |
 | O | `tests/upgrade-protocols.py`, row refused of `tests/answer-at-once.py`, the `Status:` rows of `tests/integration.sh` | an application's own protocol inside a tunnel: agensio does not read it |
@@ -275,6 +275,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | K9 | alpha.158 | A name given to a tool could add fields to the tool's own request | reading |
 | K10 | alpha.174 | HTTP/2: an upload cut at the limit looked whole to the application | while working |
 | K11 | alpha.176 | Somebody who already had the server's own account could have root write lines of their own into fail2ban's configuration, or be given a folder of root's: a site's name was taken as any text, a line break or a path too (CWE-93, CWE-22) | reading: the audit of the configuration files of 2026-12-31 |
+| K12 | alpha.176 | Who can make a folder in a site could put a command into a line that agensio prints for root to paste: `health` wrote the folder's name into it as it was (CWE-78) | reading: the audit of the configuration files of 2026-12-31 |
 
 ### L. Root led by what an account can change
 
@@ -292,6 +293,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | L10 | alpha.176 | A site's account could have root run a program: `agensio` without `-c` took an `agensio.toml` of the current folder first, and root may have been standing in the site's folder (CWE-427) | reading: the audit of the configuration files of 2026-12-31 |
 | L11 | alpha.176 | Somebody who already had the server's own account could have root move folders of root's, put files into one, or show a file only root reads, by a link in the way when a site was deleted with its files or brought back (CWE-59) | reading: the audit of the configuration files of 2026-12-31 |
 | L12 | alpha.176 | Somebody who already had the server's own account could have root read a TLS key that only root may read, and serve with it: a site file named it, and a start loaded it as root (CWE-552) | reading: the audit of the configuration files of 2026-12-31 |
+| L13 | alpha.176 | Somebody who already had the server's own account could choose the text of a unit, a firewall or a fail2ban file that root was writing with `agensio ctl ... --out`: it was the server's answer (CWE-345) | reading: the audit of the configuration files of 2026-12-31 |
 
 ### M. The control plane does more than was agreed
 

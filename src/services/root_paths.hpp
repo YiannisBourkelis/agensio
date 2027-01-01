@@ -52,6 +52,10 @@ std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owne
 // The parts of the path that somebody other than root can change, judged the same way: the folders and what stands at its end.
 std::vector<std::filesystem::path> loose_parts(const std::filesystem::path& path);
 
+// The first folder on the way to `path` in which somebody other than root can change the names, by its real path, and in
+// `below` what comes after it. `below` is empty where nobody can put something else in the place of what stands at `path`.
+std::filesystem::path first_loose(const std::filesystem::path& path, std::filesystem::path& below);
+
 // Opens the folder, or with `make` the missing part of its path too (0755, the folder itself 0700). No descriptor: `why`
 // names the part refused and errno says what was wrong with it.
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why);

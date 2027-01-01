@@ -29,6 +29,7 @@
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
 #include "services/provision.hpp"
+#include "services/root_commands.hpp"
 #include "services/tasks.hpp"
 
 namespace agensio::control {
@@ -1451,13 +1452,14 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     if (has_key(body, "env_file")) spec.env_file = body.get("env_file");
     if (has_key(body, "group")) spec.group = body.get("group");
     if (has_key(body, "php_socket")) spec.php_socket = body.get("php_socket");
-    if (has_key(body, "php_children")) spec.php_children = static_cast<int>(body["php_children"].num());
     if (has_key(body, "php_version")) spec.php_version = body.get("php_version");
     // The allowlisted limits (control/settings.hpp): merged into what the site has,
-    // each value checked against the ceiling; a key not in the table is refused by name.
-    if (has_key(body, "settings")) {
-        json::Value given = body["settings"];
-        if (spec.php_children && given.is_object() && given["children"].is_null()) given.set("children", static_cast<double>(spec.php_children));
+    // each value checked against the ceiling; a key not in the table is refused by name. php_children is settings.children by
+    // another name, so it goes the same way (before 0.1.0-alpha.176 it passed root's ceiling unasked).
+    const bool children = has_key(body, "php_children") && body["php_children"].num() != 0;
+    if (has_key(body, "settings") || children) {
+        json::Value given = has_key(body, "settings") ? body["settings"] : json::Value::object();
+        if (children && given.is_object() && given["children"].is_null()) given.set("children", body["php_children"]);
         json::Value normalised;
         const bool will_have_user = has_key(body, "no_user") ? !body["no_user"].boolean()
                                     : has_key(body, "user") ? body["user"].is_string() && !body["user"].str().empty()
@@ -1479,9 +1481,6 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         if (!spec.settings.is_object()) spec.settings = json::Value::object();
         for (const auto& m : normalised.members()) spec.settings.set(m.first, m.second);
         if (!spec.settings["children"].is_null()) spec.php_children = static_cast<int>(spec.settings["children"].num());
-    } else if (has_key(body, "php_children") && spec.php_children) {
-        if (!spec.settings.is_object()) spec.settings = json::Value::object();
-        spec.settings.set("children", static_cast<double>(spec.php_children));
     }
     // The application's own rules: given whole (an empty object clears them), checked against
     // the preset as it stands after this request; kept rules are checked again below, so an app
@@ -2327,8 +2326,8 @@ fs::path site_file(const Config& cfg, std::string_view domain) { return sites_di
 
 // 2026-12-21, the alpha.160 report's F5: a dry run answered ok for a change the reload then refused for
 // the site's root additions file, which only the loader reads with the site.
-std::string load_refusal(const Config& running, const fs::path& file, const std::string& text, Config* loaded) {
-    const FileText replace{file, text};
+std::string load_refusal(const Config& running, const fs::path& file, const std::string& text, Config* loaded, const std::string& folder) {
+    const FileText replace{file, text, folder};
     try {
         Config next = load_config(running.config_path, &running, false, &replace);
         for (const auto& h : next.held_back)
@@ -2379,6 +2378,29 @@ bool sites_dir_included(const Config& cfg) {
     return false;
 }
 
+namespace {
+
+// Whether `top` is a folder of the system or holds what is not this site's: agensio's own folders, another account's site.
+bool holds_more(const Config& cfg, const SiteSpec& spec, const std::string& top) {
+    const fs::path at = fs::path(top).lexically_normal();
+    std::vector<std::string> names;
+    for (const auto& name : at.relative_path())
+        if (!name.empty()) names.push_back(name.string());
+    static constexpr std::string_view kSystem[] = {"bin", "boot", "dev", "etc", "lib", "lib64", "proc", "root", "run", "sbin", "sys", "usr"};
+    const std::string& sites = cfg.control.sites_root;
+    const bool a_sites = !sites.empty() && at.string().starts_with(fs::path(sites).lexically_normal().string() + "/");  // wherever root has put them
+    if (!a_sites && (names.size() < 2 || std::find(std::begin(kSystem), std::end(kSystem), names[0]) != std::end(kSystem) || (names[0] == "var" && names.size() < 3)))
+        return true;
+    const auto holds = [&at](const fs::path& p) { return !p.empty() && provision::under_root(p.lexically_normal().string(), at.string()); };
+    if (holds(cfg.control.sites_root) || holds(cfg.state_dir) || holds(cfg.config_path)) return true;
+    return std::any_of(cfg.sites.begin(), cfg.sites.end(), [&](const SiteConfig& s) {
+        const auto named = [&spec](const std::string& n) { return n == spec.domain; };
+        return s.user != spec.user && std::none_of(s.server_names.begin(), s.server_names.end(), named) && holds(s.root);
+    });
+}
+
+}  // namespace
+
 // The layout the hosting rules accept and the server can serve: the site's directories are
 // owned by the site user with the server's group and 2750, so the server reads through the
 // group bit and files PHP creates inherit the group; the account's home is its state
@@ -2401,7 +2423,7 @@ std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool pri
     const bool have_user = !spec.user.empty() && facts.user(spec.user, uid, gid);
     if (!spec.user.empty() && !have_user)
         out.push_back({"missing_account", "the account " + spec.user + " does not exist",
-                       "useradd --system --no-create-home --home-dir " + cfg.state_dir + "/" + spec.user +
+                       "useradd --system --no-create-home --home-dir " + shell_word(cfg.state_dir + "/" + spec.user) +
                            " --shell /usr/sbin/nologin " + spec.user, true,
                        json::Value::object().set("op", "account_add").set("name", spec.user)});
     if (!spec.group.empty()) {
@@ -2439,15 +2461,20 @@ std::vector<Problem> preflight(const SiteSpec& spec, const Config& cfg, bool pri
         if (spec.root.starts_with(base + "/") || spec.root == base) top = base;
         // Directories only: files keep their owner and group, so a secret such as .env stays
         // the user's (0640 user:user) and is never readable by the server.
-        const std::string layout = "find " + top + " -type d -exec chown " + owner + ":" + group + " {} + -exec chmod 2750 {} +";
+        // A folder that holds more than this site is nobody's to be given whole.
+        const bool shared = holds_more(cfg, spec, top);
+        const std::string layout = shared ? "" : layout_command(top, owner + ":" + group);
+        const std::string by_hand = shared ? "; " + top + " holds more than this site, so no command gives it away: name a folder of the site's own, best " + base + ", or give " +
+                                                 owner + ":" + group + " and 2750 to the site's own folders by hand"
+                                           : "";
         // The helper lays out every directory from sites_root down to the root, for a site account only.
-        const json::Value fix = spec.user.empty() ? json::Value() : json::Value::object().set("op", "site_layout").set("dir", spec.root).set("owner", spec.user);
+        const json::Value fix = spec.user.empty() || shared ? json::Value() : json::Value::object().set("op", "site_layout").set("dir", spec.root).set("owner", spec.user);
         if (!exists)
-            out.push_back({"root_missing", "the directory " + spec.root + " does not exist",
-                           "mkdir -p " + spec.root + " && chown " + owner + ":" + group + " " + top + " && " + layout, true, fix});
-        else if (!readable || (!spec.user.empty() && (f.uid != uid || !(server.known && f.gid == server.gid))))
-            out.push_back({"root_unreadable", spec.root + " is not owned " + owner + ":" + group + " with 2750, so the server cannot read it",
-                           layout + "   # the server reads the site's directories through its group", true, fix});
+            out.push_back({"root_missing", "the directory " + spec.root + " does not exist" + by_hand,
+                           "mkdir -p " + shell_word(spec.root) + (shared ? "" : " && " + layout), true, fix});
+        else if (!readable || (!spec.user.empty() && (!have_user || f.uid != uid || !(server.known && f.gid == server.gid))))
+            out.push_back({"root_unreadable", spec.root + " is not owned " + owner + ":" + group + " with 2750, so the server cannot read it" + by_hand,
+                           shared ? "" : layout + "   # the server reads the site's directories through its group", true, fix});
     }
     if (spec.https == "manual") {
         // A file this account may not look at is not a missing one (the loader's own test of the two).
@@ -2841,6 +2868,14 @@ std::string service_preview(std::string_view site, std::string_view action, cons
         for (const auto& c : checked["would_run"].items()) t += "  " + std::string(c.str()) + "\n";
     }
     return t;
+}
+
+std::string unit_refusal(const Config& cfg, const SiteConfig& site) {
+    const HostFacts facts = system_facts();
+    unsigned uid = 0, own = 0, gid = 0;
+    if (!site.user.empty() && !cfg.user.empty() && facts.user(site.user, uid, gid) && facts.user(cfg.user, own, gid) && uid == own)
+        return "user " + server_user_refusal(site.user, cfg.user);
+    return account_refusal(cfg, site, facts, "application");
 }
 
 json::Value service_unit(const SiteConfig& site, const Config& cfg) {

@@ -21,6 +21,7 @@
 #include "path.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
+#include "services/root_commands.hpp"
 #include "services/root_paths.hpp"
 #include "services/tasks.hpp"
 
@@ -467,10 +468,13 @@ fs::path resolve(const fs::path& base_dir, const std::string& p) {
     return path.lexically_normal();
 }
 
-std::string resolve_root(const fs::path& base_dir, const std::string& root, const std::string& where) {
+// `to_come` (FileText::folder): there already, and what this account cannot look at in it is taken as written.
+std::string resolve_root(const fs::path& base_dir, const std::string& root, const std::string& where, const fs::path& to_come = {}) {
     fs::path root_path = resolve(base_dir, root);
     std::error_code ec;
     if (!fs::is_directory(root_path, ec)) {
+        if (!to_come.empty() && (root_path == to_come || (ec == std::errc::permission_denied && root_path.string().starts_with(to_come.string() + "/"))))
+            return root_path.string();
         if (ec && ec != std::errc::no_such_file_or_directory)
             fail(where + ": root '" + root_path.string() + "': " + ec.message() +
                  " (this account cannot enter a directory on the way; the site root needs the server's group and 2750)");
@@ -1740,7 +1744,7 @@ void check_additions_file(const Included& f, const fs::path& file, const fs::pat
         fail(label + ": a root additions file must belong to the owner of " + main_file.filename().string() + " (uid " + std::to_string(owner) +
              "), this one is uid " + std::to_string(f.uid) + "'s: only root extends a managed site this way; chown it, or remove it");
     if (f.mode & (S_IWGRP | S_IWOTH))
-        fail(label + ": a root additions file must not be writable by its group or by others (chmod 0644 " + file.string() + ")");
+        fail(label + ": a root additions file must not be writable by its group or by others (" + change_command(file, "", "0644") + ")");
 #else
     (void)f, (void)file, (void)main_file, (void)owner, (void)label;
 #endif
@@ -2362,9 +2366,9 @@ std::shared_ptr<const AuthUserFile> load_auth_users(const fs::path& file, Config
     } closer{fd};
     struct stat st {}, main {};
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) fail(w + ".users: " + key + " is not a regular file");
-    if (st.st_mode & (S_IWGRP | S_IWOTH)) fail(w + ".users: " + key + " is writable by group or others; chmod 640 " + key);
+    if (st.st_mode & (S_IWGRP | S_IWOTH)) fail(w + ".users: " + key + " is writable by group or others; " + change_command(key, "", "640"));
     if (st.st_mode & S_IROTH)
-        fail(w + ".users: " + key + " is readable by others, who could guess at its hashes offline; chmod 640 " + key +
+        fail(w + ".users: " + key + " is readable by others, who could guess at its hashes offline; " + change_command(key, "", "640") +
              " (root's, the server's group may read it)");
     if (::stat(cfg.config_path.c_str(), &main) == 0 && st.st_uid != main.st_uid)
         fail(w + ".users: " + key + " belongs to uid " + std::to_string(st.st_uid) + ", not to the owner of " + cfg.config_path.filename().string() +
@@ -3394,7 +3398,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
     if (!root && site.app != "proxy" && !site.redirects_all) fail(where + ": 'root' is required");
     // A proxied site, or one a rule from "/" answers whole, needs no document root: it gets none
     // (the static handler answers 404 for an empty root), never the configuration directory.
-    site.root = root ? resolve_root(base_dir, *root, where) : std::string();
+    site.root = root ? resolve_root(base_dir, *root, where, cfg.folder_to_come) : std::string();
     // Laravel Rust and Laravel Go take a form with files up to 16 MB (their requests guide): the preset's
     // default, so agensio does not refuse what the application would take (docs/design-site-operations.md 28.2).
     site.max_body_size = size_node(t["max_body_size"], preset_max_body_size(site.app), (where + ".max_body_size").c_str());
@@ -3456,7 +3460,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         if (*preset->subdir) {
             std::error_code dec;
             if (preset->subdir_required || fs::is_regular_file(fs::path(site.root) / preset->subdir / "index.php", dec))
-                site.root = resolve_root(base_dir, site.root + "/" + preset->subdir, where + " (app = \"" + site.app + "\")");
+                site.root = resolve_root(base_dir, site.root + "/" + preset->subdir, where + " (app = \"" + site.app + "\")", cfg.folder_to_come);
         }
         site.index = preset->index;
     }
@@ -3474,7 +3478,7 @@ void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, con
         if (fs::symlink_status(served, ec).type() == fs::file_type::not_found) {
             site.root = served.string();
         } else {
-            site.root = resolve_root(base_dir, served.string(), where + ".served_dir");
+            site.root = resolve_root(base_dir, served.string(), where + ".served_dir", cfg.folder_to_come);
             if (!site.root.starts_with(root_given == "/" ? root_given : root_given + "/"))
                 fail(where + ".served_dir '" + *sd + "' leaves the project directory " + root_given + " (it resolves to " + site.root + ")");
         }
@@ -3778,7 +3782,8 @@ void parse_sites_from(const toml::table& tbl, const fs::path& base_dir, Config& 
 }
 
 // Very small glob: only '*' inside the file name part is supported.
-std::vector<fs::path> expand_include(const fs::path& base_dir, const std::string& pattern) {
+// `more`: a file that is not in its folder yet, listed as if it were.
+std::vector<fs::path> expand_include(const fs::path& base_dir, const std::string& pattern, const fs::path& more) {
     fs::path p = resolve(base_dir, pattern);
     std::vector<fs::path> out;
     std::string name = p.filename().string();
@@ -3792,20 +3797,21 @@ std::vector<fs::path> expand_include(const fs::path& base_dir, const std::string
     const auto unreadable = [&] { fail("include " + pattern + ": cannot read " + dir.string() + ": " + ec.message()); };
     const fs::file_type kind = fs::status(dir, ec).type();
     if (kind == fs::file_type::none) unreadable();
+    const auto star = name.find('*');
+    const std::string prefix = name.substr(0, star), suffix = name.substr(star + 1);
+    const auto matches = [&](const std::string& fn) { return fn.size() >= prefix.size() + suffix.size() && fn.starts_with(prefix) && fn.ends_with(suffix); };
+    if (std::error_code none; !more.empty() && more.parent_path().lexically_normal() == dir.lexically_normal() && matches(more.filename().string()) &&
+                              !fs::exists(fs::symlink_status(more, none)))
+        out.push_back(dir / more.filename());
     if (kind != fs::file_type::directory) return out;
     ec.clear();
-    auto star = name.find('*');
-    std::string prefix = name.substr(0, star), suffix = name.substr(star + 1);
     // Without a throw: one entry that cannot be looked at (a link to itself, one into a closed folder) stopped every start and
     // reload. It goes on to its reader, which names it.
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const fs::directory_entry& entry = *it;
         std::error_code why;
         if (const fs::file_type type = entry.status(why).type(); type != fs::file_type::regular && type != fs::file_type::none) continue;
-        std::string fn = entry.path().filename().string();
-        if (fn.size() >= prefix.size() + suffix.size() && fn.compare(0, prefix.size(), prefix) == 0 &&
-            fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0)
-            out.push_back(entry.path());
+        if (matches(entry.path().filename().string())) out.push_back(entry.path());
     }
     if (ec) unreadable();
     std::sort(out.begin(), out.end());
@@ -6031,6 +6037,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
     }
     std::error_code ec;
     cfg.config_path = fs::absolute(path, ec);
+    if (replace) cfg.folder_to_come = replace->folder.lexically_normal();
     fs::path base_dir = cfg.config_path.parent_path();
 
     // Said with the cause (the alpha.119 report: a file in a directory the account may not enter got
@@ -6283,7 +6290,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
 #endif
     for (auto& pattern : string_list(root["include"], "include")) {
         cfg.includes.push_back(pattern);
-        const std::vector<fs::path> files = expand_include(base_dir, pattern);  // of one folder
+        const std::vector<fs::path> files = expand_include(base_dir, pattern, replace ? replace->file : fs::path());  // of one folder
         fs::path folder;
 #ifndef _WIN32
         if (!files.empty()) folder = rootpath::safe_path(files.front().parent_path().empty() ? fs::path(".") : files.front().parent_path(), owner);

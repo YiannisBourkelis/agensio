@@ -297,7 +297,7 @@ std::filesystem::path site_file(const Config& cfg, std::string_view domain);
 // loader's error. The whole configuration is loaded as a reload loads it, `text` read in place of the
 // file, so the site's root additions and the checks across files take part (a site_update's dry run).
 // When it loads and `loaded` is given, that configuration goes there, with what the load noted.
-std::string load_refusal(const Config& running, const std::filesystem::path& file, const std::string& text, Config* loaded = nullptr);
+std::string load_refusal(const Config& running, const std::filesystem::path& file, const std::string& text, Config* loaded = nullptr, const std::string& folder = {});
 // The managed file of a site whose file the configuration set aside (Config::held_back), by its
 // domain or one of its aliases, or "": what site_update renders again from the file's first line
 // when an earlier version wrote a form this one refuses (alpha.78). Its domain into `domain`.
@@ -367,6 +367,9 @@ TaskSetup task_setup(const Config& cfg, const SiteConfig& site, const tasks::Row
 // empty when the way passed none.
 std::string linked_release_note(const TaskSetup& ts);
 json::Value service_unit(const SiteConfig& site, const Config& cfg);
+// Why root is not to install the units of this site, though they render: the account they would run as is agensio's own under
+// another name, or not one that the site's file may name (account_refusal). Empty when nothing stands against them.
+std::string unit_refusal(const Config& cfg, const SiteConfig& site);
 // The units of a service_unit answer, uniformly (docs/design-site-operations.md 28.9): its `units`, or its one `unit`;
 // each with its kind, "server" (a site's application), "queue" (a Laravel Rust or Go site's worker) or "scheduler" (a
 // scheduler's service and timer). Empty for an answer that is not ok.

@@ -2,6 +2,7 @@
 
 #include "file.hpp"
 #include "services/accounts.hpp"
+#include "services/root_commands.hpp"
 #include "services/root_paths.hpp"
 
 #include <algorithm>
@@ -216,7 +217,7 @@ std::string account_problem(const Config& cfg, const SiteConfig& site, const Hos
         why = "does not exist";
     } else if (why = not_a_site_account(cfg, site.user, home, shell); !why.empty()) {
         if (!why.starts_with("has a login"))
-            why += " (if it was made for this site, as root: usermod -d " + cfg.state_dir + "/" + site.user + " " + site.user + ")";
+            why += " (if it was made for this site, as root: usermod -d " + shell_word(cfg.state_dir + "/" + site.user) + " " + shell_word(site.user) + ")";
     } else if (!site.group.empty() && facts.user(site.user, uid, own)) {
         const bool there = facts.group(site.group, gid);
         const auto in = there && gid != own ? facts.groups(site.user, own) : std::vector<unsigned>{own};
@@ -258,13 +259,13 @@ std::vector<AccessNotice> main_file_notices(const Config& cfg, const HostFacts& 
         if (f.uid != 0) {
             const std::string name = facts.user_name(f.uid);
             how = " belongs to " + (name.empty() ? "uid " + std::to_string(f.uid) : name);
-            owners += " " + part.string();
+            owners += " " + shell_word(part.string());
         }
         if ((f.mode & (S_IWGRP | S_IWOTH)) != 0) {
             const std::string group = facts.group_name(f.gid);
             how += (how.empty() ? " can" : " and can") + std::string(" be written by ") +
                    ((f.mode & S_IWOTH) != 0 ? "everybody" : "the group " + (group.empty() ? std::to_string(f.gid) : group));
-            modes += " " + part.string();
+            modes += " " + shell_word(part.string());
         }
         who += (who.empty() ? "" : ", ") + part.string() + how;
     }
@@ -405,8 +406,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
         errors.push_back({sf.name + ": what runs as its account " + user + " is in the group " + agensio_group +
                               ", the server's own: it can read what agensio can of every other site and send requests to their PHP",
                           {sf.index}, {}, {}, false,
-                          (primary == agensio_gid ? "as root: usermod -g GROUP " + user + ", with a group of the account's own"
-                           : member               ? "as root: gpasswd -d " + user + " " + agensio_group
+                          (primary == agensio_gid ? "as root: usermod -g GROUP " + shell_word(user) + ", with a group of the account's own"
+                           : member               ? "as root: gpasswd -d " + shell_word(user) + " " + shell_word(agensio_group)
                                                   : "take group = \"" + sf.site->group + "\" out of the site's file") +
                               ", then reload php-fpm, restart the site's service if it has one, and reload agensio"});
     };
@@ -471,8 +472,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
         if (server_must_read && server_reads && f.is_dir && !server_can_read(f))
             add(sf.name + ": " + what + " " + path + " is " + describe(f) + "; the server (" +
                              (server.user.empty() ? "uid " + std::to_string(server.uid) : server.user) + ", group " +
-                             agensio_group + ") cannot read it. Give it the server's group: chown " + sf.site->user + ":" +
-                             agensio_group + " " + path + " && chmod 2750 " + path);
+                             agensio_group + ") cannot read it. Give it the server's group: " +
+                             change_command(path, sf.site->user + ":" + agensio_group, "2750"));
     };
     auto check_secret = [&](const SiteFacts& sf, const std::string& path) {
         FileFacts f;
@@ -520,8 +521,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
             FileFacts parent;
             if (facts.stat(cfg.state_dir, parent) && !(parent.mode & 0001) && parent.gid != sf.gid && parent.uid != sf.uid)
                 add(sf.name + ": state directory parent " + cfg.state_dir + " is " + describe(parent) +
-                                 "; " + site.user + " cannot reach " + site.pool.state_dir + " (PHP's tmp and sessions). chmod 751 " +
-                                 cfg.state_dir);
+                                 "; " + site.user + " cannot reach " + site.pool.state_dir + " (PHP's tmp and sessions). " +
+                                 change_command(cfg.state_dir, "", "751"));
         }
         // Rule 6: the access log is the site's to read, nobody else's.
         if (!site.access_log.empty()) {
@@ -644,7 +645,7 @@ std::string server_read_problem(const Config& cfg, const HostFacts& facts, const
             FileFacts f;
             if (!facts.stat(d.string(), f) || allows(f, 0100)) continue;
             if (why.empty()) why = "the directory " + d.string() + " is not searchable for it";
-            fixes.push_back("chgrp " + who.group + " " + d.string() + " && chmod g+x " + d.string());
+            fixes.push_back(change_command(d, ":" + who.group, "g+x"));
         }
     }
     FileFacts f;
@@ -652,14 +653,14 @@ std::string server_read_problem(const Config& cfg, const HostFacts& facts, const
     if (seen_file && !allows(f, 0400)) {
         if (why.empty())
             why = "it is owned by uid " + std::to_string(f.uid) + " gid " + std::to_string(f.gid) + " mode " + octal(f.mode);
-        fixes.push_back("chgrp " + who.group + " " + named.string() + " && chmod 640 " + named.string());
+        fixes.push_back(change_command(named, ":" + who.group, "640"));
     } else if (!seen_file && !fixes.empty()) {
         // A directory hides the file from whoever asks (the server after the drop): its own mode
         // is unknown here, so the fix covers it too.
-        fixes.push_back("chgrp " + who.group + " " + named.string() + " && chmod 640 " + named.string());
+        fixes.push_back(change_command(named, ":" + who.group, "640"));
     }
     if (fixes.empty()) return "";
-    for (const auto& x : fixes) fix += (fix.empty() ? "" : "; ") + x;
+    for (const auto& x : fixes) fix += (fix.empty() ? "" : " && ") + x;
     return why;
 }
 

@@ -125,7 +125,8 @@ void usage(std::ostream& out = std::cout) {
                  "                      protection [--nft | --jail | --unit | --filter NAME] [--out FILE]: the firewall\n"
                  "                           ruleset and the fail2ban jails rendered for this host, with what is in place;\n"
                  "                           --nft and the others print one file alone, --out FILE writes it whole, 0644,\n"
-                 "                           and leaves it as it was when the render fails (never a shell's `>`)\n"
+                 "                           and leaves it as it was when the render fails (never a shell's `>`); it is made from\n"
+                 "                           the configuration file, -c FILE where that is not /etc/agensio/agensio.toml\n"
                  "                      Uploads: upload NAME [FILE] (stdin by default) | uploads | uploads-delete NAME\n"
                  "  mcp                 Model Context Protocol server on stdin/stdout for an AI agent host,\n"
                  "                      exposing the control commands as tools as the invoking user\n"
@@ -418,6 +419,72 @@ int approver_command(int argc, char** argv, int i) {
     return 0;
 }
 
+// One of the host's protection files (docs/configuration.md 18): "nft", "jail", "unit" or "filter" with its name; empty,
+// with the reason, for a filter there is none of.
+std::string protection_file(const agensio::control::ProtectionInput& in, const std::string& part, const std::string& filter, std::string& why) {
+    if (part == "nft") return agensio::control::render_nft(in);
+    if (part == "jail") return agensio::control::render_jail(in);
+    if (part == "unit") return agensio::control::render_firewall_unit(in);
+    for (const auto& f : agensio::control::protection_filters())
+        if (filter == f.name) return f.text;
+    why = "no filter " + filter + " (agensio-login, agensio-auth, agensio-scan, agensio-post, agensio-denied)";
+    return {};
+}
+
+// The unit of a site that the file's name names, or its only one; `rc` is 2 where the command asked for one it has not.
+std::string unit_file(const agensio::Config& cfg, const std::string& name, const std::string& file, std::string& why, int& rc) {
+    const agensio::SiteConfig* site = agensio::control::find_site(cfg, name);
+    if (!site) {
+        why = "no site " + name + " in " + cfg.config_path.string();
+        return {};
+    }
+    const agensio::json::Value u = agensio::control::service_unit(*site, cfg);
+    if (!u["ok"].boolean()) {
+        why = std::string(u.get("error"));
+        return {};
+    }
+    if (why = agensio::control::unit_refusal(cfg, *site); !why.empty()) return {};
+    if (!u["units"].is_array()) return std::string(u.get("unit"));
+    const std::string base = std::filesystem::path(file).filename().string();
+    std::string names;
+    for (const auto& one : u["units"].items()) {
+        if (std::string(one.get("name")) == base) return std::string(one.get("unit"));
+        names += (names.empty() ? "" : ", ") + std::string(one.get("name"));
+    }
+    why = "the site has " + names + ": --out names one of them by its file name";
+    rc = 2;
+    return {};
+}
+
+// `ctl ... --out FILE`: a file that root loads (a jail, a ruleset, a unit) comes from the configuration on disk, never from
+// what answers at the socket: that is the server's account, and root would do what it wrote (docs/security-findings.md L13).
+// It is written whole, 0644, and anything but a complete render leaves the file as it was.
+int write_root_file(const std::filesystem::path& config, const std::string& socket, const std::string& site, const std::string& part, const std::string& filter,
+                    const std::string& out) {
+    const std::filesystem::path from = config.empty() ? default_config() : config;
+    std::string text, why;
+    int rc = 1;
+    try {
+        const agensio::Config cfg = agensio::load_config(from, nullptr, true);
+        if (config.empty() && !socket.empty() && socket != cfg.control.socket)
+            why = "it is written from the configuration file, and the server at " + socket + " is not that of " + from.string() + ": name its file with -c";
+        else {
+            for (const auto& h : cfg.held_back) std::cerr << "note: " << h.file << " is set aside, so nothing of it is in " << out << ": " << h.error << "\n";
+            if (!site.empty()) text = unit_file(cfg, site, out, why, rc);
+            else if (text = protection_file(agensio::control::protection_input(cfg), part, filter, why); text.empty()) rc = 2;
+        }
+    } catch (const std::exception& e) {
+        why = "it is written from the configuration file (-c FILE for another one): " + std::string(e.what());
+    }
+    if (why.empty()) why = agensio::write_file_atomic(out, text);
+    if (!why.empty()) {
+        std::cerr << "ctl: " << out << " is unchanged: " << why << "\n";
+        return rc;
+    }
+    std::cout << "wrote " << out << "\n";
+    return 0;
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(bugprone-exception-escape): everything that can throw is inside the try blocks below.
@@ -530,24 +597,18 @@ int main(int argc, char** argv) {
                     return 1;
                 }
             }
-            std::string text;
-            if (part == "nft") text = agensio::control::render_nft(in);
-            else if (part == "jail") text = agensio::control::render_jail(in);
-            else if (part == "unit") text = agensio::control::render_firewall_unit(in);
-            else if (part == "filter") {
-                for (const auto& f : agensio::control::protection_filters())
-                    if (filter == f.name) text = f.text;
+            if (!part.empty()) {
+                std::string why;
+                const std::string text = protection_file(in, part, filter, why);
                 if (text.empty()) {
-                    std::cerr << "protection: no filter " << filter << " (agensio-login, agensio-auth, agensio-scan, agensio-post, agensio-denied)\n";
+                    std::cerr << "protection: " << why << "\n";
                     return 2;
                 }
-            }
-            if (!part.empty()) {
                 if (out.empty()) {
                     std::cout << text;
                     return 0;
                 }
-                if (const std::string why = agensio::write_file_atomic(out, text); !why.empty()) {
+                if (why = agensio::write_file_atomic(out, text); !why.empty()) {
                     std::cerr << "protection: " << why << "; the file is unchanged\n";
                     return 1;
                 }
@@ -595,7 +656,8 @@ int main(int argc, char** argv) {
                              "                    for this host's listeners, logs and login paths, the root commands that try, keep and remove\n"
                              "                    them, and what the kernel and fail2ban do now; one file alone with --nft, --jail, --unit or\n"
                              "                    --filter agensio-login|agensio-auth|agensio-scan|agensio-post|agensio-denied; --out FILE writes it in place,\n"
-                             "                    whole and 0644 whatever root's umask, and leaves it as it was when the render fails: never a shell's `>`) |\n"
+                             "                    whole and 0644 whatever root's umask, and leaves it as it was when the render fails: never a shell's `>`;\n"
+                             "                    it is made from the configuration file, -c FILE where that is not /etc/agensio/agensio.toml) |\n"
                              "        site-unit NAME [--raw | --out FILE] (the unit that runs the site's application, rendered for root: Puma for rails\n"
                              "                    and redmine, Gunicorn for django and wagtail, node for node, the binary for laravel-rust and\n"
                              "                    laravel-go; --raw prints the unit alone, --out FILE writes it in place, whole and 0644) |\n"
@@ -1583,6 +1645,11 @@ int main(int argc, char** argv) {
                     return 1;
                 }
             }
+            if (!out_file.empty() && !(command == "protection" && !raw_part.empty()) && command != "site-unit") {
+                std::cerr << "ctl: --out FILE goes with protection --nft, --jail, --unit or --filter NAME, or with site-unit NAME\n";
+                return 2;
+            }
+            if (!out_file.empty()) return write_root_file(config_path, socket_path, command == "site-unit" ? site_name : "", raw_part, raw_filter, out_file);
             if (socket_path.empty()) {
                 try {
                     agensio::Config cfg = agensio::load_config(config_path.empty() ? default_config() : config_path);
@@ -1695,10 +1762,6 @@ int main(int argc, char** argv) {
                 if (auth_given && !auth_rules.items().empty()) merged.set("auth", auth_rules);
                 body.set("rules", merged);
             }
-            if (!out_file.empty() && !(command == "protection" && raw) && command != "site-unit") {
-                std::cerr << "ctl: --out FILE goes with protection --nft, --jail, --unit or --filter NAME, or with site-unit NAME\n";
-                return 2;
-            }
 #ifndef _WIN32
             if (command == "approve") return ctl_approve(socket_path, approve_ids, approve_list, approve_show, approve_reject);
 #endif
@@ -1740,52 +1803,6 @@ int main(int argc, char** argv) {
             if (reply.status == 428 && !yes) {
                 std::cerr << "this command changes the server: add --yes (and --reason \"why\") to confirm\n";
                 return 1;
-            }
-            // --out FILE (the alpha.94 report): a file root loads (a jail, a ruleset, a unit) written by
-            // this process, whole, with its own mode, never through a shell's `>`, which takes root's
-            // umask and empties the file, or fills it with the error, when the render fails. Anything but
-            // a complete render leaves the file as it was and exits non-zero.
-            if (!out_file.empty()) {
-                std::string text;
-                agensio::json::Value u;
-                std::string perr;
-                if (reply.status == 200 && agensio::json::parse(reply.body, u, perr)) {
-                    if (command == "site-unit" && u["units"].is_array()) {
-                        // Several units (a Laravel site's scheduler: its .service and its .timer): the one
-                        // the file's name names.
-                        const std::string base = std::filesystem::path(out_file).filename().string();
-                        std::string names;
-                        for (const auto& one : u["units"].items()) {
-                            if (std::string(one.get("name")) == base) text = one.get("unit");
-                            names += (names.empty() ? "" : ", ") + std::string(one.get("name"));
-                        }
-                        if (text.empty()) {
-                            std::cerr << "ctl: the site has " << names << ": --out names one of them by its file name; " << out_file << " is unchanged\n";
-                            return 2;
-                        }
-                    } else if (command == "site-unit") text = u.get("unit");
-                    else if (raw_part == "nft") text = u["firewall"].get("ruleset");
-                    else if (raw_part == "unit") text = u["firewall"].get("unit_text");
-                    else if (raw_part == "jail") text = u["fail2ban"].get("jail");
-                    else if (raw_part == "filter") {
-                        text = u["fail2ban"]["filters"].get(raw_filter);
-                        if (text.empty()) {
-                            std::cerr << "protection: no filter " << raw_filter << " (agensio-login, agensio-auth, agensio-scan, agensio-post, agensio-denied); "
-                                      << out_file << " is unchanged\n";
-                            return 2;
-                        }
-                    }
-                }
-                if (text.empty()) {
-                    std::cerr << "ctl: " << out_file << " is unchanged: the server answered " << reply.status << ": " << reply.body << "\n";
-                    return 1;
-                }
-                if (const std::string why = agensio::write_file_atomic(out_file, text); !why.empty()) {
-                    std::cerr << "ctl: " << why << "; the file is unchanged\n";
-                    return 1;
-                }
-                std::cout << "wrote " << out_file << "\n";
-                return 0;
             }
             if (raw && (command == "site-unit" || command == "site-service-logs" || command == "site-task-output") && reply.status == 200) {
                 // The unit alone (--out writes it into place); the journal's or the task's lines alone.

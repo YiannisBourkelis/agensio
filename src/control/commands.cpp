@@ -45,6 +45,7 @@
 #include "services/appenv.hpp"
 #include "services/certificates.hpp"
 #include "services/pools.hpp"
+#include "services/root_commands.hpp"
 
 namespace agensio::control {
 
@@ -2155,14 +2156,14 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             const SiteConfig* site = find_site(fresh, x.site);
             unsigned uid = 0, gid = 0;
             const bool own = site && !site->user.empty() && system_facts().user(site->user, uid, gid) && uid == x.uid;
-            const std::string chmod = x.dir ? "chmod g-rw,o-rwx " + x.path : "chmod 600 " + x.path;
+            const std::string mode = x.dir ? "g-rw,o-rwx" : "600";
             std::string fix;
             if (!own)
-                fix = "as root: chown " + (site ? site->user : std::string("the site's account")) + " " + x.path + " && " + chmod +
+                fix = "as root: " + (site && !site->user.empty() ? change_command(x.path, site->user, mode) : change_command(x.path, "", mode)) +
                       " (the helper changes only the site's account's own files)";
             else
                 fix = "a reload (agensio ctl reload, MCP reload) makes it private as " + site->user + " when agensio was started as root (its "
-                      "helper does it); otherwise, or by hand: " + chmod + " as " + site->user;
+                      "helper does it); otherwise, or by hand: " + change_command(x.path, "", mode) + " as " + site->user;
             add("error", "credential_exposed", x.site, x.message + "; the site keeps serving", std::move(fix));
         }
         const auto restart = restart_needed(fresh, boot);
@@ -2190,12 +2191,12 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         const std::string own = owner == 0 ? "root" : "the server's account";
         if (::lstat(dir.c_str(), &sb) == 0 && !S_ISDIR(sb.st_mode)) {
             add("error", "site_env_unsafe", "", dir + " is not a directory (a symlink or a file): every task of a rails or proxy site is refused and no site environment can be written",
-                "as root: mv " + dir + " " + dir + ".refused && mkdir -m 0700 " + dir);
+                "as root: mv " + shell_word(dir) + " " + shell_word(dir + ".refused") + " && mkdir -m 0700 " + shell_word(dir));
         } else if (::lstat(dir.c_str(), &sb) == 0 && (sb.st_uid != owner || (sb.st_mode & 077) != 0)) {
             const std::string mode = std::to_string((sb.st_mode >> 6) & 7) + std::to_string((sb.st_mode >> 3) & 7) + std::to_string(sb.st_mode & 7);
             add("warn", "site_env_unsafe", "", dir + " is uid " + std::to_string(sb.st_uid) + "'s, mode " + mode + "; it must be " + own + "'s alone (0700): " +
                     (sb.st_uid == owner ? "the next task or site_env call tightens it to 0700 and says so" : "every task of a rails or proxy site is refused until it is"),
-                std::string(owner == 0 ? "as root: chown root:root " + dir + " && " : "") + "chmod 0700 " + dir);
+                (owner == 0 ? "as root: " : "") + change_command(dir, owner == 0 ? "root:root" : "", "0700"));
         }
     }
 #endif
@@ -2609,7 +2610,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                     "agensio pools (creates it as " + s.user + " with tmp/ and sessions/)");
             else if (known && (f.uid != uid || !f.is_dir))
                 add("error", "php_tmp_not_owned", s.server_names.front(), "PHP's private directory " + d + " is owned by uid " + std::to_string(f.uid) + ", not by " + s.user + ": PHP cannot write uploads or sessions there",
-                    "chown -R " + s.user + " " + d + " && chmod 0700 " + d + " " + d + "/tmp " + d + "/sessions");
+                    "as root: " + change_command(d, s.user, "", true) + " && agensio pools (which makes tmp/ and sessions/ where they are missing)");
         }
         // What a pool keeps resident while its sites are idle (2026-09-21, a live host: 8
         // children per idle site, 150-200 MB each, a 4 GB machine full at 20 sites): static
@@ -2835,7 +2836,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         add("warn", "root_additions_orphan", o.site,
             o.file + " holds root additions for site " + o.site + ", which is " + (disabled ? "disabled" : "not in the configuration") + ": its locations are ignored",
             disabled ? "site-enable " + o.site + " brings the site back with its additions; or remove the file"
-                     : "remove the file (rm " + o.file + "), or create the site again under that name");
+                     : "remove the file (rm " + shell_word(o.file) + "), or create the site again under that name");
     }
     // Files the server cannot read under a document root (2026-09-20: every upload of every
     // site with a user was 0640 user:user after move_uploaded_file, 404 with no log line).
@@ -2858,14 +2859,14 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
             const std::string sgroup = server.group.empty() ? std::to_string(server.gid) : server.group;
             const bool group_wrong = server.known && f.gid != server.gid, mode_wrong = !(f.mode & 0040);
             std::string fix;
-            if (group_wrong && mode_wrong) fix = "chgrp -R " + sgroup + " " + dir + " && chmod -R g+r " + dir;
-            else if (group_wrong) fix = "give them the server's group: chgrp -R " + sgroup + " " + dir;
-            else if (mode_wrong) fix = "the group is right, the mode is not: chmod -R g+r " + dir;
+            if (group_wrong && mode_wrong) fix = change_command(dir, ":" + sgroup, "g+r", true);
+            else if (group_wrong) fix = "give them the server's group: " + change_command(dir, ":" + sgroup, "", true);
+            else if (mode_wrong) fix = "the group is right, the mode is not: " + change_command(dir, "", "g+r", true);
             else fix = "make " + dir + " readable by " + (server.user.empty() ? "uid " + std::to_string(server.uid) : server.user) + " (a parent directory may lack the execute bit)";
             add("error", "files_unreadable", s.server_names.front(),
                 std::to_string(u.unreadable) + " of " + std::to_string(u.seen) + " sampled files under " + s.root + " cannot be read by the server's account (" +
                     (server.user.empty() ? "uid " + std::to_string(server.uid) : server.user) + ") and answer 404 with no log line; for example " + u.example + " (" + owner + ")",
-                fix + "; uploads made after agensio pools ran on this build carry the server's group already");
+                fix + " (uploads made after agensio pools ran on this build carry the server's group already)");
         }
     }
 
@@ -2912,7 +2913,7 @@ std::vector<Finding> root_file_findings(const std::vector<std::string>& files, c
         out.push_back(Finding{anyone ? "error" : "warn", "root_file_writable", "",
                               f + " is " + mode + ": root loads or runs it, so " + (anyone ? std::string("anyone on the host") : "any member of group " + group) +
                                   " can change what root does (a shell's `>` gives the file root's umask; agensio writes it 0644 with --out)",
-                              "as root: chmod go-w " + f});
+                              "as root: " + change_command(f, "", "go-w")});
     }
     return out;
 }
@@ -3001,7 +3002,7 @@ std::vector<Finding> auth_findings(const Config& cfg, std::time_t now) {
             out.push_back(Finding{"info", "auth_users_orphan", "",
                                   e.path().string() + " belongs to no configured site (a deleted site's password users): a site created again as " + stem +
                                       " with a password rule would let them in",
-                                  "as root: rm " + e.path().string() + " (unless the site comes back; site_delete with files moves this file into the trash)"});
+                                  "as root: rm " + shell_word(e.path().string()) + " (unless the site comes back; site_delete with files moves this file into the trash)"});
     }
     return out;
 }
@@ -3021,7 +3022,7 @@ std::vector<Finding> approval_findings(const ApprovalHealth& a) {
     const std::string dir_problem(a.approvers.get("dir_problem"));
     if (!dir_problem.empty() && dir_problem != "missing")
         out.push_back({"error", "approver_file_unsafe", "", "The approvers' directory " + std::string(a.approvers.get("dir")) + " is " + dir_problem + ", so no approver is used.",
-                       "as root: chmod 700 " + std::string(a.approvers.get("dir")) + " (owned by root), then agensio approvers"});
+                       "as root: " + change_command(std::string(a.approvers.get("dir")), "", "700") + " (owned by root), then agensio approvers"});
     if (usable == 0)
         out.push_back({"info", "approvals_not_set_up", "",
                        "No approver is set up, so the changes that wait for a person's approval (pip_install, docs/approvals.md 1) cannot be made.",
@@ -3067,12 +3068,12 @@ std::vector<Finding> env_findings(const json::Value& inspected) {
         for (const auto& n : o["exposed"].items()) names += (names.empty() ? "" : ", ") + std::string(n.str());
         if (names.empty())
             out.push_back(Finding{"info", "site_env_orphan", "", file + " belongs to no configured site (a deleted site's environment: its secrets)",
-                                  "as root, when the site is gone for good: rm -f " + file});
+                                  "as root, when the site is gone for good: rm -f " + shell_word(file)});
         else {
             const bool one = o["exposed"].items().size() == 1;  // "KEY_B in it was ... that value", as the other ledger texts agree
             out.push_back(Finding{"warn", "site_env_orphan", "", file + " belongs to no configured site, and " + names + " in it " + (one ? "was" : "were") +
                                       " readable by others and never rotated: bringing the site back with this file brings " + (one ? "that value" : "those values") + " back",
-                                  std::string("rotate ") + (one ? "it" : "them") + " after bringing the site back (site_env_set), or as root, when the site is gone for good: rm -f " + file});
+                                  std::string("rotate ") + (one ? "it" : "them") + " after bringing the site back (site_env_set), or as root, when the site is gone for good: rm -f " + shell_word(file)});
         }
     }
     return out;

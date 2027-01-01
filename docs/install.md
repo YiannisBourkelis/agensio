@@ -59,6 +59,9 @@ are separate accounts (section 3).
 | logrotate | `/etc/logrotate.d/agensio` (`postrotate: kill -USR1 $(cat /run/agensio.pid)`) | root 0644 | today (package) |
 | host protection, shipped inactive | `/usr/share/agensio/firewall/agensio.nft`, `/usr/share/agensio/fail2ban/{jail.d,filter.d}/`, `/usr/lib/systemd/system/agensio-firewall.service`; once root applies them: `/etc/agensio/firewall.nft`, `/etc/fail2ban/jail.d/agensio.conf`, `/etc/fail2ban/filter.d/agensio-*.conf` | root 0644 | today (package; `agensio ctl protection`, configuration.md 18) |
 
+On Alpine install `findutils` too (`apk add findutils`): some of the lines agensio prints for root start with
+`find ... -execdir`, which BusyBox's own `find` does not have.
+
 ### macOS (Homebrew)
 
 Everything under the Homebrew prefix, `/opt/homebrew` on Apple silicon and `/usr/local`
@@ -89,7 +92,7 @@ use follows the platform conventions:
 | purpose | path | status |
 |---|---|---|
 | binary | `%ProgramFiles%\agensio\agensio.exe` | planned |
-| configuration | `%ProgramData%\agensio\agensio.toml`, `%ProgramData%\agensio\sites.d\` | planned (today: `-c` is required, or `agensio.toml` in the working directory) |
+| configuration | `%ProgramData%\agensio\agensio.toml`, `%ProgramData%\agensio\sites.d\` | planned (today: `-c` is required) |
 | logs | `%ProgramData%\agensio\logs\` | planned |
 | state and certificates | `%ProgramData%\agensio\state\`, `...\state\acme\` | planned |
 | pid file | none; the service manager owns the process | planned |
@@ -250,7 +253,8 @@ rollback.
    sudo useradd --system --home /var/lib/agensio --shell /usr/sbin/nologin agensio
    sudo install -d -o root    -g agensio -m 0750 /etc/agensio
    sudo install -d -o agensio -g agensio -m 0750 /etc/agensio/sites.d   # the control API writes site files here
-   sudo install -d -o agensio -g agensio -m 0750 /var/log/agensio
+   sudo install -d -o root    -g agensio -m 0750 /var/log/agensio
+   sudo install -d -o agensio -g agensio -m 0750 /var/log/agensio/sites   # a log for each site
    sudo install -d -o agensio -g agensio -m 0751 /var/lib/agensio   # site users traverse to their own state directory
    sudo install -d -o root    -g root    -m 0755 /var/www
    ```
@@ -344,7 +348,7 @@ from a console, PHP through a TCP php-fpm (or php-cgi) socket.
 
 ## 5. Checklist for a new server
 
-1. Service user and the four directories (`/etc/agensio`, `/var/log/agensio`,
+1. Service user and the directories (`/etc/agensio`, `/var/log/agensio`,
    `/var/lib/agensio`, `/var/www`) with the owners above.
 2. One site per file in `sites.d/`, following section 3.
 3. `agensio -t`, then start the service: started as root, it writes the PHP sites' pools before it

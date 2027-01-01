@@ -32,8 +32,10 @@ bool links_count(int dir) noexcept {
 
 namespace {
 // Takes the path one name at a time, every link by itself, and gives what stands at its end; empty when it leads nowhere.
-// `loose` gets each part of it, the end too, that somebody other than root and `owner` can change.
-std::filesystem::path follow(const std::filesystem::path& path, unsigned owner, std::vector<std::filesystem::path>& loose) {
+// `loose` gets each part of it, the end too, that somebody other than root and `owner` can change; `below` what follows the
+// first of them.
+std::filesystem::path follow(const std::filesystem::path& path, unsigned owner, std::vector<std::filesystem::path>& loose,
+                             std::filesystem::path* below = nullptr) {
     std::error_code ec;
     std::list<std::string> rest;  // the names still ahead
     const auto ahead = [&rest](const std::filesystem::path& p) {
@@ -51,8 +53,11 @@ std::filesystem::path follow(const std::filesystem::path& path, unsigned owner, 
             ahead(to);
             continue;
         }
-        if (((st.st_uid != 0 && st.st_uid != owner) || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) && std::find(loose.begin(), loose.end(), at) == loose.end())
+        if (((st.st_uid != 0 && st.st_uid != owner) || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) && std::find(loose.begin(), loose.end(), at) == loose.end()) {
+            if (below && loose.empty())
+                for (const auto& name : rest) *below /= name;
             loose.push_back(at);
+        }
         if (rest.empty()) return at;
         const std::string name = std::move(rest.front());
         rest.pop_front();
@@ -74,6 +79,16 @@ std::vector<std::filesystem::path> loose_parts(const std::filesystem::path& path
     std::vector<std::filesystem::path> loose;
     follow(path, 0, loose);
     return loose;
+}
+
+std::filesystem::path first_loose(const std::filesystem::path& path, std::filesystem::path& below) {
+    std::vector<std::filesystem::path> loose;
+    below.clear();
+    std::error_code ec;
+    follow(std::filesystem::absolute(path, ec).lexically_normal(), 0, loose, &below);
+    below = below.lexically_normal();
+    if (!below.has_filename()) below = below.parent_path();  // a slash at the end
+    return loose.empty() ? std::filesystem::path() : loose.front();
 }
 
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why) {
