@@ -159,7 +159,7 @@ std::size_t edit_distance(std::string_view a, std::string_view b) {
 // A value is one line of text: no key and no value holds a control character, a tab apart. What a site file says is
 // written into files other programs read as root, a fail2ban jail, a php-fpm pool, a systemd unit, where a line break begins
 // a line of its own (docs/security-findings.md K11). Asked of the file as it was parsed, so of every key there is and of the
-// next one. The list is ours: TOML nests as deep as a file likes.
+// next one.
 void check_one_line(const toml::table& file, const std::string& label) {
     const auto odd = [](std::string_view v) {
         return std::any_of(v.begin(), v.end(), [](char c) { return (static_cast<unsigned char>(c) < 0x20 && c != '\t') || c == 0x7f; });

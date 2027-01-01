@@ -529,13 +529,14 @@ path = \"/\"
 users = \"$O/pipe\"" > "$D/odd.toml"' &
   odd address 18334 'site odd.test $P "$T/www/a2" | sed "s/127.0.0.1:$P/203.0.113.1:$P/" > "$D/odd.toml"' 203.0.113.1 &
   odd password 18335 'site odd.test 18336 "$T/www/a2" "tls = { cert = \"$O/c.pem\", key = \"$O/k.pem\" }" > "$D/odd.toml"' 'has a password' &
+  odd deep 18338 '{ site odd.test $P "$T/www/a2"; printf "x"; head -c 4000000 /dev/zero | sed "s/\\x00/.x/g"; echo " = 1"; } > "$D/odd.toml"' &
   odd record 18337 'mkdir -p "$O/record/state/.server"; rm -f "$O/record/state/.server/served"; mkfifo "$O/record/state/.server/served"' 'is OK' &
   wait
 )
 chmod 700 "$O/shut"
 for c in "loop:a link to itself" "closed:a link into a folder the account cannot enter" "additions:root additions that are a link, for a site of the main file" \
          "users:a password file that is a pipe" "address:an address the machine does not have" "password:a key with a password, -t at a terminal" \
-         "record:a pipe in place of the record of served files"; do
+         "deep:tables inside tables without end" "record:a pipe in place of the record of served files"; do
   check "one odd file reaches no other site: ${c#*:}" "0 named good site b site c" "$(cat "$O/${c%%:*}/line" 2>/dev/null)"
 done
 # The folder of the site files itself: not there is no fault, one the server may not read is, or a reload went on without its sites.

@@ -154,7 +154,7 @@ plugin's filters, with a README mapping each to `src/control/protection.*` and
 |---|---|---|
 | asio (standalone, 1.38+) | The async I/O core | `brew install asio` on macOS; `libasio-dev` on Debian/Ubuntu; or vendored in `third_party/asio` |
 | OpenSSL 3 | TLS (later phase) | optional, `-DAGENSIO_TLS=ON` |
-| toml++ 3.4.0 | Config parsing | vendored single header in `third_party/tomlplusplus` (MIT) |
+| toml++ 3.5.3 | Config parsing | vendored single header in `third_party/tomlplusplus` (MIT), read as TOML 1.0 (`TOML_LANG_MINOR=0` in `CMakeLists.txt`); never below 3.5.0, which bounds how deep tables nest (`docs/third-party-bugs.md`) |
 | zlib | gzip and deflate for the archive extractor behind `site-install` (`.tar.gz`, `.zip`); on every system already | optional at build time (`find_package(ZLIB)`); without it only plain `.tar` installs |
 | libxcrypt (LGPL-2.1+) | password checks for `[[site.auth]]` (`crypt_rn`: yescrypt, bcrypt, sha-crypt); the system's libcrypt on Debian, Ubuntu, Fedora and RHEL, linked dynamically | optional at build time (`crypt_rn` in `crypt.h`, with OpenSSL); without it authentication is compiled out and a configuration that asks for it is refused |
 | libzstd (BSD-3) | the zstd content coding of `response_compression`, what 83 % of browsers take at an eighth of gzip's CPU (`docs/design-compression.md`); Debian and Ubuntu's `libzstd-dev` | optional at build time (pkg-config `libzstd`); without it the coding is not offered and a configuration naming it is refused with the package |

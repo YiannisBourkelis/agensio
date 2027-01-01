@@ -281,6 +281,12 @@ When asked to check the third-party bugs:
   requests and killed good children. Fixed by commit `9814be4` (PRs #1426, #1427), closed
   2017-02-11; PHP 7.2 and later carry it, so the keep-alive agensio uses with `static` and
   `dynamic` pools is safe from it. Checked 2026-10-11; #78405 above is what remains.
+- **toml++ [#242](https://github.com/marzer/tomlplusplus/issues/242)**: the library's limit on nested values
+  (`TOML_MAX_NESTED_VALUES`) counted arrays and inline tables, not a dotted key or a table's header with many parts, and
+  it calls itself once a level, so one such file used up the stack. 3.5.0 counts them all, 128 levels at most.
+  agensio had 3.4.0 and carries 3.5.3 since 0.1.0-alpha.176 (`docs/security-findings.md` H5); the row "tables inside
+  tables without end" of `tests/isolation.sh` holds it. Since 3.5.0 the library reads TOML 1.1 unless told otherwise;
+  `CMakeLists.txt` tells it 1.0. Checked 2027-01-01.
 
 ## A new entry
 

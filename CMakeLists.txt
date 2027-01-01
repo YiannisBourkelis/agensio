@@ -47,6 +47,7 @@ target_link_libraries(asio INTERFACE Threads::Threads)
 # ---------------------------------------------------------------- toml++ (vendored, header-only)
 add_library(tomlplusplus INTERFACE)
 target_include_directories(tomlplusplus SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus)
+target_compile_definitions(tomlplusplus INTERFACE TOML_LANG_MINOR=0)  # the language of a configuration stays TOML 1.0; the library reads 1.1 unless told
 
 # ---------------------------------------------------------------- OpenSSL (optional)
 set(AGENSIO_HAS_TLS OFF)

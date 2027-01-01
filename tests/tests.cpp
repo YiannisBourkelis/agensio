@@ -10654,7 +10654,7 @@ static void test_control_sites() {
                 // A table of the site pasted into it fails as TOML (site is a string there); the error says what the
                 // file holds and where a field of the site goes (the alpha.162 report's F3: TOML's words alone).
                 put(frag, "site = \"shop.test\"\n\n[[site.response_headers]]\npath = \"/\"\nset = { \"X-A\" = \"1\" }\n");
-                CHECK(held_for_additions("shop.test.root.toml:4: ") &&
+                CHECK(held_for_additions("shop.test.root.toml:3: ") &&
                       held_for_additions("a root additions file holds site = \"<domain>\" and [[location]] tables only: a table of the site, "
                                          "[[site.response_headers]] say, goes in the site's own file, through site_update on a managed site"));
                 put(frag, "site = \"shop.test\"\nsite.hsts = true\n");  // a key of the site, dotted
@@ -19145,11 +19145,17 @@ static void test_site_names() {
         refused = true;
     }
     CHECK(refused);
-    // Deep tables are walked, not climbed: no stack is used up, whichever way TOML writes them.
-    std::ofstream(dir / "c.toml") << site("c.test") << "x" << [] { std::string s; for (int i = 0; i < 20000; ++i) s += ".x"; return s; }() << " = 1\n";
-    try {
-        (void)load_config(dir / "c.toml");
-    } catch (const std::exception&) {
+    // Tables inside one another, as a key and as a header: refused at a depth of 128, before the stack is used up (docs/third-party-bugs.md).
+    const std::string deep = "x" + [] { std::string s; for (int i = 0; i < 20000; ++i) s += ".x"; return s; }();
+    for (const std::string& more : {deep + " = 1\n", "[" + deep + "]\n"}) {
+        std::ofstream(dir / "c.toml") << site("c.test") << more;
+        std::string error;
+        try {
+            (void)load_config(dir / "c.toml");
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        CHECK(error.find("c.toml:5:") != std::string::npos && error.find("nested value depth of 128") != std::string::npos);
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

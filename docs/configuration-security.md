@@ -41,7 +41,7 @@ Whoever takes over agensio's account can write there. So such a file decides abo
 | have a name that is no host name (a port, a `/`, a space, a last dot) | set aside | [configuration.md](configuration.md) 1b |
 | put a line break or another control character in a value | set aside | the start of [configuration.md](configuration.md) |
 | have its folder inside one of agensio's own (`.trash`, `.history`) | refused by the commands and by the root helper | 15 |
-| be a link to itself or into a closed folder, or larger than 16 MB (a pipe, a folder or a link to nothing counts as no file) | set aside | 12c |
+| be a link to itself or into a closed folder, larger than 16 MB, or have more than 128 tables inside one another (a pipe, a folder or a link to nothing counts as no file) | set aside | 12c |
 
 **Set aside** means: this site is not served, or goes on in the version that ran, and every other site is served. The
 error log, `agensio -t` and `health` name the file and the reason.

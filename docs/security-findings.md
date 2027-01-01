@@ -20,7 +20,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | E | One request's data in another request | 9 | A worker's shared strings are good for one turn of the loop; what is needed after a wait is the request's own copy. What a step may need when it finishes is in place before the step begins. What lies in a kept connection before a request is written to it answers nobody; what comes behind a request's body is the next request, whoever read the body |
 | F | Two threads, one piece of data | 6 | One worker's state is never touched by another; what is handed over is posted to its loop or published with an atomic, and handed over whole: a copy kept behind may be the last one, and what it holds then ends on the wrong thread |
 | G | No limit on what one client can hold | 24 | Each buffer, list, wait and place has a bound, and the client's own acts never push it back for nothing |
-| H | Steps inside steps, without a bound | 4 | A step that can finish at once goes through `bind_inline`; a plain call that may lead to itself again counts as one (`InlineStep`); a walk keeps its own list instead of calling itself |
+| H | Steps inside steps, without a bound | 5 | A step that can finish at once goes through `bind_inline`; a plain call that may lead to itself again counts as one (`InlineStep`); a walk keeps its own list instead of calling itself |
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 12 | A value is checked where it is written into another format: a request, a log line, a configuration file; and no key of the configuration takes a line break, whatever it is for; a command printed for root is written by `services/root_commands.hpp`, where a name is one word |
@@ -30,7 +30,7 @@ protections of the control plane, row by row. Details of each entry here are in 
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 | P | One site's mistake stops the others | 1 | A site file is judged alone: whatever is odd in it, or in what it names (a link, a pipe, an address, a value another program refuses), sets its own site aside, never the start, another site's reload or their PHP |
 
-147 in all.
+148 in all.
 
 ## What they have in common
 
@@ -80,7 +80,7 @@ A dash in the lists below means the changelog does not say.
 | E | `tests/leftover-bytes.py`, `tests/next-request.py`, `tests/answer-at-once.py`, rows in `tests/h2-streamed-bodies.py`, `tests/integration.sh`, `tests/provision.sh`, the tunnels of `tests/stop-under-work.py` | nothing looks for it in general: each row holds one case |
 | F | `scripts/tsan-check.sh`, by hand before a tag that touched what threads share; `test_auth_handover` | |
 | G | `tests/held-answers.py`, `tests/h3-attacks.py`, `tests/timeout-regressions.py`, `tests/h3-body-timeout.py`, `tests/h3-body-credit.py`, `tests/answer-at-once.py`, `tests/cgi-start-fails.py` | no list of every limit against every protocol |
-| H | `tests/tls-small-records.py`, `tests/long-queue.py`, one bound in `core/inline_steps.hpp` | |
+| H | `tests/tls-small-records.py`, `tests/long-queue.py`, one bound in `core/inline_steps.hpp`, the deep file of `tests/isolation.sh` | |
 | I | the socket-flag row of `tests/integration.sh`, `test_files_never_wait` | storage that stops answering (decided 2026-10-24: a monitor's job) |
 | J | `test_odd_input_never_throws`, `tests/control-burst.py` | |
 | K | `test_no_key_takes_a_line_break` (every text key of the reference table), `test_site_names`, `test_root_commands` (each printed command is run, with odd names), `tests/pseudo-header-bytes.py`, `tests/trailers.py`, `tests/h3-content-length.py`, `fuzz_parser`, `fuzz_http_head`, `fuzz_h2_bodies` | |
@@ -242,6 +242,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | H2 | alpha.158 | A very deep folder of a deleted site ended the root helper | reading |
 | H3 | alpha.169 | The same as H1 in four more places: a busy WebSocket or a very large upload could end the server too | while working |
 | H4 | alpha.175 | Thousands of requests waiting for one application could end the server when none of them could be started, for want of a file descriptor; only with a `queue_depth` raised far above its default | while working |
+| H5 | alpha.176 | A site file with a great many tables inside one another ended the server at its start and every `agensio -t`, so no site came up; by whoever already had the server's own account, never by a visitor, and not by a slip of the pen. The fault was in the TOML library and its newer version has the bound | the sanitizer run of P1's tests |
 
 ### I. A call that waits, on a worker
 

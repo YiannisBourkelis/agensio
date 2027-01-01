@@ -273,6 +273,11 @@
   [docs/configuration-security.md](docs/configuration-security.md), for administrators, AI agents and developers. It has the files with
   their owners, what a site file may not do, what root does with each, how to see that a server is as it should be, and what
   is left to you.
+- **Security: a site file with tables nested without end is set aside like any other odd file.** The library that reads TOML had
+  no limit for them, and one such file in `sites.d` kept the server from starting. Only somebody who had already taken over agensio's
+  own account, or root, can put a file there; no visitor and no site could do it, and nobody writes such a file by mistake. The
+  library is now toml++ 3.5.3 (3.4.0 before), which takes at most 128 levels. A configuration is read as before (TOML 1.0); a few
+  messages about a mistake in a file have other words. No request is slower.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 
