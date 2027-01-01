@@ -5,7 +5,8 @@ virtual host, with optional `[[site.location]]` blocks. Paths are relative to th
 directory. `include = ["sites.d/*.toml"]` pulls in more `[[site]]` tables, one file per
 site if a panel writes them, and root additions files beside managed sites (section 15).
 Each included site file loads on its own: one with a mistake is set aside and the other
-sites are served (section 12c).
+sites are served (section 12c). Whose each of these files is, what each may decide and how to check a
+server: [configuration-security.md](configuration-security.md).
 
 A value is one line of text: a key or a value with a line break or another control character in it (`"\n"` in TOML,
 or a text between `"""`) is an error, whichever key it is; a tab is allowed. agensio writes files of other programs from
@@ -2819,7 +2820,8 @@ mode, and what was expected (what a refusal does follows the list):
 Sites without `user` are not checked, so a single-tenant machine changes nothing, but for one rule: on
 a server started as root a site with a CGI location needs a `user`, the account its scripts run as (section 13).
 
-**Whose account a site file may name** (0.1.0-alpha.176, on a server started as root). `sites.d` belongs to the server's
+**Whose account a site file may name** (0.1.0-alpha.176, on a server started as root; all such rules together:
+[configuration-security.md](configuration-security.md)). `sites.d` belongs to the server's
 own account, so that the control plane can write there, and root makes a site's PHP pool, starts its CGI scripts and
 installs its application's unit from what such a file says. So a server that somebody had taken over could name a
 person's account there, or a group such as `disk` or `docker`, and be as good as root. The rule is by whose file it is:

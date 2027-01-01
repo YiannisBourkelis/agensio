@@ -9,7 +9,8 @@ The reference for each key is `docs/configuration.md` section 19b (and section 1
 managed site's `rules.auth`); the design and its reasons are `docs/design-site-operations.md`
 section 25; the survey of how nginx, Apache, Caddy, Traefik, HAProxy and others do it, and what
 administrators complain about, is `reports/Web server basic authentication.md`. This document
-describes what the code does as of 0.1.0-alpha.58.
+describes what the code does as of 0.1.0-alpha.58. Whose the users files are, among the other files of the
+configuration: [configuration-security.md](configuration-security.md).
 
 ## 1. What it is for, and what it is not
 

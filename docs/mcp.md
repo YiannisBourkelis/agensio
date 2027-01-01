@@ -15,7 +15,8 @@ The rule the bridge gives every agent, first: whatever a tool can do is done thr
 tool, over this connection; a terminal command or a file edit is offered only when no tool
 covers the change, which is the root-owned main configuration file, a hand-written site
 file, and, on a server without the provisioning helper, the root work `site_create` hands
-back. Then the agent gives the exact command or line and says why no tool can do it.
+back. Then the agent gives the exact command or line and says why no tool can do it. Which file is whose, and
+what the control plane may change: [configuration-security.md](configuration-security.md).
 
 ## How it is wired
 

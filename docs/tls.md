@@ -10,7 +10,8 @@ itself](examples/basics.md#https-with-a-certificate-agensio-obtains-itself), [HT
 certificate files you manage](examples/basics.md#https-with-certificate-files-you-manage) and
 [Certificates from certbot](examples/basics.md#certificates-from-certbot). The decisions behind
 section 4 are in `docs/design-site-operations.md` section 26. This document describes what the
-code does as of 0.1.0-alpha.64.
+code does as of 0.1.0-alpha.64. Whose each file of the configuration is, and what it may decide:
+[configuration-security.md](configuration-security.md).
 
 ## 1. Two ways to get a certificate
 

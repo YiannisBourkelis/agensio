@@ -350,7 +350,8 @@ from a console, PHP through a TCP php-fpm (or php-cgi) socket.
 
 1. Service user and the directories (`/etc/agensio`, `/var/log/agensio`,
    `/var/lib/agensio`, `/var/www`) with the owners above.
-2. One site per file in `sites.d/`, following section 3.
+2. One site per file in `sites.d/`, following section 3. What such a file may not decide, and how to check
+   the owners: [configuration-security.md](configuration-security.md), sections 2 and 6.
 3. `agensio -t`, then start the service: started as root, it writes the PHP sites' pools before it
    accepts requests (without the helper, `agensio pools` first and the reload it prints).
 4. Watch `/var/log/agensio/error.log` for the certificate lines and the first

@@ -503,7 +503,8 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   credential file readable by others sets nothing aside (alpha.110, `Config::exposed_credentials`): the
   helper's `credentials_tighten` makes it private as the account at a start and on reload (`Server::
   tighten_credentials`), health `credential_exposed` for what is left;
-  `write_pools` removes no pool while a file is set aside. The certificates the same way (C3,
+  `write_pools` removes no pool while a file is set aside, unless it is told which version of each site runs (a
+  reload's `running`, alpha.176). The certificates the same way (C3,
   `Server::load_certificates`, `Generation::certificates`): each pair loaded once before the
   listeners, whose contexts copy the material; a pair that does not load sets the site aside, a
   carried site keeps the previous generation's material (a root-only key after the drop); `-t`
@@ -2242,6 +2243,29 @@ Each item was benchmarked before and after on the reduced matrix (`bench/run.sh 
    A site's account in the server's own group, by an administrator's hand, reads every site's files and reaches their PHP: a
    warning, never a refusal (the owner; `Config::accounts_in_server_group`, `site_account_in_server_group`).
    `tests/cgi-user.sh`, `tests/provision.sh`, `tests/services.sh`.
+
+12. **What a configuration file may decide depends on who can change it** (2027-01-01, alpha.176; the audit of the whole
+   configuration in one go, which the owner asked for after one fix after another had left the next finding beside it).
+   `docs/configuration-security.md` is the page: whose each file is, what it may decide, what root does with it, and in its
+   section 9 the table of questions for a new key, field or file with the function that answers each. Use those functions,
+   never a second copy of a check. Look for the whole class before fixing one of it. Three causes were behind them, and each is
+   asked of every change here:
+   - *Whose word is this?* agensio never looks for its configuration in the current folder. A name is a host name
+     (`check_site_name`), a value one line (`check_one_line`, every key), and what is written into another program's file has
+     that program's form (`ini_text`, `php_size`). What a file in `sites.d` names is read as the server's account at a start
+     too (`accounts::Acting`, which is never used while a server runs; `server_lacks`, `use_chain`). A line printed for root
+     goes through `services/root_commands.hpp` (`shell_word`, `change_command`, `layout_command`), and a file root loads is
+     made from the configuration on disk (`write_root_file`), never from what the control socket answers.
+   - *What does the change do to the site?* The approval gate compares the site before and after
+     (`site_approval_reasons` in `control/site_approval.*`), by the functions that judge a request, never field by field. A
+     new field is a row of `request_fields()` with its JSON kinds and its gate; `test_every_field_has_its_approval` fails
+     without one. A site's file has one writer, `SiteFileChange` (`control/site_files.*`: whole or not at all, undone when the
+     reload refuses it; `with_sum` and `changed_by_hand` notice an edit by hand), and one way to reload, `reload_async`.
+   - *What if this one file is odd?* A link to nowhere, a pipe, a huge file, a value php-fpm refuses, an address the machine
+     does not have (`net/free_bind.hpp`) stop that one site (`read_site_file`, `HeldBack`, `PoolsOutcome::refused`), never a
+     start or a reload for the others. A port another program holds still does.
+   A site's folder is never one of agensio's own (`provision::site_dir_problem`, `kept_folder`) nor one that holds more than
+   the site (`holds_more`); the trash moves and removes by descriptor (`Spot`, `kept_spot`).
 
 Still to do (roadmap phases E and H): request-body
 limits and timeouts once bodies exist, security response headers option (HSTS,

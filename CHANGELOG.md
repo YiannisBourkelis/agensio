@@ -269,6 +269,10 @@
 - **A CGI script starts as fast with a full file cache as with an empty one.** The web server copied the map of its whole
   memory for each script. With 1.4 GB of files in the cache a small script was answered after 16 ms, and a page asked for
   meanwhile waited 6 ms; now 0.36 ms and 0.03 ms (`bench/results/cgi-start-20261231-054921.md`).
+- **A new page says whose each configuration file is and what it may decide**:
+  [docs/configuration-security.md](docs/configuration-security.md), for administrators, AI agents and developers. It has the files with
+  their owners, what a site file may not do, what root does with each, how to see that a server is as it should be, and what
+  is left to you.
 
 ## 0.1.0-alpha.175 (2026-12-30)
 

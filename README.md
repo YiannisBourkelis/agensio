@@ -96,7 +96,8 @@ prints what the presets expanded to. Worked examples for static sites, plain PHP
 Laravel, Statamic, WordPress, Node, Rails and more, with every option you can change,
 are in [docs/configuration.md](docs/configuration.md); complete recipes for common jobs (HTTPS,
 WordPress on its own account, a staging site behind a password, an application behind the
-proxy) are in the cookbook, [docs/examples.md](docs/examples.md).
+proxy) are in the cookbook, [docs/examples.md](docs/examples.md). Whose each configuration file is and what it may
+decide: [docs/configuration-security.md](docs/configuration-security.md).
 
 ## First site on a server
 
