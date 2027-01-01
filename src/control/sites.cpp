@@ -1040,13 +1040,81 @@ std::vector<AccessNotice> access_notices_for(const SiteSpec& spec, const Config&
     return out;
 }
 
-const std::vector<std::string_view>& site_request_fields() {
-    static const std::vector<std::string_view> fields = {
-        "domain", "aliases", "canonical", "https", "redirect_http", "hsts", "encoded_slashes", "app", "from_preset", "root", "served_dir", "env_file", "upstream", "project", "entry", "queue_worker", "scheduler", "user",
-        "no_user", "group", "php_socket", "php_children", "php_version", "settings", "rules", "redirects", "rewrites", "response_headers",
-        "response_headers_baseline", "response_headers_offer_declined", "response_compression", "login_paths", "stream_paths", "public_archives", "mime_types", "trusted_proxies",
-        "access_log_exclude_paths", "access_log_keep_days", "listen_plain", "listen_tls", "confirm", "reason", "dry_run", "cut_requests", "ignore_requirements"};
+const std::vector<RequestField>& request_fields() {
+    using enum RequestField::Gate;
+    constexpr unsigned text = 1, flag = 2, number = 4, texts = 8, object = 16, own = 0;  // own: its reader in apply_request says what it takes
+    static const std::vector<RequestField> fields = {
+        {"domain", text, free},
+        {"aliases", text | texts, judged},
+        {"canonical", text, judged},
+        {"https", text | object, judged},
+        {"redirect_http", flag, judged},
+        {"hsts", own, free},
+        {"encoded_slashes", text, judged},
+        {"app", text, judged},
+        {"from_preset", own, judged},
+        {"root", text, judged},
+        {"served_dir", text, judged},
+        {"env_file", text, judged},
+        {"upstream", text, judged},
+        {"project", text, free},
+        {"entry", text, free},  // what runs it waits: the unit's installation, a binary's checksum
+        {"queue_worker", flag, free},
+        {"scheduler", flag, free},
+        {"user", text, judged},
+        {"no_user", flag, judged},
+        {"group", text, judged},
+        {"php_socket", text, judged},
+        {"php_children", number, free},
+        {"php_version", text, free},
+        {"settings", own, free},  // root's ceilings bound them ([control] site_limits)
+        {"rules", own, judged},
+        {"redirects", own, judged},
+        {"rewrites", own, judged},
+        {"response_headers", own, free},
+        {"response_headers_baseline", own, free},
+        {"response_headers_offer_declined", own, free},
+        {"response_compression", own, free},
+        {"login_paths", own, free},
+        {"stream_paths", own, free},
+        {"public_archives", own, free},
+        {"mime_types", own, free},
+        {"trusted_proxies", own, judged},
+        {"access_log_exclude_paths", own, judged},
+        {"access_log_keep_days", own, judged},
+        {"listen_plain", text, judged},
+        {"listen_tls", text, judged},
+        {"confirm", flag, call},
+        {"reason", text, call},
+        {"dry_run", flag, call},
+        {"cut_requests", flag, call},
+        {"ignore_requirements", flag, call},
+    };
     return fields;
+}
+
+const std::vector<std::string_view>& site_request_fields() {
+    static const std::vector<std::string_view> names = [] {
+        std::vector<std::string_view> out;
+        for (const RequestField& f : request_fields()) out.push_back(f.name);
+        return out;
+    }();
+    return names;
+}
+
+// Why `v` is no value of the field, "" when it is one or the field's own reader says. A value of another kind read as none:
+// before 0.1.0-alpha.176 "redirect_http": "true" served plain HTTP, and "php_version": 8.3 was the server's version.
+static std::string wrong_kind(const RequestField& f, const json::Value& v) {
+    using Type = json::Value::Type;
+    constexpr const char* names[] = {"a text", "true or false", "a number", "a list of texts", "an object"};
+    if (f.kinds == 0 || v.is_null()) return "";
+    const bool all_texts = v.is_array() && std::all_of(v.items().begin(), v.items().end(), [](const json::Value& e) { return e.is_string(); });
+    const unsigned kind = v.is_string() ? 1u : v.type() == Type::boolean ? 2u : v.type() == Type::number ? 4u : all_texts ? 8u : v.is_object() ? 16u : 0u;
+    if (f.kinds & kind) return "";
+    std::string takes;
+    for (unsigned i = 0; i < 5; ++i)
+        if (f.kinds & (1u << i)) takes += (takes.empty() ? "" : " or ") + std::string(names[i]);
+    return std::string(f.name) + " is " + takes;
 }
 
 std::string utc_minute(std::time_t t) {
@@ -1057,21 +1125,12 @@ std::string utc_minute(std::time_t t) {
     return buf;
 }
 
-// The site as the loader sees what the fail2ban jails count (check_log_exclusions), built from the
-// request: its app and login paths, the address rules (rules.restricted and the admin rules), the
-// password rules (rules.auth), the front controller (rules.front_controller, or the preset's), the
-// rules longest first as finalize_site sorts them. So a dry run refuses what the reload would (the
-// alpha.128 report, P3), and no change waits for a person's code only to fail.
-static SiteConfig log_view_of(const SiteSpec& spec, const Config& cfg) {
+SiteConfig protections_view(const SiteSpec& spec, const Config& cfg) {
     SiteConfig site;
     site.server_names = {spec.domain};
     site.app = spec.app;
     site.login_paths = spec.login_paths;
     site.access_log_exclude = spec.access_log_exclude_paths;
-    const json::Value admin = admin_rules(spec);  // a value of its own: items() borrows from it
-    json::Value all = json::Value::array();
-    for (const auto& r : spec.rules["restricted"].items()) all.push(r);
-    for (const auto& r : admin.items()) all.push(r);
     // A prefix rule's path as the loader stores it: without its trailing slash (access::covers reads
     // the boundary itself), which check_rules strips before a file is written.
     const auto rule_path = [](const json::Value& r) {
@@ -1079,30 +1138,55 @@ static SiteConfig log_view_of(const SiteSpec& spec, const Config& cfg) {
         if (r.get("match") != "exact" && path.size() > 1 && path.back() == '/') path.pop_back();
         return path;
     };
-    for (const auto& r : all.items()) {
-        AccessRule rule;
-        rule.path = rule_path(r);
-        rule.exact = r.get("match") == "exact";
-        rule.report = r.get("mode") == "report";
-        for (const auto& e : r["allow"].items()) (void)access_entry(e.str(), cfg, rule.allow, rule.any);  // checked by check_rules already
-        site.access.push_back(std::move(rule));
-    }
+    const auto address_rules = [&](const json::Value& rules, const char* origin) {
+        for (const auto& r : rules.items()) {
+            AccessRule rule;
+            rule.path = rule_path(r);
+            rule.exact = r.get("match") == "exact";
+            rule.report = r.get("mode") == "report";
+            rule.origin = origin;
+            for (const auto& e : r["allow"].items()) {
+                rule.allow_text.emplace_back(e.str());
+                (void)access_entry(e.str(), cfg, rule.allow, rule.any);  // checked by check_rules already
+            }
+            site.access.push_back(std::move(rule));
+        }
+    };
+    address_rules(spec.rules["restricted"], "");
+    address_rules(admin_rules(spec), "admin");
     for (const auto& r : spec.rules["auth"].items()) {
         AuthRule rule;
         rule.path = rule_path(r);
         rule.exact = r.get("match") == "exact";
         rule.open = r["open"].boolean();
+        rule.plain_http = r["plain_http"].boolean() || r.get("plain_http") == "allow";
+        bool any = false;
+        for (const auto& e : r["skip_for"].items()) {
+            rule.skip_text.emplace_back(e.str());
+            (void)access_entry(e.str(), cfg, rule.skip, any);
+        }
         site.auth.push_back(std::move(rule));
     }
-    const auto longest_first = [](auto& rules) {
-        std::stable_sort(rules.begin(), rules.end(), [](const auto& a, const auto& b) { return a.path.size() > b.path.size(); });
-    };
-    longest_first(site.access);
-    longest_first(site.auth);
+    // What a copy of the WordPress preset has written open below its protected /wp-admin; the preset's own the loader adds.
+    address_rules([&] {
+        json::Value open = json::Value::array();
+        const json::Value paths = copied_openings(spec, false);
+        for (json::Value r : paths.items()) open.push(r.set("allow", json::Value::array().push("any")));
+        return open;
+    }(), "preset:wordpress");
+    const json::Value open = copied_openings(spec, true);
+    for (const auto& r : open.items()) {
+        AuthRule rule;
+        rule.path = rule_path(r);
+        rule.exact = r.get("match") == "exact";
+        rule.open = true;
+        site.auth.push_back(std::move(rule));
+    }
     std::string front;
     if (spec.rules["front_controller"].is_string()) front = std::string(spec.rules["front_controller"].str());
     else if (preset_front_controller(spec.app)) front = "/index.php";
     if (!front.empty()) site.try_files = parse_try_files({"$uri", "$uri/", front + "?$query_string"});
+    finalize_site(site);
     return site;
 }
 
@@ -1124,10 +1208,12 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     // A field nobody reads is refused, naming the nearest (the alpha.98 report: "public_archive" and the
     // old "archives_accepted" were dropped and the change answered ok).
     for (const auto& [key, value] : body.members()) {
-        const auto& fields = site_request_fields();
-        if (std::find(fields.begin(), fields.end(), key) != fields.end()) {
-            if (key == "reason" || !holds_control(value)) continue;   // the reason goes to the audit log alone
-            error = key + " holds a line break or another control character, which no value of a site does";
+        const auto& known = request_fields();
+        if (const auto f = std::find_if(known.begin(), known.end(), [&](const RequestField& x) { return x.name == key; }); f != known.end()) {
+            error = wrong_kind(*f, value);
+            if (error.empty() && key != "reason" && holds_control(value))  // the reason goes to the audit log alone
+                error = key + " holds a line break or another control character, which no value of a site does";
+            if (error.empty()) continue;
             return needs;
         }
         if (key == "access_log") {  // a field until 0.1.0-alpha.129 (docs/configuration.md 8c)
@@ -1135,6 +1221,7 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
                     "a log elsewhere is root's to name in a hand-written site file (docs/configuration.md 8c)";
             return needs;
         }
+        const auto& fields = site_request_fields();
         const std::string nearest = nearest_name(key, fields);
         error = "unknown field '" + key + "'" + (nearest.empty() ? std::string() : " (did you mean '" + nearest + "'?)") + "; the fields are";
         for (std::size_t i = 0; i < fields.size(); ++i) error += (i ? ", " : " ") + std::string(fields[i]);
@@ -1357,20 +1444,8 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     if (has_key(body, "upstream")) spec.upstream = body.get("upstream");
     if (has_key(body, "project")) spec.project = body.get("project");
     if (has_key(body, "entry")) spec.entry = body.get("entry");
-    if (has_key(body, "queue_worker")) {
-        if (body["queue_worker"].type() != json::Value::Type::boolean) {
-            error = "queue_worker is true or false";
-            return needs;
-        }
-        spec.queue_worker = body["queue_worker"].boolean();
-    }
-    if (has_key(body, "scheduler")) {
-        if (body["scheduler"].type() != json::Value::Type::boolean) {
-            error = "scheduler is true or false";
-            return needs;
-        }
-        spec.scheduler = body["scheduler"].boolean();
-    }
+    if (has_key(body, "queue_worker")) spec.queue_worker = body["queue_worker"].boolean();
+    if (has_key(body, "scheduler")) spec.scheduler = body["scheduler"].boolean();
     if (has_key(body, "served_dir")) spec.served_dir = body.get("served_dir");
     if (has_key(body, "env_file")) spec.env_file = body.get("env_file");
     if (has_key(body, "group")) spec.group = body.get("group");
@@ -1953,7 +2028,7 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     // it): the jails' paths against the rules as the file would hold them, and the days against the
     // site's own log, which a site with its own account has.
     if (!spec.access_log_exclude_paths.empty())
-        if (const std::string why = check_log_exclusions(log_view_of(spec, cfg)); !why.empty()) {
+        if (const std::string why = check_log_exclusions(protections_view(spec, cfg)); !why.empty()) {
             error = "access_log_exclude_paths: " + why;
             return needs;
         }

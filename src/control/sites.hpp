@@ -194,6 +194,23 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
 // The fields site_create and site_update read; any other is refused, naming the nearest (the alpha.98
 // report). The MCP bridge's site_create and site_update schemas list the same.
 const std::vector<std::string_view>& site_request_fields();
+// The same with what each takes and whether what it changes can wait for a person's code (control/site_approval.hpp); a
+// field added here says so in its row, and test_every_field_has_its_approval asks a change of every one.
+struct RequestField {
+    enum class Gate : std::uint8_t {
+        judged,  // site_approval_reasons compares what it changes
+        free,    // never waits (docs/design-site-operations.md 27.2)
+        call,    // about the call, not the site
+    };
+    std::string_view name;
+    unsigned kinds;  // the JSON kinds it takes beside null (request_fields' bits), 0: its own reader says
+    Gate gate;
+};
+const std::vector<RequestField>& request_fields();
+// The site's protections as the loader would hold them, made from the request: its address rules (rules.restricted, and
+// those of rules.admin, whose origin is "admin"), its password rules, what WordPress needs open below them, and what the
+// fail2ban jails count (check_log_exclusions). So a change is judged by the functions that judge a visitor's request.
+SiteConfig protections_view(const SiteSpec& spec, const Config& cfg);
 std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, SiteSpec& spec, std::string& error);
 // What a change needs from outside the request (docs/redirects.md 4.5): the clock, and the latest
 // Strict-Transport-Security the site's application sent (the control handler reads it from the

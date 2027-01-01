@@ -151,6 +151,23 @@
   is said to be removed only when all of it is, also what stands on another disk.
 - **A site file larger than 16 MB is set aside.** The other sites are served, and `agensio -t` says why. Before, it was read
   into memory whatever its size. No site file comes near it.
+- **Security: what a site becomes decides whether a change waits for a person's code.** `site_create` and `site_update` looked at the
+  fields of a request one by one, so a change nobody had thought of ran at once: an address or password rule made to cover its own
+  page alone (`match: "exact"`), a new rule that opens part of what another one covers, the password over plain HTTP, a
+  site's PHP requests sent to another machine (`php_socket`), another site's account (`user`), another domain's name given as
+  a text and not a list, a site deleted and made again without its rules. An account with the admin role could do it, such as an
+  AI agent that manages the server; never a visitor. Now agensio first works out the site as it would be, compares
+  it with the site as it is by the functions that judge a visitor's request, and whatever opens more than before
+  waits. **What waits now and did not before**: a new site that names its application's address, on this host too (`upstream`;
+  one the server gives out itself, `[control] app_ports`, does not), `php_socket`, any change of a site's account, HTTPS turned off or
+  pages over plain HTTP too, `encoded_slashes = "allow"`, more `trusted_proxies`, one more address for a site that is not on every
+  address. Protections added or narrowed and all the rest run at once as before; `docs/approvals.md` 1.1 has the list. No RFC
+  speaks of it, no request is slower. Nothing to configure.
+- **Security: an approved change is asked again when it runs.** A change waits up to ten minutes for its code. If the site changed
+  meanwhile, a password rule added for instance, the approved change could take that away with it, and nobody had been asked.
+  Now it is refused when it would do more than the person read, and the answer says what.
+- **A value of the wrong kind in `site_create` and `site_update` is refused.** `"php_version": 8.4`, a number, was taken for an empty
+  text, and the site lost the PHP version it had been given. Now the answer names the field and what it takes: a text, `"8.4"`.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

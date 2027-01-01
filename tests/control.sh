@@ -268,5 +268,74 @@ stop; C=$(copy); cp -p "$C" "$W/copy" 2>/dev/null
 ln -sf "$W/roots-both.pem" "$C" 2>/dev/null; start_w; LINK=$(shown); stop
 C=${C:-$W/state/.server/certificate-0.pem}; rm -f "$C"; cp "$W/roots-both.pem" "$C"; start_w; FOREIGN=$(shown); stop
 check "in the copy's place a link to a certificate and key of root's, then a file of root's: neither is read, the files on disk are served" "early early" "$LINK $FOREIGN"
+# Which changes of a site wait for a person's code (docs/approvals.md, docs/security-findings.md M15 and M16): the site as it
+# would be is compared with the site as it is, whatever the request looks like. Each of these ran at once before
+# 0.1.0-alpha.176. 202: it waits, and the site's file is untouched; 200 and 201: it ran.
+G=$T/gate; mkdir -p "$G/sites.d" "$G/logs" "$G/run" "$G/state" "$G/www" "$G/default"; echo ok > "$G/default/index.html"; chmod 755 "$G" "$G/www" "$G/default"
+chown ctlsrv "$G/sites.d" "$G/logs" "$G/state"; chmod 751 "$G/state"
+cat > "$G/agensio.toml" <<CFG
+include = ["sites.d/*.toml"]
+[server]
+workers = 1
+user = "ctlsrv"
+pid_file = "$G/agensio.pid"
+state_dir = "$G/state"
+[log]
+access = "$G/logs/access.log"
+error = "$G/logs/error.log"
+[control]
+socket = "$G/run/control.sock"
+audit = "$G/logs/audit.log"
+sites_root = "$G/www"
+[[site]]
+server_name = ["*"]
+listen = ["127.0.0.1:8184"]
+root = "$G/default"
+CFG
+"$BIN" -c "$G/agensio.toml" > "$G/server.out" 2>&1 & SRV=$!; for _ in $(seq 1 50); do [ -S "$G/run/control.sock" ] && break; sleep 0.1; done; sleep 0.2
+"$BIN" approver-add suite -c "$G/agensio.toml" > /dev/null
+export GATED_REPLY=$G/reply; source tests/approve-lib.sh; gated_setup "$BIN" "$G/agensio.toml" "$G/run/control.sock"
+sure() { python3 -c 'import json,sys; b=json.loads(sys.argv[1]); b.update(confirm=True, reason="t"); print(json.dumps(b))' "$1"; }
+set_up() { local got; got=$(cpost "/v1/$1" "$(sure "$2")"); case $got in 2*) ;; *) check "the setup of $1" 2xx "$got $(head -c 300 "$G/reply")";; esac; }
+sums() { cat "$G"/sites.d/* | sha256sum; }
+asked() {  # WHAT EXPECTED PATH BODY: 202 also says whether a file changed
+  local was got; was=$(sums)
+  got=$(curl -sS -o "$G/out" -w '%{http_code}' --unix-socket "$G/run/control.sock" -X POST -d "$(sure "$4")" "http://control/v1/$3")
+  [ "$got" = 202 ] && [ "$was" != "$(sums)" ] && got="202 and the file changed"
+  check "$1" "$2" "$got"
+  [ "$2" = 202 ] && [ "$3" = "$P" ] && [ "$got" = 200 ] && set_up "$P" "$(rules "$A" "$W")"  # it ran all the same: the next one asks of the same site
+}
+P=sites/p.example.com; L='"https":"none","listen_plain":"127.0.0.1:8184"'
+A='{"path":"/admin","allow":["203.0.113.7"]}'; W='{"path":"/team"}'
+rules() { printf '{"rules":{"refuse":["/private/"],"restricted":[%s],"auth":[%s]}}' "$1" "$2"; }
+set_up sites '{"domain":"p.example.com","app":"proxy","no_user":true,"upstream":"http://127.0.0.1:9",'$L'}'
+set_up $P/auth-users '{"user":"anna","generate":true}'
+set_up $P "$(rules "$A" "$W")"
+set_up sites '{"domain":"w.example.com","app":"php","root":"'$G'/www/w/web","user":"ctlweb1",'$L'}'
+asked "waits: the address rule on /admin made that page alone, what is below it open" 202 $P "$(rules '{"path":"/admin","match":"exact","allow":["203.0.113.7"]}' "$W")"
+asked "waits: a new address rule that opens /admin/x to everybody" 202 $P "$(rules "$A"',{"path":"/admin/x","allow":["any"]}' "$W")"
+asked "waits: the password rule on /team made that page alone" 202 $P "$(rules "$A" '{"path":"/team","match":"exact"}')"
+asked "waits: a new password rule that lets half the internet into /team/x" 202 $P "$(rules "$A" "$W"',{"path":"/team/x","skip_for":["0.0.0.0/1"]}')"
+asked "waits: the password of /team over plain HTTP" 202 $P "$(rules "$A" '{"path":"/team","plain_http":true}')"
+asked "waits: a site's account changed" 202 sites/w.example.com '{"user":"ctlweb2"}'
+asked "waits: a PHP site's requests sent to a PHP service on another machine" 202 sites/w.example.com '{"php_socket":"203.0.113.5:9000","no_user":true}'
+asked "waits: a new site that names its application's address" 202 sites '{"domain":"q.example.com","app":"proxy","no_user":true,"upstream":"http://127.0.0.1:9",'$L'}'
+asked "waits: %2F in an address, which the site refused" 202 $P '{"encoded_slashes":"allow"}'
+asked "runs at once: an address rule that narrows what a rule leaves open" 200 $P "$(rules "$A"',{"path":"/admin/y","allow":["203.0.113.8"],"mode":"enforce"}' "$W" | sed 's/203.0.113.8/203.0.113.7/')"
+asked "runs at once: a path refused and a new protected path" 200 $P '{"rules":{"refuse":["/private/","/more/"],"restricted":['$A',{"path":"/ops","allow":["203.0.113.7"]}],"auth":['$W',{"path":"/office"}]}}'
+asked "runs at once: a name of the site's own domain and a redirect to it" 200 $P '{"aliases":["www.p.example.com"],"canonical":"p.example.com"}'
+asked "waits: another domain's name on a site that redirects" 202 $P '{"aliases":["www.p.example.com","other.example.org"]}'
+asked "waits: the same as a text, not a list" 202 $P '{"aliases":"other.example.org"}'
+asked "refused: a value of the wrong kind, which was taken for an empty one" 400 sites/w.example.com '{"php_version":8.4}'
+# What a person approved is what runs: a protection added after the question was asked is not taken away with the answer.
+asked "waits: the rule on /office taken away" 202 $P '{"rules":{"refuse":["/private/","/more/"],"restricted":['$A',{"path":"/ops","allow":["203.0.113.7"]}],"auth":['$W']}}'
+ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$G/out" 2>/dev/null)
+set_up $P '{"rules":{"refuse":["/private/","/more/","/later/"],"restricted":['$A',{"path":"/ops","allow":["203.0.113.7"]}],"auth":['$W',{"path":"/office"}]}}'
+WAS=$(sums); python3 tests/approve-code.py "$G/run/control.sock" "$G/agensio.toml" "$BIN" "$ID" > "$G/late" 2>&1
+check "the site gained a refused path before the person answered: the approved change is refused, nothing of it done, and the answer says why" "409 same yes" \
+  "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["results"][0]["status"])' "$G/late" 2>/dev/null) $([ "$WAS" = "$(sums)" ] && echo same) $(grep '/later/' "$G/late" > /dev/null && echo yes)"
+asked "runs at once: the site deleted, its files left" 200 $P/delete '{}'
+asked "waits: the site made again, without its rules" 202 sites '{"domain":"p.example.com","app":"proxy","no_user":true,"upstream":"http://127.0.0.1:9",'$L'}'
+stop
 echo "control: $pass passed, $fail failed"
 [ $fail = 0 ]

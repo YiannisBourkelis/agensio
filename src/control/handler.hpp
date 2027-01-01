@@ -7,6 +7,7 @@
 #include <ctime>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <memory>
 #include <string>
@@ -188,10 +189,10 @@ private:
     bool require(Stream& s, Role needed, std::string_view command);
     bool mutate(Stream& s, WorkerState& ws, std::string_view path, std::function<void()>& done);
     // True when the reply comes later (the reload switches PHP pools off the workers), after which `done` runs.
-    bool site_create(Stream& s, const json::Value& body, std::string_view reason, std::function<void()> done);
+    bool site_create(Stream& s, WorkerState& ws, const json::Value& body, std::string_view reason, std::function<void()> done);
     // True when the reply comes later, after which `finish` runs (an application asked first, 4.5);
     // `probed` when it was asked already.
-    bool site_update(Stream& s, std::string_view name, const json::Value& body, std::string_view reason, std::function<void()> finish,
+    bool site_update(Stream& s, WorkerState& ws, std::string_view name, const json::Value& body, std::string_view reason, std::function<void()> finish,
                      bool probed = false);
     bool site_toggle(Stream& s, std::string_view name, std::string_view action, std::string_view reason, std::function<void()> done);
     void site_install(Stream& s, std::string_view name, const json::Value& body, std::string_view reason, std::function<void()> done);
@@ -239,6 +240,11 @@ private:
     // answered 202; GET /v1/approvals[/ID] shows them (admin); POST /v1/approvals {code, ids} checks
     // the code (the helper's approval_check, else the server's own approvers) and runs each approved
     // change through mutate, in the order queued; POST /v1/approvals/ID/reject drops one.
+    // The gate, given why the change waits: nothing when it goes on, else what mutate returns, the answer given. A dry run
+    // goes on and says it would wait. So does the change being approved, while what it does is what was approved: a site
+    // changed meanwhile, whose newer protection it would take away, refuses it.
+    std::optional<bool> gate(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body, std::vector<std::string> why,
+                             std::function<void()>& done);
     // True when the answer comes later (a task's dry run checks the change before it is stored).
     bool queue_for_approval(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body, std::string_view reason,
                             std::vector<std::string> why, std::function<void()>& done);

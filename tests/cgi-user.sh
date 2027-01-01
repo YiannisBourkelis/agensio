@@ -253,9 +253,10 @@ check "one in a folder that root alone can change names any account" "person per
 rm "$R/zoe.example.com.toml"; reload
 
 # ---- a managed site: its CGI location is root's to write, its account the control plane's to give
-change() {  # change COMMAND...: a change waits for a reload that is still under way, as the answer asks
+source tests/approve-lib.sh; gated_setup "$BIN" "$T/etc/agensio.toml" "$T/run/c/control.sock"
+change() {  # change COMMAND...: a change waits for a reload that is still under way, as the answer asks, and a site's account for a person's code
   for _ in $(seq 1 60); do
-    "$BIN" ctl --socket "$T/run/c/control.sock" "$@" --yes --reason test > "$T/m.out" 2>&1
+    gated "$BIN" ctl --socket "$T/run/c/control.sock" "$@" --yes --reason test > "$T/m.out" 2>&1
     grep -F 'try again in a moment' "$T/m.out" > /dev/null || return 0; sleep 0.1
   done
 }

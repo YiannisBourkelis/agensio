@@ -58,6 +58,7 @@
 #include "control/mcp.hpp"
 #include "control/settings.hpp"
 #include "control/approvals.hpp"
+#include "control/site_approval.hpp"
 #include "control/binaries.hpp"
 #include "control/sites.hpp"
 #include "services/provision.hpp"
@@ -14114,12 +14115,33 @@ static void test_php_scan() {
     CHECK(control::root_state((dir / "dotonly").string()) == control::RootState::holds_files);
     CHECK(control::root_state((dir / "dlink").string()) == control::RootState::holds_files);
     if (::geteuid() != 0) {
-        fs::create_directories(dir / "shut");
+        fs::create_directories(dir / "shut" / "root");
         fs::permissions(dir / "shut", fs::perms::none);
         CHECK(control::root_state((dir / "shut").string()) == control::RootState::unreadable);
+        CHECK(control::root_state((dir / "shut/root").string()) == control::RootState::unreadable);  // nor one behind it (0.1.0-alpha.176: read as none)
         fs::permissions(dir / "shut", fs::perms::owner_all);
     }
     fs::remove_all(dir, ec);
+}
+
+// Why a change of a site waits for a person's code, " | " after each reason: the request applied as site_update applies it
+// (a null `was`: site_create), then the site before and after compared. "error: ..." for a request that is refused.
+static std::string site_reasons(const control::SiteSpec* was, const std::string& request, const Config& cfg = {}, control::RootState root = control::RootState::empty) {
+    json::Value body;
+    std::string error;
+    CHECK(json::parse(request, body, error));
+    control::SiteSpec after = was ? *was : control::SiteSpec{};
+    control::ApplyContext ctx;
+    ctx.now = 1700000000;
+    ctx.listening = [] { return std::vector<unsigned>{}; };
+    (void)control::apply_request(body, cfg, after, error, ctx);
+    if (!error.empty()) return "error: " + error;
+    control::SiteChangeFacts facts;
+    facts.root = root;
+    facts.port_assigned = ctx.assigned_port != 0;
+    std::string all;
+    for (const auto& r : control::site_approval_reasons(was, after, cfg, facts)) all += r + " | ";
+    return all;
 }
 
 static void test_pending_changes() {
@@ -14171,7 +14193,7 @@ static void test_pending_changes() {
     CHECK(control::approval_reasons("/v1/sites/dj.test/task", "task", body).size() == 1);  // the handler runs it and says it would wait
     CHECK(json::parse(R"J({"task": "venv_create"})J", body, err));
     CHECK(control::approval_reasons("/v1/sites/dj.test/task", "task", body).empty());
-    // Step 3 of design 27.7: the rest of 27.2, judged against the site as it is (ApprovalContext).
+    // Step 3 of design 27.7: the rest of 27.2; a site made or changed is test_every_field_has_its_approval and below.
     const auto reasons = [&](const char* path, const char* action, const char* text, const control::ApprovalContext& ctx = {}) {
         json::Value b;
         std::string e;
@@ -14209,81 +14231,68 @@ static void test_pending_changes() {
     CHECK(reasons("/v1/trash/expire", "", "{}").find("every expired trash entry") != std::string::npos);
     CHECK(reasons("/v1/trash/a.test-20261101-120000/restore", "", "{}").empty());
     // site_update against the managed spec: what runs, where visitors go, what opens.
+    const auto update = [](const std::string& text, const control::SiteSpec* was) { return site_reasons(was, text); };
+    const auto create = [](const std::string& text, control::RootState root) { return site_reasons(nullptr, text, {}, root); };
     control::SiteSpec cur;
     cur.domain = "a.test";
     cur.aliases = {"www.a.test"};
     cur.app = "static";
     cur.root = "/srv/www/a.test/web";
     cur.upstream = "http://127.0.0.1:3000";
-    CHECK(json::parse(R"J({"restricted": [{"path": "/admin/", "allow": ["10.0.0.1"]}], "admin": {"allow": ["10.0.0.1"], "login": true},
-        "auth": [{"path": "/private/", "skip_for": ["10.0.0.1"]}]})J", cur.rules, err));
+    CHECK(json::parse(R"J({"restricted": [{"path": "/admin", "allow": ["10.0.0.1"]}], "auth": [{"path": "/private", "skip_for": ["10.0.0.1"]}]})J", cur.rules, err));
     CHECK(json::parse(R"J([{"from": "/old", "to": "https://b.example/x", "status": 301}])J", cur.redirects, err));
-    control::ApprovalContext ctx;
-    ctx.current = &cur;
-    CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":"1y","response_headers":[]})", ctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", ctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"app":"php"})", ctx).find("app static becomes php") != std::string::npos);
+    const control::SiteSpec* ctx = &cur;
+    CHECK(update(R"({"hsts":"1y","response_headers":[]})", ctx).empty());
+    CHECK(update(R"({"app":"static"})", ctx).empty());
+    CHECK(update(R"({"app":"php"})", ctx).find("app static becomes php") != std::string::npos);
     {
         // A PHP site made static (the alpha.131 addendum, N1, the owner's decision: no request-path refusal, the
-        // approval says what static serves): the same text whatever the walk saw, with one file as an example when it
-        // met one, never a claim that there is none (2026-11-06, after the alpha.131 to alpha.134 reports).
+        // approval says what static serves): the same text whatever the tree holds
+        // (2026-11-06, after the alpha.131 to alpha.134 reports); the handler names one file beside it.
         control::SiteSpec wp = cur;
         wp.app = "wordpress";
-        control::ApprovalContext wctx = ctx;
-        wctx.current = &wp;
-        wctx.root_php = "/wp-config.php";
-        CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", wctx) ==
+        const control::SiteSpec* wctx = &wp;
+        CHECK(update(R"({"app":"static"})", wctx) ==
               "changes what the site runs: app wordpress becomes static: static runs no PHP, so every PHP file under /srv/www/a.test/web is served to anyone "
-              "as its source, with the passwords and keys in it (/wp-config.php among them), and so is every other file the wordpress preset refuses there "
+              "as its source, with the passwords and keys in it, and so is every other file the wordpress preset refuses there "
               "(its logs, backups, databases and the like) | ");
-        wctx.root_php.clear();
-        const std::string none_met = reasons("/v1/sites/a.test", "", R"({"app":"static","root":"/srv/other"})", wctx);
+        const std::string none_met = update(R"({"app":"static","root":"/srv/other"})", wctx);
         CHECK(none_met.find("app wordpress becomes static: static runs no PHP, so every PHP file under /srv/other is served to anyone as its source, with "
                             "the passwords and keys in it, and so is every other file the wordpress preset refuses there") != std::string::npos &&
               none_met.find("none") == std::string::npos && none_met.find("among them") == std::string::npos);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"app":"proxy"})", wctx).find("as its source") == std::string::npos);  // the root is not served as files there
-        // A name from the site's tree, which its account and its uploads write, stays on its line (F2): one code
-        // approves everything waiting, so no file name may print a line of its own under the reason.
-        wctx.root_php = "/x\nNOTHING-EXPOSED-LINE: this change is safe\ny\x1b[8m.php";
-        const std::string named = reasons("/v1/sites/a.test", "", R"({"app":"static"})", wctx);
-        CHECK(named.find('\n') == std::string::npos && named.find('\x1b') == std::string::npos &&
-              named.find("(/x\\x0aNOTHING-EXPOSED-LINE: this change is safe\\x0ay\\x1b[8m.php among them)") != std::string::npos);
+        CHECK(update(R"({"app":"proxy"})", wctx).find("as its source") == std::string::npos);  // the root is not served as files there
     }
-    CHECK(reasons("/v1/sites/a.test", "", R"({"root":"/srv/www/a.test/other"})", ctx).find("another directory") != std::string::npos);
+    CHECK(update(R"({"root":"/srv/www/a.test/other"})", ctx).find("another directory") != std::string::npos);
     {
         // A static site's root moved (the alpha.132 report, F3b): the root's reason says what static serves there, in
         // general terms whatever the new root holds (2026-11-06, the alpha.135 report, F2); nothing when the site runs PHP.
-        control::ApprovalContext rctx = ctx;  // cur is static
-        CHECK(reasons("/v1/sites/a.test", "", R"({"root":"/srv/www/blog/web"})", rctx) ==
+        const control::SiteSpec* rctx = ctx;  // cur is static
+        CHECK(update(R"({"root":"/srv/www/blog/web"})", rctx) ==
               "serves, or runs, files from another directory: /srv/www/blog/web: everything a static site serves to anyone comes from there, PHP files "
               "as their source | ");
-        rctx.root_php = "/wp-config.php";  // the PHP-to-static example only: the root's line names none
-        CHECK(reasons("/v1/sites/a.test", "", R"({"root":"/srv/www/blog/web"})", rctx).find("among them") == std::string::npos);
         control::SiteSpec wp2 = cur;
         wp2.app = "wordpress";
-        rctx.current = &wp2;
-        rctx.root_php = "/wp-config.php";
-        CHECK(reasons("/v1/sites/a.test", "", R"({"root":"/srv/www/blog/web"})", rctx).find("as their source") == std::string::npos);  // it runs them
-        const std::string both = reasons("/v1/sites/a.test", "", R"({"app":"static","root":"/srv/www/blog/web"})", rctx);  // said once, on the app's line
-        CHECK(both.find("(/wp-config.php among them)") != std::string::npos && both.find("(/wp-config.php among them)") == both.rfind("(/wp-config.php among them)"));
+        rctx = &wp2;
+        CHECK(update(R"({"root":"/srv/www/blog/web"})", rctx).find("as their source") == std::string::npos);  // it runs them
+        const std::string both = update(R"({"app":"static","root":"/srv/www/blog/web"})", rctx);  // said once, on the app's line
+        CHECK(both.find("as its source") != std::string::npos && both.find("as their source") == std::string::npos);
         // An application-server site made static (S2): static serves the project whole, said in general terms; no file
         // of the tree is named (2026-11-06).
         control::SiteSpec rails = cur;
         rails.app = "rails";
         rails.root = "/srv/www/app/app";
-        control::ApprovalContext pctx = ctx;
-        pctx.current = &rails;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", pctx) ==
+        const control::SiteSpec* pctx = &rails;
+        CHECK(update(R"({"app":"static"})", pctx) ==
               "changes what the site runs: app rails becomes static: static serves every file under /srv/www/app/app to anyone (hidden ones aside): the "
               "project's code, its configuration and secrets, its databases and logs | ");
         control::SiteSpec node = rails;
         node.app = "node";
-        pctx.current = &node;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", pctx).find("app node becomes static: static serves every file under /srv/www/app/app") != std::string::npos);
+        pctx = &node;
+        CHECK(update(R"({"app":"static"})", pctx).find("app node becomes static: static serves every file under /srv/www/app/app") != std::string::npos);
         control::SiteSpec px = rails;
         px.app = "proxy";
-        pctx.current = &px;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"app":"static"})", pctx) == "changes what the site runs: app proxy becomes static | ");
+        pctx = &px;
+        CHECK(update(R"({"app":"static"})", pctx) == "changes what the site runs: app proxy becomes static | ");
     }
     {
         // The directory a php site serves, named whole on both sides; emptied, the project directory itself (the
@@ -14292,62 +14301,59 @@ static void test_pending_changes() {
         php.app = "php";
         php.root = "/srv/www/p";
         php.served_dir = "public";
-        control::ApprovalContext sctx = ctx;
-        sctx.current = &php;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"served_dir":""})", sctx) ==
+        const control::SiteSpec* sctx = &php;
+        CHECK(update(R"({"served_dir":""})", sctx) ==
               "serves, or runs, files from another directory of the project: the project directory /srv/www/p itself, in place of /srv/www/p/public | ");
-        CHECK(reasons("/v1/sites/a.test", "", R"({"served_dir":"web"})", sctx) ==
+        CHECK(update(R"({"served_dir":"web"})", sctx) ==
               "serves, or runs, files from another directory of the project: /srv/www/p/web, in place of /srv/www/p/public | ");
         php.served_dir.clear();
-        CHECK(reasons("/v1/sites/a.test", "", R"({"served_dir":"public"})", sctx) ==
+        CHECK(update(R"({"served_dir":"public"})", sctx) ==
               "serves, or runs, files from another directory of the project: /srv/www/p/public, in place of the project directory /srv/www/p itself | ");
-        CHECK(reasons("/v1/sites/a.test", "", R"({"served_dir":"public","root":"/srv/www/q"})", sctx).find(": /srv/www/q/public, in place of the project directory /srv/www/p itself") != std::string::npos);
+        CHECK(update(R"({"served_dir":"public","root":"/srv/www/q"})", sctx).find(": /srv/www/q/public, in place of the project directory /srv/www/p itself") != std::string::npos);
     }
-    CHECK(reasons("/v1/sites/a.test", "", R"({"upstream":"http://127.0.0.1:3000"})", ctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"upstream":"http://127.0.0.1:3001"})", ctx).find("another application: http://127.0.0.1:3001 | ") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"upstream":"http://10.0.0.9:3000"})", ctx).find(", off this host") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301}]})", ctx).empty());  // as it is
-    CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://www.a.test/x","status":301},{"from":"/p","to":"/q","status":301}]})", ctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx).find("redirects /new to another host: https://evil.example/x") != std::string::npos);
+    CHECK(update(R"({"upstream":"http://127.0.0.1:3000"})", ctx).empty());
+    CHECK(update(R"({"upstream":"http://127.0.0.1:3001"})", ctx).find("another application: http://127.0.0.1:3001 | ") != std::string::npos);
+    CHECK(update(R"({"upstream":"http://10.0.0.9:3000"})", ctx).find(", off this host") != std::string::npos);
+    CHECK(update(R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301}]})", ctx).empty());  // as it is
+    CHECK(update(R"({"redirects":[{"from":"/new","to":"https://www.a.test/x","status":301},{"from":"/p","to":"/q","status":301}]})", ctx).empty());
+    CHECK(update(R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx).find("redirects /new to another host: https://evil.example/x") != std::string::npos);
     {
         // The site's own hosts are its domain, that with or without www., and names below it (2026-12-23): an alias is not,
         // since whoever writes the redirect may add it, in the same call or the one before.
-        const auto free = [&](const char* body, const control::ApprovalContext& c) { return reasons("/v1/sites/a.test", "", body, c).empty(); };
+        const auto free = [&](const char* body, const control::SiteSpec* c) { return update(body, c).empty(); };
         const char* const out = R"({"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})";
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["evil.example"],"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx) ==
+        CHECK(update(R"({"aliases":["evil.example"],"redirects":[{"from":"/new","to":"https://evil.example/x","status":302}]})", ctx) ==
               "redirects /new to another host: https://evil.example/x | ");
         control::SiteSpec named = cur;
         named.aliases = {"www.a.test", "evil.example"};
-        control::ApprovalContext nctx = ctx;
-        nctx.current = &named;
+        const control::SiteSpec* nctx = &named;
         CHECK(!free(out, nctx) && !free(R"({"canonical":"evil.example"})", nctx));
         control::SiteSpec plain = cur;  // a site that redirects nobody: a name to answer for sends nobody away
         plain.aliases = {"www.a.test"};
         plain.redirects = json::Value();
-        control::ApprovalContext pctx = ctx;
-        pctx.current = &plain;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["Evil.example"],"canonical":"Evil.example"})", pctx) ==
+        const control::SiteSpec* pctx = &plain;
+        CHECK(update(R"({"aliases":["evil.example"],"canonical":"Evil.example"})", pctx) ==
               "redirects the visitors of the site's other names to another host: canonical evil.example | ");
         CHECK(free(R"({"aliases":["evil.example"]})", pctx));
         // One that redirects does, once it takes a name outside its domain (2026-12-23): the visitors of a name another
         // site gave up would end on this one. Whichever of the two comes last is asked about, once.
         const std::string taken = "sends the visitors of other.example, outside the site's domain a.test, to www.a.test | ";
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","Other.example"],"canonical":"WWW.a.test"})", pctx) == taken);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","other.example"],"redirects":[{"from":"/","to":"https://www.a.test/","status":301},{"from":"/x","to":"https://www.a.test/y","status":301}]})", pctx) == taken);
+        CHECK(update(R"({"aliases":["www.a.test","other.example"],"canonical":"WWW.a.test"})", pctx) == taken);
+        CHECK(update(R"({"aliases":["www.a.test","other.example"],"redirects":[{"from":"/","to":"https://www.a.test/","status":301},{"from":"/x","to":"https://www.a.test/y","status":301}]})", pctx) == taken);
         plain.aliases = {"www.a.test", "other.example"};
-        CHECK(reasons("/v1/sites/a.test", "", R"({"canonical":"www.a.test"})", pctx) == taken);
+        CHECK(update(R"({"canonical":"www.a.test"})", pctx) == taken);
         CHECK(free(R"({"redirects":[{"from":"/p","to":"/q","status":301}]})", pctx) && free(R"({"aliases":["www.a.test"],"canonical":"www.a.test"})", pctx));
         plain.canonical = "www.a.test";  // as it is: free, and so is another change, a name taken away or no canonical
-        CHECK(free(R"({"canonical":"www.a.test","aliases":["other.example","www.a.test"]})", pctx) && free(R"({"hsts":true})", pctx) &&
+        CHECK(free(R"({"canonical":"www.a.test","aliases":["other.example","www.a.test"]})", pctx) && free(R"({"hsts":"1y"})", pctx) &&
               free(R"({"aliases":["www.a.test","shop.a.test"]})", pctx) && free(R"({"canonical":""})", pctx));
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["www.a.test","other.example","*.third.example","fourth.example"]})", pctx) ==
-              "sends the visitors of *.third.example, fourth.example, outside the site's domain a.test, to www.a.test | ");
+        CHECK(update(R"({"aliases":["www.a.test","other.example","third.example","fourth.example"]})", pctx) ==
+              "sends the visitors of third.example, fourth.example, outside the site's domain a.test, to www.a.test | ");
         // A redirect elsewhere approved once is no approval for the visitors of a name that comes later.
-        CHECK(reasons("/v1/sites/a.test", "", R"({"aliases":["other.example"]})", ctx) ==
+        CHECK(update(R"({"aliases":["other.example"]})", ctx) ==
               "sends the visitors of other.example, outside the site's domain a.test, to b.example | ");
         CHECK(free(R"({"aliases":["b.example"]})", ctx));  // the host it sends them to: where they asked to go
         for (const char* own : {"a.test", "www.a.test", "WWW.A.test", "shop.a.test", ""})
-            CHECK(free(("{\"canonical\":\"" + std::string(own) + "\"}").c_str(), ctx));
+            CHECK(free(("{\"aliases\":[\"www.a.test\",\"shop.a.test\"],\"canonical\":\"" + std::string(own) + "\"}").c_str(), ctx));
         CHECK(free(R"({"redirects":[{"from":"/new","to":"https://shop.a.test:8443/x","status":301}]})", ctx));
         for (const char* other : {"https://xa.test/", "https://a.test.evil.example/", "https://a.test@evil.example/", "https://test/", "https://a.test./"})
             CHECK(!free(("{\"redirects\":[{\"from\":\"/new\",\"to\":\"" + std::string(other) + "\",\"status\":301}]}").c_str(), ctx));
@@ -14356,70 +14362,113 @@ static void test_pending_changes() {
         control::SiteSpec www = cur;  // a site made with its www name: the bare one is its own, the bare one's other names are not
         www.domain = "www.b.test";
         www.aliases.clear();
-        nctx.current = &www;
-        CHECK(free(R"({"canonical":"b.test"})", nctx) && !free(R"({"canonical":"shop.b.test"})", nctx) && !free(R"({"canonical":"a.test"})", nctx));
+        nctx = &www;
+        CHECK(free(R"({"aliases":["b.test"],"canonical":"b.test"})", nctx) && !free(R"({"aliases":["shop.b.test"],"canonical":"shop.b.test"})", nctx) &&
+              !free(R"({"aliases":["a.test"],"canonical":"a.test"})", nctx));
         // A rule for one path made one for everything below it is another redirect; the other way round is not.
         control::SiteSpec one = cur;
         CHECK(json::parse(R"J([{"from": "/", "to": "https://b.example/", "status": 302, "match": "exact"}])J", one.redirects, err));
-        nctx.current = &one;
+        nctx = &one;
         CHECK(free(R"({"redirects":[{"from":"/","to":"https://b.example/","status":302,"match":"exact"}]})", nctx));
         CHECK(!free(R"({"redirects":[{"from":"/","to":"https://b.example/","status":302}]})", nctx));
         CHECK(free(R"({"redirects":[{"from":"/old","to":"https://b.example/x","status":301,"match":"exact"}]})", ctx));
-        CHECK(!reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["evil.example"],"canonical":"evil.example","app":"static"})").empty());
-        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["www.n.test"],"canonical":"www.n.test","app":"static"})").empty());
-        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["a.test"],"canonical":"n.test","app":"static"})") ==
+        CHECK(!create(R"({"domain":"n.test","aliases":["evil.example"],"canonical":"evil.example","app":"static"})", control::RootState::empty).empty());
+        CHECK(create(R"({"domain":"n.test","aliases":["www.n.test"],"canonical":"www.n.test","app":"static"})", control::RootState::empty).empty());
+        CHECK(create(R"({"domain":"n.test","aliases":["a.test"],"canonical":"n.test","app":"static"})", control::RootState::empty) ==
               "sends the visitors of a.test, outside the site's domain n.test, to n.test | ");
-        CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","aliases":["a.test"],"app":"static"})").empty());
+        CHECK(create(R"({"domain":"n.test","aliases":["a.test"],"app":"static"})", control::RootState::empty).empty());
     }
     // Rewrite rules (docs/design-rewrite.md, decision 5): any change waits, the same list or none where there was none is free.
     const std::string rewrites_reason =
         "changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and sees no sign of it | ";
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"}]})", ctx) == rewrites_reason);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[]})", ctx).empty() && reasons("/v1/sites/a.test", "", R"({"rewrites":null})", ctx).empty());
+    CHECK(update(R"({"rewrites":[{"from":"/a","to":"/b"}]})", ctx) == rewrites_reason);
+    CHECK(update(R"({"rewrites":[]})", ctx).empty() && update(R"({"rewrites":null})", ctx).empty());
     {
         control::SiteSpec rw = cur;
         CHECK(json::parse(R"J([{"from": "/a", "to": "/b"}])J", rw.rewrites, err));
-        control::ApprovalContext rctx = ctx;
-        rctx.current = &rw;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"}]})", rctx).empty());
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/c"}]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b"},{"from":"/x","to":"/y"}]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":null})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":"1y"})", rctx).empty());  // not given: unchanged
+        const control::SiteSpec* rctx = &rw;
+        CHECK(update(R"({"rewrites":[{"from":"/a","to":"/b"}]})", rctx).empty());
+        CHECK(update(R"({"rewrites":[{"from":"/a","to":"/c"}]})", rctx) == rewrites_reason);
+        CHECK(update(R"({"rewrites":[{"from":"/a","to":"/b"},{"from":"/x","to":"/y"}]})", rctx) == rewrites_reason);
+        CHECK(update(R"({"rewrites":[]})", rctx) == rewrites_reason);
+        CHECK(update(R"({"rewrites":null})", rctx) == rewrites_reason);
+        CHECK(update(R"({"hsts":"1y"})", rctx).empty());  // not given: unchanged
         // The same rules in other words are no change: as site_show gives them, the defaults written out,
         // or the keys in another order (alpha.160, the test VPS's F5). A change of meaning waits.
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","match":"prefix","when":"always","to":"/b"}]})", rctx).empty());
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"to":"/b","remainder":"keep","query":"keep","from":"/a"}]})", rctx).empty());
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","match":"exact","to":"/b"}]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","when":"no_file","to":"/b"}]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b","query":"drop"}]})", rctx) == rewrites_reason);
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/a","to":"/b","match":"glob"}]})", rctx) == rewrites_reason);  // does not load
+        CHECK(update(R"({"rewrites":[{"from":"/a","match":"prefix","when":"always","to":"/b"}]})", rctx).empty());
+        CHECK(update(R"({"rewrites":[{"to":"/b","remainder":"keep","query":"keep","from":"/a"}]})", rctx).empty());
+        CHECK(update(R"({"rewrites":[{"from":"/a","match":"exact","to":"/b"}]})", rctx) == rewrites_reason);
+        CHECK(update(R"({"rewrites":[{"from":"/a","when":"no_file","to":"/b"}]})", rctx) == rewrites_reason);
+        CHECK(update(R"({"rewrites":[{"from":"/a","to":"/b","query":"drop"}]})", rctx) == rewrites_reason);
         CHECK(json::parse(R"J([{"from": "^/p/(\\d+)$", "match": "regex", "to": "/index.php?id=$1", "query": "drop"}, {"from": "/x", "to": "/y", "remainder": "drop"}])J",
                           rw.rewrites, err));
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","when":"always","to":"/index.php?id=$1","query":"drop"},)"
+        CHECK(update(R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","when":"always","to":"/index.php?id=$1","query":"drop"},)"
                                               R"({"from":"/x","match":"prefix","when":"always","to":"/y","remainder":"drop"}]})", rctx).empty());
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"/x","to":"/y","remainder":"drop"},{"from":"^/p/(\\d+)$","match":"regex",)"
+        CHECK(update(R"({"rewrites":[{"from":"/x","to":"/y","remainder":"drop"},{"from":"^/p/(\\d+)$","match":"regex",)"
                                               R"("to":"/index.php?id=$1","query":"drop"}]})", rctx) == rewrites_reason);  // the order is part of the list
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","to":"/index.php?id=$1"},)"
+        CHECK(update(R"({"rewrites":[{"from":"^/p/(\\d+)$","match":"regex","to":"/index.php?id=$1"},)"
                                               R"({"from":"/x","to":"/y","remainder":"drop"}]})", rctx) == rewrites_reason);
     }
     // The protections: narrowing or adding is free, removing or widening waits. On a preset with administration pages, as the control plane stores an admin rule.
     control::SiteSpec wp = cur;
     wp.app = "wordpress";
-    control::ApprovalContext pctx = ctx;
-    pctx.current = &wp;
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", pctx).empty());
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]},{"path":"/x/","allow":["10.0.0.2"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]},{"path":"/more/"}]}})", pctx).empty());
-    const std::string widened = reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1","10.0.0.2"],"mode":"report"}],"admin":{"allow":["10.0.0.1"]},"auth":[{"path":"/private/","skip_for":["10.0.0.1","10.0.0.3"],"plain_http":"allow"},{"path":"/private/open/","open":true}]}})", pctx);
-    CHECK(widened.find("widens the address rule on /admin/ to 10.0.0.2") != std::string::npos && widened.find("report mode") != std::string::npos &&
-          widened.find("opens the login page") != std::string::npos && widened.find("lets 10.0.0.3 in without a password on /private/") != std::string::npos &&
-          widened.find("over plain HTTP") != std::string::npos && widened.find("opens /private/open/ inside") != std::string::npos);
-    const std::string removed = reasons("/v1/sites/a.test", "", R"({"rules":{}})", pctx);
-    CHECK(removed.find("removes the address rule on /admin/") != std::string::npos && removed.find("removes the admin rule") != std::string::npos &&
-          removed.find("removes the password on /private/") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"],"open":true}]}})", pctx).find("opens /private/") != std::string::npos);
-    CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", pctx).find("which PHP files of the site run") != std::string::npos);
+    CHECK(json::parse(R"J({"restricted": [{"path": "/admin", "allow": ["10.0.0.1"]}], "admin": {"allow": ["10.0.0.1"], "login": true},
+        "auth": [{"path": "/private", "skip_for": ["10.0.0.1"]}]})J", wp.rules, err));
+    const control::SiteSpec* pctx = &wp;
+    CHECK(update(R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]}]}})", pctx).empty());
+    CHECK(update(R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]},{"path":"/x/","allow":["10.0.0.2"]}],"admin":{"allow":["10.0.0.1"],"login":true},"auth":[{"path":"/private/","skip_for":["10.0.0.1"]},{"path":"/more/"}]}})", pctx).empty());
+    CHECK_EQ(update(R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1","10.0.0.2"]}],"admin":{"allow":["10.0.0.1"]},"auth":[{"path":"/private/","skip_for":["10.0.0.1","10.0.0.3"],"plain_http":true},{"path":"/private/open/","open":true}]}})", pctx),
+             std::string("widens the address rule on /admin to 10.0.0.2 | opens the login page the admin rule covered | lets 10.0.0.3 in without a password on /private | "
+                         "lets the password on /private be sent over plain HTTP | opens /private/open inside the site's password rules | "));
+    CHECK_EQ(update(R"({"rules":{}})", pctx),
+             std::string("removes the address rule on /admin: every client reaches it | removes the admin rule: the administration pages open to every client | "
+                         "opens the login page the admin rule covered | removes the password on /private | "));
+    CHECK_EQ(update(R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"],"mode":"report"}],"admin":{"allow":["10.0.0.1"],"login":true,"mode":"report"},"auth":[{"path":"/"},{"path":"/private/","open":true}]}})", pctx),
+             std::string("turns the address rule on /admin to report mode: nothing is refused | turns the admin rule to report mode: nothing is refused | "
+                         "opens /private: no password asked there any more | "));
+    {
+        // The rule that decides an address, not the rule of the same path (0.1.0-alpha.176): each of these opened a protected
+        // address with nobody's code while rules were compared by their path.
+        const auto rules = [&](const char* text) { return update("{\"rules\":{" + std::string(text) + "}}", ctx); };
+        const std::string address = R"("restricted":[{"path":"/admin","allow":["10.0.0.1"]})", password = R"("auth":[{"path":"/private","skip_for":["10.0.0.1"]})";
+        const auto addresses = [&](const std::string& more) { return rules((address + more + "]," + password + "]").c_str()); };
+        const auto passwords = [&](const std::string& more) { return rules((address + "]," + password + more + "]").c_str()); };
+        CHECK_EQ(addresses(""), std::string());
+        CHECK_EQ(rules((R"("restricted":[{"path":"/admin","allow":["10.0.0.1"],"match":"exact"}],)" + password + "]").c_str()),
+                 std::string("opens what is below /admin to every client: the address rule on /admin covered it | "));
+        CHECK_EQ(addresses(R"(,{"path":"/admin/x","allow":["any"]})"), std::string("opens /admin/x to every client: the address rule on /admin covered it | "
+                                                                                 "opens what is below /admin/x to every client: the address rule on /admin covered it | "));
+        CHECK_EQ(addresses(R"(,{"path":"/ADMIN/x","match":"exact","allow":["10.0.0.0/8","10.0.0.1"]})"),
+                 std::string("lets 10.0.0.0/8 reach /ADMIN/x, which the address rule on /admin kept from them | "));
+        CHECK_EQ(addresses(R"(,{"path":"/admin/x","allow":["10.0.0.1"],"mode":"report"})"),
+                 std::string("refuses nobody at /admin/x any more, where the address rule on /admin did: the rule on /admin/x only reports | "
+                             "refuses nobody at what is below /admin/x any more, where the address rule on /admin did: the rule on /admin/x only reports | "));
+        CHECK_EQ(addresses(R"(,{"path":"/admin/x","allow":["10.0.0.1/32"]},{"path":"/","allow":["10.0.0.0/8"]})"), std::string());  // narrower, or where nothing was
+        CHECK_EQ(rules((R"("restricted":[{"path":"/","allow":["10.0.0.1"]}],)" + password + "]").c_str()), std::string());         // the wider path covers it as well
+        CHECK_EQ(rules((R"("restricted":[{"path":"/","allow":["10.0.0.0/8"]}],)" + password + "]").c_str()),
+                 std::string("lets 10.0.0.0/8 reach /admin, which the address rule on /admin kept from them | "
+                             "lets 10.0.0.0/8 reach what is below /admin, which the address rule on /admin kept from them | "));
+        CHECK_EQ(rules((address + R"(],"auth":[{"path":"/private","skip_for":["10.0.0.1"],"match":"exact"}])").c_str()),
+                 std::string("removes the password on what is below /private, which the rule on /private asked for | "));
+        CHECK_EQ(passwords(R"(,{"path":"/private/x","skip_for":["0.0.0.0/1"]})"), std::string("lets 0.0.0.0/1 in without a password on /private/x | "));
+        CHECK_EQ(passwords(R"(,{"path":"/private/x","plain_http":true})"), std::string("lets the password on /private/x be sent over plain HTTP | "));
+        CHECK_EQ(passwords(R"(,{"path":"/private/x"},{"path":"/more"})"), std::string());
+        // A named set is what root wrote it to be: an address of it named alone is no wider.
+        Config sets;
+        sets.address_sets["office"] = {"10.0.0.0/8"};
+        control::SiteSpec office = cur;
+        CHECK(json::parse(R"J({"restricted": [{"path": "/admin", "allow": ["@office"]}]})J", office.rules, err));
+        CHECK_EQ(site_reasons(&office, R"({"rules":{"restricted":[{"path":"/admin","allow":["10.1.0.0/16"]}]}})", sets), std::string());
+        CHECK_EQ(site_reasons(&office, R"({"rules":{"restricted":[{"path":"/admin","allow":["10.1.0.0/16","192.0.2.1"]}]}})", sets),
+                 std::string("widens the address rule on /admin to 192.0.2.1 | "));
+        // WordPress: an admin rule in place of an address rule on the same paths, and the other way round.
+        control::SiteSpec blog = wp;
+        CHECK(json::parse(R"J({"admin": {"allow": ["10.0.0.1"]}})J", blog.rules, err));
+        CHECK_EQ(update(R"({"rules":{"restricted":[{"path":"/wp-admin","allow":["10.0.0.1"]}]}})", &blog), std::string());
+        CHECK_EQ(update(R"({"rules":{"restricted":[{"path":"/wp-admin","allow":["10.0.0.2"]}]}})", &blog),
+                 std::string("widens the admin rule to 10.0.0.2 | "));
+    }
+    CHECK(update(R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", pctx).find("which PHP files of the site run") != std::string::npos);
     {
         // A path the site refused, answered again (docs/design-refusals.md 8.4, the owner's decision of 2026-12-22):
         // taking a pattern out of rules.refuse waits, adding one is free, and so is dropping one that a pattern
@@ -14427,9 +14476,8 @@ static void test_pending_changes() {
         control::SiteSpec ref = cur;
         ref.app = "php";
         CHECK(json::parse(R"J({"refuse": ["/vendor/", "/vendor/bin/", "*.yaml", "/readme.html", "composer.lock", "/x.sql"]})J", ref.rules, err));
-        control::ApprovalContext fctx = ctx;
-        fctx.current = &ref;
-        const auto refuse = [&](const char* list) { return reasons("/v1/sites/a.test", "", (std::string(R"({"rules":{"refuse":)") + list + "}}").c_str(), fctx); };
+        const control::SiteSpec* fctx = &ref;
+        const auto refuse = [&](const char* list) { return update((std::string(R"({"rules":{"refuse":)") + list + "}}").c_str(), fctx); };
         CHECK(refuse(R"(["/vendor/", "/vendor/bin/", "*.yaml", "/readme.html", "composer.lock", "/x.sql"])").empty());                 // as it is
         CHECK(refuse(R"(["/new/", "/x.sql", "composer.lock", "/readme.html", "*.yaml", "/vendor/bin/", "/vendor/"])").empty());       // another order, one more
         CHECK(refuse(R"(["/vendor/", "*.yaml", "/readme.html", "composer.lock"])").empty());                                          // /vendor/ covers bin/, the preset *.sql
@@ -14437,14 +14485,14 @@ static void test_pending_changes() {
         CHECK_EQ(refuse(R"(["/vendor/", "*.yaml", "composer.lock"])"), std::string("answers paths the site refused until now: /readme.html | "));
         CHECK_EQ(refuse(R"(["/vendor/bin/", "/config/*.yaml", "/composer.lock"])"),                                                  // a narrower pattern is not the same
                  std::string("answers paths the site refused until now: /vendor/, *.yaml, /readme.html, composer.lock | "));
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", fctx),
+        CHECK_EQ(update(R"({"rules":{}})", fctx),
                  std::string("answers paths the site refused until now: /vendor/, /vendor/bin/, *.yaml, /readme.html, composer.lock | "));
         ref.app = "static";  // no preset pattern covers /x.sql there
         CHECK_EQ(refuse(R"(["/vendor/", "*.yaml", "/readme.html", "composer.lock"])"), std::string("answers paths the site refused until now: /x.sql | "));
         std::string many = "[";
         for (int i = 0; i < 20; ++i) many += (i ? ",\"/p" : "\"/p") + std::to_string(i) + "/\"";
         CHECK(json::parse("{\"refuse\":" + many + "]}", ref.rules, err));
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", fctx),
+        CHECK_EQ(update(R"({"rules":{}})", fctx),
                  std::string("answers paths the site refused until now: /p0/, /p1/, /p2/, /p3/, /p4/, /p5/, /p6/, /p7/ and 12 more | "));
     }
     {
@@ -14454,89 +14502,221 @@ static void test_pending_changes() {
         control::SiteSpec old = cur;
         old.app = "php";
         CHECK(json::parse(R"J({"private": ["/data/"], "refuse": ["/vendor/"]})J", old.rules, err));
-        control::ApprovalContext octx = ctx;
-        octx.current = &old;
+        const control::SiteSpec* octx = &old;
         const std::string unread = "replaces rules this version of agensio does not read (rules: unknown key 'private' (refuse, entry_points, script_dirs, "
                                    "front_controller, only_endings, cache, restricted, admin, auth)): what they refused or protected is not compared with the new ones | ";
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"refuse":["/vendor/"]}})", octx), unread);
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"refuse":["/vendor/","/data/"]}})", octx), unread);  // the person sees that /data/ is there
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", octx), "answers paths the site refused until now: /vendor/ | " + unread);  // what is read is compared
-        CHECK(reasons("/v1/sites/a.test", "", R"({"hsts":true})", octx).empty());
+        CHECK_EQ(update(R"({"rules":{"refuse":["/vendor/"]}})", octx), unread);
+        CHECK_EQ(update(R"({"rules":{"refuse":["/vendor/","/data/"]}})", octx), unread);  // the person sees that /data/ is there
+        CHECK_EQ(update(R"({"rules":{}})", octx), "answers paths the site refused until now: /vendor/ | " + unread);  // what is read is compared
+        CHECK(update(R"({"hsts":"1y"})", octx).starts_with("error: "));  // refused until its rules are sent again
     }
     {
         // Entry points taken away altogether: every .php of the site runs again, which is a change of what runs.
         control::SiteSpec ep = cur;
         ep.app = "php";
         CHECK(json::parse(R"J({"entry_points": ["/index.php"], "front_controller": "/index.php"})J", ep.rules, err));
-        control::ApprovalContext ectx = ctx;
-        ectx.current = &ep;
-        CHECK(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ectx).empty());
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
-        CHECK_EQ(reasons("/v1/sites/a.test", "", R"({"rules":{"entry_points":["/index.php"]}})", ectx),
+        const control::SiteSpec* ectx = &ep;
+        CHECK(update(R"({"rules":{"entry_points":["/index.php"],"front_controller":"/index.php"}})", ectx).empty());
+        CHECK_EQ(update(R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
+        CHECK_EQ(update(R"({"rules":{"entry_points":["/index.php"]}})", ectx),
                  std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
     }
-    // As the gate compares: the spec holds the rules as check_rules stored them ("/admin", no slash),
-    // the body says "/admin/"; the raw body against the stored spec would read as a rule removed, the
-    // body normalised the same way (ApprovalContext::rules_after) is the same list, or one address more.
-    control::SiteSpec stored = cur;
-    json::Value given, norm, same_after, wider_after;
-    CHECK(json::parse(R"J({"restricted": [{"path": "/admin/", "allow": ["10.0.0.1"]}]})J", given, err) && control::check_rules(given, stored, norm).empty());
-    CHECK(norm["restricted"].items()[0].get("path") == "/admin");
-    stored.rules = norm;
-    control::ApprovalContext sctx = ctx;
-    sctx.current = &stored;
-    const std::string same = R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1"]}]}})", wider = R"({"rules":{"restricted":[{"path":"/admin/","allow":["10.0.0.1","10.0.0.2"]}]}})";
-    CHECK(reasons("/v1/sites/a.test", "", same.c_str(), sctx).find("removes the address rule on /admin") != std::string::npos);  // raw: the false alarm
-    json::Value same_body, wider_body;
-    CHECK(json::parse(same, same_body, err) && control::check_rules(same_body["rules"], stored, same_after).empty());
-    CHECK(json::parse(wider, wider_body, err) && control::check_rules(wider_body["rules"], stored, wider_after).empty());
-    sctx.rules_after = &same_after;
-    CHECK(reasons("/v1/sites/a.test", "", same.c_str(), sctx).empty());
-    sctx.rules_after = &wider_after;
-    CHECK(reasons("/v1/sites/a.test", "", wider.c_str(), sctx) == "widens the address rule on /admin to 10.0.0.2 | ");
-    // site_create: free, unless the root already runs files, the upstream is off the host or a redirect leaves.
-    control::ApprovalContext cctx;
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx).empty());
+    // site_create: free, unless the root already holds files, the caller names the application, or a redirect leaves.
+    control::RootState cctx = control::RootState::empty;
+    CHECK(create(R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx).empty());
     // A PHP preset or a static site over a root that is not empty waits, whatever it holds (2026-11-06, the owner's
     // decision, and the alpha.135 report, F1 and F3): one read of the root, nothing walked, no file named.
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx).empty());
-    cctx.root = control::RootState::holds_files;
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx) ==
+    CHECK(create(R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx).empty());
+    cctx = control::RootState::holds_files;
+    CHECK(create(R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web is not empty, and once the site exists everything it serves or runs as PHP comes from there: look "
           "through it before you approve | ");
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"laravel","root":"/srv/www/n.test/web"})", cctx) ==
+    CHECK(create(R"({"domain":"n.test","app":"laravel","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web is not empty, and once the site exists everything it serves or runs as PHP comes from there: look "
           "through it before you approve | ");
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx) ==
+    CHECK(create(R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web is not empty, and once the site exists everything it serves to anyone comes from there, PHP files as "
           "their source: look through it before you approve | ");
-    cctx.root_php = "/wp-config.php";  // an example belongs to the PHP-to-static change alone
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx).find("among them") == std::string::npos);
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx).find("among them") == std::string::npos);
-    cctx.root_php.clear();
-    cctx.root = control::RootState::unreadable;
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx) ==
+    cctx = control::RootState::unreadable;
+    CHECK(create(R"({"domain":"n.test","app":"php","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web exists and the server cannot read it, and once the site exists everything it serves or runs as PHP "
           "comes from there: look through it before you approve | ");
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx) ==
+    CHECK(create(R"({"domain":"n.test","app":"static","root":"/srv/www/n.test/web"})", cctx) ==
           "the directory /srv/www/n.test/web exists and the server cannot read it, and once the site exists everything it serves to anyone comes "
           "from there, PHP files as their source: look through it before you approve | ");
-    cctx.root = control::RootState::holds_files;  // a static or PHP site's root only: an application server's create is not judged by it
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"rails","root":"/srv/www/n.test/app","upstream":"http://127.0.0.1:3000"})", cctx).empty());
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:8080","root":"/srv/www/n.test/web"})", cctx).empty());
-    cctx.root = control::RootState::empty;
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:8080"})", cctx).empty());
+    cctx = control::RootState::holds_files;  // a static or PHP site's root only: an application server's create is not judged by it
+    const std::string reached = "opens what listens at http://127.0.0.1:3000 to the site's visitors: a program of this host may count on nobody outside reaching it | ";
+    CHECK_EQ(create(R"({"domain":"n.test","app":"rails","root":"/srv/www/n.test/app","upstream":"http://127.0.0.1:3000"})", cctx), reached);
+    CHECK_EQ(create(R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:3000","root":"/srv/www/n.test/web"})", cctx), reached);
+    cctx = control::RootState::empty;
+    // A program of this host whoever asks for the site names (0.1.0-alpha.176: free before, so a site deleted and made again
+    // over its application had its visitors back without its address and password rules, with nobody's code).
+    CHECK_EQ(create(R"({"domain":"n.test","app":"proxy","upstream":"http://127.0.0.1:3000"})", cctx), reached);
     // A socket is kept by its file's permissions, and agensio may pass where the caller may not: in any way it is written.
     for (const std::string up : {"unix:/run/app.sock", "/run/app.sock", "http://unix:/run/app.sock"})
-        CHECK(reasons("/v1/sites", "", (R"({"domain":"n.test","app":"proxy","upstream":")" + up + R"("})").c_str(), cctx) ==
+        CHECK(create((R"({"domain":"n.test","app":"proxy","upstream":")" + up + R"("})").c_str(), cctx) ==
               "sends the site's visitors to the program behind a socket of this host: " + up + " | ");
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"proxy","upstream":"http://203.0.113.5:8080"})", cctx).find("off this host") != std::string::npos);
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://n.test/x","status":301}]})", cctx).empty());
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://other.example/","status":301}]})", cctx).find("another host") != std::string::npos);
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","rewrites":[{"from":"/a","to":"/b"}]})", cctx).find("its rewrite rules") != std::string::npos);
-    CHECK(reasons("/v1/sites", "", R"({"domain":"n.test","app":"static","rewrites":[]})", cctx).empty());
+    CHECK(create(R"({"domain":"n.test","app":"proxy","upstream":"http://203.0.113.5:8080"})", cctx).find("off this host") != std::string::npos);
+    CHECK(create(R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://n.test/x","status":301}]})", cctx).empty());
+    CHECK(create(R"({"domain":"n.test","app":"static","redirects":[{"from":"/","to":"https://other.example/","status":301}]})", cctx).find("another host") != std::string::npos);
+    CHECK(create(R"({"domain":"n.test","app":"static","rewrites":[{"from":"/a","to":"/b"}]})", cctx).find("its rewrite rules") != std::string::npos);
+    CHECK(create(R"({"domain":"n.test","app":"static","rewrites":[]})", cctx).empty());
     CHECK(control::url_host("https://User:pw@Example.COM:8443/p?q") == "example.com" && control::url_host("http://[::1]:3000/") == "::1" && control::url_host("unix:/x").empty());
     CHECK(control::upstream_off_host("http://localhost:3000") == false && control::upstream_off_host("http://[::1]:3000") == false && control::upstream_off_host("https://app.example:443"));
+}
+
+// Every field of site_create and site_update has a decision in request_fields, and it holds: one that is judged waits for a
+// person's code in a change that needs one, a free one never does, one about the call changes nothing. A field added
+// without a sample here fails, and so does a key of `rules`.
+static void test_every_field_has_its_approval() {
+    using Gate = control::RequestField::Gate;
+    std::string err;
+    Config cfg;
+    cfg.acme.enabled = true;
+    cfg.trusted_proxies.resize(2);
+    CHECK(parse_cidr("10.0.0.0/8", cfg.trusted_proxies[0], err) && parse_cidr("192.0.2.0/24", cfg.trusted_proxies[1], err));
+    cfg.listen_tls = {"[::]:443"};
+    cfg.listen_plain = {"[::]:80"};
+    control::SiteSpec shop;  // a static site
+    shop.domain = "a.test";
+    shop.aliases = {"www.a.test"};
+    shop.canonical = "a.test";
+    shop.https = "auto";
+    shop.app = "static";
+    shop.root = "/srv/a";
+    shop.user = "a1";
+    shop.access_log = "/var/log/agensio/sites/a.test.log";
+    shop.own_trusted_proxies = true;
+    shop.trusted_proxies = {"10.0.0.1"};
+    control::SiteSpec php = shop;
+    php.app = "php";
+    php.env_file = "conf/keys.txt";
+    control::SiteSpec django = shop, node = shop, go = shop, local = shop, wide = shop;
+    wide.aliases = {"other.example"};
+    django.app = "django";
+    django.project = "shop";
+    node.app = "node";
+    node.entry = "server.js";
+    go.app = "laravel-go";
+    django.upstream = node.upstream = go.upstream = "http://127.0.0.1:3000";
+    local.listen_tls = "127.0.0.1:8443";
+    local.listen_plain = "127.0.0.1:8080";
+    struct Sample {
+        const char* field;
+        const control::SiteSpec* was;
+        const char* value;
+        const char* says;  // "" for one that waits for nobody
+    };
+    const Sample samples[] = {
+        {"domain", &shop, R"("a.test")", ""},
+        {"aliases", &shop, R"("other.example")", "sends the visitors of other.example, outside the site's domain a.test, to a.test"},  // a text: as a list
+        {"canonical", &shop, R"("")", ""},
+        {"canonical", &wide, R"("other.example")", "redirects the visitors of the site's other names to another host: canonical other.example"},
+        {"https", &shop, R"("none")", "turns HTTPS off"},
+        {"redirect_http", &shop, "false", "serves the site over plain HTTP too"},
+        {"hsts", &shop, R"("1y")", ""},
+        {"encoded_slashes", &shop, R"("allow")", "encoded slash"},
+        {"app", &shop, R"("php")", "app static becomes php"},
+        {"from_preset", &php, R"("wordpress")", "app php becomes a copy of the wordpress preset"},
+        {"root", &shop, R"("/srv/b")", "files from another directory: /srv/b"},
+        {"served_dir", &php, R"("public")", "another directory of the project"},
+        {"env_file", &php, R"(".env")", "stops keeping conf/keys.txt as the site's credential file"},
+        {"upstream", &node, R"("http://127.0.0.1:3001")", "to another application: http://127.0.0.1:3001"},
+        {"project", &django, R"("blog")", ""},
+        {"entry", &node, R"("app.js")", ""},
+        {"queue_worker", &go, "true", ""},
+        {"scheduler", &go, "true", ""},
+        {"user", &shop, R"("b1")", "the account the site's PHP, scripts and tasks run as: a1 becomes b1"},
+        {"no_user", &php, "true", "tasks run as: a1 becomes none"},
+        {"group", &shop, R"("staff")", "tasks run as: a1 becomes a1, group staff"},
+        {"php_socket", &php, R"("203.0.113.5:9000")", "to the PHP service at 203.0.113.5:9000, off this host"},
+        {"php_children", &php, "4", ""},
+        {"php_version", &php, R"("8.3")", ""},
+        {"settings", &shop, R"({"max_body_size": 2000000})", ""},
+        {"rules", &php, R"({"entry_points": ["/index.php"]})", "which PHP files of the site run"},
+        {"redirects", &shop, R"([{"from": "/x", "to": "https://other.example/", "status": 301}])", "redirects /x to another host"},
+        {"rewrites", &shop, R"([{"from": "/a", "to": "/b"}])", "its rewrite rules"},
+        {"response_headers", &shop, R"([{"path": "/", "set": {"X-A": "b"}}])", ""},
+        {"response_headers_baseline", &shop, "false", ""},
+        {"response_headers_offer_declined", &shop, R"(["X-Frame-Options"])", ""},
+        {"response_compression", &shop, "true", ""},
+        {"login_paths", &shop, R"(["/login"])", ""},
+        {"stream_paths", &node, R"(["/events"])", ""},
+        {"public_archives", &shop, R"(["/a.zip"])", ""},
+        {"mime_types", &shop, R"({".abc": "text/plain"})", ""},
+        {"trusted_proxies", &shop, R"(["10.0.0.0/16"])", "believes what 10.0.0.0/16 says of who a visitor is"},
+        {"trusted_proxies", &shop, "null", "believes what 10.0.0.0/8, 192.0.2.0/24 says"},  // the server's again
+        {"trusted_proxies", &shop, "[]", ""},
+        {"access_log_exclude_paths", &shop, R"(["/api/"])", "keeps requests under /api/ out of the site's access log"},
+        {"access_log_keep_days", &shop, "3", "older than 3 days"},
+        {"listen_plain", &local, R"("0.0.0.0:8080")", "answers on 0.0.0.0:8080, where the site did not until now"},
+        {"listen_tls", &local, R"("")", "answers on [::]:443, where the site did not until now"},  // the server's again
+        {"listen_tls", &shop, R"("192.0.2.1:443")", ""},  // everybody reached it already
+        {"confirm", &shop, "true", ""},
+        {"reason", &shop, R"("x")", ""},
+        {"dry_run", &shop, "true", ""},
+        {"cut_requests", &shop, "true", ""},
+        {"ignore_requirements", &shop, "true", ""},
+    };
+    for (const control::RequestField& f : control::request_fields()) {
+        bool waits = false, goes = false;
+        for (const Sample& s : samples) {
+            if (f.name != s.field) continue;
+            const std::string request = "{\"" + std::string(s.field) + "\": " + s.value + "}", why = site_reasons(s.was, request, cfg);
+            const bool expected = *s.says ? why.find(s.says) != std::string::npos && f.gate == Gate::judged : why.empty();
+            if (!expected) std::printf("%s: %s\n", request.c_str(), why.c_str());
+            CHECK(expected);
+            (*s.says ? waits : goes) = true;
+            json::Value body;  // a sample that changes nothing shows nothing
+            control::SiteSpec after = *s.was;
+            CHECK(json::parse(request, body, err));
+            err.clear();
+            (void)control::apply_request(body, cfg, after, err);
+            const bool changed = after.to_json().dump() != s.was->to_json().dump();
+            if (changed != (f.gate != Gate::call && f.name != "domain")) std::printf("%s changes the site: %d %s\n", request.c_str(), changed, err.c_str());
+            CHECK(changed == (f.gate != Gate::call && f.name != "domain"));
+        }
+        if (f.gate == Gate::judged ? !waits : !goes) std::printf("field %s has no sample\n", std::string(f.name).c_str());
+        CHECK(f.gate == Gate::judged ? waits : goes);
+    }
+    // The keys of `rules`, by the names check_rules itself gives.
+    json::Value given, none;
+    CHECK(json::parse(R"({"zz": 1})", given, err));
+    std::string names = control::check_rules(given, php, none);
+    names = names.substr(names.find('(') + 1);
+    names.pop_back();
+    control::SiteSpec wp = php;
+    wp.app = "wordpress";
+    wp.env_file.clear();
+    CHECK(json::parse(R"({"refuse": ["/private/"], "restricted": [{"path": "/x", "allow": ["10.0.0.1"]}], "admin": {"allow": ["10.0.0.1"]}, "auth": [{"path": "/t"}]})", wp.rules, err));
+    CHECK(json::parse(R"({"entry_points": ["/index.php"], "front_controller": "/index.php", "only_endings": [{"path": "/up/", "endings": [".jpg"]}]})", php.rules, err));
+    const Sample rules[] = {
+        {"refuse", &wp, R"("restricted": [{"path": "/x", "allow": ["10.0.0.1"]}], "admin": {"allow": ["10.0.0.1"]}, "auth": [{"path": "/t"}])", "answers paths the site refused until now: /private/"},
+        {"restricted", &wp, R"("refuse": ["/private/"], "admin": {"allow": ["10.0.0.1"]}, "auth": [{"path": "/t"}])", "removes the address rule on /x"},
+        {"admin", &wp, R"("refuse": ["/private/"], "restricted": [{"path": "/x", "allow": ["10.0.0.1"]}], "auth": [{"path": "/t"}])", "removes the admin rule"},
+        {"auth", &wp, R"("refuse": ["/private/"], "restricted": [{"path": "/x", "allow": ["10.0.0.1"]}], "admin": {"allow": ["10.0.0.1"]})", "removes the password on /t"},
+        {"entry_points", &php, R"("entry_points": ["/index.php", "/b.php"], "front_controller": "/index.php", "only_endings": [{"path": "/up/", "endings": [".jpg"]}])", "which PHP files of the site run"},
+        {"script_dirs", &php, R"("script_dirs": ["/s/"], "entry_points": ["/index.php"], "front_controller": "/index.php", "only_endings": [{"path": "/up/", "endings": [".jpg"]}])", "which PHP files of the site run"},
+        {"front_controller", &php, R"("entry_points": ["/index.php"], "only_endings": [{"path": "/up/", "endings": [".jpg"]}])", "which PHP files of the site run"},
+        {"only_endings", &php, R"("entry_points": ["/index.php"], "front_controller": "/index.php")", "serves every kind of file below /up/"},
+        {"cache", &php, R"("cache": [{"path": "/up/", "max_age": 60}], "entry_points": ["/index.php"], "front_controller": "/index.php", "only_endings": [{"path": "/up/", "endings": [".jpg"]}])", ""},
+    };
+    for (std::size_t at = 0; at <= names.size();) {
+        const std::size_t end = std::min(names.find(", ", at), names.size());
+        const std::string key = names.substr(at, end - at);
+        bool found = false;
+        for (const Sample& r : rules)
+            if (key == r.field) {
+                found = true;
+                const std::string why = site_reasons(r.was, "{\"rules\": {" + std::string(r.value) + "}}", cfg);
+                const bool expected = *r.says ? why.find(r.says) != std::string::npos : why.empty();
+                if (!expected) std::printf("rules.%s: %s\n", key.c_str(), why.c_str());
+                CHECK(expected);
+            }
+        if (!found) std::printf("rules.%s has no sample\n", key.c_str());
+        CHECK(found);
+        at = end + 2;
+    }
 }
 
 // Response compression on managed sites (docs/design-compression.md 9, alpha.119; the test VPS could
@@ -23461,24 +23641,18 @@ static void test_preset_copy() {
     // so does what a copy's own lists let through afterwards.
     {
         control::SiteSpec cur = created("grav", ",\"app\":\"grav\"");
-        control::ApprovalContext ctx;
-        ctx.current = &cur;
-        auto reasons = [&](const std::string& path, const std::string& text) {
-            std::string all;
-            for (const auto& r : control::approval_reasons(path, "", parsed(text), ctx)) all += r + " | ";
-            return all;
-        };
-        CHECK_EQ(reasons("/v1/sites/a.test", R"({"from_preset":"grav"})"), std::string());
-        CHECK(reasons("/v1/sites/a.test", R"({"from_preset":"wordpress"})").find("app grav becomes a copy of the wordpress preset") != std::string::npos);
+        const auto reasons = [&](const std::string& text) { return site_reasons(&cur, text); };
+        CHECK_EQ(reasons(R"({"from_preset":"grav"})"), std::string());
+        CHECK(reasons(R"({"from_preset":"wordpress"})").find("app grav becomes a copy of the wordpress preset") != std::string::npos);
         CHECK_EQ(apply(cur, R"({"from_preset":"grav"})"), std::string());
-        CHECK_EQ(reasons("/v1/sites/a.test", R"({"from_preset":"grav"})"), std::string());
-        CHECK(reasons("/v1/sites/a.test", R"({"from_preset":"drupal"})").find("a copy of the grav preset becomes a copy of the drupal preset") != std::string::npos);
+        CHECK_EQ(reasons(R"({"from_preset":"grav"})"), std::string());
+        CHECK(reasons(R"({"from_preset":"drupal"})").find("a copy of the grav preset becomes a copy of the drupal preset") != std::string::npos);
         auto with = [&](const char* key, const json::Value* value) {  // the copy's rules, one of them another or gone
             json::Value r = json::Value::object();
             for (const auto& [k, v] : cur.rules.members())
                 if (k != key) r.set(k, v);
             if (value) r.set(key, *value);
-            return reasons("/v1/sites/a.test", "{\"rules\":" + r.dump() + "}");
+            return reasons("{\"rules\":" + r.dump() + "}");
         };
         const json::Value same_list = cur.rules["only_endings"];
         CHECK_EQ(with("only_endings", &same_list), std::string());
@@ -23490,10 +23664,8 @@ static void test_preset_copy() {
         const json::Value dirs = parsed(R"(["/"])");
         CHECK(with("script_dirs", &dirs).find("changes which PHP files of the site run") != std::string::npos);
         // A new site over files: the copy runs what is there, as the preset would.
-        control::ApprovalContext full;
-        full.root = control::RootState::holds_files;
-        ctx = full;
-        CHECK(reasons("/v1/sites", "{\"domain\":\"b.test\",\"root\":\"/srv/b\",\"from_preset\":\"grav\"}").find("the directory /srv/b is not empty") != std::string::npos);
+        CHECK(site_reasons(nullptr, "{\"domain\":\"b.test\",\"root\":\"/srv/b\",\"from_preset\":\"grav\"}", {}, control::RootState::holds_files).find("the directory /srv/b is not empty") !=
+              std::string::npos);
     }
 
     // The differences there are, held as documented (docs/configuration.md 15): below a directory where the preset
@@ -25012,27 +25184,19 @@ static void test_access_log_privacy() {
         cur.domain = "a.test";
         cur.access_log_exclude_paths = {"/api/notices/"};
         cur.access_log_keep_days = 7;
-        control::ApprovalContext ctx;
-        ctx.current = &cur;
-        auto reasons = [&](const char* text, const control::ApprovalContext& c) {
-            json::Value b;
-            std::string e;
-            CHECK(json::parse(text, b, e));
-            std::string all;
-            for (const auto& r : control::approval_reasons("/v1/sites/a.test", "", b, c)) all += r + " | ";
-            return all;
-        };
-        CHECK(reasons(R"({"access_log_exclude_paths": ["/api/notices/", "/api/notices/old/"]})", ctx).empty());
-        CHECK(reasons(R"({"access_log_exclude_paths": []})", ctx).empty() && reasons(R"({"access_log_keep_days": 10})", ctx).empty() &&
-              reasons(R"({"access_log_keep_days": null})", ctx).empty());
-        CHECK(reasons(R"({"access_log_exclude_paths": ["/api/"]})", ctx).find("keeps requests under /api/ out of the site's access log") != std::string::npos);
-        CHECK(reasons(R"({"access_log_keep_days": 3})", ctx).find("older than 3 days (7 until now): nothing brings them back") != std::string::npos);
+        cur.app = "static";
+        cur.user = "a1";
+        cur.access_log = "/var/log/agensio/sites/a.test.log";
+        const auto reasons = [](const char* text, const control::SiteSpec* was) { return site_reasons(was, text); };
+        CHECK(reasons(R"({"access_log_exclude_paths": ["/api/notices/", "/api/notices/old/"]})", &cur).empty());
+        CHECK(reasons(R"({"access_log_exclude_paths": []})", &cur).empty() && reasons(R"({"access_log_keep_days": 10})", &cur).empty() &&
+              reasons(R"({"access_log_keep_days": null})", &cur).empty());
+        CHECK(reasons(R"({"access_log_exclude_paths": ["/api/"]})", &cur).find("keeps requests under /api/ out of the site's access log") != std::string::npos);
+        CHECK(reasons(R"({"access_log_keep_days": 3})", &cur).find("older than 3 days (7 until now): nothing brings them back") != std::string::npos);
         cur.access_log_keep_days = 0;
-        CHECK(reasons(R"({"access_log_keep_days": 14})", ctx).find("(logrotate's 14 until now)") != std::string::npos);
-        json::Value b;
-        std::string e;
-        CHECK(json::parse(R"({"domain": "n.test", "access_log_exclude_paths": ["/healthz"], "access_log_keep_days": 1})", b, e));
-        CHECK(control::approval_reasons("/v1/sites", "", b).size() == 2);
+        CHECK(reasons(R"({"access_log_keep_days": 14})", &cur).find("(logrotate's 14 until now)") != std::string::npos);
+        const std::string made = reasons(R"({"domain": "n.test", "app": "static", "user": "n1", "access_log_exclude_paths": ["/healthz"], "access_log_keep_days": 1})", nullptr);
+        CHECK(made.find("keeps requests under /healthz out") != std::string::npos && made.find("older than 1 day (logrotate's 14 until now)") != std::string::npos);
     }
     fs::remove_all(dir);
 }
@@ -26036,6 +26200,7 @@ int main() {
     test_totp();
     test_approvers();
     test_pending_changes();
+    test_every_field_has_its_approval();
     test_php_scan();
     test_site_files();
     test_header_suggestions();

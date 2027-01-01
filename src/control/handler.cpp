@@ -28,6 +28,7 @@
 #include "control/protection.hpp"
 #include "control/reference.hpp"
 #include "control/settings.hpp"
+#include "control/site_approval.hpp"
 #include "control/sites.hpp"
 #include "core/body.hpp"
 #include "core/site_fields.hpp"
@@ -868,38 +869,12 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
     // off the host, grant access or destroy beyond undo is stored, not run, until a person approves it
     // with a code from their authenticator app; a dry run runs and says it would wait. Only the approved
     // change run_approved runs passes (approving_), whatever the request says about itself.
-    if (!approving_) {
+    // site_create and site_update ask it themselves, once they know the site as it would be.
+    if (!approving_ && path != "/v1/sites" && !(site_path && action.empty())) {
         control::ApprovalContext actx;
-        control::SiteSpec current;
-        json::Value rules_after;
         actx.secret_read = site_path && action == "file" && body.get("op") == "read" && secret_file(name, body.get("path"));
-        if (site_path && !name.empty()) {
-            if (control::read_managed(control::managed_file(backend_->running(), name), current)) {
-                actx.current = &current;
-                if (action.empty()) {
-                    const std::string root_after = body["root"].is_string() ? std::string(body["root"].str()) : current.root;
-                    // One file static would serve as source, the example of a PHP site made static (N1).
-                    if (body.get("app") == "static" && php_app(current.app)) actx.root_php = control::php_example(root_after);
-                }
-                if (action.empty() && body["rules"].is_object()) {  // the rules as the spec would store them, for the comparison
-                    control::SiteSpec after = current;
-                    if (body["app"].is_string()) after.app = std::string(body["app"].str());
-                    if (after.app != "php") after.copied_from = {};
-                    if (control::check_rules(body["rules"], after, rules_after, &backend_->running()).empty()) actx.rules_after = &rules_after;
-                }
-            }
-        }
         if (site_path && action == "install") actx.release_binary = release_binary(name, body);
-        // Whether a new PHP or static site would serve, or run, files already there: one read of the root.
-        if (path == "/v1/sites" && (php_app(body.get("app")) || body.get("app") == "static" || !body["from_preset"].is_null()))
-            actx.root = control::root_state(std::string(body.get("root")));
-        std::vector<std::string> why = control::approval_reasons(path, action, body, actx);
-        if (!why.empty()) {
-            if (!body["dry_run"].boolean()) return queue_for_approval(s, ws, path, action, body, reason, std::move(why), done);
-            json::Value list = json::Value::array();
-            for (const auto& w : why) list.push(w);
-            notes_[&s] = std::move(list);
-        }
+        if (const auto answered = gate(s, ws, path, action, body, control::approval_reasons(path, action, body, actx), done)) return *answered;
     }
     if (path == "/v1/reload") {
         // The reload with the PHP pools around it (docs/design-php-versions.md 6.1), the answer waiting for
@@ -987,12 +962,12 @@ bool ControlHandler::mutate(Stream& s, WorkerState& ws, std::string_view path, s
         else trash_delete(s, name, what, std::move(done));
         return true;
     }
-    if (path == "/v1/sites") return site_create(s, body, what, done);
+    if (path == "/v1/sites") return site_create(s, ws, body, what, done);
     if (upload_path) {
         upload_delete(s, name, what);
         return false;
     }
-    if (action.empty()) return site_update(s, name, body, what, done);
+    if (action.empty()) return site_update(s, ws, name, body, what, done);
     if (action == "renew") {
         std::string error, message;
         const bool ok = backend_->renew_certificate(name, error, message);
@@ -1781,7 +1756,7 @@ void ControlHandler::site_install(Stream& s, std::string_view name, const json::
     });
 }
 
-bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string_view what, std::function<void()> finish) {
+bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& body, std::string_view what, std::function<void()> finish) {
     const Config& cfg = backend_->running();
     control::SiteSpec spec;
     std::string error;
@@ -1816,6 +1791,11 @@ bool ControlHandler::site_create(Stream& s, const json::Value& body, std::string
                                                  .push("site_update " + spec.domain + " with rules.auth")));
         return false;
     }
+    control::SiteChangeFacts facts;
+    facts.port_assigned = assigned_port != 0;
+    // Whether a new PHP or static site would serve, or run, files already there: one read of the root.
+    if (php_app(spec.app) || spec.app == "static") facts.root = control::root_state(spec.root);
+    if (const auto answered = gate(s, ws, "/v1/sites", "", body, control::site_approval_reasons(nullptr, spec, cfg, facts), finish)) return *answered;
     // Every problem at once, so the caller fixes all of them and retries once.
     const auto problems = control::preflight(spec, cfg, backend_->privileged());
     bool blocking = false;
@@ -2023,8 +2003,8 @@ void ControlHandler::pool_report(Stream& s, const ReloadOutcome& o, std::string_
     steps = rest;
 }
 
-bool ControlHandler::site_update(Stream& s, std::string_view name, const json::Value& body, std::string_view what, std::function<void()> finish,
-                                 bool probed) {
+bool ControlHandler::site_update(Stream& s, WorkerState& ws, std::string_view name, const json::Value& body, std::string_view what,
+                                 std::function<void()> finish, bool probed) {
     const Config& cfg = backend_->running();
     const SiteConfig* existing = control::find_site(cfg, name);
     // A managed file the running configuration set aside (an earlier version wrote a form this one
@@ -2071,9 +2051,12 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
     // its field went out counts that field for a later clearing (docs/redirects.md 4.5).
     if (!probed && finish && existing && ctx.application_hsts.empty() && !body["hsts"].is_null()) {
         if (std::optional<control::CanonicalProbe> probe = control::application_hsts_probe(*existing)) {
-            backend_->probe_async({std::move(*probe)}, [this, &s, name = std::string(name), body, what = std::string(what), finish] {
-                site_update(s, name, body, what, nullptr, true);
-                finish();
+            backend_->probe_async({std::move(*probe)}, [this, &s, &ws, name = std::string(name), body, what = std::string(what), finish,
+                                                        approved = approving_ ? approving_->id : std::string()] {
+                approving_ = approved.empty() ? nullptr : approvals_.find(approved, std::time(nullptr));  // run_approved set it for the call that asked
+                const bool later = site_update(s, ws, name, body, what, finish, true);
+                approving_ = nullptr;
+                if (!later) finish();
             });
             return true;
         }
@@ -2116,6 +2099,13 @@ bool ControlHandler::site_update(Stream& s, std::string_view name, const json::V
         answer(409, refusal, std::move(check));
         return false;
     }
+    control::SiteChangeFacts facts;
+    facts.port_assigned = ctx.assigned_port != 0;
+    std::vector<std::string> why = control::site_approval_reasons(&before, spec, cfg, facts);
+    // One file static would serve as its source, for whoever approves a PHP site made static (N1); no part of what is approved.
+    if (!approving_ && spec.app == "static" && php_app(before.app))
+        if (const std::string example = control::php_example(spec.root); !example.empty()) why.push_back("one of those PHP files: " + control::escape_line(example));
+    if (const auto answered = gate(s, ws, "/v1/sites/" + std::string(name), "", body, std::move(why), finish)) return *answered;
     auto problems = control::preflight(spec, cfg, backend_->privileged());
     bool blocking = false;
     for (const auto& p : problems) blocking = blocking || p.blocks;
@@ -3933,6 +3923,27 @@ void ControlHandler::store_pending(Stream& s, const std::shared_ptr<control::Pen
     audit_peer(s, what, "waits for approval " + id + ": " + first);
     answer.set("ok", true).set("pending", true).set("approve", kApproveHow);
     reply(s, 202, answer);
+}
+
+std::optional<bool> ControlHandler::gate(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body,
+                                         std::vector<std::string> why, std::function<void()>& done) {
+    const std::string_view reason = body.get("reason");
+    if (approving_) {
+        std::string more;
+        for (const std::string& w : why)
+            if (std::find(approving_->reasons.begin(), approving_->reasons.end(), w) == approving_->reasons.end()) more += (more.empty() ? "" : "; ") + w;
+        if (more.empty()) return std::nullopt;
+        audit_peer(s, std::string(path.substr(4)), "refused: not what was approved, it also " + more);
+        reply(s, 409, json::Value::object().set("error", "the site changed since this was approved, and now the change also " + more + ": nothing was done")
+                          .set("hint", "look at the site as it is (site_show) and send the change again"));
+        return false;
+    }
+    if (why.empty()) return std::nullopt;
+    if (!body["dry_run"].boolean()) return queue_for_approval(s, ws, path, action, body, reason, std::move(why), done);
+    json::Value list = json::Value::array();
+    for (const std::string& w : why) list.push(w);
+    notes_[&s] = std::move(list);
+    return std::nullopt;
 }
 
 bool ControlHandler::queue_for_approval(Stream& s, WorkerState& ws, std::string_view path, std::string_view action, const json::Value& body,

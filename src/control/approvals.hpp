@@ -35,7 +35,7 @@ std::string escape_line(std::string_view text);
 inline constexpr std::size_t kPhpScanEntries = 5000;
 std::string php_example(const std::string& root);
 // What a static or PHP site's site_create finds at its root: nothing there (no directory, or an empty one), entries
-// (any, dot names too), or a directory the server cannot read, so not known to be empty. One directory read, no walk.
+// (any, dot names too), or something the server cannot read or reach, so not known to be empty. One directory read, no walk.
 enum class RootState { empty, holds_files, unreadable };
 RootState root_state(const std::string& root);
 
@@ -97,30 +97,19 @@ json::Value pending_json(const PendingChange& c, std::time_t now, bool with_resu
 // `max_lines`: lines of the preview shown, the rest counted (agensio ctl approve --show prints them all).
 std::string pending_text(const PendingChange& c, std::time_t now, std::size_t max_lines = 0);
 
-// What the gate knows beyond the request (docs/design-site-operations.md 27.2): whether a file read
-// is of a credential or database file (files::secret_path, judged by the handler against the site's
-// credential files); the site's managed spec as it is now, so a site_update is judged by what it
-// changes; and for a site_create whether the root is empty.
+// What the gate knows beyond the request (docs/design-site-operations.md 27.2): whether a file read is of a credential or
+// database file (files::secret_path, judged by the handler against the site's credential files).
 struct ApprovalContext {
     bool secret_read = false;
-    const SiteSpec* current = nullptr;
-    // The body's `rules` as check_rules stores them (prefix paths without their slash, addresses
-    // canonical), so a site_update's rules compare with the spec's like with like; null when the
-    // body has none or they do not check, in which case the handler refuses the change anyway.
-    const json::Value* rules_after = nullptr;
-    // php_example of the root of a PHP site whose app becomes static (the alpha.131 addendum, N1, the owner's
-    // decision: the administrator's to decide, said plainly to the person approving). An example only: "" changes no
-    // reason's claim.
-    std::string root_php;
-    // root_state of a static or PHP site's site_create: entries there, or a directory the server cannot read, wait.
-    RootState root = RootState::empty;
     // An install that makes its release's program the site's approved binary: that program, as release_program names it.
     std::string release_binary;
 };
 // Why a mutation waits for approval, in the server's words; empty when it does not. `action` is the
 // part after /v1/sites/NAME/. A dry run gets the same reasons: the handler runs it as it is and says
-// it would wait.
+// it would wait. site_create and site_update are judged by the site they make: control/site_approval.hpp.
 std::vector<std::string> approval_reasons(std::string_view path, std::string_view action, const json::Value& body, const ApprovalContext& ctx = {});
+// Whether an upstream is a unix socket, in any way it is written.
+bool upstream_is_socket(std::string_view upstream);
 // Whether an upstream URL names a host that is not this one (unix: sockets and loopback are here).
 bool upstream_off_host(std::string_view upstream);
 // The host of an http(s) URL, lower-case, without the port; "" for anything else.

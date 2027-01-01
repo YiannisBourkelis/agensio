@@ -1769,9 +1769,9 @@ queued; one code approves every change waiting, so a batch costs the person one 
 | code and installs | `site_install` from any source; `site_task` `pip_install` (row 32, replaced) |
 | every file change | the F12 writes (`site_file_write`, `site_file_edit`, `site_dir_create`, `site_path_move`, `site_path_delete`), `site_file_restore`, `site_copy` |
 | secrets leaving | `site_file_read` of a credential or database file (`secret_paths`, `.env*`, `.git/`, `*.key`, `*.pem`, `.sqlite`, `.sqlite3`, `.db`); `site_env` with `reveal` |
-| making files run | `site_update` or `site_create` setting or changing `app` (or `from_preset`), `root`, `served_dir`, `rules.entry_points`, `rules.script_dirs`, `rules.front_controller`; a `site_create` whose root already holds a file its app would run |
-| sending visitors or data elsewhere | `upstream` changed by `site_update`, or set by `site_create` to an address off the host or a unix socket (0.1.0-alpha.176); a `[[site.redirect]]` rule or `canonical` to a host that is not the site's domain, that name with or without `www.`, or a name below it (the owner, 2026-12-23: an alias counted as the site's own until alpha.167, and whoever writes the redirect can write the alias); a name outside that domain in `aliases` of a site that redirects to a host, whichever of the two comes last (the same day: a site made under a new domain could take the name another site gave up and send its visitors on); `site_env_set` |
-| granting access | `site_auth_user_set`; a `site_update` that removes or widens a password or address rule (a rule gone, an allow list or `skip_for` grown, `open` or `mode = "report"` added, `plain_http = "allow"`), or takes a pattern out of `rules.refuse` that nothing left covers (the owner, 2026-12-22), or serves more endings in a `rules.only_endings` directory |
+| making files run | `site_update` or `site_create` setting or changing `app` (or `from_preset`), `root`, `served_dir`, `rules.entry_points`, `rules.script_dirs`, `rules.front_controller`; a `site_create` whose root already holds a file its app would run; a `site_update` that changes the account the site runs as (0.1.0-alpha.176) |
+| sending visitors or data elsewhere | `upstream` or `php_socket` set or changed, whatever the address (since 0.1.0-alpha.176; before, a new site's only off the host, and `php_socket` never), but for one that `[control] app_ports` gives; a `[[site.redirect]]` rule or `canonical` to a host that is not the site's domain, that name with or without `www.`, or a name below it (the owner, 2026-12-23: an alias counted as the site's own until alpha.167, and whoever writes the redirect can write the alias); a name outside that domain in `aliases` of a site that redirects to a host, whichever of the two comes last (the same day: a site made under a new domain could take the name another site gave up and send its visitors on); `site_env_set` |
+| granting access | `site_auth_user_set`; a `site_update` that removes or widens a password or address rule (a rule gone, an allow list or `skip_for` grown, `open` or `mode = "report"` added, `plain_http = "allow"`), or takes a pattern out of `rules.refuse` that nothing left covers (the owner, 2026-12-22), or serves more endings in a `rules.only_endings` directory; HTTPS turned off, pages over plain HTTP too, `encoded_slashes = "allow"`, more trusted proxies, one more address for a site not on every address (the owner, 2026-12-31) |
 | destroying beyond undo | `trash_delete`, `trash_expire` |
 
 Everything else keeps today's `confirm`: HSTS, response headers, compression, `canonical` and
@@ -1791,8 +1791,17 @@ the reasons approval would be needed, and stores nothing.
 - In the server's memory, at most 32 waiting, each for 10 minutes, lost at a restart (nothing was
   applied).
 - What the preview was made against is part of the change: a file change carries the sha256 of the
-  file it was diffed against, a `site_update` the managed file's text; executing re-checks it, and a
-  change made meanwhile refuses the approved one ("changed since it was queued; queue it again").
+  file it was diffed against, and a file changed meanwhile refuses the approved change ("changed since it
+  was queued; queue it again"). A site's change is judged once more when it runs: the site as it would be is
+  compared with the site as it is by then, and a reason the person did not read refuses it (since
+  0.1.0-alpha.176; before, nothing was asked again). Not the file's text, so two changes that have nothing
+  to do with each other can be approved with one code.
+- The reasons come from the site before and after, not from the request's fields (since 0.1.0-alpha.176,
+  `src/control/site_approval.cpp`; `docs/approvals.md` 1.1): rule by rule the comparison asks the functions
+  that judge a visitor's request which rule decides, at each rule's path and below it. Every field of a
+  request has its decision beside its name (`request_fields()` in `src/control/sites.cpp`: judged by the
+  comparison, free, or not a thing of the site), and `test_every_field_has_its_approval` fails for one
+  without, for one said to be judged that a change slips past, and for a free one that waits.
 
 ### 27.4 Approving
 

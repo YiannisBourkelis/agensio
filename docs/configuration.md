@@ -5076,14 +5076,11 @@ nothing, and a delete then removes for good, at most 10,000 entries a call.
 move a secret or data off the host, grant access or destroy beyond undo is not made on the caller's
 `confirm` alone: it waits for a person's code from an authenticator app (`docs/approvals.md`). Among
 the commands here: `site-install`, `site-copy`, `site-env-set`, `site-env --reveal`,
-`site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` that
-changes `app`, `root`, `served_dir` or which scripts run (`entry_points`, `script_dirs`, the front
-controller), changes `upstream`, sets `canonical` or a redirect to a host other than the site's
-domain, that name with or without `www.` or a name below it (one in `aliases` too), gives a site that
-redirects to a host an alias outside that domain (or a redirect to one that has such an alias), removes or widens
-a password or address rule, takes a pattern out of `rules.refuse` or serves more endings in
-`rules.only_endings`; a `site-create` only when a static or PHP site's root is not empty, its upstream
-is off this host, `canonical` or a redirect leaves, or one sends an alias of another domain here. Typed at a terminal, such a command asks for
+`site-auth-user-set`, `trash-delete`, `trash-expire`, every file change, and a `site-update` or
+`site-create` after which other files are served or run, another program or another account answers, a
+protection covers less, visitors are sent to another host, or the site is reached in a less safe way.
+The site as it would be is compared with the site as it is, so it does not matter how the request says
+it; [approvals.md](approvals.md) 1.1 lists the fields. Typed at a terminal, such a command asks for
 the code at once.
 
 **The site's environment.** An application reads settings and secrets from its

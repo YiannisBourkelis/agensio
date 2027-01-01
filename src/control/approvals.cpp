@@ -5,10 +5,6 @@
 #include <deque>
 #include <filesystem>
 
-#include "control/commands.hpp"
-#include "control/preset_copy.hpp"
-#include "core/log_exclude.hpp"
-#include "core/refuse.hpp"
 #include "services/dotenv.hpp"
 #include "services/tasks.hpp"
 
@@ -97,7 +93,10 @@ std::string php_example(const std::string& root) {
 RootState root_state(const std::string& root) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (root.empty() || !fs::is_directory(fs::path(root), ec)) return RootState::empty;
+    if (root.empty()) return RootState::empty;
+    const fs::file_status st = fs::status(fs::path(root), ec);
+    if (st.type() == fs::file_type::not_found) return RootState::empty;
+    if (st.type() != fs::file_type::directory) return RootState::unreadable;  // one a folder on the way keeps from the server, too
     fs::directory_iterator it(fs::path(root), ec);
     if (ec) return RootState::unreadable;
     return it == fs::directory_iterator() ? RootState::empty : RootState::holds_files;
@@ -463,132 +462,6 @@ bool upstream_off_host(std::string_view upstream) {
     return !(host == "localhost" || host == "::1" || host.starts_with("127."));
 }
 
-namespace {
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
-
-// Whether a redirect to `host` keeps a site's visitors on it: the domain the site was made with, that name with or
-// without its www., and names below it. Not an alias: whoever may write the redirect may add the alias too, so a host
-// the site was only given a moment before sent its visitors away with nobody's code (2026-12-23). `host` is lower-case.
-bool own_host(std::string_view site_domain, std::string_view host) {
-    const std::string domain = lower(site_domain);
-    return !domain.empty() && (host == domain || host.ends_with("." + domain) || domain == "www." + std::string(host));
-}
-
-std::vector<std::string> strings_of(const json::Value& v) {
-    std::vector<std::string> out;
-    for (const auto& e : v.items())
-        if (e.is_string()) out.push_back(std::string(e.str()));
-    return out;
-}
-
-bool contains(const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); }
-
-const json::Value* rule_at(const json::Value& list, std::string_view path) {
-    for (const auto& r : list.items())
-        if (r.get("path") == path) return &r;
-    return nullptr;
-}
-
-// The patterns `before` refused that nothing refuses any more (docs/design-refusals.md 8.4): the ones gone from the
-// list, less one that a pattern still there, or one of `app`'s preset, covers (refusal_covered).
-std::vector<std::string> refusals_removed(const json::Value& before, const json::Value& after, const std::string& app) {
-    std::vector<std::string> now = strings_of(after["refuse"]), out;
-    for (std::string& text : preset_patterns(app)) now.push_back(std::move(text));
-    for (const std::string& gone : strings_of(before["refuse"]))
-        if (!refusal_covered(now, gone)) out.push_back(gone);
-    return out;
-}
-
-// What rules.only_endings lets through that it did not: per directory a list names before or after, the endings of
-// the longest directory of the list over it, compared; none over it any more serves every kind of file there.
-void endings_widened(const json::Value& before, const json::Value& after, std::vector<std::string>& out) {
-    const auto over = [](const json::Value& list, std::string_view dir) {
-        const json::Value* best = nullptr;
-        for (const auto& o : list.items())
-            if (dir.starts_with(o.get("path")) && (!best || o.get("path").size() > best->get("path").size())) best = &o;
-        return best;
-    };
-    std::string every;
-    for (const json::Value* list : {&before, &after})
-        for (const auto& o : list->items()) {
-            const std::string dir(o.get("path"));
-            const json::Value *was = over(before, dir), *is = over(after, dir);
-            if (!was || (list == &after && rule_at(before, dir))) continue;  // free to narrow; said once
-            if (!is) {
-                every += (every.empty() ? "" : ", ") + dir;
-                continue;
-            }
-            const std::vector<std::string> had = strings_of((*was)["endings"]);
-            std::string more;
-            for (const std::string& e : strings_of((*is)["endings"]))
-                if (!contains(had, e)) more += (more.empty() ? "" : ", ") + e;
-            if (!more.empty()) out.push_back("serves " + more + " files below " + dir + ", which the site did not until now");
-        }
-    if (!every.empty()) out.push_back("serves every kind of file below " + every + ", where only some endings were until now");
-}
-
-// A site's protections before and after a site_update's `rules`: what the change removes or widens
-// (docs/design-site-operations.md 27.2, "granting access"); adding or narrowing is free. `app` is the
-// site's after the change: what its preset refuses stands whatever the rules say.
-void rules_widened(const json::Value& before, const json::Value& after, const std::string& app, std::vector<std::string>& out) {
-    if (const std::vector<std::string> gone = refusals_removed(before, after, app); !gone.empty()) {
-        constexpr std::size_t kNamed = 8;  // a whole server configuration translated may be a hundred
-        std::string line = "answers paths the site refused until now: ";
-        for (std::size_t i = 0; i < std::min(gone.size(), kNamed); ++i) line += (i ? ", " : "") + gone[i];
-        if (gone.size() > kNamed) line += " and " + std::to_string(gone.size() - kNamed) + " more";
-        out.push_back(std::move(line));
-    }
-    endings_widened(before["only_endings"], after["only_endings"], out);
-    for (const auto& old : before["restricted"].items()) {
-        const std::string path(old.get("path"));
-        const json::Value* now = rule_at(after["restricted"], path);
-        if (!now) {
-            out.push_back("removes the address rule on " + path + ": every client reaches it");
-            continue;
-        }
-        const std::vector<std::string> was = strings_of(old["allow"]), is = strings_of((*now)["allow"]);
-        for (const auto& a : is)
-            if (!contains(was, a)) out.push_back("widens the address rule on " + path + " to " + a);
-        if (now->get("mode") == "report" && old.get("mode") != "report") out.push_back("turns the address rule on " + path + " to report mode: nothing is refused");
-    }
-    if (before["admin"].is_object()) {
-        const json::Value& old = before["admin"];
-        if (!after["admin"].is_object()) {
-            out.push_back("removes the admin rule: the administration pages open to every client");
-        } else {
-            const json::Value& now = after["admin"];
-            const std::vector<std::string> was = strings_of(old["allow"]), is = strings_of(now["allow"]);
-            for (const auto& a : is)
-                if (!contains(was, a)) out.push_back("widens the admin rule to " + a);
-            if (now.get("mode") == "report" && old.get("mode") != "report") out.push_back("turns the admin rule to report mode: nothing is refused");
-            if (old["login"].boolean() && !now["login"].boolean()) out.push_back("opens the login page the admin rule covered");
-        }
-    }
-    for (const auto& old : before["auth"].items()) {
-        const std::string path(old.get("path"));
-        if (old["open"].boolean()) continue;
-        const json::Value* now = rule_at(after["auth"], path);
-        if (!now) {
-            out.push_back("removes the password on " + path);
-            continue;
-        }
-        if ((*now)["open"].boolean()) out.push_back("opens " + path + ": no password asked there any more");
-        const std::vector<std::string> was = strings_of(old["skip_for"]), is = strings_of((*now)["skip_for"]);
-        for (const auto& a : is)
-            if (!contains(was, a)) out.push_back("lets " + a + " in without a password on " + path);
-        if (now->get("plain_http") == "allow" && old.get("plain_http") != "allow") out.push_back("lets the password on " + path + " be sent over plain HTTP");
-    }
-    for (const auto& now : after["auth"].items())  // a new open rule inside a protected tree opens it
-        if (now["open"].boolean() && !rule_at(before["auth"], now.get("path"))) out.push_back("opens " + std::string(now.get("path")) + " inside the site's password rules");
-}
-
-}  // namespace
-
 std::vector<std::string> approval_reasons(std::string_view path, std::string_view action, const json::Value& body, const ApprovalContext& ctx) {
     std::vector<std::string> out;
     const bool site_path = path.starts_with("/v1/sites/");
@@ -650,156 +523,6 @@ std::vector<std::string> approval_reasons(std::string_view path, std::string_vie
     if (path.starts_with("/v1/trash/") && path.ends_with("/delete"))
         out.push_back("removes the trash entry " + std::string(path.substr(10, path.size() - 10 - 7)) + " for good: nothing brings its files back");
     if (path == "/v1/trash/expire") out.push_back("removes every expired trash entry for good: nothing brings their files back");
-    // Making files run, sending visitors or data elsewhere, widening access: a site's fields.
-    const bool update = site_path && action.empty(), create = path == "/v1/sites";
-    if (update || create) {
-        const SiteSpec* cur = ctx.current;
-        const auto changed = [&](const char* key, const std::string& was) {
-            return body[key].is_string() && (create || !cur || std::string(body[key].str()) != was);
-        };
-        if (update && changed("app", cur ? cur->app : "")) {
-            std::string line = "changes what the site runs: app " + (cur ? cur->app : std::string("?")) + " becomes " + std::string(body["app"].str());
-            // From PHP to static (N1): no request-path refusal stands in for this decision, so the person approving
-            // reads what it serves: in general, whatever the tree holds now or later, with one file as an example
-            // when the walk met one (2026-11-06: an account of the tree's contents missed a layout in each report).
-            if (cur && php_app(cur->app) && body["app"].str() == "static") {
-                const std::string root = body["root"].is_string() ? std::string(body["root"].str()) : cur->root;
-                line += ": static runs no PHP, so every PHP file under " + root + " is served to anyone as its source, with the passwords and keys in it" +
-                        (ctx.root_php.empty() ? "" : " (" + ctx.root_php + " among them)") + ", and so is every other file the " + cur->app +
-                        " preset refuses there (its logs, backups, databases and the like)";
-            } else if (cur && body["app"].str() == "static" && !preset_refused_paths(cur->app).empty()) {
-                // From an application server (the alpha.132 report, S2): its project directory is served whole.
-                const std::string root = body["root"].is_string() ? std::string(body["root"].str()) : cur->root;
-                line += ": static serves every file under " + root + " to anyone (hidden ones aside): the project's code, its configuration and secrets, its "
-                        "databases and logs";
-            }
-            out.push_back(std::move(line));
-        }
-        // A copy of the preset the site is on answers as the site did (docs/design-refusals.md 10): free. Of
-        // another, it is another application's rules over these files.
-        const std::string copy(body.get("from_preset"));
-        if (update && !copy.empty() && (!cur || copy != application(*cur)))
-            out.push_back("changes what the site runs: " + (!cur ? "it" : cur->copied_from.preset.empty() ? "app " + cur->app : "a copy of the " + cur->copied_from.preset + " preset") +
-                          " becomes a copy of the " + copy + " preset");
-        if (update && changed("root", cur ? cur->root : "")) {
-            std::string line = "serves, or runs, files from another directory: " + std::string(body["root"].str());
-            // A static site's root moved (the alpha.132 report, F3b): what static serves there, said whatever the new root
-            // holds (2026-11-06, the alpha.135 report, F2), unless the app's line says it already (N1).
-            const std::string app_after = body["app"].is_string() ? std::string(body["app"].str()) : cur ? cur->app : std::string();
-            const bool said = cur && php_app(cur->app) && app_after == "static";
-            if (app_after == "static" && !said) line += ": everything a static site serves to anyone comes from there, PHP files as their source";
-            out.push_back(std::move(line));
-        }
-        if (update && changed("served_dir", cur ? cur->served_dir : "")) {
-            // Both directories named whole, "" being the project directory itself (the alpha.133 report, S2).
-            const std::string was_root = cur ? cur->root : std::string();
-            const std::string root = body["root"].is_string() ? std::string(body["root"].str()) : was_root;
-            const auto served = [](const std::string& project, const std::string& dir) {
-                return dir.empty() ? "the project directory " + project + " itself" : project + "/" + dir;
-            };
-            out.push_back("serves, or runs, files from another directory of the project: " + served(root, std::string(body["served_dir"].str())) + ", in place of " +
-                          served(was_root, cur ? cur->served_dir : std::string()));
-        }
-        if (create && (php_app(body.get("app")) || body.get("app") == "static" || !copy.empty()) && ctx.root != RootState::empty) {
-            // Over a root that is not empty (2026-11-06, the owner's decision, and the alpha.135 report, F1 and F3): one read
-            // of the root decides and nothing is walked, so no layout of the tree keeps a file from the person approving,
-            // and the reason names none; a new or empty root is free.
-            const std::string what = body.get("app") == "static" ? "everything it serves to anyone comes from there, PHP files as their source"
-                                                                  : "everything it serves or runs as PHP comes from there";
-            out.push_back("the directory " + std::string(body.get("root")) +
-                          (ctx.root == RootState::unreadable ? " exists and the server cannot read it" : " is not empty") +
-                          ", and once the site exists " + what + ": look through it before you approve");
-        }
-        if (body["rules"].is_object()) {
-            const json::Value& r = ctx.rules_after ? *ctx.rules_after : body["rules"];
-            const json::Value& before = cur ? cur->rules : json::Value();
-            // Taken away altogether is a change too: without entry points every .php of an app = "php" site runs.
-            if (update && (r["entry_points"].dump() != before["entry_points"].dump() || r["script_dirs"].dump() != before["script_dirs"].dump() ||
-                           r["front_controller"].dump() != before["front_controller"].dump()))
-                out.push_back("changes which PHP files of the site run (entry points, script directories, the front controller)");
-            if (update && cur) {
-                rules_widened(before, r, body["app"].is_string() ? std::string(body["app"].str()) : cur->app, out);
-                // Rules this version does not read (a key another one wrote) hold protections no comparison above sees.
-                json::Value read;
-                if (const std::string why = before.is_object() ? check_rules(before, *cur, read) : ""; !why.empty())
-                    out.push_back("replaces rules this version of agensio does not read (" + why + "): what they refused or protected is not compared with the new ones");
-            }
-        }
-        if (body["upstream"].is_string()) {
-            const std::string up(body["upstream"].str());
-            if (update && (!cur || up != cur->upstream)) out.push_back("sends the site's visitors to another application: " + up + (upstream_off_host(up) ? ", off this host" : ""));
-            else if (create && upstream_is_socket(up)) out.push_back("sends the site's visitors to the program behind a socket of this host: " + up);
-            else if (create && upstream_off_host(up)) out.push_back("sends the site's visitors to an application off this host: " + up);
-        }
-        // Records kept out of the logs, or deleted sooner (docs/configuration.md 8b): the paths a change
-        // adds or widens, the days it sets or lowers; removing a path or raising the days is free.
-        if (body["access_log_exclude_paths"].is_array()) {
-            const std::vector<std::string> was = cur ? cur->access_log_exclude_paths : std::vector<std::string>{};
-            for (const auto& e : body["access_log_exclude_paths"].items()) {
-                if (!e.is_string()) continue;
-                const std::string p(e.str());
-                if (std::any_of(was.begin(), was.end(), [&](const std::string& w) { return log_exclude::covers(w, p); })) continue;  // within one it had
-                out.push_back("keeps requests under " + p + " out of the site's access log, and their client address out of the error log: what happens there leaves no record");
-            }
-        }
-        if (body["access_log_keep_days"].type() == json::Value::Type::number && body["access_log_keep_days"].num() >= 1) {
-            const int days = static_cast<int>(body["access_log_keep_days"].num());
-            const int was = cur ? cur->access_log_keep_days : 0;
-            if (create || was == 0 || days < was)
-                out.push_back("deletes the site's rotated access-log lines older than " + std::to_string(days) + (days == 1 ? " day" : " days") + " (" +
-                              (was ? std::to_string(was) + " until now" : std::string("logrotate's 14 until now")) + "): nothing brings them back");
-        }
-        // Rewrite rules (docs/design-rewrite.md 8, decision 5): every change, as a changed front controller,
-        // since it decides which file or script answers an address, and unlike a redirect the visitor sees
-        // no sign of it. A list that means what the site has now (as given, or as site_show writes it), or
-        // none on a new site, is free.
-        const auto given = [&](std::string_view key) {
-            return std::any_of(body.members().begin(), body.members().end(), [&](const auto& m) { return m.first == key; });
-        };
-        if (given("rewrites")) {
-            const json::Value& r = body["rewrites"];
-            const bool none = r.is_null() || (r.is_array() && r.items().empty());
-            const bool had = cur && !cur->rewrites.items().empty();
-            auto same = [&] {
-                if (r.dump() == cur->rewrites.dump()) return true;
-                const std::string shown = rewrites_as_shown(r);
-                return !shown.empty() && shown == rewrites_as_shown(cur->rewrites);
-            };
-            if (none ? update && had : create || !cur || !same())
-                out.push_back("changes which file or script answers the site's addresses (its rewrite rules): the visitor keeps the address asked for and "
-                              "sees no sign of it");
-        }
-        const std::string_view domain = cur ? std::string_view(cur->domain) : create ? body.get("domain") : std::string_view();
-        // Where the site sends its visitors: elsewhere is asked about, and to its own domain when it takes a name outside
-        // that, or has one and starts to redirect: the visitors of a name another site gave up would end here (2026-12-23).
-        std::vector<std::string> names_had, outside;
-        for (const auto& a : cur ? cur->aliases : std::vector<std::string>{}) names_had.push_back(lower(a));
-        for (const auto& a : given("aliases") ? strings_of(body["aliases"]) : names_had)
-            if (!own_host(domain, lower(a))) outside.push_back(lower(a));
-        const auto judge = [&](const std::string& host, bool had, const std::string& elsewhere) {
-            if (!had && !own_host(domain, host)) return out.push_back(elsewhere);
-            std::string names;
-            for (const std::string& a : outside)
-                if (a != host && !(had && contains(names_had, a))) names += (names.empty() ? "" : ", ") + a;
-            const std::string line = "sends the visitors of " + names + ", outside the site's domain " + std::string(domain) + ", to " + host;
-            if (!names.empty() && !contains(out, line)) out.push_back(line);
-        };
-        const json::Value none;
-        const json::Value& rules_had = cur ? cur->redirects : none;
-        for (const auto& rule : (given("redirects") ? body["redirects"] : rules_had).items()) {
-            const std::string to(rule.get("to"));
-            const std::string host = url_host(to);
-            if (host.empty()) continue;  // a path: the visitor stays on the name asked for
-            bool had = false;  // the same rule, and not an exact path become everything below it
-            for (const auto& old : rules_had.items())
-                had = had || (old.get("from") == rule.get("from") && old.get("to") == to && (old.get("match") != "exact" || rule.get("match") == "exact"));
-            judge(host, had, "redirects " + std::string(rule.get("from")) + " to another host: " + to);
-        }
-        // canonical sends every other name of the site to that one (docs/redirects.md 3).
-        const std::string name_had = cur ? cur->canonical : std::string();
-        if (const std::string to = given("canonical") ? lower(body.get("canonical")) : name_had; !to.empty())
-            judge(to, to == name_had, "redirects the visitors of the site's other names to another host: canonical " + to);
-    }
     // One line each, wherever shown: a reason carries names from the request and from the site's tree (F2).
     for (auto& line : out) line = escape_line(line);
     return out;
