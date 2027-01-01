@@ -12,6 +12,14 @@
   application's port by now. An account with the admin role could do it, such as an AI agent that manages the server; never a
   visitor. Reported by the test VPS (alpha.176, F2). No RFC speaks of it. No request goes through changed code.
   Nothing to configure.
+- **An account deleted while its site stays is named, with what follows and what to do.** php-fpm does not start while a pool
+  names an account that does not exist, and then no PHP site of that version answers, which shows at the next reboot. agensio
+  said only that the account does not exist and that the other sites are not affected, its fix for the stopped php-fpm was to
+  start it, which fails, and `agensio pools` said `pools up to date`. Now the error log at a start, `agensio -t`,
+  `agensio pools` and health name the account, say that no PHP site of the version answers, and give the steps: create the
+  account or delete the site, then `agensio reload`, then start php-fpm. agensio repairs nothing by itself there: which
+  accounts exist is the administrator's. Reported by the test VPS (alpha.176, F1). No request goes through changed code.
+  Nothing to configure.
 
 ## 0.1.0-alpha.176 (2027-01-01)
 

@@ -46,6 +46,20 @@ std::string ini_text(const std::string& path) {
     return plain ? path : "'" + path + "'";
 }
 
+// A pool file of ours, and what it holds.
+bool generated(const fs::path& file, std::string& text) {
+    const std::string name = file.filename().string();
+    if (!name.starts_with("agensio-") || !name.ends_with(".conf")) return false;
+    std::ifstream in(file);
+    text.assign(std::istreambuf_iterator<char>(in), {});
+    return text.starts_with(kHeader);
+}
+
+// What follows from a pool whose account is gone: php-fpm stops at it, and with it every site of the version.
+std::string stops_php_fpm(const std::string& version) {
+    return "php-fpm " + version + " does not start while the site's pool names that account, and then no PHP site on " + version + " answers";
+}
+
 }  // namespace
 
 std::string render_pool(const Config& cfg, const SiteConfig& site, const std::string& agensio_group) {
@@ -425,7 +439,8 @@ std::vector<HostingError> hosting_errors(const Config& cfg, const HostFacts& fac
             continue;
         }
         if (!facts.user(site.user, sf.uid, primary)) {
-            add(sf.name + ": user '" + site.user + "' does not exist");
+            add(sf.name + ": its account '" + site.user + "' does not exist: create the account, or delete the site, then agensio reload" +
+                (site.pool.generated && !site.pool.version.empty() ? " (" + stops_php_fpm(site.pool.version) + ")" : std::string()));
             continue;
         }
         if (server_uid_known && sf.uid == server_uid) {
@@ -896,13 +911,6 @@ PoolsOutcome write_pools(const Config& cfg, const std::vector<php::Runtime>& run
         res.written.push_back({p.version, p.socket, p.source, file});
     }
 
-    const auto generated = [](const fs::path& file, std::string& text) {  // a pool file of ours, and what it holds
-        const std::string name = file.filename().string();
-        if (!name.starts_with("agensio-") || !name.ends_with(".conf")) return false;
-        std::ifstream in(file);
-        text.assign(std::istreambuf_iterator<char>(in), {});
-        return text.starts_with(kHeader);
-    };
     // Each directory that changed is tested by its own php-fpm before it may be reloaded, so a reload never meets a
     // configuration that stops the master. php-fpm's refusal names the pool, by its file or its name: a file of this run goes
     // back as it was, alone, one that stood there already (its account deleted since) is taken out, since php-fpm would not
@@ -1122,6 +1130,24 @@ std::vector<std::string> inactive_versions(const Config& cfg, const std::vector<
         if (!serves) continue;
         const std::string state = unit_state(r);
         if (!state.empty() && state != "active" && state != "reloading" && state != "activating") out.push_back(r.version);
+    }
+    return out;
+}
+
+std::vector<std::string> pools_without_account(const php::Runtime& r, const HostFacts& facts) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(r.pools, ec)) {
+        std::string text;
+        if (!generated(entry.path(), text)) continue;
+        const std::size_t at = text.find("\nuser = ");
+        if (at == std::string::npos) continue;
+        const std::size_t from = at + std::string_view("\nuser = ").size();
+        const std::string user = text.substr(from, text.find('\n', from) - from);
+        unsigned uid = 0, gid = 0;
+        if (!facts.user(user, uid, gid))
+            out.push_back(entry.path().string() + ": its account '" + user + "' does not exist (" + stops_php_fpm(r.version) +
+                          "): create the account, or delete the site, then agensio reload");
     }
     return out;
 }

@@ -282,7 +282,7 @@ one no requirement lists.
 | finding | severity | when |
 |---|---|---|
 | `php_version_missing` | error | a site or the server's default names a version no runtime has: its pool cannot be written |
-| `php_fpm_inactive` | error | the unit of a runtime that serves sites is not running |
+| `php_fpm_inactive` | error | the unit of a runtime that serves sites is not running; where a pool names an account that does not exist, which keeps php-fpm from starting, the fix settles that first (0.1.0-alpha.177) |
 | `php_extensions_missing` | error, info | a site's runtime lacks an extension its preset requires (error) or recommends (info: it runs without it) |
 | `php_version_unsupported_by_app` | warn | a site's version is outside the range its application declares |
 | `php_version_eol` | warn, error | a site's version is past active support (info), past security support (warn), long past it (error) |

@@ -19,7 +19,7 @@ POOLD=$T/pool.d   # the version's pool directory, root's [php.runtimes] (docs/co
 S1=$T/run/agensio-web1-ba2719ef-$PHPV.sock; S2=$T/run/agensio-web2-be248829-$PHPV.sock
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$3] got [$2]"; fail=$((fail+1)); fi; }
-cleanup() { pkill -f "^$BIN -c $T/" 2>/dev/null || true; pkill -f "php-fpm: master process ($T" 2>/dev/null || true; rm -rf "$T" ${K:+"$K"}; }
+cleanup() { [ -e /usr/bin/systemctl.agensio-orig ] && mv -f /usr/bin/systemctl.agensio-orig /usr/bin/systemctl; pkill -f "^$BIN -c $T/" 2>/dev/null || true; pkill -f "php-fpm: master process ($T" 2>/dev/null || true; rm -rf "$T" ${K:+"$K"}; }
 trap cleanup EXIT
 
 for u in web1 web2 agensio; do id -u $u >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin $u; done
@@ -334,6 +334,65 @@ check "4 workers before a static pool of 2 children: all 16 answered, none waits
 check "the same before a dynamic pool of 2 children" "$dw_ok $dw_504" "16 0"
 kill $WS; wait $WS 2>/dev/null || true
 kill "$(cat $W/fpm.pid)" 2>/dev/null || true
+
+# An account deleted while its site's file stays (the alpha.176 report, F1). php-fpm stops at a pool whose account is gone,
+# and then no site of that version has PHP. agensio repairs nothing there: it says which account, what follows and what to do,
+# in `agensio pools`, in `-t`, at the start and in health, and the steps it names are walked here. php-fpm's service is the
+# one this test starts, so a stand-in for systemctl says that it is not running.
+G=$T/gone; mkdir -p $G/sites.d $G/run $G/state $G/logs $G/pool.d /run/systemd/system
+chown agensio:agensio $G/sites.d $G/run $G/state $G/logs
+for u in stays gone1; do
+  id -u $u > /dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin -d $G/state/$u $u
+  mkdir -p $G/$u; echo '<?php echo "ok";' > $G/$u/index.php; chown -R $u:agensio $G/$u; chmod 2750 $G/$u
+  printf '[[site]]\nserver_name = ["%s.test"]\nlisten = ["127.0.0.1:18096"]\nroot = "%s"\nuser = "%s"\napp = "php"\n' $u $G/$u $u > $G/sites.d/$u.test.toml
+  printf 'access_log = "off"\n' >> $G/sites.d/$u.test.toml
+done
+chown agensio:agensio $G/sites.d/*.toml
+cat > $G/agensio.toml <<EOF
+include = ["sites.d/*.toml"]
+[server]
+workers = 1
+user = "agensio"
+pools_run = "$G/run"
+state_dir = "$G/state"
+pid_file = "$G/agensio.pid"
+[log]
+access = "off"
+error = "$G/logs/error.log"
+[control]
+socket = "$G/control.sock"
+[php.runtimes."$PHPV"]
+fpm = "$FPM"
+conf = "$G/fpm.conf"
+pools = "$G/pool.d"
+unit = "php-test-fpm"
+EOF
+printf '[global]\npid = %s/fpm.pid\nerror_log = %s/fpm.log\ninclude = %s/pool.d/*.conf\n' $G $G $G > $G/fpm.conf
+"$BIN" pools -c $G/agensio.toml > /dev/null || true
+mv /usr/bin/systemctl /usr/bin/systemctl.agensio-orig
+printf '#!/bin/sh\n[ "$1" = show ] && echo ActiveState=inactive\nexit 0\n' > /usr/bin/systemctl; chmod 755 /usr/bin/systemctl
+userdel gone1 2> /dev/null
+names() { grep -c "account 'gone1' does not exist.*php-fpm $PHPV does not start while .*no PHP site on $PHPV answers" "$1"; }
+rc=0; "$BIN" pools -c $G/agensio.toml > $G/pools.out 2>&1 || rc=$?
+check "an account deleted, its site's file left: agensio pools names it, its pool file and what follows" "$rc $(names $G/pools.out) $(grep -c "agensio-gone1-.*\.conf" $G/pools.out)" "0 1 1"
+check "-t says the same of the site" "$("$BIN" -t -c $G/agensio.toml > $G/t.out 2>&1; names $G/t.out) $(grep -c 'site gone1.test: ' $G/t.out)" "1 1"
+check "php-fpm does not start" "$($FPM -y $G/fpm.conf > $G/fpm.out 2>&1 && echo started || grep -c "cannot get uid for user 'gone1'" $G/fpm.out)" "1"
+"$BIN" -c $G/agensio.toml > $G/server.out 2>&1 & GS=$!
+for i in $(seq 1 50); do [ -S $G/control.sock ] && nc -z 127.0.0.1 18096 2>/dev/null && break; sleep 0.1; done
+check "the start's error log too" "$(names $G/logs/error.log)" "1"
+"$BIN" ctl health --socket $G/control.sock > $G/health.json || true
+finding() { python3 -c 'import json,sys; f=[x for x in json.load(open(sys.argv[1]))["findings"] if x["code"]==sys.argv[2]]; print(len(f), f[0]["message"], "|", f[0]["fix"]) if f else print("none")' $G/health.json $1 > $G/$1; }
+finding hosting_rule; finding php_fpm_inactive
+check "health: the rule's finding says it and no longer that the other sites are not affected" "$(names $G/hosting_rule) $(grep -c 'other sites are not affected' $G/hosting_rule)" "1 0"
+check "health: the stopped php-fpm's fix settles the account first, then starts it" \
+  "$(grep -c "| $G/pool.d/agensio-gone1-.*account 'gone1'.*create the account, or delete the site.*then agensio reload, then systemctl enable --now php-test-fpm" $G/php_fpm_inactive)" "1"
+code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1.test" http://127.0.0.1:18096/; }
+before=$(code stays); rm $G/sites.d/gone1.test.toml; "$BIN" reload -c $G/agensio.toml > /dev/null 2>&1
+for i in $(seq 1 50); do [ ! -e $G/pool.d/agensio-gone1-*.conf ] && break; sleep 0.1; done
+$FPM -y $G/fpm.conf > $G/fpm.out 2>&1 || true
+for i in $(seq 1 50); do [ "$(code stays)" = 200 ] && break; sleep 0.1; done
+check "those steps, the site deleted: the other site's PHP is back" "$before $(code stays) $("$BIN" pools -c $G/agensio.toml 2>&1)" "502 200 pools up to date (1)"
+kill $GS; wait $GS 2>/dev/null || true; kill "$(cat $G/fpm.pid)" 2>/dev/null || true
 
 echo "pools: $pass passed, $fail failed"
 if [ $fail != 0 ]; then echo "--- server.out"; cat $T/server.out; echo "--- error.log"; cat $T/logs/error.log 2>/dev/null; echo "--- fpm.log"; cat $T/fpm.log 2>/dev/null | tail -5; echo "--- nonroot.out"; cat $T/nonroot.out; fi

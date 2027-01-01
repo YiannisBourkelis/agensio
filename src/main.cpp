@@ -1974,6 +1974,8 @@ int main(int argc, char** argv) {
 #endif
         const int rc = agensio::write_pools(cfg, runtimes, dry_run, std::cout, test).rc;
         std::cout.flush();
+        for (const auto& r : runtimes)
+            for (const auto& p : agensio::pools_without_account(r, agensio::system_facts())) std::cerr << "warning: " << p << "\n";
         return rc;
     }
     if (test_only || explain) {

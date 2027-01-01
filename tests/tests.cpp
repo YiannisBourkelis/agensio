@@ -7192,7 +7192,11 @@ static void test_hosting_rules() {
     // Accounts and sharing.
     facts.group = [](const std::string& n, unsigned& gid) { if (n == "agensio") { gid = 33; return true; } return false; };
     cfg.sites[1].user = "nobody-here";
-    CHECK(count_with("user 'nobody-here' does not exist") == 1);
+    // What follows is said too, for a site whose PHP runs as it (the alpha.176 report, F1).
+    CHECK(count_with("its account 'nobody-here' does not exist: create the account, or delete the site, then agensio reload (php-fpm 8.4 does not start while") == 1);
+    cfg.sites[1].pool.generated = false;
+    CHECK(count_with("its account 'nobody-here' does not exist: create the account, or delete the site, then agensio reload") == 1 && count_with("php-fpm 8.4") == 0);
+    cfg.sites[1].pool.generated = true;
     cfg.sites[1].user = "web2";
     cfg.sites[1].access_log = "/var/log/agensio/shop.log";
     CHECK(count_with("same access log") == 1);

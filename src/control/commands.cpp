@@ -2116,7 +2116,7 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
         }
         if (h.hosting)
             add("error", "hosting_rule", "", std::move(msg),
-                "fix what the message names (an owner, a mode, or the site's account), then reload; the other sites are not affected");
+                "fix what the message names (an owner, a mode, or the site's account), then reload");  // whom it stops beside this site, it says
         else if (SiteSpec spec; !h.certificate && read_managed(h.file, spec))  // the control plane's own file (alpha.78)
             add("error", "site_file_held_back", spec.domain, std::move(msg),
                 !additions_fix.empty() ? additions_fix
@@ -2500,9 +2500,11 @@ std::vector<Finding> health_findings(const Config& running, const Config& boot, 
                 const php::Runtime* r = php::find(runtimes, v);
                 std::size_t n = 0;
                 for (const auto& s : running.sites) n += s.pool.generated && s.pool.version == v;
+                std::string first;  // what keeps it from starting
+                for (const auto& p : pools_without_account(*r, system_facts())) first += p + ", then ";
                 add("error", "php_fpm_inactive", "",
                     "PHP " + v + "'s php-fpm (" + r->unit + ") is " + states[v] + ": the PHP of " + std::to_string(n) + " site(s) on it answers 502",
-                    "systemctl enable --now " + r->unit + " (root's; agensio does not start services)");
+                    first + "systemctl enable --now " + r->unit + " (root's; agensio does not start services)");
             }
         }
         // What each site's application needs of its version (docs/design-php-versions.md 7, 9): the preset's

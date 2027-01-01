@@ -257,6 +257,10 @@ std::vector<PreflightProblem> switch_preflight(const std::vector<PoolSwitch>& sw
 // The versions that run generated pools while their service is neither active nor unknown (health's php_fpm_inactive).
 std::vector<std::string> inactive_versions(const Config& cfg, const std::vector<php::Runtime>& runtimes,
                                            const std::function<std::string(const php::Runtime&)>& unit_state);
+// The generated pool files of a version whose account does not exist, each with what follows and what to do: php-fpm does
+// not start while one is there. agensio says so and repairs nothing: deleting an account in use is the administrator's
+// (the alpha.176 report, F1). For `agensio pools` and health's php_fpm_inactive.
+std::vector<std::string> pools_without_account(const php::Runtime& r, const HostFacts& facts);
 // php-fpm's test of a runtime's configuration, run as root (`php-fpm -t -y conf`): "" when clean.
 std::string test_runtime(const php::Runtime& r, const php::Exec& exec);
 // How a runtime's master rereads its pools: "systemctl reload php8.4-fpm", brew's restart, OpenRC's.

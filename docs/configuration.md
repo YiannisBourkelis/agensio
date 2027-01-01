@@ -2125,6 +2125,13 @@ php = { version = "8.5" }        # this site's own
   `php-fpm.conf` lacks `process_control_timeout` cuts the requests in flight on its sites whenever
   its pools are written. `php_fpm_inactive` (error) names a version whose service is down while it
   runs sites.
+- **An account deleted while its site stays** stops more than that site: php-fpm does not start
+  while a pool names an account that does not exist, so at its next start, a reboot's for instance,
+  no site of that version has PHP. agensio does not repair it, since the account is the
+  administrator's; it says so where an administrator looks: the error log at a start, `agensio -t`,
+  `agensio pools`, and health (`hosting_rule` for the site, and in the fix of `php_fpm_inactive`).
+  Create the account again or delete the site, run `agensio reload`, which takes the pool of a site
+  that is gone out of php-fpm's directory, then start php-fpm.
 
 **Changing a site's version without downtime.** `site_update` with `php_version` (`agensio ctl
 site-update NAME --php-version 8.5`) or a site file edited by hand followed by `agensio reload`:
