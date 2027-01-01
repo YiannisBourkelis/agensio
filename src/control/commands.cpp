@@ -13,6 +13,7 @@
 
 #include "control/protection.hpp"
 #include "control/settings.hpp"
+#include "control/site_files.hpp"
 #include "control/preset_copy.hpp"
 #include "control/sites.hpp"
 #include "control/sql_scan.hpp"
@@ -1551,6 +1552,8 @@ json::Value site(const Config& cfg, const SiteConfig& s, std::time_t now, const 
     SiteSpec managed;
     const bool is_managed = read_managed(site_file(cfg, s.server_names.front()), managed);
     if (is_managed) {
+        // An update writes the file again from its first line, and waits for a person's code when that takes something out.
+        if (changed_by_hand(site_file(cfg, s.server_names.front()))) v.set("changed_by_hand", true);
         ruled = rule_locations(managed);
         streamed = stream_locations(managed);
         if (!s.copied_from.empty()) v.set("copied_from_version", managed.copied_from.version);  // the agensio whose preset it was

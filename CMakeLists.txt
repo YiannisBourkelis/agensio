@@ -208,6 +208,7 @@ set(AGENSIO_CORE_SOURCES
   src/services/approvers.cpp
   src/control/approvals.cpp
   src/control/site_approval.cpp
+  src/control/site_files.cpp
   src/control/binaries.cpp
   src/control/handler.cpp
   src/control/commands.cpp

@@ -168,6 +168,20 @@
   Now it is refused when it would do more than the person read, and the answer says what.
 - **A value of the wrong kind in `site_create` and `site_update` is refused.** `"php_version": 8.4`, a number, was taken for an empty
   text, and the site lost the PHP version it had been given. Now the answer names the field and what it takes: a text, `"8.4"`.
+- **A full disk no longer empties a site's file.** With no room left on the disk, `site_update` put an empty file in the place of
+  the site's, answered that all was well, and the site was gone. Now the new file is on the disk whole before it takes the
+  place of the old one; otherwise the old one stays and the answer says why.
+- **An edit by hand is not lost in silence.** `site_update` writes a managed site's file again from its first line, so what
+  somebody had changed in it was gone without a word. Now such an update waits for a person's code and shows the lines that
+  go, and `site_show` says `changed_by_hand`. agensio knows it by a new last line of the file, `# agensio:sum ...`; a file an
+  earlier version wrote gets it with its next update, so an edit made before that is not noticed. What no field covers belongs in the
+  site's root additions file, which no update touches.
+- **A disabled site keeps its name.** A new site could be made under the name of a disabled one, and enabling the old one then
+  wrote over the new one's file. Now `site_create` refuses the name until the site is enabled or deleted, and no command
+  puts a site's file over another one. A disabled site that is deleted leaves its `.bak` like any other.
+- **Two changes at the same moment do not mix.** When a second change of a site came while the first was being put in force, the
+  file "restored" after a refusal could be the other change's. Now the second is refused with 409 before anything of it is done; send
+  it again a moment later.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

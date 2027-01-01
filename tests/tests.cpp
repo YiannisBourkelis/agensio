@@ -59,6 +59,7 @@
 #include "control/settings.hpp"
 #include "control/approvals.hpp"
 #include "control/site_approval.hpp"
+#include "control/site_files.hpp"
 #include "control/binaries.hpp"
 #include "control/sites.hpp"
 #include "services/provision.hpp"
@@ -8989,6 +8990,117 @@ static void test_control_commands() {
     std::filesystem::remove_all(dir);
 }
 
+// A file of sites.d as a test needs it there, whatever stood there before.
+static bool put_site_file(const std::filesystem::path& file, const std::string& text, std::string& err) {
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    err = write_file_atomic(file.string(), text, 0640);
+    return err.empty();
+}
+
+// The one writer of the site files: each step whole or not at all, never over a file it does not name, and all of it taken back.
+static void test_site_file_change() {
+    namespace fs = std::filesystem;
+    using control::SiteFileChange;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-site-files-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    const fs::path file = dir / "sites.d" / "a.test.toml", off = file.string() + ".disabled", bak = file.string() + ".bak";
+    const auto text = [](const fs::path& f) {
+        std::string t;
+        return read_site_file(f, t) ? t : std::string("none");
+    };
+    const auto put = [](const fs::path& f, const char* t) { std::string e; CHECK(put_site_file(f, t, e)); };
+    std::string err;
+    {   // a new file: never over one that is there, disabled or a link to nowhere
+        SiteFileChange c;
+        CHECK(c.create(file, "one", err) && err.empty() && text(file) == "one");
+        SiteFileChange again;
+        CHECK(!again.create(file, "two", err) && err.find("is there already") != std::string::npos && text(file) == "one" && again.undo().empty() && text(file) == "one");
+        CHECK(c.undo().empty() && text(file) == "none");
+        put(off, "mine");
+        CHECK(!again.create(file, "two", err) && text(file) == "none" && text(off) == "mine");
+        fs::remove(off);
+        fs::create_symlink("/nowhere/x", file);
+        CHECK(!again.create(file, "two", err) && fs::is_symlink(file));
+        fs::remove(file);
+    }
+    {   // written again: the text before is in the .bak, and comes back from memory when another change has taken that
+        put(file, "one");
+        SiteFileChange c;
+        CHECK(c.replace(file, "two", err) && text(file) == "two" && text(bak) == "one");
+        SiteFileChange later;
+        CHECK(later.replace(file, "three", err) && text(bak) == "two");
+        CHECK(later.undo().empty() && text(file) == "two");
+        CHECK(c.undo().empty() && text(file) == "one" && c.undo().empty() && text(file) == "one");
+        SiteFileChange none;
+        CHECK(!none.replace(dir / "sites.d" / "b.test.toml", "x", err) && text(dir / "sites.d" / "b.test.toml") == "none");
+    }
+    {   // disabled, enabled, deleted: a rename never lands on another file
+        put(file, "one");
+        put(off, "old");
+        SiteFileChange c;
+        CHECK(!c.move(file, off, err) && text(file) == "one" && text(off) == "old" && !c.move(off, file, err) && text(file) == "one" && text(off) == "old");
+        fs::remove(off);
+        CHECK(c.move(file, off, err) && text(file) == "none" && text(off) == "one" && c.undo().empty() && text(file) == "one" && text(off) == "none");
+        const fs::path root = dir / "sites.d" / "a.test.root.toml";
+        put(root, "roots");
+        put(bak, "older");
+        CHECK(c.set_aside(file, bak, err) && c.set_aside(root, root.string() + ".bak", err) && text(bak) == "one" && text(file) == "none");
+        CHECK(!c.set_aside(root, root.string() + ".bak", err));  // gone: nothing more is done, and both come back
+        CHECK(c.undo().empty() && text(file) == "one" && text(root) == "roots");
+        CHECK(c.set_aside(file, bak, err));
+        put(file, "another");  // what cannot be put back is said, with where it is
+        fs::remove(bak);
+        CHECK(c.undo().find("a.test.toml is still ") != std::string::npos && text(file) == "another");
+    }
+#ifndef _WIN32
+    {   // no room left on the disk (a file may hold 64 bytes here): the text that was there stays, whole
+        put(file, "one");
+        put(bak, "older");
+        struct rlimit was {};
+        ::getrlimit(RLIMIT_FSIZE, &was);
+        const auto signal_was = std::signal(SIGXFSZ, SIG_IGN);
+        const struct rlimit small { 64, was.rlim_max };
+        ::setrlimit(RLIMIT_FSIZE, &small);
+        SiteFileChange c, made;
+        const std::string big(4096, 'x');
+        const bool wrote = c.replace(file, big, err);
+        const std::string why = err;
+        const bool created = made.create(dir / "sites.d" / "b.test.toml", big, err);
+        ::setrlimit(RLIMIT_FSIZE, &was);
+        std::signal(SIGXFSZ, signal_was);
+        CHECK(!wrote && !why.empty() && text(file) == "one" && !created && !err.empty() && text(dir / "sites.d" / "b.test.toml") == "none");
+        CHECK(c.undo().empty() && text(file) == "one");
+        for (const auto& e : fs::directory_iterator(dir / "sites.d")) CHECK(e.path().filename().string().front() != '.');  // no half file left behind
+    }
+#endif
+    {   // changed by hand: anything above the last line, anything after it; not a file without that line
+        control::SiteSpec spec;
+        spec.domain = "a.test";
+        spec.app = "static";
+        spec.root = "/srv/a";
+        spec.https = "none";
+        const std::string made = control::render_site(spec, "2026-12-31");
+        CHECK(made.ends_with("\n") && made.find("\n# agensio:sum ") != std::string::npos);
+        const auto by_hand = [&](const std::string& t) {
+            put(file, t.c_str());
+            return control::changed_by_hand(file);
+        };
+        CHECK(!by_hand(made) && by_hand(made + "[[site.access]]\npath = \"/x\"\n") && by_hand(made + "\n"));
+        std::string edited = made;
+        edited.replace(edited.find("/srv/a\""), 6, "/srv/b");
+        CHECK(by_hand(edited) && by_hand(edited + "x = 1\n"));
+        edited = made;
+        edited.replace(edited.rfind("/srv/a\""), 6, "/srv/b");
+        CHECK(by_hand(edited));
+        CHECK(!by_hand(made.substr(0, made.find("# agensio:sum "))) && !control::changed_by_hand(dir / "none.toml"));
+        control::SiteSpec back;
+        put(file, made.c_str());
+        CHECK(control::read_managed(file, back) && back.root == "/srv/a");
+    }
+    fs::remove_all(dir);
+}
+
 static void test_control_sites() {
     using namespace control;
     CHECK(valid_domain("example.com") && valid_domain("www.shop-1.example.co.uk") && valid_domain("xn--80ak6aa92e.com"));
@@ -9633,7 +9745,7 @@ static void test_control_sites() {
     CHECK(text.find("\nhsts = \"1y\"   # Strict-Transport-Security: max-age=31536000 on every HTTPS answer") != std::string::npos && text.find("server_name = [\"shop.test\", \"www.shop.test\"]") != std::string::npos);
     std::filesystem::create_directories(dir / "sites.d");
     err.clear();
-    CHECK(write_site_file(site_file(cfg, "shop.test"), text, err) && err.empty());
+    CHECK(put_site_file(site_file(cfg, "shop.test"), text, err) && err.empty());
     SiteSpec back;
     CHECK(read_managed(site_file(cfg, "shop.test"), back) && back.domain == "shop.test" && back.user == "shop" && back.user_decided && back.hsts == "1y" && back.aliases.size() == 1);
     {   // a managed file the configuration set aside, found by its domain or an alias (alpha.78: site_update renders it again)
@@ -9658,7 +9770,6 @@ static void test_control_sites() {
         CHECK(named && named->file.ends_with("hand2.toml") && held_back_named(held, "h2.test") == named && !held_back_named(held, "x.test"));
         CHECK(held_back_named(held, "www.shop.test") && held_back_named(held, "www.shop.test")->file == site_file(cfg, "shop.test").string());
     }
-    CHECK(write_site_file(site_file(cfg, "shop.test"), text + "\n", err) && std::filesystem::exists(dir / "sites.d" / "shop.test.toml.bak"));
     std::ofstream(dir / "sites.d" / "hand.toml") << "[[site]]\n";
     CHECK(!read_managed(dir / "sites.d" / "hand.toml", back));
     CHECK(sites_dir_included(cfg));
@@ -9684,7 +9795,7 @@ static void test_control_sites() {
         ok.root = (dir / "www").string();
         ok.user.clear();
         ok.php_socket = "127.0.0.1:9000";
-        CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
+        CHECK(put_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
         const Config loaded = load_config(dir / "agensio.toml");
         CHECK(loaded.sites.size() == 1 && loaded.sites[0].http_redirect && loaded.sites[0].listen_default && loaded.sites[0].listen == loaded.listen_tls &&
               loaded.sites[0].http_listen == loaded.listen_plain && loaded.sites[0].tls &&  // the server's addresses (1c)
@@ -9694,11 +9805,11 @@ static void test_control_sites() {
             SiteSpec rw = ok;
             std::string e2;
             CHECK(json::parse(R"([{"from":"^/a(?:\\x01|b)$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
-            CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(rw, "x"), err));
+            CHECK(put_site_file(site_file(cfg, "shop.test"), render_site(rw, "x"), err));
             const Config rl = load_config(dir / "agensio.toml");
             CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a(?:\\x01|b)$" &&
                   rl.sites[0].rewrite_specs[1].to == "/new" && rl.sites[0].rewrites && rl.sites[0].rewrite_always);
-            CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
+            CHECK(put_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
         }
         // Per-site settings (F10): the allowlist, the ceilings, the refusals, the rendering.
         {
@@ -17136,7 +17247,7 @@ static void test_hsts_clearing_health() {
     spec.hsts_decided = true;
     spec.hsts_held_until = now + 3 * day;
     std::string err;
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     {
         const auto findings = control::health_findings(cfg, cfg, false, now, &facts);  // kept: find points into it
         const Finding* c = find(findings, "hsts_clearing");
@@ -17146,7 +17257,7 @@ static void test_hsts_clearing_health() {
         CHECK(e && e->severity == "error");
     }
     spec.hsts_held_until = now - 60;
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     {
         const auto findings = control::health_findings(cfg, cfg, false, now, &facts);  // kept: find points into it
         const Finding* c = find(findings, "hsts_cleared");
@@ -17171,7 +17282,7 @@ static void test_hsts_clearing_health() {
     spec.hsts_subdomains = true;
     spec.hsts_held_until = 0;
     spec.hsts_since = now - 301;
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     {
         const auto findings = control::health_findings(cfg, cfg, false, now, &facts);  // kept: find points into it
         const Finding* r = find(findings, "hsts_ramp");
@@ -17181,13 +17292,13 @@ static void test_hsts_clearing_health() {
               !find(findings, "hsts_clearing") && !find(findings, "hsts_cleared"));
     }
     spec.hsts_since = now - 100;  // the stage has not run its lifetime yet
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     CHECK(!find(control::health_findings(cfg, cfg, false, now, &facts), "hsts_ramp"));
     spec.hsts_since = 0;  // a spec older than the date: unknown
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     CHECK(!find(control::health_findings(cfg, cfg, false, now, &facts), "hsts_ramp"));
     spec.hsts_since = now - 40 * day;
-    CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
+    CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err));
     cfg.sites[0].tls_fields.hsts = "max-age=2592000; includeSubDomains";  // a month: then a year
     {
         const auto findings = control::health_findings(cfg, cfg, false, now, &facts);  // kept: find points into it
@@ -17227,7 +17338,7 @@ static void test_hsts_clearing_health() {
     {
         facts.served[tls.cert.string() + '\n' + tls.key.string()].days_left = 50;
         auto shown = [&] { return control::site(cfg, cfg.sites[0], now, &facts)["hsts"]; };
-        auto managed = [&] { CHECK(control::write_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err)); };
+        auto managed = [&] { CHECK(put_site_file(control::site_file(cfg, "c.test"), control::render_site(spec, "2026-10-19"), err)); };
         cfg.sites[0].hsts = SiteConfig::Hsts::on;
         cfg.sites[0].tls_fields.hsts = "max-age=300; includeSubDomains";
         spec.hsts = "5m";
@@ -19964,7 +20075,7 @@ static void test_auth_managed() {
     CHECK(text.find("[[site.auth]]   # rules: auth, open\npath = \"/health.html\"\nmatch = \"exact\"\nopen = true\n") != npos);
     CHECK(text.find("path = \"/lan\"\nusers = \"../auth/shop.test.users\"\nplain_http = \"allow\"\n") != npos);
     std::string err;
-    CHECK(write_site_file(site_file(cfg, "shop.test"), text, err));
+    CHECK(put_site_file(site_file(cfg, "shop.test"), text, err));
     const std::string users = (dir / "auth" / "shop.test.users").string();
     auto change = [&](const char* body) {
         json::Value v;
@@ -26200,6 +26311,7 @@ int main() {
     test_totp();
     test_approvers();
     test_pending_changes();
+    test_site_file_change();
     test_every_field_has_its_approval();
     test_php_scan();
     test_site_files();

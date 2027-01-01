@@ -29,6 +29,7 @@
 #include "control/reference.hpp"
 #include "control/settings.hpp"
 #include "control/site_approval.hpp"
+#include "control/site_files.hpp"
 #include "control/sites.hpp"
 #include "core/body.hpp"
 #include "core/site_fields.hpp"
@@ -1089,6 +1090,10 @@ void ControlHandler::site_trash(Stream& s, std::string_view name, std::string_vi
         done();
         return;
     }
+    if (busy(s)) {
+        done();
+        return;
+    }
     const std::string key = site->server_names.front();
     const std::filesystem::path file = control::site_file(cfg, key);
     audit_peer(s, what, "moving the site's files into the trash");
@@ -1099,10 +1104,11 @@ void ControlHandler::site_trash(Stream& s, std::string_view name, std::string_vi
             done();
             return;
         }
-        // The files are in the trash: the site file goes, the configuration reloads.
+        // The files are in the trash, the site file's text with them: it goes, and the configuration reloads. A disabled one
+        // of the same name, put there by hand, stays as FILE.bak.
         std::error_code ec;
         std::filesystem::remove(file, ec);
-        std::filesystem::remove(file.string() + ".disabled", ec);
+        if (std::filesystem::exists(file.string() + ".disabled", ec)) std::filesystem::rename(file.string() + ".disabled", file.string() + ".bak", ec);
         // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): the site's pool goes
         // after the switch, in the answer.
         backend_->reload_async({}, ReloadOptions{}, [this, &s, what, key, r, done](ReloadOutcome o) {
@@ -1783,6 +1789,16 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
         reply(s, 409, json::Value::object().set("error", "a site already serves " + spec.domain).set("hint", "use site-update"));
         return false;
     }
+    // A file of this name that is not served, disabled or set aside, is somebody's site: never written over (0.1.0-alpha.176).
+    for (const std::string there : {control::site_file(cfg, spec.domain).string() + ".disabled", control::site_file(cfg, spec.domain).string()}) {
+        std::error_code none;
+        if (!std::filesystem::exists(std::filesystem::symlink_status(there, none))) continue;
+        reply(s, 409, json::Value::object().set("error", "a site of this name is there already, and not served: " + there)
+                          .set("hint", there.ends_with(".disabled") ? "site_enable serves it again; site_delete removes it, and then this name is free"
+                                                                    : "health_check says why it is not served (site_file_held_back); site_update writes a managed one again; "
+                                                                      "site_delete removes it, and then this name is free"));
+        return false;
+    }
     // A password rule comes after the site's first user (2026-10-09): the users file is the site's,
     // and an old one left under the name must not come into force unseen.
     if (spec.rules.is_object() && !spec.rules["auth"].items().empty()) {
@@ -1796,6 +1812,7 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
     // Whether a new PHP or static site would serve, or run, files already there: one read of the root.
     if (php_app(spec.app) || spec.app == "static") facts.root = control::root_state(spec.root);
     if (const auto answered = gate(s, ws, "/v1/sites", "", body, control::site_approval_reasons(nullptr, spec, cfg, facts), finish)) return *answered;
+    if (!body["dry_run"].boolean() && busy(s)) return false;
     // Every problem at once, so the caller fixes all of them and retries once.
     const auto problems = control::preflight(spec, cfg, backend_->privileged());
     bool blocking = false;
@@ -1882,19 +1899,19 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
                           .set("done", done).set("spec", spec.to_json()));
         return false;
     }
-    if (!control::write_site_file(file, rendered, error)) {
+    const auto change = std::make_shared<control::SiteFileChange>();
+    if (!change->create(file, rendered, error)) {
         audit_peer(s, what, error);
         reply(s, 500, json::Value::object().set("error", error));
         return false;
     }
     // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): the new site's pool is up
     // before agensio sends it requests; the answer waits when the caller can.
-    auto after = [this, &s, file, what = std::string(what), done, spec, warnings, finish, assigned_port](ReloadOutcome o) mutable {
+    auto after = [this, &s, change, file, what = std::string(what), done, spec, warnings, finish, assigned_port](ReloadOutcome o) mutable {
         if (!o.ok) {  // refused too when the new file would be set aside, or its pool could not come up
-            std::error_code ec;
-            std::filesystem::remove(file, ec);
-            audit_peer(s, what, "refused: " + o.error);
-            reply(s, 409, refused_reload("the new site did not validate; file removed", o));
+            const std::string left = change->undo();
+            audit_peer(s, what, "refused: " + o.error + (left.empty() ? "" : "; " + left));
+            reply(s, 409, refused_reload("the new site did not validate; " + (left.empty() ? "file removed" : left), o));
             if (finish) finish();
             return;
         }
@@ -1930,6 +1947,13 @@ bool ControlHandler::site_create(Stream& s, WorkerState& ws, const json::Value& 
     };
     reload_then(file.string(), ReloadOptions{body["cut_requests"].boolean(), body["ignore_requirements"].boolean()}, static_cast<bool>(finish), std::move(after));
     return static_cast<bool>(finish);
+}
+
+// A change that cannot have its reload is refused before anything of it is done.
+bool ControlHandler::busy(Stream& s) {
+    if (!backend_->reloading()) return false;
+    reply(s, 409, json::Value::object().set("error", "another change is just being put in force: nothing was done, try again in a moment"));
+    return true;
 }
 
 void ControlHandler::reload_then(std::string must_load, ReloadOptions opts, bool can_wait, std::function<void(ReloadOutcome)> then) {
@@ -2102,10 +2126,13 @@ bool ControlHandler::site_update(Stream& s, WorkerState& ws, std::string_view na
     control::SiteChangeFacts facts;
     facts.port_assigned = ctx.assigned_port != 0;
     std::vector<std::string> why = control::site_approval_reasons(&before, spec, cfg, facts);
+    if (control::changed_by_hand(file))
+        why.push_back("writes the site's file again from its first line: what somebody changed in it by hand since is gone (the lines it takes out are in the difference)");
     // One file static would serve as its source, for whoever approves a PHP site made static (N1); no part of what is approved.
     if (!approving_ && spec.app == "static" && php_app(before.app))
         if (const std::string example = control::php_example(spec.root); !example.empty()) why.push_back("one of those PHP files: " + control::escape_line(example));
     if (const auto answered = gate(s, ws, "/v1/sites/" + std::string(name), "", body, std::move(why), finish)) return *answered;
+    if (!body["dry_run"].boolean() && busy(s)) return false;
     auto problems = control::preflight(spec, cfg, backend_->privileged());
     bool blocking = false;
     for (const auto& p : problems) blocking = blocking || p.blocks;
@@ -2177,18 +2204,19 @@ bool ControlHandler::site_update(Stream& s, WorkerState& ws, std::string_view na
                           .set("problems", problems_json(remaining)).set("run_as_root", commands_of(remaining, true)).set("done", done));
         return false;
     }
-    if (!control::write_site_file(file, control::render_site(spec, now_stamp()), error)) {
+    const auto change = std::make_shared<control::SiteFileChange>();
+    if (!change->replace(file, control::render_site(spec, now_stamp()), error)) {
+        audit_peer(s, what, error);
         reply(s, 500, json::Value::object().set("error", error));
         return false;
     }
     // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): a site moving to another
     // version comes up there before agensio sends it there; the answer waits when the caller can.
-    auto after = [this, &s, file, what = std::string(what), done, held_now = !existing, spec, warnings, tell_refused, note = ctx.note, finish](ReloadOutcome o) {
+    auto after = [this, &s, change, file, what = std::string(what), done, held_now = !existing, spec, warnings, tell_refused, note = ctx.note, finish](ReloadOutcome o) {
         if (!o.ok) {  // refused too when the changed file would be set aside, or a new pool could not come up
-            std::error_code ec;
-            std::filesystem::rename(file.string() + ".bak", file, ec);
-            audit_peer(s, what, "refused: " + o.error);
-            reply(s, 409, refused_reload("the change did not validate; previous file restored", o));
+            const std::string left = change->undo();
+            audit_peer(s, what, "refused: " + o.error + (left.empty() ? "" : "; " + left));
+            reply(s, 409, refused_reload("the change did not validate; " + (left.empty() ? "previous file restored" : left), o));
             if (finish) finish();
             return;
         }
@@ -2248,30 +2276,23 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
         const std::string canonical = (file.parent_path() / (std::string(name) + std::string(kRootAdditionsSuffix))).string();
         if (std::find(set_aside.begin(), set_aside.end(), canonical) == set_aside.end() && std::filesystem::exists(canonical, ec)) set_aside.push_back(canonical);
     }
-    if (action == "disable") {
-        if (!std::filesystem::exists(file, ec)) {
-            reply(s, 404, json::Value::object().set("error", "no site file " + file.string()));
-            return false;
-        }
-        std::filesystem::rename(file, disabled, ec);
-    } else if (action == "enable") {
-        if (!std::filesystem::exists(disabled, ec)) {
-            reply(s, 404, json::Value::object().set("error", "no disabled site file " + disabled.string()));
-            return false;
-        }
-        std::filesystem::rename(disabled, file, ec);
-    } else {  // delete: the file goes, a .bak stays; the root and the account are never touched
-        if (!std::filesystem::exists(file, ec) && !std::filesystem::exists(disabled, ec)) {
-            reply(s, 404, json::Value::object().set("error", "no site file for " + std::string(name)));
-            return false;
-        }
-        if (std::filesystem::exists(file, ec)) std::filesystem::rename(file, file.string() + ".bak", ec);
-        std::filesystem::remove(disabled, ec);
-        for (const auto& f : set_aside)
-            if (!ec) std::filesystem::rename(f, f + ".bak", ec);
+    const bool served = std::filesystem::exists(file, ec), off = std::filesystem::exists(disabled, ec);
+    if (action == "disable" ? !served : action == "enable" ? !off : !served && !off) {
+        reply(s, 404, json::Value::object().set("error", action == "disable" ? "no site file " + file.string() : action == "enable" ? "no disabled site file " + disabled.string()
+                                                                                                                                  : "no site file for " + std::string(name)));
+        return false;
     }
-    if (ec) {
-        reply(s, 500, json::Value::object().set("error", ec.message()));
+    if (busy(s)) return false;
+    // A delete leaves the text as FILE.bak, a disabled site's too; the root and the account are never touched. Of two files
+    // of one name, put there by hand, neither is lost: a disabled one stays where it is.
+    const auto change = std::make_shared<control::SiteFileChange>();
+    bool moved = action == "disable" ? change->move(file, disabled, error) : action == "enable" ? change->move(disabled, file, error)
+                                                                                               : change->set_aside(served ? file : disabled, file.string() + ".bak", error);
+    for (const auto& f : set_aside) moved = moved && change->set_aside(f, f + ".bak", error);
+    if (!moved) {
+        if (const std::string left = change->undo(); !left.empty()) error += "; " + left;
+        audit_peer(s, what, error);
+        reply(s, 409, json::Value::object().set("error", error + ": nothing was changed"));
         return false;
     }
     // An enabled file that would be set aside is refused and disabled again. The reload with the PHP
@@ -2279,17 +2300,11 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
     // a disabled or deleted one's goes after; the answer waits when the caller can.
     const SiteConfig* deleted = action == "delete" ? control::find_site(cfg, name) : nullptr;
     const std::string deleted_key = deleted ? deleted->server_names.front() : std::string(name);
-    auto after = [this, &s, file, disabled, set_aside, action, what, env_file, env_state, env_exposed, deleted_key, finish](ReloadOutcome o) {
-        std::error_code ec;
+    auto after = [this, &s, change, file, set_aside, action, what, env_file, env_state, env_exposed, deleted_key, finish](ReloadOutcome o) {
         if (!o.ok) {
-            if (action == "disable") std::filesystem::rename(disabled, file, ec);
-            else if (action == "enable") std::filesystem::rename(file, disabled, ec);
-            else {
-                std::filesystem::rename(file.string() + ".bak", file, ec);
-                for (const auto& f : set_aside) std::filesystem::rename(f + ".bak", f, ec);
-            }
-            audit_peer(s, what, "refused: " + o.error);
-            reply(s, 409, refused_reload("reload refused; file restored", o));
+            const std::string left = change->undo();
+            audit_peer(s, what, "refused: " + o.error + (left.empty() ? "" : "; " + left));
+            reply(s, 409, refused_reload("reload refused; " + (left.empty() ? "file restored" : left), o));
             if (finish) finish();
             return;
         }

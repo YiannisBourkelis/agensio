@@ -78,6 +78,8 @@ struct ControlBackend {
     // workers and `done` runs on worker 0. `opts`: go ahead though a version's reload would cut the
     // requests in flight (no process_control_timeout), or though the application's requirements are not met.
     virtual void reload_async(std::string must_load, ReloadOptions opts, std::function<void(ReloadOutcome)> done) = 0;
+    // One of these is still under way: another is refused, so a change that needs one is not begun.
+    virtual bool reloading() = 0;
     // An automatic certificate: an order started (`message` says so). A site with its own files
     // (step T3): they are loaded now, `message` saying what happened; false when they could not be.
     virtual bool renew_certificate(std::string_view site, std::string& error, std::string& message) = 0;
@@ -224,6 +226,7 @@ private:
     void site_auth_user_change(Stream& s, std::string_view name, const json::Value& body, bool remove, std::string_view reason, std::function<void()> done);
     void upload_receive(Stream& s, std::string_view name, std::function<void()> done);
     json::Value uploads_list();
+    bool busy(Stream& s);  // answered: a reload is under way
     // The reload of a change (docs/design-php-versions.md 6.1): with a caller that can wait, the PHP pools
     // around it off the workers (backend reload_async); without, the plain reload and the pools applied
     // after it. `then` runs on worker 0 either way.

@@ -336,6 +336,35 @@ check "the site gained a refused path before the person answered: the approved c
   "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["results"][0]["status"])' "$G/late" 2>/dev/null) $([ "$WAS" = "$(sums)" ] && echo same) $(grep '/later/' "$G/late" > /dev/null && echo yes)"
 asked "runs at once: the site deleted, its files left" 200 $P/delete '{}'
 asked "waits: the site made again, without its rules" 202 sites '{"domain":"p.example.com","app":"proxy","no_user":true,"upstream":"http://127.0.0.1:9",'$L'}'
+# One writer for the site files (src/control/site_files.*): no change writes over another site's file, and what root or an
+# administrator wrote into a site's file by hand is not lost without a word.
+S=$G/sites.d; Q=sites/w.example.com
+says() { grep -F "$1" "$G/out" > /dev/null && echo yes || head -c 300 "$G/out"; }
+printf '\n[[site.access]]\npath = "/reports"\nallow = ["203.0.113.8"]\n' >> "$S/w.example.com.toml"
+asked "waits: any change of a site whose file somebody changed by hand" 202 $Q '{"login_paths":["/login"]}'
+check "and the reason and the difference say what is lost" "yes yes" "$(says 'changed in it by hand since is gone') $(says '/reports')"
+check "site_show says so too" yes "$(curl -sS --unix-socket "$G/run/control.sock" http://control/v1/$Q > "$G/out"; says '"changed_by_hand":true')"
+set_up $Q '{"login_paths":["/login"]}'
+asked "once it is written again, the next change runs at once" 200 $Q '{"login_paths":["/login","/signin"]}'
+asked "disabled" 200 $Q/disable '{}'; WAS=$(sums)
+asked "a new site cannot take a disabled one's name" 409 sites '{"domain":"w.example.com","app":"static","no_user":true,"root":"'$G'/www/x/web",'$L'}'
+check "the answer names the file, and nothing was written" "yes same" "$(says w.example.com.toml.disabled) $([ "$WAS" = "$(sums)" ] && echo same)"
+printf '[[site]]\nserver_name = ["other.example.com"]\nlisten = ["127.0.0.1:8184"]\nroot = "%s"\n' "$G/default" > "$S/w.example.com.toml"; WAS=$(sums)
+asked "a disabled site is not enabled over a file that took its name" 409 $Q/enable '{}'
+check "both files are as they were" same "$([ "$WAS" = "$(sums)" ] && echo same)"
+rm "$S/w.example.com.toml"; asked "it is enabled when the name is free" 200 $Q/enable '{}'
+asked "disabled again" 200 $Q/disable '{}'; cp "$S/w.example.com.toml.disabled" "$G/kept"
+asked "deleted while it is disabled" 200 $Q/delete '{}'
+check "its text stays beside, as FILE.bak" same "$(cmp "$G/kept" "$S/w.example.com.toml.bak" && [ ! -e "$S/w.example.com.toml.disabled" ] && echo same)"
+# While one change is put in force another is not begun: root's helper, stopped here for a moment, is what the first waits for.
+set_up sites '{"domain":"v.example.com","app":"php","root":"'$G'/www/v/web","user":"ctlweb1",'$L'}'
+HELPER=$(pgrep -P "$SRV" -u 0 | tr '\n' ' '); kill -STOP $HELPER
+curl -sS -o "$G/first" -w '%{http_code}' --unix-socket "$G/run/control.sock" -X POST -d "$(sure '{"login_paths":["/login"]}')" http://control/v1/sites/v.example.com > "$G/first.code" 2>&1 & FIRST=$!
+sleep 0.4; WAS=$(sums)
+asked "a change while another is put in force is refused" 409 sites/v.example.com/disable '{}'
+check "nothing of it is done, and it may be sent again" "same yes" "$([ "$WAS" = "$(sums)" ] && echo same) $(says 'try again in a moment')"
+kill -CONT $HELPER; wait $FIRST
+check "the first one goes through" 200 "$(cat "$G/first.code")"
 stop
 echo "control: $pass passed, $fail failed"
 [ $fail = 0 ]

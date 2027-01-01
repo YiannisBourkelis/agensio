@@ -300,6 +300,7 @@ private:
     // the helper. log_tightened says what it did in the error and audit logs.
     json::Value tighten_credentials(const Config& cfg);
     void log_tightened(const Config& cfg, const json::Value& results, std::string_view when);
+    bool reloading() override { return reloading_; }
     bool reloading_ = false;     // a reload between its load and its last phase (worker 0 only)
     bool reload_again_ = false;  // a SIGHUP came meanwhile: it runs once that reload is done
     void prepare_served_record();  // <state_dir>/server, the server's account's (alpha.63 report, finding 1)

@@ -7,6 +7,7 @@
 #include "control/commands.hpp"
 #include "control/preset_copy.hpp"
 #include "control/settings.hpp"
+#include "control/site_files.hpp"
 #include "file.hpp"
 
 #include <fcntl.h>
@@ -2310,7 +2311,7 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
             }
             if (r["remove"].is_array()) out += "remove = " + list(r["remove"]) + "\n";
         }
-    return out;
+    return with_sum(std::move(out));
 }
 
 bool read_managed(const fs::path& file, SiteSpec& out) {
@@ -2376,34 +2377,6 @@ bool sites_dir_included(const Config& cfg) {
     for (const auto& p : cfg.includes)
         if (p == "sites.d/*.toml" || p == "./sites.d/*.toml" || p.ends_with("/sites.d/*.toml")) return true;
     return false;
-}
-
-bool write_site_file(const fs::path& file, const std::string& text, std::string& error) {
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    if (fs::exists(file, ec)) {
-        fs::copy_file(file, fs::path(file.string() + ".bak"), fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            error = "cannot back up " + file.string() + ": " + ec.message();
-            return false;
-        }
-    }
-    const fs::path tmp = file.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out) {
-            error = "cannot write " + tmp.string() + ": " + std::strerror(errno);
-            return false;
-        }
-        out << text;
-    }
-    ::chmod(tmp.c_str(), 0640);
-    fs::rename(tmp, file, ec);
-    if (ec) {
-        error = "cannot rename into " + file.string() + ": " + ec.message();
-        return false;
-    }
-    return true;
 }
 
 // The layout the hosting rules accept and the server can serve: the site's directories are

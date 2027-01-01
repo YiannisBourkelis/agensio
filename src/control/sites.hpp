@@ -311,8 +311,6 @@ std::filesystem::path managed_file(const Config& cfg, std::string_view name);
 const Config::HeldBack* held_back_named(const Config& cfg, std::string_view name);
 // True when an include pattern of the main file covers sites.d/*.toml.
 bool sites_dir_included(const Config& cfg);
-// Atomic write with a .bak of anything overwritten; false with `error`.
-bool write_site_file(const std::filesystem::path& file, const std::string& text, std::string& error);
 
 // One thing that stands between the specification and a working site, with the command
 // that fixes it (empty for a condition nothing but a restart resolves).

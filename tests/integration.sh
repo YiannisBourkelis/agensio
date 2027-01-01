@@ -3915,12 +3915,15 @@ if [ "$H3" = 1 ] && curl -V 2>/dev/null | grep -q HTTP3; then
   check "$p no alt-svc on a listener kept at h1" "" "$(command curl -sSk -I https://127.0.0.1:8447/ | tr -d '\r' | awk 'tolower($1)=="alt-svc:"{print}')"
   # Address validation with Retry (RFC 9000 8.1.2): a second instance that always sends it;
   # curl answers the token and gets its page, and the explain output names the key.
+  # curl 8.14.1 on a busy machine now and then never sends its QPACK stream and then waits for ever (seen on every build,
+  # one ask in some hundred): a time limit, and one more try.
+  h3once() { local got; got=$(command curl -sSk --http3-only --max-time 10 -w '%{http_version} %{http_code} ' -o bench/tmp/h3-retry.body https://127.0.0.1:18443/ 2>/dev/null) || return 1; printf '%s' "$got"; }
   sed 's/^protocols = .*/&\nhttp3 = { retry = "always", alt_svc = false }/' bench/tmp/h3-probe.toml > bench/tmp/h3-retry.toml
   "$BIN" -t --explain -c bench/tmp/h3-retry.toml > bench/tmp/h3-retry-explain.out 2>/dev/null
   check "$p retry = always: explain names it" "yes" "$(grep -q 'http3 = { retry = "always", alt_svc = false }' bench/tmp/h3-retry-explain.out && echo yes)"
   "$BIN" -c bench/tmp/h3-retry.toml > bench/tmp/h3-retry.err 2>&1 & RETRY_PID=$!
   for _ in $(seq 1 30); do nc -z 127.0.0.1 18443 2>/dev/null && break; sleep 0.1; done
-  check "$p retry = always: a client that answers the Retry gets its page" "3 200 $IDX" "$(command curl -sS --http3-only -k -o /dev/null -w '%{http_version} %{http_code} ' https://127.0.0.1:18443/; command curl -sS --http3-only -k https://127.0.0.1:18443/ | sum)"
+  check "$p retry = always: a client that answers the Retry gets its page" "3 200 $IDX" "$(h3once || h3once)$(sum < bench/tmp/h3-retry.body)"
   check "$p alt_svc = false: no field" "" "$(command curl -sSk -I https://127.0.0.1:18443/ | tr -d '\r' | awk 'tolower($1)=="alt-svc:"{print}')"
   kill -INT $RETRY_PID 2>/dev/null; wait $RETRY_PID 2>/dev/null
   # A reload that adds h3 on a udp port another process holds (the alpha.112 report): a start that
