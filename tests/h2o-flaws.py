@@ -180,7 +180,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 class Server:
-    def __init__(self, binary, directory, extra="", stack=0, more="", workers=1):  # more: of the configuration, behind its sites, or what makes it from the directory
+    def __init__(self, binary, directory, extra="", stack=0, more="", workers=1, catch_all=True):  # more: of the configuration, behind its sites, or what makes it from the directory
         self.root, self.port, self.plain = Path(directory), free_port(), free_port()
         root = self.root
         (root / "www" / "d").mkdir(parents=True)
@@ -234,8 +234,8 @@ class Server:
                 f'[[site.response_headers]]\npath = "/"\nset = {{ "X-Frame-Options" = "DENY", "Content-Security-Policy" = "frame-ancestors \'none\'" }}\n'
                 f'[[site.response_headers]]\npath = "/in/"\nset = {{ "Permissions-Policy" = "camera=()" }}\n'
                 f'[[site.response_headers]]\npath = "/down/"\nset = {{ "Permissions-Policy" = "camera=()" }}\n'
-                f'[[site]]\nserver_name = ["whole.test"]\n{common.replace("MODE", "redirect")}app = "proxy"\nupstream = "http://{self.app.address}/base"\nproxy = {{ max_connections = {PLACES} }}\n'
-                f'[[site]]\nserver_name = ["*"]\n{common.replace("MODE", "serve")}app = "proxy"\nupstream = {http}\nproxy = {{ max_connections = {PLACES} }}\n' +
+                f'[[site]]\nserver_name = ["whole.test"]\n{common.replace("MODE", "redirect")}app = "proxy"\nupstream = "http://{self.app.address}/base"\nproxy = {{ max_connections = {PLACES} }}\n' +
+                (f'[[site]]\nserver_name = ["*"]\n{common.replace("MODE", "serve")}app = "proxy"\nupstream = {http}\nproxy = {{ max_connections = {PLACES} }}\n' if catch_all else "") +
                 (more(root) if callable(more) else more).replace("@ROOT@", str(root)).replace("@COMMON@", common.replace("MODE", "serve")).replace("@PHP@", php).replace("@APP@", self.app.address).replace("@TLSAPP@", self.tls_app.address).replace("@SCRIPT@", self.php.address))
         (root / "agensio.toml").write_text(text)
         limit = lambda: stack and resource.setrlimit(resource.RLIMIT_STACK, (stack, stack))

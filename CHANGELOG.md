@@ -112,6 +112,21 @@
   `/opt/homebrew/etc/agensio/agensio.toml` are looked for, whoever runs the command. **A configuration anywhere else needs
   `-c FILE`**, on a developer's machine too. An installed server has its file in `/etc/agensio` and nothing changes there. No RFC
   speaks of it, no request is slower.
+- **Security: a site's name is a host name, and no value of the configuration holds a line break.** `server_name` took any text. agensio
+  names a site's folders after it and writes it into files of other programs, which root makes: fail2ban's jails and systemd's
+  units. Somebody who had already taken over agensio's own account could write a site file whose name held a line break, and so put lines of
+  their own into fail2ban's configuration the next time root made it, or whose name was a path, and be given that folder at the next
+  start. No visitor and no site's account could do it. Now a name is what a browser asks for: a host name as the DNS has them (RFC 3986 3.2.2,
+  RFC 1123 2.1), an IP address, `"*.example.com"` or `"*"`; and no key, whatever it is for, takes a line break or another control
+  character but a tab. A site file with such a value is set aside, the other sites are served, and `agensio -t` names the line.
+  **If a site is set aside after the update for its name**: a port (`example.com:8080`), a final dot or an international
+  name not in its `xn--` form was accepted before, and no browser ever asks for such a name. `site_create` and `site_update` refuse such a text
+  before anything is written, with the field's name. No request is slower.
+- **Security: root's additions to a site cannot be disabled or deleted as if they were a site.** They are in
+  `sites.d/example.com.root.toml`, beside the site's own file. `site_disable` and `site_delete` for a site called
+  `example.com.root` moved that file away, and with it what root had added, without a person's code. Now both refuse it, and
+  no site can be given a name that ends in `.root`. Who could do it: an account with the admin role, such as an AI agent that
+  manages the server.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

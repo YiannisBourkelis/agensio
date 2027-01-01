@@ -3543,8 +3543,9 @@ static void test_presets() {
             if (loaded || w.find(needle) == std::string::npos) std::printf("  scripts_only_directly_in, wanted \"%s\": %s\n", needle, loaded ? "loaded" : w.c_str());
             CHECK(!loaded && w.find(needle) != std::string::npos);
         };
-        for (const char* bad : {"core/", "/core", "/core//", "/a/../core/", "/./core/", "/core/*/", "/co?re/", "/co\\u0001re/"})
+        for (const char* bad : {"core/", "/core", "/core//", "/a/../core/", "/./core/", "/core/*/", "/co?re/"})
             refused(suffix + "scripts_only_directly_in = \"" + bad + "\"\n", "starts and ends with '/'");
+        refused(suffix + "scripts_only_directly_in = \"/co\\u0001re/\"\n", "'scripts_only_directly_in' holds a line break or another control character");
         refused("[[site.location]]\npath = \"/core/\"\nscripts_only_directly_in = \"/core/\"\n", "suffix locations only");
         refused(two + "[[site.location]]\npath = \".php\"\nmatch = \"suffix\"\nhandler = \"deny\"\nscripts_only_directly_in = \"/core/\"\n", "duplicate location");
         // One that takes every directory, written first, leaves nothing to a narrower one after it.
@@ -4278,7 +4279,7 @@ static void test_pools() {
         CHECK(refused(R"(memory_limit = "128M\n[other]\nuser = web2")", "memory_limit"));
         CHECK(refused(R"(memory_limit = "128M\r[other]")", "memory_limit"));
         CHECK(refused(R"(open_basedir = ["/srv/app\n[global]"])", "open_basedir"));
-        CHECK(refused(R"(extra = { "date.timezone" = "UTC\rerror_log = /tmp/x" })", "extra"));
+        CHECK(refused(R"(extra = { "date.timezone" = "UTC\rerror_log = /tmp/x" })", "date.timezone"));
         CHECK(refused(R"(extra = { "date\ttimezone" = "UTC" })", "extra"));
     }
     // Derived socket, connections sized to children / workers, project root in open_basedir; no
@@ -8993,6 +8994,9 @@ static void test_control_sites() {
     CHECK(!valid_domain("Example.com") && !valid_domain("example") && !valid_domain("-a.com") && !valid_domain("a-.com"));
     CHECK(!valid_domain("a..com") && !valid_domain(".a.com") && !valid_domain("a.com/x") && !valid_domain("a b.com"));
     CHECK(!valid_domain(std::string(64, 'a') + ".com") && !valid_domain("../etc.com"));
+    CHECK(valid_domain("192.0.2.1") && valid_domain("root.example.com") && !valid_domain("8.4") && !valid_domain("a_b.com") && !valid_domain("*.a.com") &&
+          !valid_domain("2001:db8::1") && !valid_domain("a.-b.com"));
+    CHECK(!valid_domain("example.com.root"));   // its file would be root's additions to example.com
     CHECK(suggest_user("www.example.com") == "example" && suggest_user("shop.example.com") == "shop" && suggest_user("123.com") == "web123");
     const auto dir = std::filesystem::temp_directory_path() / "agensio-sites-test";
     std::filesystem::remove_all(dir);
@@ -9414,11 +9418,20 @@ static void test_control_sites() {
         CHECK(json::parse(R"({"rewrites":null})", body, err));
         (void)apply_request(body, cfg, rd, re);
         CHECK(re.empty() && rd.rewrites.items().empty() && render_site(rd, "x").find("[[site.rewrite]]") == std::string::npos);
-        // A control character in a pattern is written escaped, so the file loads back to the same text.
-        SiteSpec ctl_char = rd;
-        CHECK(json::parse(R"({"rewrites":[{"from":"^/a(?:\u0001|b)$","match":"regex","to":"/c"}]})", body, err));
-        (void)apply_request(body, cfg, ctl_char, re);
-        CHECK(re.empty() && render_site(ctl_char, "x").find("from = \"^/a(?:\\u0001|b)$\"") != std::string::npos);
+        // No text of a request holds a control character, whatever the field and however deep it stands: the loader would set the
+        // file aside (0.1.0-alpha.176; before, a pattern with one was written escaped). The reason is the audit log's.
+        for (const char* odd : {R"({"rewrites":[{"from":"^/a(?:\u0001|b)$","match":"regex","to":"/c"}]})", R"({"aliases":["a.test\n[x]"]})", R"({"rules":{"refuse":["/a\u007f"]}})",
+                                R"({"mime_types":{".x\r":"text/plain"}})", R"({"login_paths":"/a\nb"})"}) {
+            re.clear();
+            SiteSpec kept = rd;
+            CHECK(json::parse(odd, body, err));
+            (void)apply_request(body, cfg, kept, re);
+            CHECK(re.find(" holds a line break or another control character") != std::string::npos);
+        }
+        re.clear();
+        CHECK(json::parse(R"({"rewrites":[{"from":"/a","to":"/c"}],"reason":"two\nlines"})", body, err));
+        (void)apply_request(body, cfg, rd, re);
+        CHECK(re.empty());
         // hsts: "none" given is a decided no, rendered so health stops suggesting it (alpha.84, .104)
         SiteSpec no_hsts = rd;
         no_hsts.hsts.clear();
@@ -9675,14 +9688,14 @@ static void test_control_sites() {
         CHECK(loaded.sites.size() == 1 && loaded.sites[0].http_redirect && loaded.sites[0].listen_default && loaded.sites[0].listen == loaded.listen_tls &&
               loaded.sites[0].http_listen == loaded.listen_plain && loaded.sites[0].tls &&  // the server's addresses (1c)
               loaded.sites[0].tls->automatic && loaded.sites[0].app == "laravel");  // one block for both schemes (alpha.76)
-        // Rewrite rules load back as given, a control character of a pattern included (written escaped).
+        // Rewrite rules load back as given, a backslash of a pattern included.
         {
             SiteSpec rw = ok;
             std::string e2;
-            CHECK(json::parse(R"([{"from":"^/a(?:\u0001|b)$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
+            CHECK(json::parse(R"([{"from":"^/a(?:\\x01|b)$","match":"regex","to":"/index.php"},{"from":"/old","match":"exact","to":"/new","query":"drop"}])", rw.rewrites, e2));
             CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(rw, "x"), err));
             const Config rl = load_config(dir / "agensio.toml");
-            CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a(?:\x01|b)$" &&
+            CHECK(rl.sites.size() == 1 && rl.sites[0].rewrite_specs.size() == 2 && rl.sites[0].rewrite_specs[0].from == "^/a(?:\\x01|b)$" &&
                   rl.sites[0].rewrite_specs[1].to == "/new" && rl.sites[0].rewrites && rl.sites[0].rewrite_always);
             CHECK(write_site_file(site_file(cfg, "shop.test"), render_site(ok, "x"), err));
         }
@@ -18569,6 +18582,85 @@ static void test_config_reference_defaults() {
     CHECK(fwd);
 }
 
+// A site's name is what a visitor can ask for, never a path or a second line (docs/security-findings.md K11): its folders,
+// units and jails are named after it. One that is not sets its own site file aside, and stops a main file.
+static void test_site_names() {
+    namespace fs = std::filesystem;
+    for (const char* ok : {"*", "example.com", "Example.COM", "*.example.com", "localhost", "_", "my_app.test", "xn--80ak6aa92e.com", "192.0.2.1", "::1", "2001:db8::1"})
+        CHECK(check_site_name(ok).empty());
+    for (const char* bad : {"", ".", "..", "../../etc", "/etc", "a/b", "a.test/", "a b", " a.test", "a.test ", "a..b", "a.test.", "a.test:8080", "[::1]", "fe80::1%eth0", "8.4",
+                            "1.2.3", "**.a.test", "a.*.test", "*.", "*.192.0.2.1", "a.test\n[x]", "a\"b", "a;b", "$(x)", "\xcf\x80.gr"})
+        CHECK(!check_site_name(bad).empty());
+    CHECK(!check_site_name(std::string("a.test\0", 7)).empty() && !check_site_name(std::string(254, 'a')).empty());
+    const fs::path dir = fs::temp_directory_path() / ("agensio-site-names-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "sites.d");
+    const auto site = [&](const std::string& name) { return "[[site]]\nserver_name = \"" + name + "\"\nlisten = [\"127.0.0.1:18080\"]\nroot = \"" + dir.string() + "\"\n"; };
+    std::ofstream(dir / "a.toml") << "include = [\"sites.d/*.toml\"]\n" + site("main.test");
+    std::ofstream(dir / "sites.d/good.toml") << site("good.test");
+    std::ofstream(dir / "sites.d/path.toml") << site("../../etc");
+    std::ofstream(dir / "sites.d/line.toml") << site("b.test") << "access_log = \"logs/x\\n[y]\"\n";
+    const Config cfg = load_config(dir / "a.toml");
+    CHECK(cfg.sites.size() == 2 && cfg.held_back.size() == 2);
+    const auto held = [&](const char* file) {
+        const auto* h = cfg.held((dir / "sites.d" / file).string());
+        return h ? h->error : std::string();
+    };
+    CHECK(held("path.toml").find("server_name: \"../../etc\" is no name a visitor asks for") != std::string::npos);
+    CHECK(held("line.toml").find("line.toml:5: 'access_log' holds a line break") != std::string::npos);
+    std::ofstream(dir / "b.toml") << site("../../etc");
+    bool refused = false;
+    try {
+        (void)load_config(dir / "b.toml");
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    CHECK(refused);
+    // Deep tables are walked, not climbed: no stack is used up, whichever way TOML writes them.
+    std::ofstream(dir / "c.toml") << site("c.test") << "x" << [] { std::string s; for (int i = 0; i < 20000; ++i) s += ".x"; return s; }() << " = 1\n";
+    try {
+        (void)load_config(dir / "c.toml");
+    } catch (const std::exception&) {
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// What a site file says is written into files that root loads: the fail2ban jails, the php-fpm pools, systemd's units
+// (docs/security-findings.md K11). No key takes a line break, whichever table it stands in: every text key of the reference
+// table is tried, so a new one is too.
+static void test_no_key_takes_a_line_break() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / ("agensio-line-break-" + std::to_string(::getpid()) + ".toml");
+    const auto placed = [](const std::string& table, const std::string& key_value) {
+        if (table == "top level") return key_value + "\n";
+        if (table == "[[site]]") return table + "\n" + key_value + "\n";
+        if (table.starts_with("[[")) return "[[site]]\n" + table + "\n" + key_value + "\n";
+        if (table.starts_with("[")) return table.substr(0, table.find(']') + 1) + "\n" + key_value + "\n";
+        return "[[site]]\nt = { a = [{ " + key_value + " }] }\n";   // a table inside another one, as deep as it may stand
+    };
+    std::size_t keys = 0;
+    for (const auto& def : control::key_defs()) {
+        const std::string type = def.type;
+        if (type == "bool" || type == "int" || type == "seconds" || type == "share" || type.starts_with("array of tables")) continue;
+        ++keys;
+        for (const char* v : {"\"/x\\n[planted]\"", "\"/x\\r[planted]\"", "[\"/x\\n[planted]\"]", "{ x = \"a\\n[planted]\" }", "{ \"x\\n[planted]\" = \"a\" }"}) {
+            std::ofstream(file) << placed(def.table, std::string(def.key) + " = " + v);
+            std::string why = "loaded";
+            try {
+                (void)load_config(file);
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            const bool refused = why.find(" holds a line break or another control character") != std::string::npos;
+            if (!refused) std::printf("a line break in %s %s = %s: %s\n", def.table, def.key, v, why.c_str());
+            CHECK(refused);
+        }
+    }
+    CHECK(keys > 90);
+    std::error_code ec;
+    fs::remove(file, ec);
+}
+
 // What -t --explain prints is a configuration (the alpha.167 report's F4): it loads, and gives the site it was
 // printed for. Before 0.1.0-alpha.168 the text of a proxied or a CGI location did not load at all (its table was
 // followed by proxy.host = ... lines, which TOML refuses, and held the FastCGI keys socket, keep_conn and
@@ -25945,6 +26037,8 @@ int main() {
     test_config_reference();
     test_config_reference_defaults();
     test_explain_loads_back();
+    test_site_names();
+    test_no_key_takes_a_line_break();
     test_forwarded_lines();
     test_address_forms();
     test_private_cache();

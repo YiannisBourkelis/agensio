@@ -7,6 +7,11 @@ site if a panel writes them, and root additions files beside managed sites (sect
 Each included site file loads on its own: one with a mistake is set aside and the other
 sites are served (section 12c).
 
+A value is one line of text: a key or a value with a line break or another control character in it (`"\n"` in TOML,
+or a text between `"""`) is an error, whichever key it is; a tab is allowed. agensio writes files of other programs from
+what is said here, a fail2ban jail, a php-fpm pool, a systemd unit, and there a line break would begin a line of its own
+(since 0.1.0-alpha.176).
+
 Two commands you will use while editing:
 
 ```sh
@@ -206,7 +211,11 @@ site-update NAME --public-archive /downloads/world-cities.sql.gz` (repeatable, t
 ## 1b. Which site answers a request
 
 A site answers the names in its `server_name`, compared case-insensitively and without
-the port. On each listen address exactly one site may be the **catch-all**: the one with
+the port. A name is what a visitor's browser asks for: a host name as the DNS has them (RFC 3986 3.2.2, RFC 1123 2.1;
+`example.com`, `localhost`; an international one in its `xn--` form), an IP address (`192.0.2.1`,
+`2001:db8::1` without brackets), `"*.example.com"` or `"*"`. Anything else, a path, a port, a final dot, is an
+error, since a site's folders, log and units are named after it (since 0.1.0-alpha.176). On each listen address
+exactly one site may be the **catch-all**: the one with
 `server_name = ["*"]`, or with `default = true`. It answers every other Host, requests
 by IP address, and HTTP/1.0 requests without a Host header.
 

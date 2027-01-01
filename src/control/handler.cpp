@@ -2238,6 +2238,13 @@ bool ControlHandler::site_toggle(Stream& s, std::string_view name, std::string_v
     }
     const std::filesystem::path file = control::site_file(cfg, name);
     const std::filesystem::path disabled = file.string() + ".disabled";
+    // Root's additions to a site are no site: before 0.1.0-alpha.176 `site-disable example.com.root` renamed them away.
+    const auto among = [&](const std::vector<std::string>& files) { return std::find(files.begin(), files.end(), file.string()) != files.end(); };
+    if (name.ends_with(".root") || std::any_of(cfg.sites.begin(), cfg.sites.end(), [&](const SiteConfig& x) { return among(x.root_additions); }) ||
+        std::any_of(cfg.orphan_additions.begin(), cfg.orphan_additions.end(), [&](const auto& x) { return x.file == file.string(); })) {
+        reply(s, 404, json::Value::object().set("error", file.string() + " would be root's additions to a site, not a site: only root changes those (docs/configuration.md 15)"));
+        return false;
+    }
     std::error_code ec;
     std::string error;
     // Root's additions to the site (design section 20) go aside with the site file on a plain

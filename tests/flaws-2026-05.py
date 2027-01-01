@@ -759,9 +759,9 @@ IN_HOST = [t for t in TEXTS if re.fullmatch(r"[$\w().~-]+", t)]  # what a host's
 
 
 def spelling(root):
-    names = ", ".join(f'"{t}.test"' for t in ["plain", *IN_HOST])
+    # The site takes any name: a site's own name is a host name (docs/configuration.md 1b), so the odd ones come from the visitor alone.
     return f"""[[site]]
-server_name = [{names}]
+server_name = ["plain.test", "*"]
 @COMMON@@PHP@[[site.location]]
 path = "/app/"
 upstream = "http://@APP@"
@@ -811,7 +811,7 @@ def row_text(srv):
 
 ROWS = {"nested": (row_nested, NESTED, {"extra": f"max_header_size = {LIMIT}\n"}), "lookalikes": (row_lookalikes, presets, {}), "merged-fields": (row_merged_fields, merging, {}),
         "origin-fields": (row_origin_fields, mapping, {}), "long-paths": (row_long_paths, PLACES, {"stack": STACK, "extra": 'max_header_size = "256KB"\n'}), "server-names": (row_server_names, "", {}),
-        "status-lines": (row_status_lines, saying, {}), "text": (row_text, spelling, {})}
+        "status-lines": (row_status_lines, saying, {}), "text": (row_text, spelling, {"catch_all": False})}
 
 
 def main():

@@ -143,7 +143,8 @@ struct Decision {
     std::vector<std::string> options;
 };
 
-// Host names only: lower-case labels of letters, digits and hyphens, dots between.
+// Host names only: lower-case labels of letters, digits and hyphens, dots between; or an IPv4 address. A site's file,
+// folders, log and units are named after it; never ending in ".root", which root's additions files do.
 bool valid_domain(std::string_view name);
 // An account name we would put into `useradd` and `chown`: ^[a-z_][a-z0-9_-]{0,31}$, not a
 // word an agent may use for "none" (null, none, nil, undefined, false, true, ~), not a

@@ -148,6 +148,31 @@ std::size_t edit_distance(std::string_view a, std::string_view b) {
     return row[b.size()];
 }
 
+// A value is one line of text: no key and no value holds a control character, a tab apart. What a site file says is
+// written into files other programs read as root, a fail2ban jail, a php-fpm pool, a systemd unit, where a line break begins
+// a line of its own (docs/security-findings.md K11). Asked of the file as it was parsed, so of every key there is and of the
+// next one. The list is ours: TOML nests as deep as a file likes.
+void check_one_line(const toml::table& file, const std::string& label) {
+    const auto odd = [](std::string_view v) {
+        return std::any_of(v.begin(), v.end(), [](char c) { return (static_cast<unsigned char>(c) < 0x20 && c != '\t') || c == 0x7f; });
+    };
+    std::vector<std::pair<const toml::node*, std::string_view>> todo{{&file, {}}};
+    while (!todo.empty()) {
+        const auto [node, key] = todo.back();
+        todo.pop_back();
+        if (const auto* v = node->as_string(); v && odd(v->get()))
+            fail(label + ":" + std::to_string(v->source().begin.line) + ": '" + std::string(key) +
+                 "' holds a line break or another control character, which no value of a configuration does");
+        if (const auto* list = node->as_array())
+            for (const auto& each : *list) todo.emplace_back(&each, key);
+        if (const auto* table = node->as_table())
+            for (const auto& [k, each] : *table) {
+                if (odd(k.str())) fail(label + ":" + std::to_string(k.source().begin.line) + ": a key's name holds a line break or another control character");
+                todo.emplace_back(&each, k.str());
+            }
+    }
+}
+
 // Unknown keys are refused (2026-10-09, the cookbook's finding): a key that no row of the
 // reference table (control/reference.cpp) gives one of `tables`, and that is not in `extra`
 // (a sub-table's name), stops the load with the nearest key and the table's keys. Before,
@@ -1724,6 +1749,7 @@ RootAdditions parse_root_additions(toml::table tbl, const Included& in, const fs
     a.file = file;
     a.owners = in.owners;
     a.label = file.filename().string();
+    check_one_line(tbl, a.label);
     a.site = to_lower(tbl["site"].value_or(std::string()));
     if (a.site.empty()) fail(a.label + ": site = \"<domain>\" names the managed site these [[location]] tables extend");
     for (const auto& [k, v] : tbl) {
@@ -3311,8 +3337,10 @@ void parse_response_compression(const toml::table& t, SiteConfig& site, const Co
 void parse_site(const toml::table& t, const fs::path& base_dir, Config& cfg, const std::string& where, std::vector<RootAdditions>* root_adds = nullptr) {
     check_keys(t, {"[[site]]"}, {"auth", "access", "redirect", "response_headers", "rewrite"}, where);
     SiteConfig site;
-    for (auto& n : string_list(t["server_name"], (where + ".server_name").c_str()))
+    for (auto& n : string_list(t["server_name"], (where + ".server_name").c_str())) {
+        if (const std::string why = check_site_name(n); !why.empty()) fail(where + ".server_name: " + why);
         site.server_names.push_back(to_lower(n));
+    }
     if (site.server_names.empty()) site.server_names.push_back("*");
 
     for (auto& l : string_list(t["listen"], (where + ".listen").c_str()))
@@ -3813,6 +3841,15 @@ std::string check_entry(std::string_view e, std::string_view app) {
         return "entry '" + std::string(e) + "' must be a plain path: no '//', no segment " + (binary ? "starting with '.'" : "'.' or '..'");
     if (!binary && !e.ends_with(".js") && !e.ends_with(".mjs") && !e.ends_with(".cjs")) return "entry '" + std::string(e) + "' must be a .js, .mjs or .cjs file";
     return "";
+}
+
+std::string check_site_name(std::string_view name) {
+    if (name == "*" || valid_host_name(name.starts_with("*.") ? name.substr(2) : name)) return {};
+    asio::error_code ec;
+    (void)asio::ip::make_address(std::string(name), ec);
+    if (!ec && name.find('%') == std::string_view::npos) return {};
+    return "\"" + std::string(name) + "\" is no name a visitor asks for: write a host name (letters, digits, '-' and '_' in parts joined by dots, an "
+           "international name in its xn-- form; no port, no final dot), an IP address (192.0.2.1, 2001:db8::1 without brackets), \"*.example.com\" or \"*\"";
 }
 
 std::string check_peer_name(std::string_view name) {
@@ -5963,6 +6000,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
         fail(msg);
     }
     const toml::table& root = tbl;
+    check_one_line(root, path.string());
     check_keys(root, {"top level"}, {"server", "cache", "log", "control", "site"}, path.filename().string() + " (the main file)");
     if (const auto* st = root["server"].as_table()) {
         if (st->contains("pools"))  // gone with the PHP versions (docs/design-php-versions.md 10)
@@ -6284,6 +6322,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
         const std::size_t before = cfg.sites.size();
         std::string additions_failed;  // the root additions file the error is in, if it is
         try {
+            check_one_line(sub, file.string());
             // The one table both files name: the main file's is every site's defaults, a site's own
             // goes below its [[site]] (docs/configuration.md 20).
             if (sub.contains("response_compression"))

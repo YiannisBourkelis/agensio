@@ -73,6 +73,17 @@ std::string toml_list(const std::vector<std::string>& v) {
 }
 
 bool has_key(const json::Value& v, std::string_view key) { return !v[key].is_null(); }
+
+// As check_one_line of config.cpp, which would set the file aside: a text here, or in a list or an object, with a control
+// character but a tab. The JSON parser takes 64 levels at most.
+bool holds_control(const json::Value& v) {
+    const auto odd = [](std::string_view t) {
+        return std::any_of(t.begin(), t.end(), [](char c) { return (static_cast<unsigned char>(c) < 0x20 && c != '\t') || c == 0x7f; });
+    };
+    if (v.is_string()) return odd(v.str());
+    if (std::any_of(v.items().begin(), v.items().end(), holds_control)) return true;
+    return v.is_object() && std::any_of(v.members().begin(), v.members().end(), [&](const auto& m) { return odd(m.first) || holds_control(m.second); });
+}
 // A key given at all, null included (trusted_proxies: null goes back to the server's list).
 bool given(const json::Value& v, std::string_view key) {
     for (const auto& [k, value] : v.members())
@@ -199,20 +210,14 @@ bool SiteSpec::from_json(const json::Value& v, SiteSpec& out) {
 }
 
 bool valid_domain(std::string_view name) {
-    if (name.empty() || name.size() > 253 || name.front() == '.' || name.back() == '.') return false;
-    std::size_t label = 0;
+    // What the loader takes as a site's name, and none whose file would be root's additions to another site (example.com.root.toml).
+    if (!check_site_name(name).empty() || name.ends_with(".root") || name.find('.') == std::string_view::npos) return false;
     for (std::size_t i = 0; i < name.size(); ++i) {
         const char c = name[i];
-        if (c == '.') {
-            if (label == 0 || name[i - 1] == '-') return false;
-            label = 0;
-            continue;
-        }
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
-        if (label == 0 && c == '-') return false;
-        if (++label > 63) return false;
+        if (c == '-' && (i == 0 || i + 1 == name.size() || name[i - 1] == '.' || name[i + 1] == '.')) return false;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.')) return false;
     }
-    return label > 0 && name[name.size() - 1] != '-' && name.find('.') != std::string_view::npos;
+    return true;
 }
 
 bool valid_account(std::string_view name, std::string& why) {
@@ -1119,7 +1124,11 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     // old "archives_accepted" were dropped and the change answered ok).
     for (const auto& [key, value] : body.members()) {
         const auto& fields = site_request_fields();
-        if (std::find(fields.begin(), fields.end(), key) != fields.end()) continue;
+        if (std::find(fields.begin(), fields.end(), key) != fields.end()) {
+            if (key == "reason" || !holds_control(value)) continue;   // the reason goes to the audit log alone
+            error = key + " holds a line break or another control character, which no value of a site does";
+            return needs;
+        }
         if (key == "access_log") {  // a field until 0.1.0-alpha.129 (docs/configuration.md 8c)
             error = "access_log is not a field: a site with its own account logs to <log directory>/sites/<domain>.log, which site_create gives it; "
                     "a log elsewhere is root's to name in a hand-written site file (docs/configuration.md 8c)";
@@ -1139,7 +1148,7 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
     }
     if (has_key(body, "domain")) spec.domain = body.get("domain");
     if (!valid_domain(spec.domain)) {
-        error = "domain must be a host name such as example.com (lower-case letters, digits, hyphens, dots)";
+        error = "domain must be a host name such as example.com (lower-case letters, digits, hyphens, dots; .root at its end is for root's additions files)";
         return needs;
     }
     if (has_key(body, "aliases")) spec.aliases = string_list(body["aliases"]);

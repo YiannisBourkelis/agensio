@@ -986,6 +986,10 @@ std::size_t preset_max_body_size(std::string_view app) noexcept;
 // . _ - /, no "..", no "//", no segment starting with '.'; for app = "node" ending in .js, .mjs or .cjs
 // (the file node runs), for a binary_app any name (the binary). "" or why.
 std::string check_entry(std::string_view entry, std::string_view app = "node");
+// server_name of a site: what a browser asks for, a host name as the DNS has them (RFC 3986 3.2.2, RFC 1123 2.1) or an IP address, or
+// "*" or "*." before a host name. "" when it is one, else why. A site's folders, units and jails are named after it, so
+// it is never a path or more than one word (docs/security-findings.md K11).
+std::string check_site_name(std::string_view name);
 // proxy.tls.server_name: the one name asked of an origin as SNI and looked for in its certificate. A host
 // name (labels of ASCII letters, digits, '-' and '_', 63 bytes each at most, 253 in all, no final dot, the
 // last label not a number: RFC 6066 3, valid_host_name in core/host.hpp; an IDN in its xn-- form) or an IP address as the stack
