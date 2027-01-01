@@ -13,7 +13,7 @@ const std::vector<SettingDef>& setting_defs() {
     static const std::vector<SettingDef> defs = {
         {"max_body_size", "size", "bytes", "The largest request body this site accepts (413 above); what a media upload may be.",
          "agensio reload (the request limit) and a php-fpm reload (the pool's upload sizes)", "upload_max_filesize, post_max_size", {}, false},
-        {"memory_limit", "size", "bytes", "PHP memory_limit of the site's pool.", "agensio reload and a php-fpm reload", "", {}, true},
+        {"memory_limit", "size", "bytes", "PHP memory_limit of the site's pool. Always a size here: PHP's -1, no limit, is above any ceiling of root's.", "agensio reload and a php-fpm reload", "", {}, true},
         {"max_execution_time", "int", "seconds", "PHP max_execution_time of the site's pool.", "agensio reload and a php-fpm reload", "", {}, true},
         {"max_input_time", "int", "seconds", "PHP max_input_time of the site's pool (how long an upload may take to arrive).", "agensio reload and a php-fpm reload", "", {}, true},
         {"children", "int", "count", "pm.max_children: how many PHP requests run at once for this site.", "agensio reload and a php-fpm reload", "the FastCGI connection budget per worker", {}, true},
@@ -144,6 +144,8 @@ std::string apply_settings(const json::Value& given, const Config& cfg, bool has
         }
         const Bounds b = bounds_of(*def, cfg);
         std::size_t n = 0;
+        if (m.first == "memory_limit" && (m.second.is_string() ? m.second.str() == "-1" : m.second.num() == -1))  // the site's file takes it (php.memory_limit)
+            return "settings.memory_limit: -1 is no limit, which is above root's ceiling ([control] site_limits): give a size up to " + value_text(*def, b.max);
         const Whole w = std::string_view(def->type) == "size" ? size_value(m.second, n) : whole_number(m.second, n);
         if (w == Whole::no) return "settings." + m.first + ": not a " + (std::string_view(def->type) == "size" ? "size (e.g. \"200MB\", \"512M\")" : "whole number");
         if (w == Whole::too_large) n = SIZE_MAX;

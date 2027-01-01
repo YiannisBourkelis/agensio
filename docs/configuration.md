@@ -2749,7 +2749,7 @@ Pool keys in `php = { ... }`, all optional:
 | `children` | 8 | `pm.max_children` |
 | `pm` | `"ondemand"` | `"ondemand"`: a child starts on the first request and exits after 60 s idle, nothing resident while the site is quiet; `"dynamic"`: half the children on standby; `"static"`: every child resident, predictable, what a PHP benchmark should use |
 | `max_requests` | 500 | `pm.max_requests`; 0 = unlimited |
-| `memory_limit` | `"256M"` | `memory_limit`: a size, written as every other one here (`"512MB"` and `"512M"` are the same), or `"-1"` for none |
+| `memory_limit` | `"256M"` | `memory_limit`: a size, written as every other one here (`"512MB"` and `"512M"` are the same), or `"-1"` for none; on a managed site a size, since no limit is above root's ceiling (`[control] site_limits`) |
 | `max_execution_time` | 60 | seconds |
 | `max_input_time` | 60 | seconds, how long a request body may take to arrive |
 | `version` | `[server] php_version`, else the newest installed | the site's PHP version (section 7b): its pool goes into that version's php-fpm |
@@ -5298,8 +5298,9 @@ tools, locally or over SSH: see `docs/mcp.md`.
 
 Per-site users (section 11) are what makes the control socket safe on a shared host: a program with the
 server's account, or one in the `admins` group, is an administrator there. So a site's `user` is never `server.user`,
-and a CGI site has a `user` (both refused at load). Which groups an account is in is yours to look after: agensio does not
-check that a site's account is in none of the `[control]` groups, nor in the server's own.
+and a CGI site has a `user` (both refused at load). Which groups an account is in is yours to look after: agensio warns
+of a site's account in the server's own group (section 11, `site_account_in_server_group`), and does not check that it is in
+none of the `[control]` groups.
 
 ## 16. HTTP/2
 

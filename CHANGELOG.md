@@ -26,6 +26,12 @@
   once. It waits as before when the site names some already, when `rules.front_controller` changes with it, on a preset that
   runs only some files itself, and on a site with a file of root's additions, whose locations may keep a script from running.
   Reported by the test VPS (alpha.176, R1). No request goes through changed code. Nothing to configure.
+- **`memory_limit = -1` through the tools is refused with the reason.** A site's own file may give PHP no memory limit with
+  `"-1"`. The setting `memory_limit` of a managed site never took it, since root's ceiling (`[control] site_limits`) would hold
+  nothing then, but the answer was "not a size". It says now that no limit is above the ceiling, and up to which size one may
+  go. The manual said, too, that agensio does not check for a site's account in the server's own group; it warns of one since
+  alpha.176 (`site_account_in_server_group`), and the sentence says so. Reported by the test VPS (alpha.176, R2 and F4).
+  Nothing to configure.
 
 ## 0.1.0-alpha.176 (2027-01-01)
 

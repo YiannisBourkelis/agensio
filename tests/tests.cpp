@@ -10007,6 +10007,10 @@ static void test_control_sites() {
                 CHECK(refused_safely(R"({"max_body_size":"17179869184G"})", "max_body_size: 17179869184G is above the", true));
                 CHECK(refused_safely(R"({"max_body_size":"99999999999999999999999"})", "max_body_size: 99999999999999999999999 is above the", true));
                 CHECK(refused_safely(R"({"max_body_size":"12 parsecs"})", "not a size", true));
+                // PHP's "no limit" is a value of the site's file and none of these: said so (the alpha.176 report, R2).
+                for (const char* none : {R"({"memory_limit":"-1"})", R"({"memory_limit":-1})"})
+                    CHECK(refused_safely(none, "settings.memory_limit: -1 is no limit, which is above root's ceiling ([control] site_limits): give a size up to 512M", true));
+                CHECK(refused_safely(R"({"max_body_size":"-1"})", "not a size", true));
                 int listed = 0;
                 const json::Value catalog = settings_catalog(loaded, nullptr);
                 for (const auto& d : catalog["settings"].items()) {
