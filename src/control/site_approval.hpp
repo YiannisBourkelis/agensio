@@ -15,6 +15,7 @@ namespace agensio::control {
 struct SiteChangeFacts {
     RootState root = RootState::empty;  // root_state of a new static, PHP or application site's root
     bool port_assigned = false;         // [control] app_ports gave the application its port: nobody named it
+    bool unseen_locations = true;       // the site may have locations that `before` does not show: root's additions, or nobody looked
 };
 
 // Why the change from `before` (null: a new site) to `after` waits, in the server's words, each one line; empty when it

@@ -1055,6 +1055,7 @@ struct PresetRules {
     bool subdir_required = false;
     bool any_php = false;  // every .php runs, or with script_dirs those directly in one of them
     bool front_controller = false;
+    [[nodiscard]] bool every_php() const noexcept { return any_php && script_dirs.empty(); }
     std::vector<std::string> script_dirs, entry_points;
     std::vector<std::pair<std::string, std::vector<std::string>>> only_endings;  // directories that serve these endings alone
     std::vector<std::pair<std::string, std::string>> lifetimes;                  // the Cache-Control of a directory's files

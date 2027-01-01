@@ -2154,6 +2154,7 @@ bool ControlHandler::site_update(Stream& s, WorkerState& ws, std::string_view na
     }
     control::SiteChangeFacts facts;
     facts.port_assigned = ctx.assigned_port != 0;
+    facts.unseen_locations = !existing || !existing->root_additions.empty();
     std::vector<std::string> why = control::site_approval_reasons(&before, spec, cfg, facts);
     if (control::changed_by_hand(file))
         why.push_back("writes the site's file again from its first line: what somebody changed in it by hand since is gone (the lines it takes out are in the difference)");

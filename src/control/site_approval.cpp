@@ -256,8 +256,12 @@ void rules(Change& c) {
     // Taken away altogether is a change too: without entry points every .php of an app = "php" site runs. The first copy of
     // the preset the site is on writes the preset's own scripts down.
     const bool first_copy = c.before->copied_from.preset.empty() && !c.after.copied_from.preset.empty();
-    if (!first_copy && (is["entry_points"].dump() != was["entry_points"].dump() || is["script_dirs"].dump() != was["script_dirs"].dump() ||
-                        is["front_controller"].dump() != was["front_controller"].dump()))
+    // Named for the first time where every .php ran, whichever they are, fewer run than before (the alpha.176 report, R1). Not
+    // where the site has locations of root's: one of them may have kept a script from running.
+    const bool every_ran = !c.facts.unseen_locations && was["entry_points"].items().empty() && was["script_dirs"].items().empty() &&
+                           preset_rules(c.before->app).value_or(PresetRules{}).every_php();
+    const bool other_scripts = is["entry_points"].dump() != was["entry_points"].dump() || is["script_dirs"].dump() != was["script_dirs"].dump();
+    if (!first_copy && ((other_scripts && !every_ran) || is["front_controller"].dump() != was["front_controller"].dump()))
         c.say("changes which PHP files of the site run (entry points, script directories, the front controller)");
     if (const std::vector<std::string> gone = refusals_removed(was, is, c.after.app); !gone.empty()) {
         constexpr std::size_t kNamed = 8;  // a whole server configuration translated may be a hundred

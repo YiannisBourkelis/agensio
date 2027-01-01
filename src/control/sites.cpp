@@ -719,7 +719,7 @@ std::string check_rules(const json::Value& given, const SiteSpec& spec, json::Va
     // Which .php run once these rules stand: every one, the scripts named and those directly in the
     // directories named, or, where the rules name none, what the preset runs.
     const PresetRules preset = preset_rules(spec.app).value_or(PresetRules{});
-    const bool named = !entries.empty() || !dirs.empty(), every_php = php && !named && preset.any_php && preset.script_dirs.empty();
+    const bool named = !entries.empty() || !dirs.empty(), every_php = php && !named && preset.every_php();
     const std::vector<std::string>& run_dirs = named ? dirs : preset.script_dirs;
     const auto runs = [&](const std::string& script) {
         const auto in = [](const std::vector<std::string>& list, const std::string& x) { return std::find(list.begin(), list.end(), x) != list.end(); };

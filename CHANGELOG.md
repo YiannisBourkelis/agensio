@@ -20,6 +20,12 @@
   account or delete the site, then `agensio reload`, then start php-fpm. agensio repairs nothing by itself there: which
   accounts exist is the administrator's. Reported by the test VPS (alpha.176, F1). No request goes through changed code.
   Nothing to configure.
+- **Naming the PHP files that run waits for nobody where every one ran.** On a site with `app = "php"` or `"wordpress"` every
+  `.php` file runs until `rules.entry_points` or `rules.script_dirs` names which ones do, as health advises
+  (`php_any_script_runs`). That change only takes scripts away, and waited for a person's code all the same. Now it is made at
+  once. It waits as before when the site names some already, when `rules.front_controller` changes with it, on a preset that
+  runs only some files itself, and on a site with a file of root's additions, whose locations may keep a script from running.
+  Reported by the test VPS (alpha.176, R1). No request goes through changed code. Nothing to configure.
 
 ## 0.1.0-alpha.176 (2027-01-01)
 

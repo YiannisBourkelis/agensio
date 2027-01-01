@@ -327,6 +327,16 @@ asked "runs at once: a name of the site's own domain and a redirect to it" 200 $
 asked "waits: another domain's name on a site that redirects" 202 $P '{"aliases":["www.p.example.com","other.example.org"]}'
 asked "waits: the same as a text, not a list" 202 $P '{"aliases":"other.example.org"}'
 asked "refused: a value of the wrong kind, which was taken for an empty one" 400 sites/w.example.com '{"php_version":8.4}'
+# The scripts that run named for the first time: fewer run than before (the alpha.176 report, R1). Not with root's additions to
+# the site, whose locations may have kept a script from running.
+V=sites/w.example.com
+asked "runs at once: the scripts that run named, where every one did" 200 $V '{"rules":{"entry_points":["/index.php"]}}'
+asked "waits: one script more" 202 $V '{"rules":{"entry_points":["/index.php","/more.php"]}}'
+asked "waits: every script again" 202 $V '{"rules":{}}'
+set_up $V '{"rules":{}}'
+printf 'site = "w.example.com"\n[[location]]\npath = "/files/"\n' > "$G/sites.d/w.example.com.root.toml"; set_up reload '{}'
+asked "waits: the scripts that run named on a site that root added to" 202 $V '{"rules":{"entry_points":["/index.php"]}}'
+rm "$G/sites.d/w.example.com.root.toml"; set_up reload '{}'
 # What a person approved is what runs: a protection added after the question was asked is not taken away with the answer.
 asked "waits: the rule on /office taken away" 202 $P '{"rules":{"refuse":["/private/","/more/"],"restricted":['$A',{"path":"/ops","allow":["203.0.113.7"]}],"auth":['$W']}}'
 ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$G/out" 2>/dev/null)

@@ -14390,7 +14390,8 @@ static void test_php_scan() {
 
 // Why a change of a site waits for a person's code, " | " after each reason: the request applied as site_update applies it
 // (a null `was`: site_create), then the site before and after compared. "error: ..." for a request that is refused.
-static std::string site_reasons(const control::SiteSpec* was, const std::string& request, const Config& cfg = {}, control::RootState root = control::RootState::empty) {
+static std::string site_reasons(const control::SiteSpec* was, const std::string& request, const Config& cfg = {}, control::RootState root = control::RootState::empty,
+                                bool unseen_locations = false) {
     json::Value body;
     std::string error;
     CHECK(json::parse(request, body, error));
@@ -14403,6 +14404,7 @@ static std::string site_reasons(const control::SiteSpec* was, const std::string&
     control::SiteChangeFacts facts;
     facts.root = root;
     facts.port_assigned = ctx.assigned_port != 0;
+    facts.unseen_locations = unseen_locations;
     std::string all;
     for (const auto& r : control::site_approval_reasons(was, after, cfg, facts)) all += r + " | ";
     return all;
@@ -14802,6 +14804,22 @@ static void test_pending_changes() {
         CHECK_EQ(update(R"({"rules":{}})", ectx), std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
         CHECK_EQ(update(R"({"rules":{"entry_points":["/index.php"]}})", ectx),
                  std::string("changes which PHP files of the site run (entry points, script directories, the front controller) | "));
+        // Named for the first time where every .php ran, they are fewer (the alpha.176 report, R1): free. Another script for the
+        // addresses nothing else answers is not, nor is any naming where the preset runs only some, or root's locations may.
+        const std::string waits = "changes which PHP files of the site run (entry points, script directories, the front controller) | ";
+        const auto named = [&](const char* app, const std::string& rules, bool unseen = false) {
+            control::SiteSpec was = cur;
+            was.app = app;
+            was.rules = json::Value();
+            return site_reasons(&was, "{\"rules\":" + rules + "}", {}, control::RootState::empty, unseen);
+        };
+        for (const char* app : {"php", "wordpress"}) {
+            CHECK_EQ(named(app, R"({"entry_points":["/index.php"]})"), std::string());
+            CHECK_EQ(named(app, R"({"script_dirs":["/"],"entry_points":["/x/a.php"]})"), std::string());
+            CHECK_EQ(named(app, R"({"entry_points":["/index.php"],"front_controller":"/index.php"})"), waits);
+            CHECK_EQ(named(app, R"({"entry_points":["/index.php"]})", true), waits);
+        }
+        for (const char* app : {"laravel", "drupal", "grav"}) CHECK_EQ(named(app, R"({"entry_points":["/x.php"]})"), waits);
     }
     // site_create: free, unless the root already holds files, the caller names the application, or a redirect leaves.
     control::RootState cctx = control::RootState::empty;
@@ -14916,7 +14934,8 @@ static void test_every_field_has_its_approval() {
         {"php_children", &php, "4", ""},
         {"php_version", &php, R"("8.3")", ""},
         {"settings", &shop, R"({"max_body_size": 2000000})", ""},
-        {"rules", &php, R"({"entry_points": ["/index.php"]})", "which PHP files of the site run"},
+        {"rules", &php, R"({"front_controller": "/index.php"})", "which PHP files of the site run"},
+        {"rules", &php, R"({"entry_points": ["/index.php"]})", ""},  // every one ran
         {"redirects", &shop, R"([{"from": "/x", "to": "https://other.example/", "status": 301}])", "redirects /x to another host"},
         {"rewrites", &shop, R"([{"from": "/a", "to": "/b"}])", "its rewrite rules"},
         {"response_headers", &shop, R"([{"path": "/", "set": {"X-A": "b"}}])", ""},
