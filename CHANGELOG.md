@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.177 (unreleased)
+## 0.1.0-alpha.177 (2027-01-01)
 
 - **Security: a site of an application that is deleted and made again without its rules waits for a person's code.**
   The entry of alpha.176 about what a site becomes said so for every site. It held for static and PHP sites only. A site whose
