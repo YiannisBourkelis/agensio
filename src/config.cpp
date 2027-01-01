@@ -113,6 +113,11 @@ std::size_t parse_size(std::string_view text) {
     return static_cast<std::size_t>(value * mult);
 }
 
+std::string php_size(std::size_t bytes) {
+    constexpr std::size_t mb = 1024 * 1024;
+    return bytes % mb == 0 ? std::to_string(bytes / mb) + "M" : std::to_string(bytes);
+}
+
 namespace {
 
 std::string to_lower(std::string s) {
@@ -1588,8 +1593,9 @@ void parse_pool(const toml::table* php, const fs::path& base_dir, const Config& 
         if (!pool.version.empty() && !php_version_text(pool.version))
             fail(w + ".version must be a PHP version as major.minor (\"8.4\"), not \"" + pool.version + "\"");
         if (!pool.version.empty()) pool.version_from = "site";
-        pool.memory_limit = (*php)["memory_limit"].value_or(pool.memory_limit);
-        if (!pool_text_ok(pool.memory_limit)) fail(w + ".memory_limit holds a control character or a single quote, which the pool file cannot carry");
+        // A size as every other here, or PHP's "-1" for none, kept as PHP reads it: of "512MB" it made 128 MB.
+        if (const auto limit = (*php)["memory_limit"]; limit.value<std::int64_t>() == -1 || limit.value<std::string>() == "-1") pool.memory_limit = "-1";
+        else if (limit) pool.memory_limit = php_size(size_node(limit, 0, (w + ".memory_limit").c_str()));
         pool.pm = to_lower((*php)["pm"].value_or(pool.pm));
         if (pool.pm != "static" && pool.pm != "dynamic" && pool.pm != "ondemand")
             fail(w + ".pm must be \"static\", \"dynamic\" or \"ondemand\"");

@@ -45,13 +45,6 @@ std::string ini_text(const std::string& path) {
     return plain ? path : "'" + path + "'";
 }
 
-// php.ini shorthand for the body limit: whole megabytes when it divides, else bytes.
-std::string ini_size(std::size_t bytes) {
-    const std::size_t mb = 1024 * 1024;
-    if (bytes % mb == 0) return std::to_string(bytes / mb) + "M";
-    return std::to_string(bytes);
-}
-
 }  // namespace
 
 std::string render_pool(const Config& cfg, const SiteConfig& site, const std::string& agensio_group) {
@@ -90,8 +83,8 @@ std::string render_pool(const Config& cfg, const SiteConfig& site, const std::st
     o << "php_admin_value[memory_limit] = " << p.memory_limit << "\n";
     o << "php_admin_value[max_execution_time] = " << p.max_execution_time << "\n";
     o << "php_admin_value[max_input_time] = " << p.max_input_time << "\n";
-    o << "php_admin_value[upload_max_filesize] = " << ini_size(body_limit_of(site, cfg)) << "\n";
-    o << "php_admin_value[post_max_size] = " << ini_size(body_limit_of(site, cfg)) << "\n";
+    o << "php_admin_value[upload_max_filesize] = " << php_size(body_limit_of(site, cfg)) << "\n";
+    o << "php_admin_value[post_max_size] = " << php_size(body_limit_of(site, cfg)) << "\n";
     o << "php_admin_flag[expose_php] = off\n";
     for (const auto& [k, v] : p.extra) o << "php_admin_value[" << k << "] = " << v << "\n";
     return o.str();

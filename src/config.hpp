@@ -140,7 +140,7 @@ struct PhpPool {
     std::string pm = "ondemand";  // ondemand (nothing resident while idle) | dynamic | static (benchmarks)
     unsigned children = 8;      // pm.max_children
     unsigned max_requests = 500;
-    std::string memory_limit = "256M";
+    std::string memory_limit = "256M";  // php_size's form, or "-1"
     unsigned max_execution_time = 60;
     unsigned max_input_time = 60;
     std::vector<std::string> open_basedir;                      // default: project root, tmp, sessions
@@ -793,6 +793,7 @@ inline constexpr std::string_view kRootAdditionsSuffix = ".root.toml";
 
 // Parses "4MB", "256k", "1G", "65536". Throws std::invalid_argument.
 std::size_t parse_size(std::string_view text);
+std::string php_size(std::size_t bytes);  // a size as PHP's settings take it: "512M", or bytes ("512MB" is none of its forms)
 // The request-body limit of a site: its own max_body_size, else the server's.
 inline std::size_t body_limit_of(const SiteConfig& site, const Config& cfg) noexcept {
     return site.max_body_size ? site.max_body_size : cfg.max_body_size;

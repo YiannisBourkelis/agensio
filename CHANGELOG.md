@@ -198,6 +198,11 @@
   that site goes on in the version that ran, with its pool, the reload does the rest, and the error log and health give php-fpm's
   message. A change of that site itself, by `site_update`, is refused as before. The pool of a site whose account was
   deleted made php-fpm refuse everything too, and php-fpm would not have started again: agensio now takes it out.
+- **A site's `memory_limit` reaches PHP.** A limit set with `site-update --set memory_limit=512M` was written into the site's file and
+  into php-fpm's as `512MB`, which PHP does not know: it went on with php.ini's, 128 MB as PHP comes, so an import or an update that needed more
+  stopped with "Allowed memory size of 134217728 bytes exhausted". A size written with its unit is given to PHP in its own form now,
+  from every site file. **Nothing to do**: a site with such a setting gets the memory it names when agensio starts, so on a
+  host with many of them look at what they add up to. A value that is no size and not `-1` is refused.
 - **`agensio -t` asks all applications at the same time whether they answer.** It asked one after another, a second each, and
   systemd gives a start 90 seconds: about ninety applications that were down kept agensio down. Now it takes a second for up to
   256 of them, and five at most.

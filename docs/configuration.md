@@ -2741,7 +2741,7 @@ Pool keys in `php = { ... }`, all optional:
 | `children` | 8 | `pm.max_children` |
 | `pm` | `"ondemand"` | `"ondemand"`: a child starts on the first request and exits after 60 s idle, nothing resident while the site is quiet; `"dynamic"`: half the children on standby; `"static"`: every child resident, predictable, what a PHP benchmark should use |
 | `max_requests` | 500 | `pm.max_requests`; 0 = unlimited |
-| `memory_limit` | `"256M"` | `memory_limit` |
+| `memory_limit` | `"256M"` | `memory_limit`: a size, written as every other one here (`"512MB"` and `"512M"` are the same), or `"-1"` for none |
 | `max_execution_time` | 60 | seconds |
 | `max_input_time` | 60 | seconds, how long a request body may take to arrive |
 | `version` | `[server] php_version`, else the newest installed | the site's PHP version (section 7b): its pool goes into that version's php-fpm |

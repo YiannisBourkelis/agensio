@@ -4288,6 +4288,13 @@ static void test_pools() {
         };
         CHECK(refused(R"(memory_limit = "128M\n[other]\nuser = web2")", "memory_limit"));
         CHECK(refused(R"(memory_limit = "128M\r[other]")", "memory_limit"));
+        // A size, kept as PHP reads one: of "512MB" PHP made its own 128 MB (before 0.1.0-alpha.176).
+        const auto limit = [&](const std::string& value) {
+            write("cc.toml", server + shop + "php = { memory_limit = " + value + " }\n");
+            return load_config(dir / "cc.toml").sites[0].pool.memory_limit;
+        };
+        CHECK(limit("\"512MB\"") == "512M" && limit("\"1GB\"") == "1024M" && limit("\"1500K\"") == "1536000" && limit("268435456") == "256M");
+        CHECK(limit("\"-1\"") == "-1" && limit("-1") == "-1" && refused(R"(memory_limit = "lots")", "memory_limit") && refused("memory_limit = -2", "memory_limit"));
         CHECK(refused(R"(open_basedir = ["/srv/app\n[global]"])", "open_basedir"));
         CHECK(refused(R"(extra = { "date.timezone" = "UTC\rerror_log = /tmp/x" })", "date.timezone"));
         CHECK(refused(R"(extra = { "date\ttimezone" = "UTC" })", "extra"));
@@ -10002,13 +10009,13 @@ static void test_control_sites() {
             if (loads) {
                 const SiteConfig* tsite = nullptr;
                 for (const auto& st : tcfg.sites) if (st.user == "shop" && !st.redirects_all && st.tls) tsite = &st;
-                CHECK(tsite && tsite->max_body_size == 200u * 1024 * 1024 && tsite->pool.memory_limit == "512MB" && tsite->pool.children == 4 && tsite->pool.pm == "dynamic" && tsite->pool.max_execution_time == 120);
+                CHECK(tsite && tsite->max_body_size == 200u * 1024 * 1024 && tsite->pool.memory_limit == "512M" && tsite->pool.children == 4 && tsite->pool.pm == "dynamic" && tsite->pool.max_execution_time == 120);
                 if (tsite) {
                     const json::Value eff = effective_settings(*tsite, tcfg);
                     CHECK(eff["max_body_size"].get("value") == "200MB" && eff["max_body_size"].get("source") == "site" && eff["max_input_time"].get("source") == "default" && eff["children"]["value"].num() == 4);
                     CHECK(body_limit_of(*tsite, tcfg) == 200u * 1024 * 1024 && body_limit_of(loaded.sites[0], loaded) == loaded.max_body_size);
                     const std::string pool = render_pool(tcfg, *tsite, "agensio");
-                    CHECK(pool.find("php_admin_value[upload_max_filesize] = 200M") != std::string::npos && pool.find("php_admin_value[post_max_size] = 200M") != std::string::npos && pool.find("php_admin_value[max_input_time] = 60") != std::string::npos && pool.find("memory_limit] = 512MB") != std::string::npos);
+                    CHECK(pool.find("php_admin_value[upload_max_filesize] = 200M") != std::string::npos && pool.find("php_admin_value[post_max_size] = 200M") != std::string::npos && pool.find("php_admin_value[max_input_time] = 60") != std::string::npos && pool.find("memory_limit] = 512M\n") != std::string::npos);
                 }
             }
             std::filesystem::remove(dir / "sites.d" / "tuned.toml");

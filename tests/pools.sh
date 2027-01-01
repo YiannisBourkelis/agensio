@@ -27,7 +27,7 @@ mkdir -p $T/run $T/state $T/logs $T/pool.d
 chown agensio:agensio $T/logs; chmod 750 $T/logs
 for u in web1 web2; do
   mkdir -p $T/$u/site/public
-  printf '<?php session_start(); echo json_encode(["user" => posix_getpwuid(posix_geteuid())["name"], "other" => @file_get_contents("%s/%s/site/public/.env") === false ? "denied" : "READ", "session" => ini_get("session.save_path")], JSON_UNESCAPED_SLASHES);' \
+  printf '<?php session_start(); echo json_encode(["user" => posix_getpwuid(posix_geteuid())["name"], "other" => @file_get_contents("%s/%s/site/public/.env") === false ? "denied" : "READ", "session" => ini_get("session.save_path"), "memory" => ini_get("memory_limit")], JSON_UNESCAPED_SLASHES);' \
     $T "$([ $u = web1 ] && echo web2 || echo web1)" > $T/$u/site/public/index.php
   echo "SECRET=$u" > $T/$u/site/public/.env   # inside the docroot: hidden by agensio, a secret for the rules
   # The layout the rules require: the site user owns it, the server's group reads it (2750).
@@ -62,7 +62,7 @@ listen = ["127.0.0.1:18095"]
 root = "$T/web2/site/public"
 user = "web2"
 app = "php"
-php = { children = 2 }
+php = { children = 2, memory_limit = "512MB" }
 access_log = "$T/logs/two.log"
 EOF
 
@@ -137,6 +137,10 @@ two=$(curl -s -H 'Host: two' http://127.0.0.1:18095/)
 check "site one answers 200" "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: one' http://127.0.0.1:18095/)" "200"
 check "site one runs PHP as web1" "$(echo "$one" | grep -o '"user":"[^"]*"')" '"user":"web1"'
 check "site two runs PHP as web2" "$(echo "$two" | grep -o '"user":"[^"]*"')" '"user":"web2"'
+# A size of the configuration, "512MB", is none of PHP's forms: before 0.1.0-alpha.176 the pool file held it as written
+# and PHP fell back to its own 128 MB.
+check "memory_limit reaches PHP as PHP reads it: 512MB is 512M, the default 256M" \
+  "$(echo "$two" | grep -o '"memory":"[^"]*"') $(echo "$one" | grep -o '"memory":"[^"]*"')" '"memory":"512M" "memory":"256M"'
 check "open_basedir keeps web1 out of web2's .env" "$(echo "$one" | grep -o '"other":"[^"]*"')" '"other":"denied"'
 check "sessions in the site's private directory" "$(echo "$one" | grep -o "\"session\":\"[^\"]*\"")" "\"session\":\"$T/state/web1/php/one/sessions\""
 check "session files written there as web1" "$([ "$(ls -l $T/state/web1/php/one/sessions | grep -c ' web1 ')" -ge 1 ] && echo yes)" "yes"

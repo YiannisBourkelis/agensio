@@ -152,7 +152,7 @@ const std::vector<KeyDef>& key_defs() {
         {"php = {}", "children", "int", "8", "pm.max_children of the generated pool; also the FastCGI connection budget.", "reload + php-fpm reload", "settings (children) / site-create (php_children)", "7"},
         {"php = {}", "pm", "enum: ondemand | dynamic | static", "ondemand", "The pool's process manager: ondemand keeps nothing resident while idle, static keeps every child (benchmarks).", "reload + php-fpm reload", "settings", "7"},
         {"php = {}", "max_requests", "int", "500", "pm.max_requests (0 = never recycle).", "reload + php-fpm reload", "settings", "7"},
-        {"php = {}", "memory_limit", "size", "256M", "PHP memory_limit of the pool.", "reload + php-fpm reload", "settings", "7"},
+        {"php = {}", "memory_limit", "size", "256M", "PHP memory_limit of the pool; -1 for none.", "reload + php-fpm reload", "settings", "7"},
         {"php = {}", "max_execution_time", "seconds", "60", "PHP max_execution_time of the pool.", "reload + php-fpm reload", "settings", "7"},
         {"php = {}", "max_input_time", "seconds", "60", "PHP max_input_time of the pool (how long an upload may take to arrive).", "reload + php-fpm reload", "settings", "7"},
         {"php = {}", "version", "string (major.minor)", "[server] php_version, else the newest installed", "The site's PHP version: agensio pools writes its pool into that version's pool directory, and its socket carries the version. php_versions lists the versions installed.", "reload + agensio pools", "site-create, site-update (php_version)", "7b"},
