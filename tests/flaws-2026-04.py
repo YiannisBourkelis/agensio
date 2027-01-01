@@ -212,6 +212,8 @@ ENDINGS = ("with its last byte", "with an empty frame", "with a bare end", "with
 
 def h2_body(srv, path, declared, sent, ending, plain):
     c = getattr(h2o.kept, "body", None)
+    if c:
+        c.barrier()  # the windows it gave back: 70 KB always fit; and the goodbye to a client of 75 bad requests: the next goes on a new connection (RFC 9113 6.8)
     if not c or c.goaway or c.eof or c.next_id > 200:
         c = h2o.kept.body = h2o.H2(srv.plain if plain else srv.port, tls=not plain)
     sid, out = c.headers_frame([*h2o.pseudo("POST", path, "localhost"), RIGHT, ("content-length", str(declared))], ending == "with a bare end" and not sent)
@@ -224,8 +226,6 @@ def h2_body(srv, path, declared, sent, ending, plain):
     out += b"".join(f.serialize() for f in frames)
     if ending == "with trailers":
         out += c.headers_frame([("x-t", "1")], True, sid)[1]
-    c.windows[sid] = 0
-    c.barrier()  # the windows it gave back: 70 KB always fit
     c.send(out)
     c.read(10, lambda f: f.stream_id == sid and ("END_STREAM" in f.flags or isinstance(f, RstStreamFrame)) or c.goaway)
     status = next((f.fields.get(":status") for f in c.frames if isinstance(f, HeadersFrame) and f.stream_id == sid), None)
