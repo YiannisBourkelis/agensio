@@ -227,3 +227,37 @@
 2026-12-30	0.1.0-alpha.176	CVE-2026-28753	none	read	no mail proxy
 2026-12-30	0.1.0-alpha.176	CVE-2026-27651	none	read	no mail proxy
 2026-12-30	0.1.0-alpha.176	CVE-2026-27654	none	read	no WebDAV
+2027-01-01	0.1.0-alpha.177	CVE-2025-66200	none	read	a `.htaccess` file is never read to answer a request; the account a script runs as is the site's `user` alone, which no field of a request or an answer changes
+2027-01-01	0.1.0-alpha.177	CVE-2025-65082	fixed	test	a location's `cgi.env` could name a field (`HTTP_...`), and the script got the visitor's value beside it: such a name is refused at load and each variable given once: row B10 of `docs/security-findings.md`, unit test `test_cgi_env_names` and `tests/cgi/names.cgi`
+2027-01-01	0.1.0-alpha.177	CVE-2025-59775	none	read	Windows only; agensio is released for Linux
+2027-01-01	0.1.0-alpha.177	CVE-2025-58098	safe	test	19 queries made of words, options and shell signs: a CGI script gets no arguments, and its QUERY_STRING as sent; no server side includes: row script-arguments of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-55753	safe	test	the wait after a failed order doubles to a day and stays there after a million failures: unit test `test_acme`, and `tests/acme-retry.sh` against a CA that refuses
+2027-01-01	0.1.0-alpha.177	CVE-2025-11230	safe	test	19 numbers, exponents of 100,000 digits and numbers of 7,000,000 among them, in ten requests to the control socket and as ids to the MCP bridge: answered at once: row json-numbers of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-12642	safe	test	22 fields behind a body, a password, an address, a host and a length among them, over every protocol to five places: no application is told of one and the password opens nothing (RFC 9110 6.5.1): row trailers of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-53859	none	read	no mail proxy
+2027-01-01	0.1.0-alpha.177	CVE-2025-54090	none	read	a rewrite rule has no conditions or expressions; `when = "no_file"` is its only one
+2027-01-01	0.1.0-alpha.177	CVE-2025-53020	safe	test	24,000 requests of eleven kinds on one HTTP/2 connection and 4,800 on one of HTTP/3: the server's memory stays at 20 MB: row long-connection of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-49812	safe	test	`Upgrade: TLS/1.0` and its like in six forms, on plain and TLS connections, with a handshake or a request behind it: never taken up, never passed on: row tls-upgrade of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-49630	none	read	no HTTP/2 to an application
+2027-01-01	0.1.0-alpha.177	CVE-2025-23048	safe	test	a session of one site taken up under another's name over TLS 1.2, TLS 1.3 and QUIC: one name is the connection's, by its own rules, the other 421; client certificates are not asked for: row sessions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-47252	safe	read	the name a client asks for in TLS chooses the certificate (`select_certificate`) and is written to no log
+2027-01-01	0.1.0-alpha.177	CVE-2024-43394	none	read	Windows only; agensio is released for Linux
+2027-01-01	0.1.0-alpha.177	CVE-2024-43204	safe	test	a visitor's and an application's `Content-Type: proxy:http://...`: the application's own page, and nobody else is asked: row local-handlers of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-42516	safe	test	33 control characters at three places of five fields of an HTTP application, a FastCGI and a CGI script, over every protocol: a 502, or the application's own fields: row splitting of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2025-23419	safe	test	a session of one site taken up under another's name over TLS 1.2, TLS 1.3 and QUIC: one name is the connection's, by its own rules, the other 421; client certificates are not asked for: row sessions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-45403	safe	test	HTTP/3 requests and uploads given up in five ways at nine moments of an answer in pieces, from two applications, a FastCGI and a CGI script: the connection goes on and every place is given back: row cancelled of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-45397	safe	test	requests in 0-RTT packets and in TLS early data, with a ticket changed to allow it, also as a first flight alone: none reaches an application, and TCP fast open is not used: row sessions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-25622	safe	test	a location's header settings beside its site's, in both directions: each field of both is sent and hidden: row GHSA-wmr3-p9mw-g84h of `tests/h2o-flaws.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-45506	safe	test	answers of 700 KB in four codings held at seven stream and three connection windows, then at half of them: the server rests, and each answer is whole once it may go on; over HTTP/3 too: row windows of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-7347	none	read	no mp4 streaming
+2027-01-01	0.1.0-alpha.177	CVE-2024-40898	none	read	Windows only; agensio is released for Linux
+2027-01-01	0.1.0-alpha.177	CVE-2024-40725	safe	test	34 endings and 13 spellings of two scripts' addresses, asked for directly, by a folder's index, `try_files` and rewrite rules, on three kinds of site, one with a MIME type given to a script: its text is never sent: row encodings of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-39884	safe	test	34 endings and 13 spellings of two scripts' addresses, asked for directly, by a folder's index, `try_files` and rewrite rules, on three kinds of site, one with a MIME type given to a script: its text is never sent: row encodings of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-39573	safe	test	13 results of a rewrite rule that are an address elsewhere or no path of the site are refused at load: row substitutions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38477	safe	test	34 broken and odd escapes behind four proxied addresses over every protocol: each is answered, and the application gets none that is broken: row encodings of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38476	safe	test	22 fields by which an application has another server open a file or ask another application (X-Accel-Redirect, X-Sendfile, Location, content types), under four status lines: its own page is sent, and nobody else is asked: row local-handlers of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38475	safe	test	43 addresses under six rewrite rules whose result begins with what the visitor wrote: a file of the site or nothing: row substitutions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38474	safe	test	`%3F` in what a rewrite rule's group takes: part of the file's name or of one value of the query, never where the query begins: row substitutions of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38473	safe	test	34 endings and 13 spellings of a protected script and of a closed folder of an application: none reaches PHP or the application without the password or the address: row encodings of `tests/flaws-2025.py`
+2027-01-01	0.1.0-alpha.177	CVE-2024-38472	none	read	Windows only; agensio is released for Linux
+2027-01-01	0.1.0-alpha.177	CVE-2024-36387	safe	test	CONNECT with a protocol (RFC 8441, RFC 9220) over HTTP/2 and HTTP/3 to ten places, with and without a frame behind it: refused, and no application asked: row tls-upgrade of `tests/flaws-2025.py`
