@@ -536,6 +536,17 @@ std::string default_pools_run() {
 
 std::vector<std::pair<std::string, std::string>> headers_of(const toml::table* t, const std::string& where);
 
+// Whether a CGI variable is the server's to say of each request: RFC 3875 4.1, and what FcgiHandler adds to it
+// (prebuild_params, append_request_params; test_cgi_env_names holds this list to them). Every HTTP_* is a field the
+// visitor sends (4.1.18). Given by the configuration too, a script would hold two values of one name.
+bool request_variable(std::string_view name) {
+    static constexpr std::string_view names[] = {
+        "AUTH_TYPE", "CONTENT_LENGTH", "CONTENT_TYPE", "DOCUMENT_ROOT", "DOCUMENT_URI", "GATEWAY_INTERFACE", "HTTPS", "PATH_INFO", "PATH_TRANSLATED",
+        "QUERY_STRING", "REDIRECT_STATUS", "REMOTE_ADDR", "REMOTE_HOST", "REMOTE_IDENT", "REMOTE_PORT", "REMOTE_USER", "REQUEST_METHOD", "REQUEST_SCHEME",
+        "REQUEST_URI", "SCRIPT_FILENAME", "SCRIPT_NAME", "SERVER_ADDR", "SERVER_NAME", "SERVER_PORT", "SERVER_PROTOCOL", "SERVER_SOFTWARE"};
+    return name.starts_with("HTTP_") || std::find(std::begin(names), std::end(names), name) != std::end(names);
+}
+
 // The proxy's header policy keys of a `proxy = { ... }` table (site defaults or a location).
 void parse_proxy_policy(const toml::table& t, const fs::path& base_dir, UpstreamConfig& out, const std::string& where) {
     check_keys(t, {"proxy = {}"}, {}, where);
@@ -907,12 +918,17 @@ void parse_location(const toml::table& t, const fs::path& base_dir, SiteConfig& 
                 if (!et) fail(where + ".cgi.env must be a table");
                 for (auto& [name, value] : headers_of(et, where + ".cgi.env")) {
                     if (name.find('=') != std::string::npos) fail(where + ".cgi.env: bad name '" + name + "'");
+                    if (request_variable(name))
+                        fail(where + ".cgi.env: " + name + " tells the script about its request, and agensio alone sets it: give a value of your own another name (docs/configuration.md 13)");
                     loc.cgi.env.emplace_back(name, value);
                 }
             }
         } else if (t.contains("cgi")) {
             fail(where + ": 'cgi' must be a table");
         }
+        // The PATH of a script whose location names none.
+        if (std::none_of(loc.cgi.env.begin(), loc.cgi.env.end(), [](const auto& e) { return e.first == "PATH"; }))
+            loc.cgi.env.emplace_back("PATH", "/usr/local/bin:/usr/bin:/bin");
         loc.cgi.address.key = "cgi:" + site.server_names.front() + loc.path;  // one pool per location
         loc.cgi.addresses = {loc.cgi.address};
         loc.cgi.configured = true;

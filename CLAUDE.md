@@ -682,7 +682,10 @@ Tests in `tests/tests.cpp`, fuzzers in `tests/fuzz/` (twenty-seven, each seeded 
   its output is its end, as EOF (`body_optional`: a script may exit with its body unread, RFC 3875
   4.2, and a unix socket closed with bytes unread resets its peer; a 502 until alpha.159), and a write
   of the body it refuses (a broken pipe, the body larger than the socket holds) ends the body and its
-  output is read, as Apache's mod_cgi and lighttpd do (`body_refused`; a 502 until alpha.160).
+  output is read, as Apache's mod_cgi and lighttpd do (`body_refused`; a 502 until alpha.160). A script gets each
+  variable once (alpha.177, RFC 3875 4.1, `test_cgi_env_names`): `cgi.env` is refused a name that tells a script about its
+  request (`request_variable` in `config.cpp`, which a variable added to `FcgiHandler`'s joins), and the location's `PATH`
+  is put there at load.
 - **Presets** (C3): `app = "laravel" | "drupal" | "wordpress" | "grav" | "php" | "static"` (and the
   application-server presets `proxy`, `rails`, `redmine`, `django`, `wagtail`, `node`, and `laravel-rust` and
   `laravel-go`, `binary_app`: the application a binary of the site's own, `/build/` from `public/build/`,

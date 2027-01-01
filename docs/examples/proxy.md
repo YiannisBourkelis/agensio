@@ -857,7 +857,7 @@ cgi = { interpreter = "/usr/bin/perl" }        # for scripts that are not execut
 leading part of the path that names a file, the rest is `PATH_INFO`
 (`/cgi-bin/report.cgi/2026`), and a directory runs the location's first `index`. The process
 runs in the script's directory with the CGI variables, the location's `env` and a plain
-`PATH`; the request body is its standard input and its output is the answer; its standard
+`PATH` (one of your own in `env` takes its place); the request body is its standard input and its output is the answer; its standard
 error goes to the error log. At most 8 processes per worker and location run at once and 32
 wait (a `503` beyond); a script silent for 30 s is ended with what it started (`504`).
 
@@ -866,7 +866,9 @@ site and nothing else. On a server started as root a CGI site without `user` is 
 folder of scripts that another account owns or may write in (`chown -R tools:agensio
 /var/www/tools.example.com`, directories `2750`).
 
-Easy to get wrong: every file under the location is run, a stylesheet or an image included, so
+Easy to get wrong: `env` is for names of your own; one that tells a script about its request (`HTTPS`,
+`REMOTE_USER`, any `HTTP_...`) is refused when the file is loaded, since agensio sets it. And every file
+under the location is run, a stylesheet or an image included, so
 keep only scripts there; and a script without its execute bit is a `502` (`Permission denied` in the
 error log), unless the location names an `interpreter`.
 

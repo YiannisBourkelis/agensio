@@ -473,7 +473,7 @@ proxy = {{ tls = {{ verify = false, server_name = "0:0:0:0:0:0:0:1" }} }}
 path = "/cgi-bin/"
 alias = "{root}/tests/cgi"
 index = ["index.cgi"]
-cgi = {{ env = {{ "APP_ENV" = "test" }} }}
+cgi = {{ env = {{ "APP_ENV" = "test", "PATH" = "/usr/bin:/bin" }} }}
 
 [[site.location]]                       # the same scripts with no index of its own: index.cgi, never the site's index.html
 path = "/cgi-noindex/"
@@ -4427,6 +4427,10 @@ except OSError:
   # Location handling, stderr in the log, an exit without output, a timeout, the cap.
   check "cgi: environment and PATH_INFO" "method=GET path_info=/extra/bit query=a=1 script=/cgi-bin/env.cgi x_test=yes" "$(curl -sS -H 'X-Test: yes' "$P/cgi-bin/env.cgi/extra/bit?a=1" | tr '\n' ' ' | sed 's/ cwd=.*//')"
   check "cgi: runs in the script's directory" "yes" "$(curl -sS $P/cgi-bin/env.cgi | grep -q 'cwd=.*/tests/cgi$' && echo yes)"
+  # RFC 3875 4.1: a variable has one value. A PATH of the location's own env stood beside agensio's before 0.1.0-alpha.177,
+  # and a shell took agensio's. The names of the request are refused at load (unit test_cgi_env_names).
+  check "cgi: no variable twice, and the location's own PATH is the script's; without one agensio's" \
+    "twice=none path=/usr/bin:/bin|twice=none path=/usr/local/bin:/usr/bin:/bin" "$(curl -sS "$P/cgi-bin/names.cgi?a=1")|$(curl -sS "$P/cgi-noindex/names.cgi")"
   check "cgi: directory index" "index cgi" "$(curl -sS $P/cgi-bin/)"
   check "cgi: a location without an index of its own runs index.cgi, not the site's index.html" "index cgi" "$(curl -sS $P/cgi-noindex/)"
   check "cgi: POST body on stdin, echoed" "same" "$(curl -sS --data-binary @bench/tmp/proxy-blob $P/cgi-bin/echo.cgi | cmp -s - bench/tmp/proxy-blob && echo same)"

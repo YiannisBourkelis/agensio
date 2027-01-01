@@ -32,6 +32,17 @@
   go. The manual said, too, that agensio does not check for a site's account in the server's own group; it warns of one since
   alpha.176 (`site_account_in_server_group`), and the sentence says so. Reported by the test VPS (alpha.176, R2 and F4).
   Nothing to configure.
+- **Security: a CGI script gets each variable once.** A location can give its scripts variables of its own
+  (`cgi = { env = { ... } }`). One with the name of a variable that agensio sets for each request (`REMOTE_USER`, `HTTPS`,
+  any `HTTP_...`) was added beside that one, and which of the two a script saw was up to its language: a shell takes the
+  last, Python and Perl the first. So a field sent by a visitor could win over the value the administrator wrote for
+  `HTTP_X_KEY`. Now such a name is refused when the configuration is loaded, with the name in the message. A `PATH` in `env` takes
+  the place of agensio's own; before, a shell did not see it. RFC 3875 4.1 gives a variable one value, and 4.1.18 gives every
+  `HTTP_...` to the visitor's fields. Apache's CVE-2025-65082 is of the same kind, and agensio was asked about it. PHP,
+  proxied applications and files were never affected, and no request is slower: it is decided when the file is loaded.
+  **Before you update:** look for such a name in your CGI locations (`grep -rnE "env *=|cgi.env" /etc/agensio`) and give it another
+  one. A site file that has one is set aside until it is corrected, and the other sites go on; in `agensio.toml` itself the
+  start is refused. `HTTPS` behind a proxy comes from `trusted_proxies` (`docs/configuration.md` 13).
 
 ## 0.1.0-alpha.176 (2027-01-01)
 

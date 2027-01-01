@@ -435,7 +435,7 @@ section of `docs/configuration.md` that explains the key.
 | key | type | default | meaning | applies | via | doc |
 |---|---|---|---|---|---|---|
 | `interpreter` | path | (the script itself) | The program that runs the script (e.g. /usr/bin/python3). | reload | site file | 13 |
-| `env` | table | {} | Environment variables added for the script. | reload | site file | 13 |
+| `env` | table | {} | Environment variables added for the script. A PATH takes the place of /usr/local/bin:/usr/bin:/bin. Refused: the names that tell a script about its request (REMOTE_ADDR, HTTPS, SCRIPT_NAME, every HTTP_*, ...), which agensio alone sets. | reload | site file | 13 |
 | `buffering` | bool | true | Collect the script's whole output (memory, then a temp file) before answering; false sends it as the script writes (an event stream, a long report). | reload | site file | 13 |
 | `buffer_max` | size | 1MB | Buffered output kept in memory up to this, spilled to a temp file above; output over 64 KB is spilled sooner while a worker's waiting answers hold 64 MB. | reload | site file | 13 |
 | `buffer_file_max` | size | 1GB | Cap on that temp file; beyond it the rest streams. | reload | site file | 13 |

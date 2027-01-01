@@ -99,7 +99,8 @@ void CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& 
             return;
         }
         // The environment: the FastCGI builders produce the same variables, decoded here
-        // into NAME=value strings, plus the location's own `env` entries.
+        // into NAME=value strings, plus the location's own `env` entries, which hold the PATH and none of
+        // those names (both seen to when the configuration was loaded).
         std::vector<std::string> env;
         std::string params = FcgiHandler::prebuild_params(*x->site, *x->loc);
         std::string tail;
@@ -110,7 +111,6 @@ void CgiHandler::start(Stream& s, const SiteConfig& site, const LocationConfig& 
             env.emplace_back(std::string(name).append("=").append(value));
         });
         for (const auto& e : x->loc->cgi.env) env.emplace_back(e.first + "=" + e.second);
-        env.emplace_back("PATH=/usr/local/bin:/usr/bin:/bin");
         std::vector<std::string> argv;
         if (!x->loc->cgi.interpreter.empty()) argv.push_back(x->loc->cgi.interpreter);
         argv.push_back(x->script);

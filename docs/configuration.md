@@ -3565,7 +3565,7 @@ rule), the rest is `PATH_INFO`; a directory URI takes the location's `index`
 the site's `index.html` as a script). The process runs in the script's directory with the same
 variables the FastCGI handler sends (`REQUEST_METHOD`, `SCRIPT_NAME`, `PATH_INFO`,
 `QUERY_STRING`, `CONTENT_LENGTH`, `REMOTE_ADDR`, `HTTPS`, `HTTP_*` and the rest), the
-location's `env` entries, and a plain `PATH`. The request body is its stdin, its stdout
+location's `env` entries, and a plain `PATH` (below). The request body is its stdin, its stdout
 is the response (a CGI head with `Status:` or `Location:`, then the body until it exits),
 its stderr goes to the error log. A `Status:` is `200` to `599`; anything else, also from PHP, is a
 502 whose error-log line names it (`100` to `199` are the server's to say, before an answer: RFC 9110
@@ -3598,6 +3598,22 @@ neither side takes the other's bytes, and the answer is `504` after `send_timeou
 measured a 256 KB body unread under a 250 KB answer). Such a script reads its body first, or runs as
 an application of its own behind a proxy location (section 12), whose exchange does not depend on
 the order. Reading the output while the body is written is on the roadmap (D5b).
+
+**The names in `env`.** Each variable reaches the script once, with one value. So `env` takes the names that are yours and
+refuses those that tell a script about its request, which agensio alone sets: the names of RFC 3875 4.1 (`REMOTE_ADDR`,
+`REMOTE_USER`, `SCRIPT_NAME`, `SERVER_NAME`, ...), the ones agensio adds (`HTTPS`, `REQUEST_SCHEME`, `REQUEST_URI`, `DOCUMENT_ROOT`,
+`DOCUMENT_URI`, `SCRIPT_FILENAME`, `REMOTE_PORT`, `SERVER_ADDR`, `REDIRECT_STATUS`) and every name that begins with `HTTP_`,
+which is a field of the visitor's. Before 0.1.0-alpha.177 such a name loaded, the script was given both values, and its
+language chose: a shell took the last one, Python and Perl the first, so a visitor's field could win over the configured one.
+
+```toml
+cgi = { env = { "REPORT_KEY" = "...", "PATH" = "/opt/tools/bin:/usr/bin:/bin", "http_proxy" = "http://192.0.2.9:3128" } }
+```
+
+- `PATH` takes the place of agensio's `/usr/local/bin:/usr/bin:/bin` (before, agensio's stood beside it and a shell took that one).
+- Behind a proxy that speaks TLS for the site, `HTTPS` is `on` once that proxy is in `trusted_proxies`; it is not written here.
+- A proxy for the requests a script makes itself is `http_proxy`, in small letters. `HTTP_PROXY` is what a visitor's `Proxy`
+  field would be called, so agensio sends it to no script, and many programs do not read it for that reason.
 
 **Whose account.** A script runs as the site's `user` (with its `group`, and the other groups of that account), as the
 site's PHP does: it reads and writes what that account may, and nothing of the server or of another site. RFC 3875 9.5

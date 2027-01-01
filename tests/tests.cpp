@@ -3287,6 +3287,66 @@ static std::string decode_params(std::string_view p) {
     return out;
 }
 
+// A CGI script gets each variable once (RFC 3875 4.1): the configuration refuses a name that agensio gives a script itself,
+// and a PATH it writes takes the place of agensio's. Before 0.1.0-alpha.177 such a name was added beside the one of the
+// request, and which of the two a script saw was its language's choice (Apache's CVE-2025-65082 is of this kind).
+static void test_cgi_env_names() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("agensio-cgi-env-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "www");
+    fs::create_directories(dir / "cgi");
+    auto load = [&](const std::string& env) {
+        std::ofstream(dir / "c.toml") << "[server]\nworkers = 1\n[[site]]\nserver_name = [\"a.test\"]\nlisten = [\"127.0.0.1:18080\"]\nroot = \"" + (dir / "www").string() +
+                                             "\"\n[[site.location]]\npath = \"/cgi-bin/\"\nalias = \"" + (dir / "cgi").string() + "\"\n" + env;
+        return load_config(dir / "c.toml");
+    };
+    auto refused = [&](const std::string& name) {
+        try {
+            (void)load("cgi = { env = { \"" + name + "\" = \"x\" } }\n");
+        } catch (const std::exception& e) {
+            if (std::string(e.what()).find(".cgi.env: " + name + " ") != std::string::npos) return true;
+            std::printf("cgi env: %s refused with \"%s\"\n", name.c_str(), e.what());
+            return false;
+        }
+        std::printf("cgi env: %s was taken\n", name.c_str());
+        return false;
+    };
+    // Every name the handler writes for a request that has everything: over TLS, with a body, path info, a verified user
+    // and fields of its own; and for the site of any name, whose SERVER_NAME is the Host.
+    const Config cfg = load("cgi = {}\n");
+    const SiteConfig& site = cfg.sites.front();
+    const LocationConfig& loc = Router::location(site, "/cgi-bin/x.cgi");
+    CHECK(loc.kind == HandlerKind::cgi);
+    WorkerState ws;
+    Stream s;
+    s.request.target = "/cgi-bin/x.cgi/more?a=1";
+    s.request.method_name = "POST";
+    s.request.has_body = true;
+    s.request.headers.add("Host", "a.test");
+    s.request.headers.add("Content-Type", "text/plain");
+    s.request.headers.add("X-Key", "1");
+    s.conn.remote_address = "192.0.2.1";
+    s.conn.tls = true;
+    s.auth.user = "anna";
+    std::string params = FcgiHandler::prebuild_params(site, loc);
+    FcgiHandler::append_request_params(params, s, site, loc, ws, (dir / "cgi/x.cgi").string(), "/cgi-bin/x.cgi", "/more", 3, true);
+    std::set<std::string> names;
+    fcgi::for_each_param(params, [&](std::string_view name, std::string_view) { CHECK(names.emplace(name).second); });
+    CHECK(names.size() == 27 && names.contains("HTTPS") && names.contains("REMOTE_USER") && names.contains("PATH_TRANSLATED") && names.contains("HTTP_X_KEY"));
+    for (const std::string& name : names) CHECK(refused(name));
+    // The two of RFC 3875 4.1 that agensio does not send are of the request too, and so is every field a visitor may send.
+    for (const char* name : {"REMOTE_HOST", "REMOTE_IDENT", "HTTP_PROXY", "HTTP_"}) CHECK(refused(name));
+    // Any other name is the administrator's: names are told apart by their letters' case, as the system does.
+    auto env_of = [&](const std::string& text) { return Router::location(load(text).sites.front(), "/cgi-bin/x.cgi").cgi.env; };
+    using Env = std::vector<std::pair<std::string, std::string>>;
+    const std::pair<std::string, std::string> path{"PATH", "/usr/local/bin:/usr/bin:/bin"};
+    CHECK(env_of("cgi = { env = { http_proxy = \"http://192.0.2.9:3128\", HTTPS_ONLY = \"1\", APP_ENV = \"live\" } }\n") ==
+          (Env{{"APP_ENV", "live"}, {"HTTPS_ONLY", "1"}, {"http_proxy", "http://192.0.2.9:3128"}, path}));
+    CHECK(env_of("cgi = {}\n") == Env{path} && env_of("handler = \"cgi\"\n") == Env{path});
+    CHECK(env_of("cgi = { env = { PATH = \"/opt/tools/bin:/usr/bin\" } }\n") == (Env{{"PATH", "/opt/tools/bin:/usr/bin"}}));
+    fs::remove_all(dir);
+}
+
 static void test_fcgi_http_params() {
     Headers h;
     h.add("Host", "example.com");
@@ -26544,6 +26604,7 @@ int main() {
     test_cidr();
     test_presets();
     test_fcgi_http_params();
+    test_cgi_env_names();
     test_log_format();
     test_log_table_grows_under_writers();
     test_fcgi_codec();
