@@ -1,0 +1,36 @@
+Package: agensio
+Architecture: amd64
+Version: 0.1.0~alpha.175
+Priority: optional
+Section: httpd
+Maintainer: Yiannis Bourkelis <yiannis@grbytes.com>
+Installed-Size: 11770
+Depends: adduser, libbrotli1 (>= 0.6.0), libc6 (>= 2.34), libcrypt1 (>= 1:4.1.0), libgcc-s1 (>= 3.4), libssl3 (>= 3.0.0~~alpha1), libstdc++6 (>= 12), libzstd1 (>= 1.4.0), zlib1g (>= 1:1.2.2)
+Recommends: php-fpm, logrotate
+Filename: pool/stable/agensio_0.1.0~alpha.175_amd64.deb
+Size: 5020306
+MD5sum: 69094caa75c87224e2e9e168f5c7b5b3
+SHA1: fe6ea6a054f015dd87be3583a28a4eb5c8f3ef8c
+SHA256: d62f294547e0fc5ea2934af5ab38de59cf7696cfa59f2a94bb2261bceba519f8
+SHA512: 52c8171182e0684118b6dfbb2bcfe01fa0150eae64a7ad150dd30b11a001c719c7251bf2dffe33aa43189a94a4630468d6baf218d6e63dcfdaccb99bdad93ee6
+Homepage: https://github.com/YiannisBourkelis/agensio
+Description: Fast web server with PHP, reverse proxy, automatic TLS and an MCP control plane
+
+Package: agensio
+Architecture: amd64
+Version: 0.1.0~alpha.176
+Priority: optional
+Section: httpd
+Maintainer: Yiannis Bourkelis <yiannis@grbytes.com>
+Installed-Size: 12146
+Depends: adduser, libbrotli1 (>= 0.6.0), libc6 (>= 2.34), libcrypt1 (>= 1:4.1.0), libgcc-s1 (>= 3.4), libssl3 (>= 3.0.0~~alpha1), libstdc++6 (>= 12), libzstd1 (>= 1.4.0), zlib1g (>= 1:1.2.2)
+Recommends: php-fpm, logrotate
+Filename: pool/stable/agensio_0.1.0~alpha.176_amd64.deb
+Size: 5192084
+MD5sum: e4c1d10f79762e1535ebf411d4d4db77
+SHA1: a30699022ce1adfd3a1a836b798567fa9619192e
+SHA256: 15df322607a95441d6ebbebc5e57099d3cf34c339796e11b4a99820b3be7a4ca
+SHA512: 866e8565e314360bf4bbf65062732a0fb288fceec5534552136664156ac32e101a8cc5041d604f18d312648bf8fb8b36a3e3ec6b7e589970c0afd54d9c9f2acb
+Homepage: https://github.com/YiannisBourkelis/agensio
+Description: Fast web server with PHP, reverse proxy, automatic TLS and an MCP control plane
+

@@ -1,0 +1,31 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Acquire-By-Hash: yes
+Architectures: amd64
+Codename: trixie
+Components: main
+Date: Fri, 01 Jan 2027 19:35:54 +0000
+Description: agensio web server (trixie)
+Label: agensio
+Origin: agensio
+Suite: trixie
+MD5Sum:
+ 7f4e100909861e8367973d91026eedff             1830 main/binary-amd64/Packages
+ 9740b250a4ecaee782ec4e81911ae3c2              821 main/binary-amd64/Packages.gz
+SHA1:
+ d767b0b68ccee9bacc2758a01ece0f66c312aa8d             1830 main/binary-amd64/Packages
+ f344618dd602bd4ebc76060c89974b083f00ee81              821 main/binary-amd64/Packages.gz
+SHA256:
+ eb000a4c9bbced7d718bb59537a165d20123671e3e209de9c1a582828829846d             1830 main/binary-amd64/Packages
+ 244f4e0e05d5e98fcb0e34eb758ef4fd107d83c770b4bb43bc5598c80f4f1c32              821 main/binary-amd64/Packages.gz
+SHA512:
+ 0868a4d487518f78a03cce476f3d46fa84ee18ce02c984abda36520b121eb99eca33d627dac952538546a0f015c63933a7b2588e94aa21abe0831fa9b3baa2a1             1830 main/binary-amd64/Packages
+ faec686dc8f59d4759b1d86c0e671b53735e47dcd0f28bc8ee391a147e96db8624e7901a9022da3787960be3bd6e1a47c549710e82fa3273556e96d0885ea097              821 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQSt0AahYlRDWiIbMcX+eB1CErYPEQUCazgAGgAKCRD+eB1CErYP
+EWrRAQCyU60B8rra8MHeYwWTBRdYyrI4iYgmmktZauyqjW7uKwEAgKguAlstWnLi
++g9R8nz61NReTZPd2vK+g4pbgzF1lwQ=
+=VYus
+-----END PGP SIGNATURE-----

@@ -1,0 +1,21 @@
+Acquire-By-Hash: yes
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Fri, 01 Jan 2027 19:35:54 +0000
+Description: agensio web server (stable)
+Label: agensio
+Origin: agensio
+Suite: stable
+MD5Sum:
+ 0ab943d42d1c9f525046589223fa6cbb             1816 main/binary-amd64/Packages
+ 1b5e63da121e32dd90c9546f294e31d1              816 main/binary-amd64/Packages.gz
+SHA1:
+ 39aa98684ceaa10589b665e1aa7adee9f9f3b37f             1816 main/binary-amd64/Packages
+ e63cc0956c786ac28317196929e6c238ed84f2d4              816 main/binary-amd64/Packages.gz
+SHA256:
+ 09bd8f60328f4ec2d9a087adbed696913761a7f8928821f1cd91d508eb55fece             1816 main/binary-amd64/Packages
+ c62eab967c538498b66bc58311a52adae852d3bfe6e08b8d5a38f4c260d0216e              816 main/binary-amd64/Packages.gz
+SHA512:
+ ac2301e3b8112aaa06cf092b4e6d153f770c049326b770b6d53a7b91801cc50e98fb615ed9c1d25b79f83da769b0e29e6b8915f23bc2708a08ecd7fd9e6327c5             1816 main/binary-amd64/Packages
+ 0be9038cdbf582525f4ba344f5f76e576927e20cc5782944fa760502167835240e9063e381456f25450f9b84764be66727c0e0e86a440f232166e5fc9c99e12a              816 main/binary-amd64/Packages.gz
