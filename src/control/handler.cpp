@@ -1126,22 +1126,21 @@ void ControlHandler::site_trash(Stream& s, std::string_view name, std::string_vi
         }
         // The files are in the trash: the site file goes, the configuration reloads.
         std::error_code ec;
-        const std::string site_file(r.get("site_file"));
         std::filesystem::remove(file, ec);
         std::filesystem::remove(file.string() + ".disabled", ec);
         // The reload with the PHP pools around it (docs/design-php-versions.md 6.1): the site's pool goes
         // after the switch, in the answer.
-        backend_->reload_async({}, ReloadOptions{}, [this, &s, what, key, r, site_file, done](ReloadOutcome o) {
+        backend_->reload_async({}, ReloadOptions{}, [this, &s, what, key, r, done](ReloadOutcome o) {
             if (!o.ok) {
-                // Put the file back and the files with it, so nothing is half done.
-                if (!site_file.empty()) {
-                    std::ofstream out(site_file, std::ios::trunc);
-                    out << std::string(r.get("site_file_text"));
-                }
+                // The restore brings back the files and the site file with them, so nothing is half done.
                 const std::string entry(r.get("entry"));
                 const json::Value back = backend_->provision(json::Value::object().set("op", "site_restore").set("entry", entry));
-                audit_peer(s, what, "reload refused (" + o.error + "); files " + (back["ok"].boolean() ? "restored" : "NOT restored: " + std::string(back.get("error"))));
-                reply(s, 409, refused_reload("reload refused; the site and its files were put back", o).set("ok", false).set("files_restored", back["ok"].boolean()));
+                const std::string left = back["ok"].boolean() ? "" : std::string(back.get("error"));
+                audit_peer(s, what, "reload refused (" + o.error + "); files " + (left.empty() ? "restored" : "NOT restored: " + left));
+                reply(s, 409, refused_reload(left.empty() ? "reload refused; the site and its files were put back"
+                                                          : "reload refused, and the site and its files are still in the trash (" + left + "): site_restore " + entry +
+                                                                " brings them back once the configuration loads", o)
+                                  .set("ok", false).set("files_restored", left.empty()));
                 done();
                 return;
             }

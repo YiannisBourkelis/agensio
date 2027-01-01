@@ -127,6 +127,30 @@
   `example.com.root` moved that file away, and with it what root had added, without a person's code. Now both refuse it, and
   no site can be given a name that ends in `.root`. Who could do it: an account with the admin role, such as an AI agent that
   manages the server.
+- **Security: deleted sites stay root's, and their trash follows no link.** `site-delete --files` moves a site's files into
+  `/var/www/.trash`, a folder that only root can open. A new site could be created with its own folder in there: that folder was then the new
+  site's, and it sent the deleted site's files to whoever asked, PHP files as text, with a database's password where one stands in them.
+  An account with the admin role could do it, such as an AI agent that manages the server, without a person's code. And when root
+  moved a site's files into the trash or back, it followed links in folders that agensio's own account can change, so somebody who had already taken over
+  agensio could have had root move other folders. No visitor and no site's account could do either. Now no site has its
+  folder in one directly below `sites_root` that begins with a dot, for whatever root does there; and the trash
+  refuses a link on its way, names it and moves nothing. `/var/lib/agensio` and `/var/log/agensio` may be links themselves, as
+  before: only root can put those there. No RFC speaks of it, no request is slower. Nothing to configure.
+- **A delete that is refused at its end brings the files back.** When the configuration could not be loaded after `site-delete
+  --files` had moved a site's files, for a mistake somebody else had just made in it, the answer said that all was put back,
+  and the files stayed in the trash. Now they come back with the site; where that is not possible, the answer says so
+  and how to bring them back. The same for a move that fails halfway: what cannot be put back is named and kept.
+- **A site without an account of its own is deleted without the server's access log.** Such a site writes to the log that the
+  server and all others like it share, `/var/log/agensio/access.log`. `site-delete --files` took that log and its rotations into
+  the trash with the site, where they were removed after 60 days: the other sites' lines were gone from `agensio ctl logs`,
+  and fail2ban read a log that nobody wrote to. Now only a log that is the site's alone goes with it. A server on which every site
+  has its account never met this.
+- **A site comes back from the trash with working folders.** When a second site of the same account had been deleted after it,
+  the account's folder below `/var/lib/agensio` was gone, and `site-restore` made it again as root's: the site was served, but
+  every task of it was refused (`belongs to uid 0`). Now it is the account's again. And an entry of the trash
+  is said to be removed only when all of it is, also what stands on another disk.
+- **A site file larger than 16 MB is set aside.** The other sites are served, and `agensio -t` says why. Before, it was read
+  into memory whatever its size. No site file comes near it.
 - **A site's account in agensio's own group is warned of.** Every site's folder and PHP socket are open to that group, since the
   server has to read the one and connect to the other. An account put there by hand can do the same with every
   site: read its pages and scripts, and send requests to its PHP around agensio's rules. agensio never puts one

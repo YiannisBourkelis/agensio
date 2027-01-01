@@ -16,7 +16,7 @@ BIN=$(readlink -f "${1:-build/agensio}")
 T=$(mktemp -d /tmp/agensio-trash.XXXXXX); chmod 755 "$T"
 pass=0; fail=0
 check() { if [ "$3" = "$2" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$2] got [$3]"; fail=$((fail+1)); fi; }
-cleanup() { for b in systemctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in t1; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T"; }
+cleanup() { for b in systemctl; do [ -e /usr/bin/$b.agensio-orig ] && mv -f /usr/bin/$b.agensio-orig /usr/bin/$b; done; [ -f "$T/agensio.pid" ] && kill "$(cat "$T/agensio.pid")" 2>/dev/null; sleep 0.3; for u in t1 t2; do pkill -9 -u $u 2>/dev/null; userdel $u 2>/dev/null; done; rm -rf "$T"; }
 trap cleanup EXIT
 id -u agensio >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin agensio
 mkdir -p $T/sites.d $T/logs $T/run $T/state $T/www $T/default; chown agensio:agensio $T/sites.d $T/logs $T/state; chmod 751 $T/state
@@ -53,6 +53,7 @@ if [ -f /.dockerenv ] && [ "$(cat /proc/1/comm)" != systemd ]; then
   [ -e /usr/bin/systemctl ] && [ ! -e /usr/bin/systemctl.agensio-orig ] && mv /usr/bin/systemctl /usr/bin/systemctl.agensio-orig
   cat > /usr/bin/systemctl <<SH
 #!/bin/sh
+[ -f $T/hook ] && mv $T/hook $T/hook.ran && sh $T/hook.ran
 state=\$(cat $T/unit-state 2>/dev/null || echo missing)
 for u in "\$@"; do
   case "\$u" in agensio-app-*) ;; *) continue ;; esac
@@ -132,6 +133,62 @@ PY
 check "an entry older than trash_keep shows as expired; trash-expire removes it and nothing else" "True 1 $E2 0" "$(ctl trash > $T/out; j 'd["entries"][0]["expired"]') $(ctl trash-expire --yes --reason trash > $T/out; j 'len(d["removed"]), d["removed"][0]') $(ctl trash > $T/out; j 'len(d["entries"])')"
 check "the state directory the entry held is gone with it, in its own trash beside the state directory or the main one" "no no" "$([ -e $TR/$E2 ] && echo yes || echo no) $(ls -d $T/state/.trash/$E2 2>/dev/null | grep -q . && echo yes || echo no)"
 check "a site without files (--files absent) still leaves its files and a .bak, as before" "yes yes" "$(ctl site-create --domain c.test --app static --root $T/www/c.test/web --user t1 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > /dev/null; echo hi > $T/www/c.test/web/index.html; ctl site-delete c.test --yes --reason trash > /dev/null; [ -f $T/www/c.test/web/index.html ] && echo yes) $([ -f $T/sites.d/c.test.toml.bak ] && echo yes)"
+
+# Whose folders root works in (0.1.0-alpha.176, docs/security-findings.md L11). Below sites_root, .trash and .history are
+# root's; sites.d and the state directory are the server's account's, which can put a link where root expects a folder or a
+# file. $R and $R2 are folders of root's that such a link leads to.
+R=$T/roots; R2=$T/roots2; mkdir -p $R/venvs/e.test $R2/venvs; echo keep > $R/venvs/e.test/file; echo "only root reads this" > $R/secret; chmod 711 $R $R2; chmod 600 $R/secret
+as() { su -s /bin/sh agensio -c "$1"; }
+make() { ctl site-create --domain $1 --app static --root $T/www/$1/web --user t1 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > $T/out; }
+mkdir -p $TR; chown root:root $TR; chmod 700 $TR
+check "a new site below .trash or .history, folders of root's: refused naming root, and the folder stays root's alone" "400 400 yes root 700 no" \
+  "$(for d in .trash/n/web .history/n/web; do curl -sS -o $T/out -w '%{http_code} ' --unix-socket $CS -X POST -d "{\"domain\":\"n.test\",\"app\":\"static\",\"root\":\"$T/www/$d\",\"user\":\"t1\",\"https\":\"none\",\"listen_plain\":\"127.0.0.1:18500\",\"confirm\":true,\"reason\":\"x\"}" http://control/v1/sites; done)$(j '"yes" if d["error"].startswith("root: ") and ".history" in d["error"] else d') $(stat -c '%U %a' $TR) $([ -e $T/www/.history/n ] && echo yes || echo no)"
+ctl site-delete n.test --yes --reason trash > /dev/null; chown root:root $TR; chmod 700 $TR   # what the next rows need, whatever that one did
+make e.test; make k.test   # one account, so a deleted site's virtualenv moves alone
+mkdir -p $T/state/t1/venvs/e.test $T/state/t1/venvs/k.test; echo env > $T/state/t1/venvs/k.test/file; chown -R t1:t1 $T/state/t1
+as "mv $T/state/t1 $T/state/t1.real; ln -s $R $T/state/t1"
+check "the account's folder is a link into one of root's: site-delete --files refuses, naming it, and nothing moved" "1 yes yes yes" \
+  "$(ctl site-delete e.test --files --yes --reason trash > $T/out; echo -n "$? "; j '"yes" if "'$T'/state/t1: a symbolic link" in d.get("error", "") else d') $([ -f $R/venvs/e.test/file ] && echo yes) $([ -d $T/www/e.test/web ] && echo yes)"
+as "rm $T/state/t1; mv $T/state/t1.real $T/state/t1"
+make f.test; ctl site-delete k.test --files --yes --reason trash > $T/out; E5=$(j 'd["entry"]')
+as "mv $T/state/t1 $T/state/t1.real; ln -s $R2 $T/state/t1"
+check "site-restore with such a link in its way: refused, nothing written into root's folder, everything still in the entry" "1 yes no yes yes no" \
+  "$(ctl site-restore $E5 --yes --reason trash > $T/out; echo -n "$? "; j '"yes" if "'$T'/state/t1: a symbolic link" in d.get("error", "") else d') $([ -e $R2/venvs/k.test ] && echo yes || echo no) $([ -f $TR/$E5/venv/file ] && echo yes) $([ -d $TR/$E5/site/web ] && echo yes) $([ -e $T/www/k.test ] && echo yes || echo no)"
+as "rm $T/state/t1; mv $T/state/t1.real $T/state/t1"
+check "the link gone, the same restore brings it back" "True env" "$(ctl site-restore $E5 --yes --reason trash > $T/out; j 'd["ok"]') $(cat $T/state/t1/venvs/k.test/file)"
+# The site is served from another file while a link stands at its own file's name.
+as "mv $T/sites.d/f.test.toml $T/sites.d/other.toml; ln -s $R/secret $T/sites.d/f.test.toml.disabled"
+ctl reload --yes --reason trash > /dev/null
+check "a link beside a site's file: root reads no text through it, for no answer and no manifest" "1 no no" \
+  "$(ctl site-delete f.test --files --yes --reason trash > $T/out; echo -n "$? "; grep -q 'only root reads' $T/out && echo yes || echo no) $(grep -rq 'only root reads' $TR && echo yes || echo no)"
+# A manifest is root's word: an entry another account made, while the folder was its own, is none.
+E6=g.test-20261230-101500; mkdir -m 700 $TR/$E6 $TR/$E6/site; printf '{"site":"g.test","account":"","uid":0,"site_file":{"text":""},"pieces":[{"kind":"site","from":"%s","to":"%s"}]}' $T/planted $TR/$E6/site > $TR/$E6/manifest.json; chown -R t1 $TR/$E6
+check "an entry that is not root's: no restore, nothing made" "1 yes no" "$(ctl site-restore $E6 --yes --reason trash > $T/out; echo -n "$? "; j '"yes" if "root" in d.get("error", "") else d') $([ -e $T/planted ] && echo yes || echo no)"
+# A site without an account writes to the server's own access log, which every such site and the ban rules read: no site's.
+install -d -o agensio -g agensio $T/www/s.test $T/www/s.test/web; echo hi > $T/www/s.test/web/index.html
+ctl site-create --domain s.test --app static --root $T/www/s.test/web --no-user --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > $T/out
+echo old > $T/logs/access.log.1
+check "a site without an account of its own: deleted with its files, the log it shared and its rotation stay" "True site yes yes" \
+  "$(ctl site-delete s.test --files --yes --reason trash > $T/out; j 'd["ok"] if d.get("ok") else d, ",".join(p["kind"] for p in d.get("pieces", []))') $([ -f $T/logs/access.log ] && echo yes) $([ -f $T/logs/access.log.1 ] && echo yes)"
+# Two sites of one account, both deleted, the second with the account's whole folder: the first comes back, and the folders it
+# needs on the way are the account's, or no task of the site could run.
+useradd -r -M -s /usr/sbin/nologin -d $T/state/t2 t2 2>/dev/null
+for d in l m; do ctl site-create --domain $d.test --app static --root $T/www/$d.test/web --user t2 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > /dev/null; done
+mkdir -p $T/state/t2/venvs/l.test; echo env > $T/state/t2/venvs/l.test/file; chown -R t2:t2 $T/state/t2; chmod 700 $T/state/t2
+ctl site-delete l.test --files --yes --reason trash > $T/out; E7=$(j 'd["entry"]'); ctl site-delete m.test --files --yes --reason trash > /dev/null
+check "a site restored after its account's folder went into the trash with another: the folders made again are the account's" "no True env t2 700 t2" \
+  "$([ -e $T/state/t2 ] && echo yes || echo no) $(ctl site-restore $E7 --yes --reason trash > $T/out; j 'd["ok"] if d.get("ok") else d') $(cat $T/state/t2/venvs/l.test/file) $(stat -c '%U %a' $T/state/t2) $(stat -c %U $T/state/t2/venvs)"
+if [ $FAKE = yes ]; then
+  # A reload refused after the files moved: the main file gets a site that no hosting rule accepts while the helper asks for the
+  # units, so the site and its files must come back.
+  ctl site-create --domain h.test --app rails --root $T/www/h.test/app --user t1 --upstream http://127.0.0.1:18503 --https none --listen-plain 127.0.0.1:18500 --yes --reason trash > /dev/null
+  echo file > $T/www/h.test/app/file; chown t1 $T/www/h.test/app/file; cp -p $T/agensio.toml $T/main.kept; cp -p $T/sites.d/h.test.toml $T/h.kept
+  printf '[[site]]\nserver_name = "i.test"\nlisten = ["127.0.0.1:18597"]\napp = "php"\nuser = "no-such-account"\nroot = "%s"\n' $T/default > $T/bad.site
+  echo "cat $T/bad.site >> $T/agensio.toml" > $T/hook
+  check "a reload refused after the files moved: the answer says so, and the files, the site file and the site are back" "1 True yes same yes" \
+    "$(ctl site-delete h.test --files --yes --reason trash > $T/out; echo -n "$? "; j 'd.get("files_restored", d)') $([ -f $T/www/h.test/app/file ] && echo yes) $(cmp -s $T/h.kept $T/sites.d/h.test.toml && echo same) $(ctl sites | grep '"h.test"' > /dev/null && echo yes)"
+  cp -p $T/main.kept $T/agensio.toml
+fi
 
 # A tree its account made 50,000 directories deep, deleted with its site and removed from the trash by
 # the root helper (the memory-safety review of 2026-11-19, M18): the helper's walk took a stack frame and

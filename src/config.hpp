@@ -893,6 +893,10 @@ std::string load_site_compression(const json::Value& own, const CompressionConfi
 // The fields of a site's response_compression the site named itself (CompressionConfig::own), for
 // -t --explain and site_show; every other came from the main file.
 std::vector<std::string_view> compression_own_fields(const CompressionConfig& c);
+// A site file's text. False, with none, for what is no regular file of at most kSiteFileMax bytes: sites.d is the server's
+// account's, and nobody who reads a file there, root's helper least of all, waits for a FIFO or takes in what fills the memory.
+inline constexpr std::size_t kSiteFileMax = 16u << 20;
+bool read_site_file(const std::filesystem::path& file, std::string& text);
 // The names a site file's [[site]] blocks claim, read as the loader reads a file set aside (its
 // text scanned when it is not TOML): what site_update names when it cannot help (alpha.80).
 std::vector<std::string> claimed_names(const std::string& file);

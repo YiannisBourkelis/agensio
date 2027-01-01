@@ -4545,7 +4545,7 @@ admins = "agensio-admin"               # groups; root and server.user are always
 operators = "agensio-ops"
 viewers = "agensio-view"
 audit = "/var/log/agensio/audit.log"   # default: audit.log next to the error log
-sites_root = "/var/www"                # where site-create suggests document roots
+sites_root = "/var/www"                # where site-create suggests document roots; the folders in it that begin with a dot are agensio's own
 provision = true                       # the root helper and its reader: accounts, layout, pools, installs, tasks; reads and approval codes apart (false: commands are handed back)
 install = true                         # site-install may download from https URLs (false: only uploaded archives are installed)
 install_private = false                # true: site-install may fetch from loopback, private and link-local addresses (internal mirrors, test beds)
@@ -5021,13 +5021,20 @@ tenant's deleted files: the site's directory (the first directory below `sites_r
 root's path, `/var/www/example.com` for `/var/www/example.com/app`, unless another site's root
 lies under it), the account's state directory `<state_dir>/<user>` (its gems, virtualenvs,
 sessions; the site's virtualenv alone when another site shares the account), its access log
-with its rotations, its environment file with its secrets, and the text of its site file in
+with its rotations when it is the site's alone (never the server's own, which a site without a
+log of its own writes to), its environment file with its secrets, and the text of its site file in
 the entry's `manifest.json`. Everything moves by rename, so nothing is copied; a piece on
 another filesystem goes to a trash beside it (`<state_dir>/.trash`, `<logs>/.trash`) or, a
-small file, is copied. The account is kept, because the files carry its uid and a restore
-needs it; `trash` says when no site uses an account any more, for root's `userdel`. The
-delete is refused while the site's application service runs (a process whose directory is
-renamed keeps writing into the trash): the answer carries `systemctl disable --now` for root.
+small file, is copied. A folder on the way to one of these pieces may be a link only where root
+alone can change the folder the link stands in: `/var/lib/agensio` and `/var/log/agensio`
+themselves may be links, below them, where the server's account can write, a link ends the
+delete and the restore with nothing moved, and the answer names it. The account is kept, because
+the files carry its uid and a restore needs it; `trash` says when no site uses an account any
+more, for root's `userdel`. The delete is refused while the site's application service runs (a
+process whose directory is renamed keeps writing into the trash): the answer carries `systemctl
+disable --now` for root. No site's own folder may lie in `.trash`, in `.history` (below) or in
+any other folder directly below `sites_root` that begins with a dot: `site-create` and
+`site-update` refuse such a `root`.
 `site-restore ENTRY` puts every piece back and the site file with it, then reloads, but only
 into an empty place: never over files that appeared since. Entries expire after `[control]
 trash_keep` days (60 by default, applied to what is in the trash when it changes; 0 never),

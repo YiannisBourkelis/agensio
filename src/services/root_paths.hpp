@@ -53,7 +53,7 @@ std::filesystem::path safe_path(const std::filesystem::path& path, unsigned owne
 std::vector<std::filesystem::path> loose_parts(const std::filesystem::path& path);
 
 // Opens the folder, or with `make` the missing part of its path too (0755, the folder itself 0700). No descriptor: `why`
-// names the part refused.
+// names the part refused and errno says what was wrong with it.
 Fd open_dir(const std::filesystem::path& path, bool make, std::string& why);
 
 // open_dir with `make`, then the folder given to the account with this mode. A folder that could not be given is returned
@@ -63,6 +63,9 @@ Fd prepare_dir(const std::filesystem::path& path, const Account& to, unsigned mo
 // Opens the file `name` of the folder; where no link is followed it is a regular file with this one name, looked at before
 // O_TRUNC empties it. No descriptor and nothing in `why`: there is no such file.
 Fd open_file(const Fd& dir, const std::string& name, int flags, std::string& why);
+
+// The whole text of an open file; false, with none, when it is longer than `max` or cannot be read.
+bool read_text(const Fd& file, std::size_t max, std::string& text);
 
 }  // namespace agensio::rootpath
 #endif

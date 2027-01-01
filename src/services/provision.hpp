@@ -95,6 +95,12 @@ std::string logs_root(const Config& cfg);
 std::string uploads_dir(const Config& cfg);
 // `path` is `root` or lies below it, textually (both normalised).
 bool under_root(const std::string& path, const std::string& root);
+// `dir` is, or is in, a folder that agensio keeps for itself among the sites': one directly below sites_root whose name
+// begins with a dot, .trash and .history, root's alone. No site's root is there (docs/security-control-plane.md row 85).
+bool kept_folder(const Config& cfg, const std::string& dir);
+// Why `dir` is no site's folder that root works in, "" when it is one: a path of plain names below sites_root and not in a
+// folder agensio keeps. The one rule for each request that names a site's folder.
+std::string site_dir_problem(const Config& cfg, const std::string& dir);
 // <sites_root>/.trash: where a site deleted with its files goes (F12b), root's alone.
 std::string trash_dir(const Config& cfg);
 // A trash entry's name: <domain>-<YYYYMMDD>-<HHMMSS>, nothing else (no '/', no '.', no '..').

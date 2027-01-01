@@ -81,12 +81,12 @@ bool valid_trash_entry(std::string_view name) noexcept {
 std::string site_tree(const Config& cfg, const SiteConfig& site, std::string& why) {
     const std::string root = site.project_root.empty() ? site.root : site.project_root;
     const std::string base = sites_root(cfg);
-    if (root.empty() || !under_root(root, base) || root == base) {
-        why = "the site's directory " + (root.empty() ? std::string("(none)") : root) + " is not below sites_root " + base + "; remove its files by hand";
+    why = site_dir_problem(cfg, root);
+    if (!why.empty()) {
+        why = "the site's directory: " + why + "; remove its files by hand";
         return "";
     }
-    const std::size_t slash = root.find('/', base.size() + 1);
-    const std::string top = slash == std::string::npos ? root : root.substr(0, slash);
+    const std::string top = root.substr(0, root.find('/', base.size() + 1));
     bool shared = false;
     for (const auto& s : cfg.sites) {
         if (&s == &site) continue;
@@ -100,22 +100,30 @@ bool under_root(const std::string& path, const std::string& root) {
     return path == root || (path.size() > root.size() && path.compare(0, root.size(), root) == 0 && path[root.size()] == '/');
 }
 
-namespace {
-bool under(const std::string& path, const std::string& root) { return under_root(path, root); }
-}  // namespace
+bool kept_folder(const Config& cfg, const std::string& dir) { return under_root(dir, sites_root(cfg)) && dir.compare(sites_root(cfg).size(), 2, "/.") == 0; }
+
+std::string site_dir_problem(const Config& cfg, const std::string& dir) {
+    const std::string base = sites_root(cfg);
+    if (!under_root(dir, base) || dir == base || fs::path(dir).lexically_normal() != dir) return (dir.empty() ? std::string("(none)") : dir) + " is not below sites_root " + base;
+    if (kept_folder(cfg, dir)) return dir + " is in a folder that agensio keeps for itself (" + base + "/.trash, " + base + "/.history and any other there that begins with a dot)";
+    return "";
+}
 
 std::string validate(const json::Value& req, const Config& cfg) {
     const std::string op(req.get("op"));
     std::string why;
+    const auto site_dir = [&](const char* key) {
+        const std::string dir(req.get(key));
+        return control::safe_path(dir, why) ? site_dir_problem(cfg, dir) : (dir.empty() ? std::string("(none)") : dir) + " " + why;
+    };
     if (op == "account_add") {
         const std::string name(req.get("name"));
         if (!control::valid_account(name, why)) return "account_add: " + why;
         return "";
     }
     if (op == "site_layout") {
-        const std::string dir(req.get("dir")), owner(req.get("owner"));
-        if (!control::safe_path(dir, why)) return "site_layout: dir " + why;
-        if (!under(dir, sites_root(cfg)) || dir == sites_root(cfg)) return "site_layout: " + dir + " is not below " + sites_root(cfg);
+        const std::string owner(req.get("owner"));
+        if (why = site_dir("dir"); !why.empty()) return "site_layout: " + why;
         if (!control::valid_account(owner, why)) return "site_layout: owner " + why;
         return "";
     }
@@ -131,9 +139,8 @@ std::string validate(const json::Value& req, const Config& cfg) {
         const std::string target(req.get("target")), user(req.get("user")), url(req.get("url")), upload(req.get("upload"));
         const std::string site_root(req.get("site_root"));
         if (!control::safe_path(target, why)) return "app_install: target " + why;
-        if (!control::safe_path(site_root, why)) return "app_install: site_root " + why;
-        if (!under(site_root, sites_root(cfg)) || site_root == sites_root(cfg)) return "app_install: " + site_root + " is not below " + sites_root(cfg);
-        if (!under(target, site_root)) return "app_install: " + target + " is not below the site's directory " + site_root;
+        if (why = site_dir("site_root"); !why.empty()) return "app_install: " + why;
+        if (!under_root(target, site_root)) return "app_install: " + target + " is not below the site's directory " + site_root;
         for (const char* flag : {"create_path", "dry_run", "ruby_check", "node_check", "ignore_requirements"})
             if (!req[flag].is_null() && req[flag].type() != json::Value::Type::boolean) return std::string("app_install: ") + flag + " must be a boolean";
         // The site's PHP version and preset, for judging what the release needs: names, never paths
@@ -163,8 +170,7 @@ std::string validate(const json::Value& req, const Config& cfg) {
     }
     if (op == "file_copy") {
         const std::string site_root(req.get("site_root")), user(req.get("user")), from(req.get("from")), to(req.get("to"));
-        if (!control::safe_path(site_root, why)) return "file_copy: site_root " + why;
-        if (!under(site_root, sites_root(cfg)) || site_root == sites_root(cfg)) return "file_copy: " + site_root + " is not below " + sites_root(cfg);
+        if (why = site_dir("site_root"); !why.empty()) return "file_copy: " + why;
         if (!user.empty() && !control::valid_account(user, why)) return "file_copy: user " + why;
         std::string clean;
         for (const auto* which : {"from", "to"}) {
@@ -189,9 +195,8 @@ std::string validate(const json::Value& req, const Config& cfg) {
                 return op + ": history must be {versions 0 to 100, days 1 to 3650}";
         }
         if (op == "history_expire") return "";
-        const std::string site_root(req.get("site_root")), user(req.get("user"));
-        if (!control::safe_path(site_root, why)) return "file_op: site_root " + why;
-        if (!under(site_root, sites_root(cfg)) || site_root == sites_root(cfg)) return "file_op: " + site_root + " is not below " + sites_root(cfg);
+        const std::string user(req.get("user"));
+        if (why = site_dir("site_root"); !why.empty()) return "file_op: " + why;
         if (!user.empty() && !control::valid_account(user, why)) return "file_op: user " + why;
         if (!control::valid_domain(req.get("site"))) return "file_op: site must be a site's host name";
         files::Op parsed;
@@ -1049,22 +1054,10 @@ json::Value unit_states(const std::vector<std::string>& units, std::string& why)
 // A small regular file read as root without following a symlink: its text, or "" (missing, too big,
 // not a regular file).
 std::string read_small_file(const std::string& path, std::size_t max) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return "";
+    const rootpath::Fd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     struct stat st {};
     std::string text;
-    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && static_cast<std::uint64_t>(st.st_size) <= max) {
-        text.resize(static_cast<std::size_t>(st.st_size));
-        std::size_t got = 0;
-        while (got < text.size()) {
-            const ssize_t n = ::read(fd, text.data() + got, text.size() - got);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) break;
-            got += static_cast<std::size_t>(n);
-        }
-        text.resize(got);
-    }
-    ::close(fd);
+    if (fd && ::fstat(fd.get(), &st) == 0 && S_ISREG(st.st_mode)) (void)rootpath::read_text(fd, max, text);
     return text;
 }
 
@@ -1617,10 +1610,8 @@ json::Value credentials_tighten(const json::Value& req, const Config& cfg) {
     for (std::size_t i = 0; i < fresh.sites.size(); ++i)
         if (&fresh.sites[i] == site) index = i;
     const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
-    std::string why;
-    if (!control::safe_path(site_root, why)) return fail("the site's directory: " + why);
-    if (!provision::under_root(site_root, provision::sites_root(cfg)) || site_root == provision::sites_root(cfg))
-        return fail(site_root + " is not below " + provision::sites_root(cfg));
+    std::string why = provision::site_dir_problem(cfg, site_root);
+    if (!why.empty()) return fail("the site's directory: " + why);
     std::vector<std::string> rel;
     for (const auto& e : hosting_errors(fresh, system_facts()))
         if (!e.credential.empty() && std::find(e.sites.begin(), e.sites.end(), index) != e.sites.end() &&
@@ -1664,10 +1655,8 @@ json::Value task_run(const json::Value& req, const Config& cfg) {
     // when that owned it (since 0.1.0-alpha.155 not the binary's).
     if (site->user.empty()) return fail(control::needs_account_error("a site's task"));
     const std::string site_root = site->project_root.empty() ? site->root : site->project_root;
-    std::string why;
-    if (!control::safe_path(site_root, why)) return fail("the site's directory: " + why);
-    if (!provision::under_root(site_root, provision::sites_root(cfg)) || site_root == provision::sites_root(cfg))
-        return fail(site_root + " is not below " + provision::sites_root(cfg));
+    std::string why = provision::site_dir_problem(cfg, site_root);
+    if (!why.empty()) return fail("the site's directory: " + why);
     uid_t uid = 0;
     gid_t gid = 0;
     if (!install_account(cfg, site_root, site->user, uid, gid, why)) return fail(why);
@@ -1750,6 +1739,8 @@ using provision::trash_dir;
 using provision::under_root;
 using provision::valid_trash_entry;
 
+constexpr std::size_t kManifestMax = 2 * kSiteFileMax + (1 << 20);  // the site file's text, escaped, and what stands beside it
+
 std::string iso_time(std::time_t t) {
     std::tm tm{};
     ::gmtime_r(&t, &tm);
@@ -1764,163 +1755,167 @@ std::time_t parse_iso(const std::string& s) {
     return ::timegm(&tm);
 }
 
-// Opens `dir` as a directory that is root's alone, never through a symlink, creating it 0700
-// when `create` and missing. -1 with why.
-int open_private_dir(const std::string& dir, bool create, std::string& why) {
-    int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0 && errno == ENOENT && create) {
-        if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
-            why = dir + ": " + std::strerror(errno);
-            return -1;
-        }
-        fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    }
-    if (fd < 0) {
-        why = dir + ": " + (errno == ELOOP || errno == ENOTDIR ? std::string("a symlink or not a directory; refused") : std::strerror(errno));
-        return -1;
-    }
+// Opens `dir`, a folder that is root's alone, made 0700 when `create` and missing. No descriptor: `why`.
+rootpath::Fd open_private_dir(const std::string& dir, bool create, std::string& why) {
+    rootpath::Fd fd = rootpath::open_dir(dir, create, why);
     struct stat st {};
-    if (::fstat(fd, &st) != 0 || st.st_uid != 0 || (st.st_mode & 077)) {
-        if (st.st_uid == 0 && ::fchmod(fd, 0700) == 0) return fd;  // ours, opened too wide: closed
-        ::close(fd);
+    // Root's own but opened too wide: closed.
+    if (fd && (::fstat(fd.get(), &st) != 0 || st.st_uid != 0 || ((st.st_mode & 077) != 0 && ::fchmod(fd.get(), 0700) != 0))) {
         why = dir + " must be root's alone (0700); refused";
-        return -1;
+        return rootpath::Fd();
     }
     return fd;
 }
 
-// Bytes of the regular files below `path` (a file's own size when it is one), and their count.
-void tree_size(const std::string& path, std::uint64_t& bytes, std::uint64_t& files, int depth = 0) {
+// What stands at a path, or may stand there: its folder, opened once, and its name in it. All that the trash looks at, moves,
+// makes and removes goes through one, so a link that the server's account or a site's puts on the way leads root nowhere
+// (services/root_paths.hpp).
+struct Spot {
+    rootpath::Fd dir;
+    std::string name, path;
+};
+
+// A place outside the trash. No folder there is no fault; one that root does not follow is (`why`).
+Spot spot(const std::string& path, std::string& why) {
+    const fs::path p = path;
+    std::string error;
+    rootpath::Fd dir = rootpath::open_dir(p.parent_path(), false, error);
+    if (!dir && errno != ENOENT) why = error;
+    return {std::move(dir), p.filename().string(), path};
+}
+
+// A place in the trash, in a folder that is root's alone.
+Spot kept_spot(const std::string& path, bool create, std::string& why) {
+    const fs::path p = path;
+    return {open_private_dir(p.parent_path().string(), create, why), p.filename().string(), path};
+}
+
+struct stat look(const Spot& s) {
     struct stat st {};
-    if (depth > 64 || files > 500000 || ::lstat(path.c_str(), &st) != 0) return;
+    if (!s.dir || ::fstatat(s.dir.get(), s.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) st.st_mode = 0;
+    return st;
+}
+
+// The names in a folder.
+std::vector<std::string> names_in(int dir, const char* name = ".") {
+    std::vector<std::string> names;
+    const int fd = ::openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR* d = fd >= 0 ? ::fdopendir(fd) : nullptr;
+    if (!d) return names;
+    while (const struct dirent* e = ::readdir(d))
+        if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") names.emplace_back(e->d_name);
+    ::closedir(d);
+    return names;
+}
+
+// Bytes of the regular files below `name` in `dir` (a file's own size when it is one), and their count.
+void tree_size(int dir, const std::string& name, std::uint64_t& bytes, std::uint64_t& files, int depth = 0) {
+    struct stat st {};
+    if (depth > 64 || files > 500000 || ::fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return;
     if (S_ISREG(st.st_mode)) {
         bytes += static_cast<std::uint64_t>(st.st_size);
         ++files;
-        return;
-    }
-    if (!S_ISDIR(st.st_mode)) return;
-    if (DIR* d = ::opendir(path.c_str())) {
-        std::vector<std::string> children;
-        while (const struct dirent* e = ::readdir(d))
-            if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") children.emplace_back(e->d_name);
-        ::closedir(d);
-        for (const auto& c : children) tree_size(path + "/" + c, bytes, files, depth + 1);
+    } else if (S_ISDIR(st.st_mode)) {
+        const rootpath::Fd at(::openat(dir, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        for (const auto& c : names_in(at.get())) tree_size(at.get(), c, bytes, files, depth + 1);
     }
 }
 
-// Copies a regular file (never through a symlink) with its mode and owner, then removes the
-// original: the way a small file crosses a filesystem boundary (a log, an environment file).
-bool copy_then_remove(const std::string& from, const std::string& to, std::string& why) {
-    const int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat st {};
-    if (in < 0 || ::fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) {
-        if (in >= 0) ::close(in);
-        why = from + ": not a regular file";
-        return false;
-    }
-    const int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, st.st_mode & 0777);
-    if (out < 0) {
-        ::close(in);
-        why = to + ": " + std::strerror(errno);
-        return false;
-    }
-    char buf[65536];
-    bool ok = true;
-    for (ssize_t n; ok && (n = ::read(in, buf, sizeof buf)) != 0;) {
-        if (n < 0) {
-            ok = errno == EINTR;
-            continue;
-        }
-        for (ssize_t off = 0; ok && off < n;) {
-            const ssize_t w = ::write(out, buf + off, static_cast<std::size_t>(n - off));
-            if (w < 0 && errno == EINTR) continue;
-            ok = w > 0;
-            if (ok) off += w;
-        }
-    }
-    ok = ok && ::fchown(out, st.st_uid, st.st_gid) == 0 && ::fsync(out) == 0;
-    const int e = errno;
-    ::close(in);
-    ::close(out);
-    if (!ok) {
-        ::unlink(to.c_str());
-        why = "copy " + from + ": " + std::strerror(e);
-        return false;
-    }
-    if (::unlink(from.c_str()) != 0) {
-        why = "remove " + from + " after copying: " + std::strerror(errno);
-        return false;
+bool write_all(int fd, std::string_view text) {
+    while (!text.empty()) {
+        const ssize_t n = ::write(fd, text.data(), text.size());
+        if (n > 0) text.remove_prefix(static_cast<std::size_t>(n));
+        else if (n == 0 || errno != EINTR) return false;
     }
     return true;
 }
 
-// Moves `from` to `to`, whose parent must exist: by rename, or a copy for a regular file on
-// another filesystem. A directory on another filesystem is EXDEV to the caller.
-bool move_path(const std::string& from, const std::string& to, std::string& why, bool& exdev) {
-    exdev = false;
-    if (::rename(from.c_str(), to.c_str()) == 0) return true;
-    if (errno != EXDEV) {
-        why = "move " + from + " to " + to + ": " + std::strerror(errno);
+// Copies a regular file with its mode and owner, then removes the original: the way a small file crosses a filesystem
+// boundary (a log, an environment file).
+bool copy_then_remove(const Spot& from, const Spot& to, std::string& why) {
+    const rootpath::Fd in(::openat(from.dir.get(), from.name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    struct stat st {};
+    if (!in || ::fstat(in.get(), &st) != 0 || !S_ISREG(st.st_mode)) return why = from.path + ": not a regular file", false;
+    const rootpath::Fd out(::openat(to.dir.get(), to.name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+    if (!out) return why = to.path + ": " + std::strerror(errno), false;
+    char buf[65536];
+    ssize_t n = 0;
+    while ((n = ::read(in.get(), buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0 && !write_all(out.get(), std::string_view(buf, static_cast<std::size_t>(n)))) break;
+    if (n != 0 || ::fchown(out.get(), st.st_uid, st.st_gid) != 0 || ::fchmod(out.get(), st.st_mode & 0777) != 0 || ::fsync(out.get()) != 0) {
+        why = "copy " + from.path + ": " + std::strerror(errno);
+        ::unlinkat(to.dir.get(), to.name.c_str(), 0);
         return false;
     }
-    struct stat st {};
-    if (::lstat(from.c_str(), &st) == 0 && S_ISREG(st.st_mode)) return copy_then_remove(from, to, why);
-    exdev = true;
-    why = "move " + from + ": another filesystem";
+    if (::unlinkat(from.dir.get(), from.name.c_str(), 0) == 0) return true;
+    why = "remove " + from.path + " after copying: " + std::strerror(errno);
     return false;
 }
 
-// The manifest of an entry, read from <entry dir>/manifest.json; null with why.
-json::Value read_manifest(const std::string& entry_dir, std::string& why) {
-    const int fd = ::open((entry_dir + "/manifest.json").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) {
-        why = entry_dir + "/manifest.json: " + std::strerror(errno);
-        return json::Value(nullptr);
+// Moves what stands at `from` to `to`: by rename, or a copy for a regular file on another filesystem. A folder on another
+// filesystem is `exdev` to the caller.
+bool move(const Spot& from, const Spot& to, std::string& why, bool& exdev) {
+    exdev = false;
+    if (::renameat(from.dir.get(), from.name.c_str(), to.dir.get(), to.name.c_str()) == 0) return true;
+    const int e = errno;
+    if (e == EXDEV && S_ISREG(look(from).st_mode)) return copy_then_remove(from, to, why);
+    exdev = e == EXDEV;
+    why = "move " + from.path + " to " + to.path + ": " + std::strerror(e);
+    return false;
+}
+
+// One piece of a site on its way into the trash or out of it.
+struct Piece {
+    std::string kind, name;  // its place in the entry: "site", "logs/a.test.log"
+    Spot from, to;
+};
+
+// Puts back the first `moved` pieces, the last one first. "" or what could not be put back, which stays where it is.
+std::string put_back(const std::vector<Piece>& pieces, std::size_t moved) {
+    std::string left;
+    while (moved-- > 0) {
+        std::string why;
+        bool exdev = false;
+        if (!move(pieces[moved].to, pieces[moved].from, why, exdev)) left += (left.empty() ? "" : "; ") + why;
     }
-    std::string text;
-    char buf[8192];
-    for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) > 0 && text.size() < 4u << 20;) text.append(buf, static_cast<std::size_t>(n));
-    ::close(fd);
+    return left;
+}
+
+// The manifest of an entry, read from <entry dir>/manifest.json; null with why. Root's word, so only of a folder that is
+// root's alone.
+json::Value read_manifest(const std::string& entry_dir, std::string& why) {
+    const rootpath::Fd dir = open_private_dir(entry_dir, false, why);
+    if (!dir) return json::Value(nullptr);
+    std::string text, err;
+    const rootpath::Fd file = rootpath::open_file(dir, "manifest.json", O_RDONLY | O_NOFOLLOW, err);
     json::Value m;
-    std::string err;
-    if (!json::parse(text, m, err) || !m.is_object() || !control::valid_domain(m.get("site"))) {
-        why = entry_dir + "/manifest.json does not parse (" + err + ")";
+    if (!file || !rootpath::read_text(file, kManifestMax, text) || !json::parse(text, m, err) || !m.is_object() || !control::valid_domain(m.get("site"))) {
+        why = entry_dir + "/manifest.json " + (file ? "does not parse" : "is missing") + (err.empty() ? "" : " (" + err + ")");
         return json::Value(nullptr);
     }
     return m;
 }
 
-// The places other than the primary entry directory a piece may sit in: a trash beside the
-// state directory or the logs, named <base>/.trash/<entry>; nothing else is ever removed.
-bool secondary_location_ok(const Config& cfg, const std::string& entry, const std::string& to) {
+// The folder of an entry beside the state directory or the logs that holds `to`, for a piece that could not be moved into the
+// trash's own filesystem: <base>/.trash/<entry>. "" when `to` is in none; nothing else is ever removed.
+std::string side_folder(const Config& cfg, const std::string& entry, const std::string& to) {
     for (const std::string& base : {cfg.state_dir, logs_root(cfg)})
-        if (!base.empty() && under_root(to, base + "/.trash/" + entry) && to != base + "/.trash/" + entry) return true;
-    return false;
+        if (const std::string dir = base + "/.trash/" + entry; !base.empty() && fs::path(to).parent_path() == dir) return dir;
+    return "";
 }
 
-// Removes one entry: its directory under the trash, and every piece the manifest put beside
-// the state directory or the logs. `why` on the first failure.
+// Removes one entry: what of it stands beside the state directory and the logs, then its folder in the trash. The first
+// failure ends it (`why`), so an entry with something left stays in the list and is tried again.
 bool remove_entry(const Config& cfg, const std::string& entry, std::string& why) {
-    const std::string tdir = trash_dir(cfg);
-    const int tfd = open_private_dir(tdir, false, why);
-    if (tfd < 0) return false;
-    if (const json::Value m = read_manifest(tdir + "/" + entry, why); !m.is_null())
-        for (const auto& p : m["pieces"].items()) {
-            const std::string to(p.get("to"));
-            if (!under_root(to, tdir + "/" + entry) && secondary_location_ok(cfg, entry, to)) {
-                const std::string parent = to.substr(0, to.rfind('/')), leaf = to.substr(to.rfind('/') + 1);
-                std::string w;
-                const int pfd = open_private_dir(parent, false, w);
-                if (pfd >= 0) {
-                    tree::remove(pfd, leaf, w);
-                    ::close(pfd);
-                    ::rmdir(parent.c_str());  // the per-entry directory beside the state or the logs, once empty
-                }
-            }
-        }
-    const bool ok = tree::remove(tfd, entry, why);
-    ::close(tfd);
-    return ok;
+    const rootpath::Fd trash = open_private_dir(trash_dir(cfg), false, why);
+    if (!trash) return false;
+    for (const std::string& base : {cfg.state_dir, logs_root(cfg)}) {
+        if (base.empty()) continue;
+        std::string none;  // most entries have nothing there
+        const rootpath::Fd side = open_private_dir(base + "/.trash", false, none);
+        if (side && !tree::remove(side.get(), entry, why)) return false;
+    }
+    return tree::remove(trash.get(), entry, why);
 }
 
 // The entry's expiry from its manifest and the trash_keep in force (0: never).
@@ -1928,49 +1923,6 @@ std::time_t expires_at(const json::Value& manifest, unsigned keep_days) {
     if (keep_days == 0) return 0;
     const std::time_t deleted = parse_iso(std::string(manifest.get("deleted_at")));
     return deleted ? deleted + static_cast<std::time_t>(keep_days) * 86400 : 0;
-}
-
-// A directory that is missing or empty: the one place a restore puts files back into.
-bool absent_or_empty_dir(const std::string& path, bool& exists) {
-    struct stat st {};
-    exists = ::lstat(path.c_str(), &st) == 0;
-    if (!exists) return true;
-    if (!S_ISDIR(st.st_mode)) return false;
-    DIR* d = ::opendir(path.c_str());
-    if (!d) return false;
-    bool empty = true;
-    while (const struct dirent* e = ::readdir(d))
-        if (std::string_view(e->d_name) != "." && std::string_view(e->d_name) != "..") empty = false;
-    ::closedir(d);
-    return empty;
-}
-
-// Creates the missing directories above `path` (root's, 0755; the logs' parent 0750 with the
-// server's group, which reads its logs through it).
-bool ensure_parent(const std::string& path, gid_t server_gid, bool logs, std::string& why) {
-    const std::string parent = path.substr(0, path.rfind('/'));
-    if (parent.empty()) return true;
-    struct stat st {};
-    if (::lstat(parent.c_str(), &st) == 0) return S_ISDIR(st.st_mode) || (why = parent + " is not a directory", false);
-    if (!ensure_parent(parent, server_gid, logs, why)) return false;
-    if (::mkdir(parent.c_str(), logs ? 0750 : 0755) != 0 && errno != EEXIST) {
-        why = parent + ": " + std::strerror(errno);
-        return false;
-    }
-    if (logs) {
-        // The server reaches its logs and users files through this directory after the privilege
-        // drop: without the group it could not, so a failure stops the restore, which puts back
-        // what it moved (until 2026-10-12 the result went unchecked and the restore said ok).
-        const int fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        const bool owned = fd >= 0 && ::fchown(fd, 0, server_gid) == 0;
-        const int e = errno;
-        if (fd >= 0) ::close(fd);
-        if (!owned) {
-            why = parent + ": cannot give it the server's group (" + std::strerror(e) + ")";
-            return false;
-        }
-    }
-    return true;
 }
 
 json::Value site_trash(const json::Value& req, const Config& cfg) {
@@ -1990,22 +1942,17 @@ json::Value site_trash(const json::Value& req, const Config& cfg) {
     std::string why;
     const std::string tree = site_tree(fresh, *site, why);
     if (tree.empty()) return fail(why);
-    const std::string tdir = trash_dir(fresh);
-    for (const auto& s : fresh.sites) {
-        const std::string r = s.project_root.empty() ? s.root : s.project_root;
-        if (!r.empty() && under_root(r, tdir)) return fail("a site's directory (" + r + ") lies inside the trash directory " + tdir + "; refused");
+    // The site file, whose text the manifest keeps (the server removes the file afterwards): the one the site is served from,
+    // read as what stands in the server's account's folder, never through a link.
+    const std::string site_file_path = control::site_file(fresh, domain).string();
+    if (fs::path(site->source).lexically_normal() != fs::path(site_file_path).lexically_normal())
+        return fail("no managed site file for " + domain + " under " + control::sites_dir(fresh).string() + " (a hand-written site is removed by hand)");
+    std::string site_file_text;
+    {
+        const Spot at = spot(site_file_path, why);
+        const rootpath::Fd file = at.dir ? rootpath::open_file(at.dir, at.name, O_RDONLY | O_NONBLOCK, why) : rootpath::Fd();
+        if (!file || !rootpath::read_text(file, kSiteFileMax, site_file_text)) return fail(site_file_path + ": " + (why.empty() ? "cannot be read" : why));
     }
-    // The site file, whose text the manifest keeps (the server removes the file afterwards).
-    const fs::path sfile = control::site_file(fresh, domain);
-    std::string site_file_path, site_file_text;
-    for (const fs::path& candidate : {sfile, fs::path(sfile.string() + ".disabled")}) {
-        std::ifstream in(candidate);
-        if (!in) continue;
-        site_file_path = candidate.string();
-        site_file_text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        break;
-    }
-    if (site_file_path.empty()) return fail("no managed site file for " + domain + " under " + control::sites_dir(fresh).string() + " (a hand-written site is removed by hand)");
     // A running service would keep writing into the trash: root stops it first.
     json::Value root_cmds = json::Value::array();
     if (const std::vector<std::string> units = app_unit_names(*site); !units.empty()) {
@@ -2038,138 +1985,95 @@ json::Value site_trash(const json::Value& req, const Config& cfg) {
         if (!site_account(fresh, site->user, uid, gid, why)) return fail(why);
         for (const auto& s : fresh.sites)
             if (s.user == site->user && !(s.server_names == site->server_names)) account_shared = true;
-    } else {
-        struct stat st {};
-        if (::lstat(tree.c_str(), &st) == 0) {
-            uid = st.st_uid;
-            gid = st.st_gid;
-        }
     }
-    struct Piece {
-        std::string kind, from, name;
-    };
     std::vector<Piece> pieces;
-    {
-        struct stat st {};
-        if (::lstat(tree.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return fail("the site's directory " + tree + " is missing or not a directory; nothing moved");
-        pieces.push_back({"site", tree, "site"});
+    // Adds what stands at `path` when it is a folder or a file as asked. A folder on the way that root does not follow ends the
+    // delete before anything moved (`why`).
+    const auto add = [&](const char* kind, const std::string& path, const std::string& name, mode_t type) {
+        Spot at = spot(path, why);
+        if ((look(at).st_mode & S_IFMT) != type) return false;
+        pieces.push_back({kind, name, std::move(at), Spot()});
+        return true;
+    };
+    if (!add("site", tree, "site", S_IFDIR)) return fail(why.empty() ? "the site's directory " + tree + " is missing or not a directory; nothing moved" : why);
+    if (site->user.empty()) {
+        const struct stat st = look(pieces.front().from);
+        uid = st.st_uid;
+        gid = st.st_gid;
     }
     if (!site->user.empty() && !fresh.state_dir.empty()) {
         const std::string state = fresh.state_dir + "/" + site->user;
-        struct stat st {};
-        if (!account_shared && ::lstat(state.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            pieces.push_back({"state", state, "state"});
-        } else {
+        if (account_shared || !add("state", state, "state", S_IFDIR)) {
             // The account serves other sites: the site's own pieces of it, its virtualenv and its PHP
             // pool's tmp/ and sessions/ (a site created again under the name must not resume its sessions).
-            if (const std::string venv = state + "/venvs/" + domain; ::lstat(venv.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) pieces.push_back({"venv", venv, "venv"});
-            if (site->pool.generated && ::lstat(site->pool.state_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-                pieces.push_back({"php", site->pool.state_dir, "php"});
+            add("venv", state + "/venvs/" + domain, "venv", S_IFDIR);
+            if (site->pool.generated) add("php", site->pool.state_dir, "php", S_IFDIR);
         }
     }
-    if (!site->access_log.empty() && under_root(site->access_log, logs_root(fresh))) {
-        const fs::path log = site->access_log;
-        std::error_code ec;
-        for (const auto& e : fs::directory_iterator(log.parent_path(), ec)) {
-            const std::string n = e.path().filename().string();
-            if ((n == log.filename().string() || n.starts_with(log.filename().string() + ".")) && e.is_regular_file(ec) && !e.is_symlink(ec))
-                pieces.push_back({"log", e.path().string(), "logs/" + n});
-        }
+    // Its own log, with its rotations: never the one the server and every site without a log of its own write to.
+    const auto others = std::count_if(fresh.sites.begin(), fresh.sites.end(), [&](const SiteConfig& s) { return s.access_log == site->access_log; }) - 1;
+    if (site->access_log != fresh.log.access && others == 0 && under_root(site->access_log, logs_root(fresh))) {
+        const Spot log = spot(site->access_log, why);
+        for (const std::string& n : names_in(log.dir.get()))
+            if (n == log.name || n.starts_with(log.name + ".")) add("log", (fs::path(log.path).parent_path() / n).string(), "logs/" + n, S_IFREG);
     }
     if (appenv::valid_site(domain)) {
-        const std::string env = appenv::dir_of(fresh.config_path) + "/" + domain + ".env";
-        struct stat st {};
-        if (::lstat(env.c_str(), &st) == 0 && S_ISREG(st.st_mode)) pieces.push_back({"env", env, "env/" + domain + ".env"});
+        add("env", appenv::dir_of(fresh.config_path) + "/" + domain + ".env", "env/" + domain + ".env", S_IFREG);
         // Its password users (<config dir>/auth/<domain>.users, 2026-10-09): a site created again
         // under the name must not inherit them; they come back with the site.
         const fs::path parent = fresh.config_path.parent_path().empty() ? fs::path(".") : fresh.config_path.parent_path();
-        const std::string users = (parent / "auth" / (domain + ".users")).string();
-        if (::lstat(users.c_str(), &st) == 0 && S_ISREG(st.st_mode)) pieces.push_back({"auth", users, "auth/" + domain + ".users"});
+        add("auth", (parent / "auth" / (domain + ".users")).string(), "auth/" + domain + ".users", S_IFREG);
     }
     // Root's additions to the site (sites.d/<domain>.root.toml, design section 20) go with the
     // site file and come back with it: only the files beside the site file, as the loader found them.
-    for (const auto& f : site->root_additions) {
-        struct stat st {};
-        if (fs::path(f).parent_path() == fs::path(site_file_path).parent_path() && ::lstat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode))
-            pieces.push_back({"root", f, "root/" + fs::path(f).filename().string()});
-    }
+    for (const auto& f : site->root_additions)
+        if (fs::path(f).parent_path() == fs::path(site_file_path).parent_path()) add("root", f, "root/" + fs::path(f).filename().string(), S_IFREG);
+    if (!why.empty()) return fail(why + "; nothing was moved");
     // The entry: <domain>-<stamp>, root's 0700, in the trash (created likewise).
-    const int tfd = open_private_dir(tdir, true, why);
-    if (tfd < 0) return fail(why);
+    const std::string tdir = trash_dir(fresh);
+    const rootpath::Fd trash = open_private_dir(tdir, true, why);
+    if (!trash) return fail(why);
     const std::time_t now = std::time(nullptr);
     std::tm tm{};
     ::gmtime_r(&now, &tm);
     char stamp[32];
     std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
     std::string entry = domain + "-" + stamp;
-    if (::mkdirat(tfd, entry.c_str(), 0700) != 0) {
-        const int e = errno;
-        ::close(tfd);
-        return fail(tdir + "/" + entry + ": " + std::strerror(e));
-    }
-    ::close(tfd);
     const std::string edir = tdir + "/" + entry;
-    for (const char* sub : {"logs", "env", "root", "auth"}) ::mkdir((edir + "/" + sub).c_str(), 0700);
+    if (::mkdirat(trash.get(), entry.c_str(), 0700) != 0) return fail(edir + ": " + std::strerror(errno));
     json::Value moved = json::Value::array();
-    std::vector<std::pair<std::string, std::string>> done;  // to, from: undone on a failure
-    for (const auto& p : pieces) {
-        std::string to = edir + "/" + p.name;
+    std::size_t done = 0;
+    for (; done < pieces.size(); ++done) {
+        Piece& p = pieces[done];
         bool exdev = false;
-        if (!move_path(p.from, to, why, exdev)) {
+        p.to = kept_spot(edir + "/" + p.name, true, why);
+        if (!p.to.dir) break;
+        if (!move(p.from, p.to, why, exdev)) {
             if (!exdev) break;
             // A directory on another filesystem (the account's state directory, usually): a trash
             // beside it, <base>/.trash/<entry>/<name>, root's alone as well.
-            const std::string base = p.kind == "state" || p.kind == "venv" || p.kind == "php" ? fresh.state_dir : logs_root(fresh);
-            const std::string side = base + "/.trash";
-            std::string w;
-            const int sfd = open_private_dir(side, true, w);
-            if (sfd < 0 || (::mkdirat(sfd, entry.c_str(), 0700) != 0 && errno != EEXIST)) {
-                if (sfd >= 0) ::close(sfd);
-                why = w.empty() ? side + "/" + entry + ": " + std::strerror(errno) : w;
-                break;
-            }
-            ::close(sfd);
-            to = side + "/" + entry + "/" + p.name.substr(p.name.rfind('/') == std::string::npos ? 0 : p.name.rfind('/') + 1);
-            if (!move_path(p.from, to, why, exdev)) break;
+            const std::string side = (under_root(p.from.path, fresh.state_dir) ? fresh.state_dir : logs_root(fresh)) + "/.trash";
+            why.clear();
+            if (open_private_dir(side, true, why)) p.to = kept_spot(side + "/" + entry + "/" + p.to.name, true, why);
+            if (!why.empty() || !move(p.from, p.to, why, exdev)) break;
         }
-        why.clear();
-        done.emplace_back(to, p.from);
-        moved.push(json::Value::object().set("kind", p.kind).set("from", p.from).set("to", to));
+        moved.push(json::Value::object().set("kind", p.kind).set("from", p.from.path).set("to", p.to.path));
     }
-    if (!why.empty()) {  // put back what was moved, remove the entry, report
-        for (auto it = done.rbegin(); it != done.rend(); ++it) ::rename(it->first.c_str(), it->second.c_str());
+    const json::Value manifest = json::Value::object()
+                                     .set("site", domain).set("app", site->app.empty() ? "static" : site->app).set("account", site->user)
+                                     .set("uid", static_cast<double>(uid)).set("gid", static_cast<double>(gid)).set("deleted_at", iso_time(now))
+                                     .set("trash_keep", static_cast<double>(fresh.control.trash_keep))
+                                     .set("site_file", json::Value::object().set("path", site_file_path).set("text", site_file_text))
+                                     .set("pieces", moved);
+    if (const rootpath::Fd dir = why.empty() ? open_private_dir(edir, false, why) : rootpath::Fd()) why = write_file_atomic("manifest.json", manifest.dump(), 0600, dir.get());
+    if (!why.empty()) {  // back where it was, the entry removed; what does not go back is not removed
+        const std::string left = put_back(pieces, done);
         std::string w;
-        remove_entry(fresh, entry, w);
-        return fail(why + "; nothing was moved");
-    }
-    json::Value manifest = json::Value::object()
-                               .set("site", domain).set("app", site->app.empty() ? "static" : site->app).set("account", site->user)
-                               .set("uid", static_cast<double>(uid)).set("gid", static_cast<double>(gid)).set("deleted_at", iso_time(now))
-                               .set("trash_keep", static_cast<double>(fresh.control.trash_keep))
-                               .set("site_file", json::Value::object().set("path", site_file_path).set("text", site_file_text))
-                               .set("pieces", moved);
-    {
-        const std::string text = manifest.dump();
-        const int mf = ::open((edir + "/manifest.json").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        bool ok = mf >= 0;
-        for (std::size_t off = 0; ok && off < text.size();) {
-            const ssize_t n = ::write(mf, text.data() + off, text.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            ok = n > 0;
-            if (ok) off += static_cast<std::size_t>(n);
-        }
-        ok = ok && ::fsync(mf) == 0;
-        if (mf >= 0) ::close(mf);
-        if (!ok) {
-            const int e = errno;
-            for (auto it = done.rbegin(); it != done.rend(); ++it) ::rename(it->first.c_str(), it->second.c_str());
-            std::string w;
-            remove_entry(fresh, entry, w);
-            return fail("manifest: " + std::string(std::strerror(e)) + "; nothing was moved");
-        }
+        if (left.empty()) remove_entry(fresh, entry, w);
+        return fail(why + (left.empty() ? "; nothing was moved" : "; NOT put back, and still there: " + left));
     }
     reply.set("ok", true).set("entry", entry).set("directory", edir).set("site", domain).set("account", site->user)
-        .set("account_shared", account_shared).set("pieces", moved).set("site_file", site_file_path).set("site_file_text", site_file_text)
+        .set("account_shared", account_shared).set("pieces", moved).set("site_file", site_file_path)
         .set("deleted_at", iso_time(now));
     if (const std::time_t exp = expires_at(manifest, fresh.control.trash_keep)) reply.set("expires_at", iso_time(exp));
     else reply.set("expires_at", json::Value(nullptr));
@@ -2189,9 +2093,7 @@ json::Value site_restore(const json::Value& req, const Config& cfg) {
     const std::string entry(req.get("entry"));
     const std::string tdir = trash_dir(fresh), edir = tdir + "/" + entry;
     std::string why;
-    const int tfd = open_private_dir(tdir, false, why);
-    if (tfd < 0) return fail("the trash is empty (" + why + ")");
-    ::close(tfd);
+    if (!open_private_dir(tdir, false, why)) return fail("the trash is empty (" + why + ")");
     const json::Value m = read_manifest(edir, why);
     if (m.is_null()) return fail("no trash entry " + entry + (why.empty() ? "" : " (" + why + ")"));
     const std::string domain(m.get("site")), account(m.get("account"));
@@ -2199,10 +2101,10 @@ json::Value site_restore(const json::Value& req, const Config& cfg) {
     // The site must not exist again, and its file's place must be free.
     if (control::find_site(fresh, domain)) return fail("a site " + domain + " exists again; delete it first, or restore under another name by hand");
     const fs::path sfile = control::site_file(fresh, domain);
-    std::error_code ec;
-    if (fs::exists(sfile, ec) || fs::exists(sfile.string() + ".disabled", ec)) return fail(sfile.string() + " exists; the restore would overwrite it");
+    if (look(spot(sfile.string(), why)).st_mode != 0 || look(spot(sfile.string() + ".disabled", why)).st_mode != 0) return fail(sfile.string() + " exists; the restore would overwrite it");
     // The account, with the uid the files carry.
     const uid_t uid = static_cast<uid_t>(m["uid"].num());
+    const gid_t gid = static_cast<gid_t>(m["gid"].num());
     if (!account.empty()) {
         const struct passwd* pw = ::getpwnam(account.c_str());
         if (!pw)
@@ -2216,57 +2118,55 @@ json::Value site_restore(const json::Value& req, const Config& cfg) {
     }
     // Every piece's original place must be free: missing, or an empty directory (the owner's
     // rule: never merge into files that appeared since).
+    std::vector<Piece> pieces;
     for (const auto& p : m["pieces"].items()) {
         const std::string from(p.get("from")), to(p.get("to"));
-        if (!under_root(to, edir) && !secondary_location_ok(fresh, entry, to)) return fail("the manifest names a piece outside the trash (" + to + "); refused");
-        bool exists = false;
-        if (!absent_or_empty_dir(from, exists)) return fail(from + " exists and is not empty: the site is restored only into an empty place");
+        if (!under_root(to, edir) && side_folder(fresh, entry, to).empty()) return fail("the manifest names a piece outside the trash (" + to + "); refused");
+        Piece piece{std::string(p.get("kind")), "", kept_spot(to, false, why), Spot()};
+        if (why.empty()) piece.to = spot(from, why);
+        if (!why.empty()) return fail(why + "; nothing was restored");
+        const mode_t there = look(piece.to).st_mode;
+        if (there != 0 && !(S_ISDIR(there) && names_in(piece.to.dir.get(), piece.to.name.c_str()).empty()))
+            return fail(from + " exists and is not empty: the site is restored only into an empty place");
+        pieces.push_back(std::move(piece));
     }
     gid_t server_gid = 0;
     if (const struct group* gr = ::getgrnam((fresh.group.empty() ? fresh.user : fresh.group).c_str())) server_gid = gr->gr_gid;
     else if (const struct passwd* pw = ::getpwnam(fresh.user.c_str())) server_gid = pw->pw_gid;
-    std::vector<std::pair<std::string, std::string>> done;  // from, to (as moved back): undone on a failure
     json::Value restored = json::Value::array();
-    for (const auto& p : m["pieces"].items()) {
-        const std::string from(p.get("from")), to(p.get("to")), kind(p.get("kind"));
-        bool exists = false;
-        absent_or_empty_dir(from, exists);
-        if (exists) ::rmdir(from.c_str());
-        if (!ensure_parent(from, server_gid, kind == "log" || kind == "auth", why)) break;  // logs/ and auth/: root and the server's group, 0750
+    std::size_t done = 0;
+    for (; done < pieces.size(); ++done) {
+        Piece& p = pieces[done];
         bool exdev = false;
-        if (!move_path(to, from, why, exdev)) break;
-        done.emplace_back(to, from);
-        restored.push(json::Value::object().set("kind", kind).set("path", from));
+        if (p.to.dir) {
+            ::unlinkat(p.to.dir.get(), p.to.name.c_str(), AT_REMOVEDIR);  // an empty folder, else nothing
+        } else {
+            // The folder it stood in is gone too, and made again: for logs/ and auth/ root's, 0750, with the server's group,
+            // through which the server reaches them after the privilege drop; env/ root's alone; below the account's folder,
+            // which another site's delete may have taken, the account's. One that cannot be given ends the restore.
+            const fs::path parent = fs::path(p.to.path).parent_path();
+            if (p.kind == "log" || p.kind == "auth") p.to.dir = rootpath::prepare_dir(parent, {0, static_cast<int>(server_gid)}, 0750, why);
+            else if (p.kind == "env") p.to.dir = rootpath::prepare_dir(parent, {0, 0}, 0700, why);
+            else if (p.kind != "venv" && p.kind != "php") p.to.dir = rootpath::prepare_dir(parent, {0, 0}, 0755, why);
+            else if (ensure_home(fresh, account, uid, gid, why)) p.to.dir = rootpath::prepare_dir(parent, {static_cast<int>(uid), static_cast<int>(gid)}, 0700, why);
+        }
+        if (!why.empty() || !move(p.from, p.to, why, exdev)) break;
+        restored.push(json::Value::object().set("kind", p.kind).set("path", p.to.path));
+    }
+    // The site file back, owned as its directory is (the server's account), 0640, never over another.
+    if (why.empty()) {
+        const Spot at = spot(sfile.string(), why);
+        struct stat st {};
+        const rootpath::Fd file(at.dir ? ::openat(at.dir.get(), at.name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0640) : -1);
+        if (!file || !write_all(file.get(), m["site_file"].get("text")) || ::fstat(at.dir.get(), &st) != 0 || ::fchown(file.get(), st.st_uid, st.st_gid) != 0 ||
+            ::fsync(file.get()) != 0) {
+            if (why.empty()) why = "write " + sfile.string() + ": " + std::strerror(errno);
+            if (file) ::unlinkat(at.dir.get(), at.name.c_str(), 0);
+        }
     }
     if (!why.empty()) {
-        for (auto it = done.rbegin(); it != done.rend(); ++it) ::rename(it->second.c_str(), it->first.c_str());
-        return fail(why + "; nothing was restored");
-    }
-    // The site file back, owned as its directory is (the server's account), 0640.
-    {
-        struct stat st {};
-        const fs::path dir = control::sites_dir(fresh);
-        if (::stat(dir.c_str(), &st) != 0) {
-            for (auto it = done.rbegin(); it != done.rend(); ++it) ::rename(it->second.c_str(), it->first.c_str());
-            return fail(dir.string() + ": " + std::strerror(errno) + "; nothing was restored");
-        }
-        const std::string text(m["site_file"].get("text"));
-        const int f = ::open(sfile.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0640);
-        bool ok = f >= 0;
-        for (std::size_t off = 0; ok && off < text.size();) {
-            const ssize_t n = ::write(f, text.data() + off, text.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            ok = n > 0;
-            if (ok) off += static_cast<std::size_t>(n);
-        }
-        ok = ok && ::fchown(f, st.st_uid, st.st_gid) == 0 && ::fsync(f) == 0;
-        const int e = errno;
-        if (f >= 0) ::close(f);
-        if (!ok) {
-            ::unlink(sfile.c_str());
-            for (auto it = done.rbegin(); it != done.rend(); ++it) ::rename(it->second.c_str(), it->first.c_str());
-            return fail("write " + sfile.string() + ": " + std::strerror(e) + "; nothing was restored");
-        }
+        const std::string left = put_back(pieces, done);
+        return fail(why + (left.empty() ? "; nothing was restored" : "; NOT put back into the trash, and still there: " + left));
     }
     std::string w;
     remove_entry(fresh, entry, w);  // the manifest and the empty directories
@@ -2285,16 +2185,10 @@ json::Value trash_list(const Config& cfg) {
     json::Value entries = json::Value::array();
     const std::string tdir = trash_dir(fresh);
     std::string why;
-    const int tfd = open_private_dir(tdir, false, why);
-    if (tfd < 0) return reply.set("ok", true).set("entries", entries).set("directory", tdir).set("trash_keep", static_cast<double>(fresh.control.trash_keep));
-    std::vector<std::string> names;
-    if (DIR* d = ::fdopendir(tfd)) {
-        while (const struct dirent* e = ::readdir(d))
-            if (valid_trash_entry(e->d_name)) names.emplace_back(e->d_name);
-        ::closedir(d);
-    } else {
-        ::close(tfd);
-    }
+    const rootpath::Fd trash = open_private_dir(tdir, false, why);
+    if (!trash) return reply.set("ok", true).set("entries", entries).set("directory", tdir).set("trash_keep", static_cast<double>(fresh.control.trash_keep));
+    std::vector<std::string> names = names_in(trash.get());
+    std::erase_if(names, [](const std::string& n) { return !valid_trash_entry(n); });
     std::sort(names.begin(), names.end());
     const std::time_t now = std::time(nullptr);
     for (const auto& n : names) {
@@ -2306,7 +2200,8 @@ json::Value trash_list(const Config& cfg) {
             continue;
         }
         std::uint64_t bytes = 0, files = 0;
-        for (const auto& p : m["pieces"].items()) tree_size(std::string(p.get("to")), bytes, files);
+        for (const auto& p : m["pieces"].items())
+            if (const Spot at = kept_spot(std::string(p.get("to")), false, w); at.dir) tree_size(at.dir.get(), at.name, bytes, files);
         const std::string account(m.get("account"));
         bool in_use = false;
         for (const auto& s : fresh.sites) in_use = in_use || (!account.empty() && s.user == account);
@@ -2332,8 +2227,7 @@ json::Value trash_delete(const json::Value& req, const Config& cfg) {
     }
     const std::string entry(req.get("entry"));
     std::string why;
-    struct stat st {};
-    if (::lstat((trash_dir(fresh) + "/" + entry).c_str(), &st) != 0) return reply.set("ok", false).set("error", "no trash entry " + entry);
+    if (look(kept_spot(trash_dir(fresh) + "/" + entry, false, why)).st_mode == 0) return reply.set("ok", false).set("error", "no trash entry " + entry + (why.empty() ? "" : " (" + why + ")"));
     if (!remove_entry(fresh, entry, why)) return reply.set("ok", false).set("error", why);
     return reply.set("ok", true).set("entry", entry).set("removed", true);
 }

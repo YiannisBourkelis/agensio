@@ -24,12 +24,12 @@ protections of the control plane, row by row. Details of each entry here are in 
 | I | A call that waits, on a worker | 2 | A worker never waits: sockets are non-blocking, files a site can write are opened so too |
 | J | An error nobody catches, and the server ends | 5 | Odd input is an answer, not an exception; every thread and every control command has its own catch |
 | K | Text that steps out of its field | 11 | A value is checked where it is written into another format: a request, a log line, a configuration file; and no key of the configuration takes a line break, whatever it is for |
-| L | Root led by what an account can change | 10 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root does by a site's file is judged by whose file it is, and a file is root's when its folders are too; a command of root's takes no configuration from the folder it is started in |
-| M | The control plane does more than was agreed | 13 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
+| L | Root led by what an account can change | 11 | Below a directory an account owns, root walks without following links and changes by descriptor (`services/root_paths.hpp`); a directory that may be the system's is not given to an account; what root does by a site's file is judged by whose file it is, and a file is root's when its folders are too; a command of root's takes no configuration from the folder it is started in |
+| M | The control plane does more than was agreed | 14 | What waits for a person's code is decided by what the change can do, not by what the request says of itself; and the check and the change find what they are about by the same lookup |
 | N | What is the server's alone, open to others | 3 | An option that lets a socket share its port is off while the socket serves; who may give the server commands is decided by the process that connects, as the kernel names it, not by its account alone: agensio's own process works for visitors; and what a site runs never has the server's account (RFC 3875 9.5) |
 | O | Requests the site's rules never see | 2 | A connection is handed over unread only to a protocol that carries no HTTP requests; `101` is said only when a tunnel begins |
 
-139 in all.
+141 in all.
 
 ## What they have in common
 
@@ -288,6 +288,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | L8 | alpha.176 | Somebody who already had the server's own account could become as good as root: root wrote a site's PHP pool, and installed its application's unit, with the account and group that the site's file named, a person's or the group of the disks too (CWE-269) | reading: N3's fix, by a second reader |
 | L9 | alpha.176 | Somebody who already had the server's own account could have root make a log anywhere and give it to that account, and L8's rule could be stepped around: a site file counted as root's by its owner alone, in a folder that the account can change (CWE-269) | reading: L8's fix, by a second reader |
 | L10 | alpha.176 | A site's account could have root run a program: `agensio` without `-c` took an `agensio.toml` of the current folder first, and root may have been standing in the site's folder (CWE-427) | reading: the audit of the configuration files of 2026-12-31 |
+| L11 | alpha.176 | Somebody who already had the server's own account could have root move folders of root's, put files into one, or show a file only root reads, by a link in the way when a site was deleted with its files or brought back (CWE-59) | reading: the audit of the configuration files of 2026-12-31 |
 
 ### M. The control plane does more than was agreed
 
@@ -306,6 +307,7 @@ A rule judged one reading of an address; the file system, a script or an applica
 | M11 | alpha.176 | A site whose file was set aside could lose its password and address rules, its refused paths and its rewrite rules without a person's code, when it was named by its alias or in capitals (Caddy's GHSA-gx7w-56w6-g48x asked of agensio) | another server's |
 | M12 | alpha.176 | A new site in front of any socket of the host, which agensio may open where the one who asked may not, needed no approval | another server's |
 | M13 | alpha.176 | Whoever may change sites could take away what root had added to a site, an address rule's location too, without a person's code: root's additions file could be disabled as if it were a site (CWE-639) | reading: the audit of the configuration files of 2026-12-31 |
+| M14 | alpha.176 | Whoever may create sites could have the files of deleted sites served, without a person's code: a new site could have its folder in the trash (CWE-552) | reading: the audit of the configuration files of 2026-12-31 |
 
 ### N. What is the server's alone, open to others
 

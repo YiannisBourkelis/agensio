@@ -10026,6 +10026,19 @@ static void test_control_sites() {
         CHECK(v(R"({"op":"site_layout","dir":"/srv/sites/a.test/web","owner":"shop"})").empty());
         CHECK(!v(R"({"op":"site_layout","dir":"/etc/agensio","owner":"shop"})").empty() && !v(R"({"op":"site_layout","dir":"/srv/sites","owner":"shop"})").empty());
         CHECK(!v(R"({"op":"site_layout","dir":"/srv/sites/../etc","owner":"shop"})").empty() && !v(R"({"op":"site_layout","dir":"/srv/sites/x","owner":"a;b"})").empty());
+        // The folders that agensio keeps for itself below sites_root are no site's, for every request that names one; a site's own
+        // folder may begin with a dot further down (Nuxt's .output/public).
+        for (const char* kept : {"/srv/sites/.trash", "/srv/sites/.trash/a.test-20260930-101500/site", "/srv/sites/.history/a.test", "/srv/sites/.x/web"}) {
+            const std::string at = kept;
+            for (const std::string& text : {R"({"op":"site_layout","owner":"shop","dir":")" + at + R"("})", R"({"op":"app_install","target":")" + at + R"(","upload":"a.tgz","site_root":")" + at + R"("})",
+                                            R"({"op":"file_copy","from":"a","to":"b","site_root":")" + at + R"("})", R"({"op":"file_op","args":{"op":"list"},"site_root":")" + at + R"("})"})
+                CHECK(v(text.c_str()).find("a folder that agensio keeps for itself") != std::string::npos);
+        }
+        CHECK(provision::site_dir_problem(hcfg, "/srv/sites/a.test/.output/public").empty() && provision::site_dir_problem(hcfg, "/srv/sites/.trashy").find("keeps for itself") != std::string::npos &&
+              provision::site_dir_problem(hcfg, "/srv/sites").find("not below") != std::string::npos && provision::site_dir_problem(hcfg, "/srv/sitesx/a").find("not below") != std::string::npos &&
+              provision::site_dir_problem(hcfg, "/srv/sites/x/../.trash/a").find("not below") != std::string::npos && provision::site_dir_problem(hcfg, "/srv/sites/old site/web").empty() &&
+              v(R"({"op":"site_layout","dir":"/srv/sites/old site/web","owner":"shop"})").find("character") != std::string::npos && v(R"({"op":"site_layout","dir":"/srv/./sites/.trash/a","owner":"shop"})").find("normalised") != std::string::npos &&
+              provision::site_dir_problem(hcfg, "").starts_with("(none)") && !provision::kept_folder(hcfg, "/opt/.apps/x") && !provision::kept_folder(hcfg, "/srv/sites/a.test"));
         CHECK(v(R"({"op":"log_own","file":"/var/log/agensio/sites/a.test.log","group":"shop"})").empty());
         CHECK(!v(R"({"op":"log_own","file":"/etc/shadow","group":"shop"})").empty() && !v(R"({"op":"log_own","file":"/var/log/agensio/x.txt","group":"shop"})").empty());
         // service_restart is gone (2026-11-03, docs/configuration.md 1c): a restart is root's, so the helper refuses it as unknown.
@@ -24376,6 +24389,16 @@ static void test_log_placement() {
         const Config c = load_config(main);
         const Config::HeldBack* fifo = c.held((dir / "p.toml").string());
         CHECK(c.sites.size() == 1 && fifo && fifo->error.find("cannot be read") != npos);
+        control::SiteSpec none;
+        CHECK(claimed_names((dir / "p.toml").string()).empty() && !control::read_managed(dir / "p.toml", none));
+    }
+    // One larger than any site file is set aside by its size, whatever stands in it.
+    fs::remove(dir / "p.toml");
+    write(dir / "p.toml", site("p.test", "off") + "# " + std::string(kSiteFileMax, 'x') + "\n", rw_r);
+    {
+        const Config c = load_config(main);
+        const Config::HeldBack* large = c.held((dir / "p.toml").string());
+        CHECK(c.sites.size() == 1 && large && large->error.find("above 16 MB") != npos && claimed_names((dir / "p.toml").string()).empty());
     }
     // Without server.user there is no boundary: every file is the owner's word; the plain name still holds.
     write(main, head(""), rw_r);

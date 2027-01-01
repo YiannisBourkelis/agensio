@@ -27,6 +27,7 @@
 #include "services/certificates.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
+#include "services/provision.hpp"
 #include "services/tasks.hpp"
 
 namespace agensio::control {
@@ -271,9 +272,9 @@ bool safe_path(std::string_view path, std::string& why) {
             return false;
         }
     }
-    if (path.find("/../") != std::string_view::npos || path.ends_with("/..") || path.find("//") != std::string_view::npos ||
-        (path.size() > 1 && path.back() == '/')) {
-        why = "must be normalised: no '..', no '//', no trailing '/'";
+    if (path.find("/../") != std::string_view::npos || path.ends_with("/..") || path.find("/./") != std::string_view::npos || path.ends_with("/.") ||
+        path.find("//") != std::string_view::npos || (path.size() > 1 && path.back() == '/')) {
+        why = "must be normalised: no '.' or '..' as a folder, no '//', no trailing '/'";
         return false;
     }
     return true;
@@ -1769,6 +1770,10 @@ std::vector<Decision> apply_request(const json::Value& body, const Config& cfg, 
         error = "root: " + why;
         return needs;
     }
+    if (provision::kept_folder(cfg, spec.root)) {  // only below sites_root is said more of a root than safe_path does
+        error = "root: " + provision::site_dir_problem(cfg, spec.root);
+        return needs;
+    }
     if (!spec.project.empty()) {
         if (!python_app(spec.app) && !spec.app.empty()) {
             error = "project names a Django project's package: it goes with app = \"django\" or \"wagtail\"; send project: \"\" (ctl --no-project) with the change of app";
@@ -2234,12 +2239,10 @@ std::string render_site(const SiteSpec& spec, std::string_view stamp) {
 }
 
 bool read_managed(const fs::path& file, SiteSpec& out) {
-    std::ifstream in(file);
-    std::string line;
-    if (!in || !std::getline(in, line) || !line.starts_with(kManagedMarker)) return false;
+    std::string text, err;
+    if (!read_site_file(file, text) || !text.starts_with(kManagedMarker)) return false;
     json::Value v;
-    std::string err;
-    return json::parse(line.substr(kManagedMarker.size()), v, err) && SiteSpec::from_json(v, out);
+    return json::parse(text.substr(kManagedMarker.size(), text.find('\n') - kManagedMarker.size()), v, err) && SiteSpec::from_json(v, out);
 }
 
 fs::path sites_dir(const Config& cfg) { return cfg.config_path.parent_path() / "sites.d"; }

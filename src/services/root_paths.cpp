@@ -93,10 +93,12 @@ Fd open_dir(const std::filesystem::path& path, bool make, std::string& why) {
             next = Fd(::openat(dir.get(), parts[i].c_str(), flags | O_NOFOLLOW));
         dir = std::move(next);
     }
-    if (!dir)
-        why = at + ": " + (!follow && (errno == ELOOP || errno == ENOTDIR) ? "a symbolic link or not a directory; an account other than root can change the folder it stands in, so "
+    if (const int error = errno; !dir) {
+        why = at + ": " + (!follow && (error == ELOOP || error == ENOTDIR) ? "a symbolic link or not a directory; an account other than root can change the folder it stands in, so "
                                                                              "root does not follow it: put a real folder there, or mount the other disk on it"
-                                                                           : std::strerror(errno));
+                                                                           : std::strerror(error));
+        errno = error;
+    }
     return dir;
 }
 
@@ -118,6 +120,17 @@ Fd open_file(const Fd& dir, const std::string& name, int flags, std::string& why
     if (::fstat(file.get(), &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && ((flags & O_TRUNC) == 0 || ::ftruncate(file.get(), 0) == 0)) return file;
     why = "not a regular file with one name, the only kind root takes in a folder another account can change";
     return Fd();
+}
+
+bool read_text(const Fd& file, std::size_t max, std::string& text) {
+    text.clear();
+    char buf[16384];
+    for (;;) {
+        const ssize_t n = ::read(file.get(), buf, sizeof buf);
+        if (n == 0) return true;
+        if (n > 0) text.append(buf, static_cast<std::size_t>(n));
+        if (text.size() > max || (n < 0 && errno != EINTR)) return text.clear(), false;
+    }
 }
 
 }  // namespace agensio::rootpath

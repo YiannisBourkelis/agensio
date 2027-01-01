@@ -16,6 +16,7 @@
 
 #include "handlers/fastcgi.hpp"
 #include "handlers/static.hpp"
+#include "file.hpp"
 #include "path.hpp"
 #include "services/php_runtimes.hpp"
 #include "services/pools.hpp"
@@ -1667,7 +1668,7 @@ struct RootAdditions {
 // lines are its own, a site's .env (0.1.0-alpha.176). On Windows every file is the owner's.
 struct Included {
     std::string text;
-    bool read = false;  // false: not readable, or no regular file
+    bool read = false;  // false: not readable, no regular file or above kSiteFileMax
     bool link = false;
     unsigned uid = 0, mode = 0;
     bool owners = false;
@@ -1686,15 +1687,8 @@ Included read_included(const fs::path& file, const fs::path& folder, unsigned ow
     f.uid = st.st_uid;
     f.mode = st.st_mode;
     f.owners = !folder.empty() && !f.link && f.uid == owner && (f.mode & (S_IWGRP | S_IWOTH)) == 0;
-    char buf[16384];
-    for (;;) {
-        const ssize_t n = ::read(in.get(), buf, sizeof buf);
-        if (n > 0) f.text.append(buf, static_cast<std::size_t>(n));
-        else if (n == 0 || errno != EINTR) {
-            f.read = n == 0;
-            return f;
-        }
-    }
+    f.read = rootpath::read_text(in, kSiteFileMax, f.text);
+    return f;
 }
 #else
 Included read_included(const fs::path& file, const fs::path&, unsigned) {
@@ -5837,12 +5831,15 @@ std::vector<SiteClaim> claims_of_text(std::string_view text, bool& names_unread)
 
 }  // namespace
 
+bool read_site_file(const fs::path& file, std::string& text) {
+    if (read_regular_file(file.string(), kSiteFileMax + 1, text) && text.size() <= kSiteFileMax) return true;
+    text.clear();
+    return false;
+}
+
 std::vector<std::string> claimed_names(const std::string& file) {
     std::string text;
-    {
-        std::ifstream in(file, std::ios::binary);
-        text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    }
+    (void)read_site_file(file, text);
     std::vector<SiteClaim> claims;
     try {
         claims = claims_of(toml::parse(text));
@@ -6254,7 +6251,7 @@ Config load_config(const fs::path& path, const Config* running, bool use_record,
             }
             toml::table sub;
             try {
-                if (!in.read) throw toml::parse_error("cannot be read, or is no regular file", toml::source_region{});
+                if (!in.read) throw toml::parse_error("cannot be read, is no regular file or is above 16 MB", toml::source_region{});
                 sub = toml::parse(text, file.string());
             } catch (const toml::parse_error& e) {
                 const std::string error = file.string() + ":" + std::to_string(e.source().begin.line) + ": " + std::string(e.description());
