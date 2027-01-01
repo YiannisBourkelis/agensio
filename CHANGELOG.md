@@ -188,6 +188,14 @@
   record of its site files; a certificate's key with a password, for which `agensio -t` waited; and what the entries below say. Now
   each is named, and its own site set aside or, where that is enough, served without it. It took a mistake of root's or
   somebody who already had agensio's own account, never a visitor. No request goes through changed code. Nothing to configure.
+- **Security: a site file names only a certificate that agensio's own account can read.** A start reads the certificates before
+  it gives root up, so a site file in `sites.d` could name a key that only root may read. That folder is the account's to write:
+  somebody who had taken the server over could have it load another service's key at the next start. Now what a file
+  there names is read as that account at a start too, as every reload already did. The main file, and a site file that is root's
+  alone, may name any. Never a visitor's to reach. No request goes through changed code. **Before updating, look whether a
+  site needs it**: `agensio ctl health` names such keys on the version you have (`tls_key_unreadable`), and after the update
+  `agensio -t` says which site would be set aside, with the `chgrp` and `chmod` lines that open its key (certbot's keys are root's alone
+  until you run them). Certificates that agensio gets itself (`tls = "auto"`) are its own and need nothing.
 - **An address the machine does not have stops no site.** A site whose `listen` names one, mistyped or not up yet when the machine
   boots, refused the start of all of them, and `agensio -t` had said that all was well. Now agensio starts, the others are
   served, and that site is reached there as soon as the machine has the address, without a reload (Linux; the kernel's

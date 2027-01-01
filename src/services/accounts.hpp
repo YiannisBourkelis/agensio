@@ -36,4 +36,21 @@ std::optional<Group> group_with_gid(unsigned gid);
 // which is thread-safe); empty when it cannot be read.
 std::vector<unsigned> groups_of(const std::string& name, unsigned gid);
 
+// While it stands, root's process is the account `name` with its groups for whatever is opened, and root again afterwards.
+// Every thread of the process changes, so it is for a start and a command, before there is anything else to do.
+class Acting {
+public:
+    Acting(const std::string& name, unsigned gid);
+    ~Acting() { back(); }
+    Acting(const Acting&) = delete;
+    Acting& operator=(const Acting&) = delete;
+    explicit operator bool() const noexcept { return on_; }
+
+private:
+    void back();
+    std::vector<unsigned> groups_;
+    unsigned gid_ = 0;
+    bool on_ = false;
+};
+
 }  // namespace agensio::accounts

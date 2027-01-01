@@ -245,10 +245,13 @@ certificate waits. What does not wait:
 
 ### 3.2 Who must be able to read them
 
-With `server.user` (the normal setup: started as root, then running as `agensio`), the start
-reads the certificates as root, and **every later load reads them as `agensio`**, its group and
-its supplementary groups included. A key only root can read works at boot and is never read
-again: every renewal waits for a restart, and the certificate served runs out. agensio checks
+With `server.user` (the normal setup: started as root, then running as `agensio`), **the certificates are
+read as `agensio`**, its group and its supplementary groups included. What a site of the main file names, the
+start alone reads as root: a key only root can read works at boot there and is never read
+again, so every renewal waits for a restart, and the certificate served runs out. What a site file in `sites.d` names
+is read as `agensio` at the start too (0.1.0-alpha.176; before, a start read those as root as well): that folder is
+the account's to write, and a server somebody had taken over could have root load any key of the machine. With a key
+it cannot read such a site is set aside, and the others are served. agensio checks
 this ahead of time: `agensio -t`, the start and health (`tls_key_unreadable`) name the file and
 every directory on the way that the account cannot read, with root's lines, for example:
 

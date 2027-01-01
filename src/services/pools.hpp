@@ -156,6 +156,8 @@ std::vector<std::string> isolate_hosting(Config& cfg, const HostFacts& facts, co
 // every directory on the way, the path as named and where its links lead. "" when it can, or
 // when nothing is dropped; else why not, and `fix` gets root's commands.
 std::string server_read_problem(const Config& cfg, const HostFacts& facts, const std::string& path, std::string& fix);
+// Whether the site's certificate is named by a file that the server's account can change: it is read as that account, at a start too.
+bool named_by_server(const SiteConfig& site);
 struct TlsReadProblem {
     std::size_t site;  // in cfg.sites
     std::string message, fix;

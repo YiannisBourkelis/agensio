@@ -19,7 +19,7 @@ POOLD=$T/pool.d   # the version's pool directory, root's [php.runtimes] (docs/co
 S1=$T/run/agensio-web1-ba2719ef-$PHPV.sock; S2=$T/run/agensio-web2-be248829-$PHPV.sock
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1: expected [$3] got [$2]"; fail=$((fail+1)); fi; }
-cleanup() { pkill -f "^$BIN -c $T/" 2>/dev/null || true; pkill -f "php-fpm: master process ($T" 2>/dev/null || true; rm -rf "$T"; }
+cleanup() { pkill -f "^$BIN -c $T/" 2>/dev/null || true; pkill -f "php-fpm: master process ($T" 2>/dev/null || true; rm -rf "$T" ${K:+"$K"}; }
 trap cleanup EXIT
 
 for u in web1 web2 agensio; do id -u $u >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin $u; done
@@ -157,8 +157,9 @@ check "start as a different non-root user is refused" "$(grep -c 'not root and c
 # A key the server's account cannot read (the certificate work, step T1): with server.user the
 # server reads the certificates as root at start and as agensio on every reload after that, so a
 # root-only key works at boot and no renewal is ever loaded. -t names it with the fix, a reload
-# after the start says the same and keeps the certificate; the fix applied, both are quiet.
-K=$T/tls; mkdir -p $K/private $K/www $K/sites.d; echo "tls site" > $K/www/index.html; chmod 755 $K $K/www $K/sites.d
+# after the start says the same and keeps the certificate; the fix applied, both are quiet. The files lie where every
+# folder is root's: what a file names that another account may change is read as agensio at the start too (tests/start-links.sh).
+K=$(mktemp -d /srv/agensio-tls.XXXXXX); mkdir -p $K/private $K/www $K/sites.d; echo "tls site" > $K/www/index.html; chmod 755 $K $K/www $K/sites.d
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $K/private/key.pem -out $K/cert.pem \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 2 > /dev/null 2>&1
 chmod 700 $K/private; chmod 600 $K/private/key.pem; chmod 644 $K/cert.pem

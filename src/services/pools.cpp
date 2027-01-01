@@ -613,6 +613,9 @@ std::string server_read_problem(const Config& cfg, const HostFacts& facts, const
     if (cfg.user.empty()) return "";
     const ServerAccount who = server_account(cfg, facts);
     if (!who.known || who.uid == 0) return "";
+#ifndef _WIN32
+    if (::geteuid() == who.uid && ::access(path.c_str(), R_OK) == 0) return "";  // the account itself: the kernel knows of ACLs too
+#endif
     std::vector<unsigned> gids{who.gid};
     if (facts.groups)
         for (const unsigned g : facts.groups(cfg.user, who.gid))
@@ -660,23 +663,33 @@ std::string server_read_problem(const Config& cfg, const HostFacts& facts, const
     return why;
 }
 
+bool named_by_server(const SiteConfig& site) { return site.tls && !site.tls->automatic && !site.server_file.empty() && site.server_file == site.source; }
+
 std::vector<TlsReadProblem> tls_read_problems(const Config& cfg, const HostFacts& facts) {
     std::vector<TlsReadProblem> out;
-    std::vector<std::string> seen;
+    std::vector<std::pair<std::string, bool>> seen;
     for (std::size_t i = 0; i < cfg.sites.size(); ++i) {
         const SiteConfig& site = cfg.sites[i];
         if (!site.tls) continue;
+        const bool by_server = named_by_server(site);
+#ifndef _WIN32
+        if (by_server && ::geteuid() == 0) continue;  // read as that account already (isolate_certificates)
+#endif
         for (const auto& [what, file] : {std::pair<const char*, std::string>{"certificate", site.tls->cert.string()},
                                          std::pair<const char*, std::string>{"key", site.tls->key.string()}}) {
-            if (std::find(seen.begin(), seen.end(), file) != seen.end()) continue;
-            seen.push_back(file);
+            if (std::find(seen.begin(), seen.end(), std::pair(file, by_server)) != seen.end()) continue;
+            seen.emplace_back(file, by_server);
             std::string fix;
             const std::string why = server_read_problem(cfg, facts, file, fix);
             if (why.empty()) continue;
+            const std::string then = by_server
+                                         ? "a renewed certificate is not served, and the next start sets the site aside, since " + site.source +
+                                               " is that account's to change and what it names is read as that account (give it the file only when it is this site's own)"
+                                         : "the start reads it as root, but every reload after that keeps the certificate loaded at start, so a renewed "
+                                           "certificate is never served until a restart";
             out.push_back({i,
                            "site " + site.server_names.front() + ": " + cfg.user + ", the account the server runs as after the start, cannot read the " +
-                               what + " " + file + " (" + why + "): the start reads it as root, but every reload after that keeps the certificate "
-                               "loaded at start, so a renewed certificate is never served until a restart",
+                               what + " " + file + " (" + why + "): " + then,
                            fix});
         }
     }

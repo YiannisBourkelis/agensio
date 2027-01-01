@@ -635,9 +635,9 @@ std::vector<std::string> Server::load_certificates(Generation& gen, const Genera
                          [this, previous, &gen](const TlsConfig& t, std::string& error) {
                              const std::string pair = t.cert.string() + '\n' + t.key.string();
                              gen.cert_stamps[pair] = pair_stamp(t);
-                             auto ctx = load_certificate_pair(cfg_, t, error);
+                             auto ctx = load_certificate_pair(t, error);
                              if (ctx) cert_load_errors_.erase(pair);
-                             else cert_load_errors_[pair] = error;
+                             else cert_load_errors_[pair] = error + server_lacks(cfg_, t);
                              if (t.automatic) return ctx;
                              // One not valid yet waits behind the one served: before a restart, the copy kept of it.
                              std::shared_ptr<asio::ssl::context> served;
@@ -2745,7 +2745,8 @@ bool Server::refresh_certificates(std::string& error, const std::vector<std::str
         const std::string name = site ? site->server_names.front() : "?";
         cert_stamps_[pair] = pair_stamp(t);
         std::string why;
-        auto fresh = load_certificate_pair(cfg_, t, why);
+        auto fresh = load_certificate_pair(t, why);
+        if (!fresh) why += server_lacks(cfg_, t);
         if (told) cert_waiting_.erase(pair);
         const bool waits = !told && site && !site->tls->automatic && certificate_waits(t, fresh.get(), ctx.get());
         if (!fresh) {

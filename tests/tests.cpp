@@ -11141,7 +11141,7 @@ static void test_files_never_wait() {
 #ifdef AGENSIO_HAS_TLS
         // Nor by the check of the certificates each hour, which runs on worker 0 (0.1.0-alpha.176).
         std::string why;
-        CHECK(beside_fifo(fifo, [&] { CHECK(!load_certificate_pair(Config{}, TlsConfig{fifo, fifo}, why)); }) < std::chrono::seconds(1));
+        CHECK(beside_fifo(fifo, [&] { CHECK(!load_certificate_pair(TlsConfig{fifo, fifo}, why)); }) < std::chrono::seconds(1));
         CHECK_EQ(why, "certificate " + fifo + ": it is no regular file");
 #endif
         CHECK(took < limit && text.empty());
@@ -18044,7 +18044,7 @@ static void test_certificate_waiting() {
     const auto read = [](const fs::path& p) { std::ifstream f(p); return std::string(std::istreambuf_iterator<char>(f), {}); };
     std::ofstream(shop.cert, std::ios::app) << read(other.cert);  // a chain of two
     std::string error;
-    const auto served = load_certificate_pair(cfg, shop, error);
+    const auto served = load_certificate_pair(shop, error);
     CHECK(served && !kept_certificate(cfg, shop));
     CHECK(keep_certificate(cfg, shop, *served).empty());
     const fs::path copy = kept_certificate_path(cfg, shop);

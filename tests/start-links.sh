@@ -85,6 +85,9 @@ for f in key.pem fullchain.pem; do
   check "a second name of a file of root's in place of $f: refused, the file unchanged" "ended $same said" "$code $(victim) $(says "$SITE/$f: ")"
 done
 
+fresh linkt; conf; run > /dev/null; as mv "$SITE/key.pem" "$T/state/key"; as ln -s "$T/state/key" "$SITE/key.pem"
+check "and -t reads no automatic certificate through a link either" "1" "$("$BIN" -t -c "$T/agensio.toml" 2>&1 | grep -c "key $SITE/key.pem: a symbolic link")"
+
 fresh linktmp; conf; as mkdir -p "$SITE"; as ln -s "$T/victim/file" "$SITE/key.pem.tmp"; as ln -s "$T/victim/file" "$SITE/fullchain.pem.tmp"; code=$(run)
 check "links where the first certificate's temporary files were written: nothing written through them" "200 $same" "$code $(victim)"
 
@@ -139,6 +142,44 @@ check "a folder everybody can write to is said too, with its own line" "$T/etc c
 chmod 750 "$T/etc"; chmod 1777 "$B"; main > /dev/null
 check "a shared folder further up is not to be changed: the advice is another place" "0 1" "$(grep -c "chmod go-w $B" "$T/t") $(grep -c 'fix: keep it in a folder that root alone can change' "$T/t")"
 chmod 755 "$B"
+
+# A start reads certificates as root, but not for a site file that the server's account can write: it may name what that
+# account can read and no more, or whoever has the account would have root load any key of the machine. The main file's
+# sites are root's word. Two sites name one key that only root can read, a third one of its own that the account can.
+fresh keys; K=$T/keys; mkdir -p "$T/sites.d" "$K"; chmod 755 "$K"
+for n in root own; do
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$K/$n.key" -out "$K/$n.pem" -days 30 -subj "/CN=$n" -addext "subjectAltName=DNS:*.example.com" > /dev/null 2>&1
+done
+chmod 600 "$K/root.key"; chgrp agensio "$K/own.key"; chmod 640 "$K/own.key"; chmod 644 "$K"/*.pem
+tls() { printf '[[site]]\nserver_name = ["%s.example.com"]\nlisten = ["127.0.0.1:18443"]\nroot = "%s/www"\ntls = { cert = "%s/%s.pem", key = "%s/%s.key" }\n' "$1" "$T" "$K" "$2" "$K" "$2"; }
+{ printf 'include = ["sites.d/*.toml"]\n[server]\nworkers = 1\nuser = "agensio"\nstate_dir = "%s/state"\n[log]\naccess = "off"\n' "$T"; tls main root; } > "$T/agensio.toml"
+tls theirs root > "$T/sites.d/theirs.toml"; tls own own > "$T/sites.d/own.toml"; chown -R agensio "$T/sites.d"
+keys() {  # the answer of each site, the start's log and -t: which one is set aside
+  "$BIN" -t -c "$T/agensio.toml" > "$T/t" 2>&1
+  "$BIN" -c "$T/agensio.toml" > "$T/log" 2>&1 & pid=$!
+  local n got=
+  for _ in $(seq 1 100); do curl -sk -o /dev/null --max-time 2 --resolve own.example.com:18443:127.0.0.1 https://own.example.com:18443/ && break; sleep 0.05; done
+  for n in main own theirs; do got+="$n $(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 --resolve $n.example.com:18443:127.0.0.1 https://$n.example.com:18443/) "; done
+  kill "$pid"; wait "$pid" 2>/dev/null; pid=
+  echo "$got$(grep -c "theirs.toml.* set aside.*root.key" "$T/log") $(grep -c "theirs.toml.*root.key.*chmod 640 $K/root.key" "$T/t")"
+}
+check "a key only root can read: the main file's site has it, a site file of the server's account is set aside, by the start and by -t" \
+  "main 200 own 200 theirs 000 1 1" "$(keys)"
+chgrp agensio "$K/root.key"; chmod 640 "$K/root.key"
+check "readable to the account as the line says: served" "main 200 own 200 theirs 200 0 0" "$(keys)"
+mkdir "$T/shut"; mv "$K/root.key" "$T/shut/"; chmod 700 "$T/shut"; su -s /bin/sh agensio -c "ln -s $T/shut/root.key $T/state/link.key"
+sed -i "s|$K/root.key|$T/state/link.key|" "$T/sites.d/theirs.toml"; sed -i "s|$K/root.key|$T/shut/root.key|" "$T/agensio.toml"
+check "nor through a link of the account's own into a folder that is root's alone" "main 200 own 200 theirs 000 0 0" "$(keys)"
+check "and the log says which file, never what it holds" "1 0" "$(grep -c "theirs.toml set aside.*link.key" "$T/log") $(grep -c BEGIN "$T/log")"
+
+# certbot's folders, live/ and archive/ root's alone and the key behind a link from one into the other: -t names all that is in
+# the way at once, and the lines it gives are enough.
+C=$T/certbot; mkdir -p "$C/live/x" "$C/archive/x"; cp "$K/root.pem" "$C/archive/x/cert1.pem"; mv "$T/shut/root.key" "$C/archive/x/key1.pem"
+ln -s ../../archive/x/cert1.pem "$C/live/x/cert.pem"; ln -s ../../archive/x/key1.pem "$C/live/x/key.pem"
+chmod 700 "$C/live" "$C/archive"; chown root:root "$C/archive/x/key1.pem"; chmod 600 "$C/archive/x/key1.pem"
+sed -i "s|cert = .*|cert = \"$C/live/x/cert.pem\", key = \"$C/live/x/key.pem\" }|" "$T/sites.d/theirs.toml"; sed -i "s|$T/shut/root.key|$C/live/x/key.pem|" "$T/agensio.toml"
+before=$(keys); grep -a "theirs.toml set aside" "$T/t" | grep -o 'fix: [^)]*' | sed 's/^fix: //' > "$T/lines"; sh "$T/lines"
+check "certbot's folders: set aside, and root's lines from -t are all it takes" "main 200 own 200 theirs 000 0 0, main 200 own 200 theirs 200 0 0" "$before, $(keys)"
 
 # Without -c the configuration is the system's, whatever folder root happens to stand in: a site's account may have put
 # one of its own there, and what a configuration says to run, root runs.

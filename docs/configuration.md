@@ -2835,6 +2835,11 @@ home becomes one with a line as root, which changes its entry in `/etc/passwd` a
 it is: the site gets an account of its own, or stands in the main file. `agensio -t`, health (`hosting_rule`) and the
 answers of `site-create` and `site-update`, a dry run's too (`account_not_for_sites`), name the account and the reason.
 
+**Which certificate a site file may name** (0.1.0-alpha.176, on a server started as root). By the same rule: the main file, and
+a site file that is root's alone, may name a key that only root can read, since the start reads it as root. What any other
+site file names, every one in `sites.d`, is read as the server's account at a start too, so a key it cannot read sets that
+site aside, and `agensio -t` gives the lines that make it readable ([tls.md](tls.md) 3.2).
+
 **The main file is root's, and so is its folder.** agensio starts as root and does what the main file says, so whoever can
 change that file, or put another one in its place, can do what root can. The packages install `/etc/agensio` and
 `agensio.toml` that way, and only `sites.d` belongs to the server's account. A `chown -R agensio /etc/agensio`, or a folder that a
@@ -2854,8 +2859,8 @@ file, and nothing is said.
 owner (root), is no link, and nobody else can write to it, nor to its folder or any folder above that one, as `sshd` asks of
 the folders of `authorized_keys`. The folder counts because whoever can write to a folder can put a file into it by
 renaming one, a file of root's too. `sites.d` belongs to the server's account, so no file there is root's alone, and it needs to
-be nobody's: the control plane writes there. For sites that you write by hand and that need a log elsewhere or a
-person's account, give the main file a second folder (0.1.0-alpha.176). Read a file before you move it there: in
+be nobody's: the control plane writes there. For sites that you write by hand and that need a log elsewhere, a
+person's account or a key only root can read, give the main file a second folder (0.1.0-alpha.176). Read a file before you move it there: in
 `sites.d` its lines may be somebody else's.
 
 ```toml
@@ -3668,10 +3673,11 @@ a renewal waited for a reload, which another file's error could refuse. `agensio
 what it loaded), and health says `certificate_watch_stalled` when it is two runs late
 ([tls.md](tls.md) 3.3).
 
-**A key the server's account must read.** With `server.user`, the start reads every certificate
-and key as root and each reload after that as that account (its group and supplementary groups),
-so a key only root can read, certbot's `0600` key in its `0700` `live/` and `archive/`
-directories for one, works at boot and is never read again: renewals are not served until a
+**A key the server's account must read.** With `server.user`, each load after the start reads the
+certificates and keys as that account (its group and supplementary groups), and since 0.1.0-alpha.176
+the start does so too for every site file in `sites.d`: a key only root can read, certbot's `0600` key in
+its `0700` `live/` and `archive/` directories for one, sets such a site aside. For a site of the main file the
+start reads it as root, so it works at boot and is never read again: renewals are not served until a
 restart. `agensio -t`, the start (the error log) and health (`tls_key_unreadable`) check it ahead
 of time, every directory on the way included, and give root's commands, for example `chgrp
 agensio /etc/letsencrypt/live && chmod g+x /etc/letsencrypt/live; chgrp agensio

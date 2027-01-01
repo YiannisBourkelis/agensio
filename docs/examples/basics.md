@@ -167,10 +167,8 @@ not valid yet, which every browser refuses. A new one may be put in place before
 one it has until then ([tls.md](../tls.md) 3.1). It checks the
 files every hour and loads a renewed certificate by itself, without a reload; your ACME client's
 renewal hook can run `agensio ctl cert-renew example.com --yes` to load it at once. It reads the
-files as the account the server runs as, not as root, so a key only root can read works at start
-and then is not read again: every later load keeps serving the certificate loaded at start (`the
-certificate loaded before keeps serving` in the error log, `certificate_not_loaded` in health)
-until it expires; hence the group read above. `agensio -t` and health (`tls_key_unreadable`) say so
+files as the account the server runs as, not as root, so with a key only root can read this site is not
+served (since 0.1.0-alpha.176; before, a start read it as root and no later load did); hence the group read above. `agensio -t` and health (`tls_key_unreadable`) say so
 ahead of time, with the `chgrp` and `chmod` lines for every directory and file on the way. Before
 0.1.0-alpha.64 that refused every reload. Sites with automatic and with managed
 certificates share one listener.
@@ -237,10 +235,12 @@ itself within the hour; the deploy hook, which certbot runs after each renewal a
 next ones, makes it at once. One `cert-renew` loads the files for every site that names them.
 
 Easy to get wrong: the server starts as root and then runs as `agensio`, and every load after
-the start reads the files as `agensio`. With certbot's own modes it would serve the start's
-certificate until it expired; the two commands above open the directories (certbot's own
-documentation suggests `0755` for them) and give the key the server's group, which certbot keeps
-on every renewal. `agensio -t` and health (`tls_key_unreadable`) name whatever is still closed.
+the start reads the files as `agensio`, the start too for a site file in `sites.d`. With certbot's
+own modes such a site is set aside, and one of the main file would serve the start's certificate
+until it expired; the two commands above open the directories (certbot's own documentation
+suggests `0755` for them) and give the key the server's group, which certbot keeps on every
+renewal. `agensio -t` and health (`tls_key_unreadable`) name whatever is still closed, with the
+lines that open it.
 
 An existing certbot that renews with `--webroot` works through agensio too: Let's Encrypt asks
 over port 80, and the site's plain port serves `/.well-known/acme-challenge/` from the site before

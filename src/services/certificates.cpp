@@ -3,8 +3,10 @@
 #include "control/sites.hpp"
 #include "core/host.hpp"
 #include "file.hpp"
+#include "services/accounts.hpp"
 #include "services/acme.hpp"
 #include "services/pools.hpp"
+#include "services/root_paths.hpp"
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -18,6 +20,7 @@
 #include <chrono>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <stdexcept>
 
 #ifdef AGENSIO_HAS_TLS
@@ -105,18 +108,27 @@ bool use_chain(SSL_CTX* to, std::string_view pem) {
     return true;
 }
 
-// A file of a pair, read without waiting (a pipe in its place would hold the worker that looks each hour); false and why.
-bool read_pem(const std::filesystem::path& file, std::string& text, std::string& why) {
+// A file of a pair, read without waiting (a pipe in its place would hold the worker that looks each hour); false and why. An
+// automatic pair lies in a folder of the server's account, where root follows no link.
+bool read_pem(const TlsConfig& t, const std::filesystem::path& file, std::string& text, std::string& why) {
+    constexpr std::size_t kMax = 1024 * 1024;
+#ifndef _WIN32
+    if (t.automatic && ::geteuid() == 0) {
+        const rootpath::Fd dir = rootpath::open_dir(file.parent_path(), false, why);
+        const rootpath::Fd in = dir ? rootpath::open_file(dir, file.filename().string(), O_RDONLY, why) : rootpath::Fd();
+        if (in && rootpath::read_text(in, kMax, text)) return true;
+        if (why.empty()) why = in ? "it cannot be read, or is longer than 1 MB" : "there is no such file";
+        return false;
+    }
+#endif
     errno = 0;
-    if (read_regular_file(file.string(), 1024 * 1024, text)) return true;
+    if (read_regular_file(file.string(), kMax, text)) return true;
     why = errno != 0 ? std::strerror(errno) : "it is no regular file";
     return false;
 }
 }  // namespace
 
-// One certificate and key pair from its files: nullptr and why when it does not load, with what
-// the server's account lacks after the privilege drop and root's commands (step T1).
-std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, const TlsConfig& t, std::string& error) {
+std::shared_ptr<asio::ssl::context> load_certificate_pair(const TlsConfig& t, std::string& error) {
     auto ctx = std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
     // A key with a password is never asked for at a terminal: `-t` there waited for somebody to type it, and a start as a
     // service has nobody.
@@ -128,11 +140,11 @@ std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, con
     SSL_CTX_set_default_passwd_cb_userdata(ctx->native_handle(), &asked);
     asio::error_code ec;
     std::string pem, why;
-    if (read_pem(t.cert, pem, why) && !use_chain(ctx->native_handle(), pem))
+    if (read_pem(t, t.cert, pem, why) && !use_chain(ctx->native_handle(), pem))
         why = asio::error_code(static_cast<int>(ERR_get_error()), asio::error::get_ssl_category()).message();
     if (!why.empty()) error = "certificate " + t.cert.string() + ": " + why;
     else {
-        if (read_pem(t.key, pem, why)) ctx->use_private_key(asio::buffer(pem), asio::ssl::context::pem, ec);  // also checks it is the certificate's key
+        if (read_pem(t, t.key, pem, why)) ctx->use_private_key(asio::buffer(pem), asio::ssl::context::pem, ec);  // also checks it is the certificate's key
         if (ec) why = ec.message();
         if (asked) why = "it has a password, which nobody types when a server starts; `openssl pkey -in KEY -out NEW` writes it without one";
         if (!why.empty()) error = "key " + t.key.string() + ": " + why;
@@ -141,13 +153,18 @@ std::shared_ptr<asio::ssl::context> load_certificate_pair(const Config& cfg, con
     SSL_CTX_set_default_passwd_cb_userdata(ctx->native_handle(), nullptr);
     if (why.empty()) return ctx;
     ERR_clear_error();
+    return nullptr;
+}
+
+std::string server_lacks(const Config& cfg, const TlsConfig& t) {
+    std::string out;
     const HostFacts facts = system_facts();
     for (const auto& file : {t.cert.string(), t.key.string()}) {
         std::string fix;
         if (const std::string why = server_read_problem(cfg, facts, file, fix); !why.empty())
-            error += " (" + cfg.user + ", the account the server runs as, cannot read " + file + ": " + why + "; fix: " + fix + ")";
+            out += " (" + cfg.user + ", the account the server runs as, cannot read " + file + ": " + why + "; fix: " + fix + ")";
     }
-    return nullptr;
+    return out;
 }
 
 void isolate_certificates(Config& cfg, const Config* running, CertificateSet& out, const CertificateSet* previous,
@@ -155,17 +172,40 @@ void isolate_certificates(Config& cfg, const Config* running, CertificateSet& ou
                           std::vector<std::string>& kept) {
     std::map<std::string, std::string> before;
     for (const auto& h : cfg.held_back) before[h.file] = h.error;
+    // A start and `-t` load as root. What a site file of the server's own account names is read as that account all the same, or
+    // whoever has the account would have root load any key of the machine for them. Never while a server runs (`running`): the
+    // account is the whole process's, its workers' too.
+#ifndef _WIN32
+    const bool root = ::geteuid() == 0 && !cfg.user.empty() && !running;
+#else
+    const bool root = false;
+#endif
+    std::set<std::string> readable;  // the pairs that account has been seen to load
     set_aside_until_clean(cfg, running, [&](const Config& c) -> std::optional<SiteConflict> {
         for (std::size_t i = 0; i < c.sites.size(); ++i) {
             const SiteConfig& site = c.sites[i];
             if (!site.tls) continue;
             const std::string pair = site.tls->cert.string() + '\n' + site.tls->key.string();
-            if (out.contains(pair)) continue;
+            const bool as_server = root && named_by_server(site);
+            if (out.contains(pair) && (!as_server || readable.contains(pair))) continue;
             std::string error;
-            if (auto ctx = load(*site.tls, error)) {
+            std::shared_ptr<asio::ssl::context> ctx;
+            {
+                std::optional<accounts::Acting> as;
+                if (as_server) as.emplace(cfg.user, server_account(cfg, system_facts()).gid);
+                const int refused = errno;
+                if (as && !*as)
+                    error = accounts::user_named(cfg.user) ? "root could not take the account " + cfg.user + " to read it: " + std::strerror(refused)
+                                                           : "the account " + cfg.user + " does not exist";
+                else ctx = load(*site.tls, error);
+            }
+            if (ctx) {
+                if (as_server) readable.insert(pair);
                 out.emplace(pair, std::move(ctx));
                 continue;
             }
+            error += server_lacks(cfg, *site.tls);  // looked at as root where this is root: the account sees the first closed folder only
+            if (as_server) error += "; " + site.source + " is " + cfg.user + "'s to change, so what it names is read as that account at a start too: give it that file only when it is this site's own";
             // A carried version (its file set aside, or set aside right here) keeps what the
             // running generation loaded from the same files.
             if (site.carried && previous)
@@ -327,13 +367,12 @@ std::vector<AccessNotice> check_certificates(Config& cfg, const Config* running)
                                      if (fd >= 0) ::close(fd);
                                      else if (errno == EACCES) {
                                          notes.push_back({"certificate_not_checked", "info", {},
-                                                          f.string() + ": not checked, this account cannot read it and the start reads it as root before it runs as " +
-                                                              cfg.user + "; agensio -t as root loads the pair as the start does", {}});
+                                                          f.string() + ": not checked, this account cannot read it; agensio -t as root loads the pair as the start does", {}});
                                          return std::make_shared<asio::ssl::context>(asio::ssl::context::tls_server);
                                      }
                                  }
 #endif
-                             return load_certificate_pair(cfg, t, error);
+                             return load_certificate_pair(t, error);
                          },
                          kept);
     for (auto& n : certificate_notices(cfg, loaded, true)) notes.push_back(std::move(n));
@@ -348,7 +387,8 @@ std::string certificate_problem(const Config& cfg, const TlsConfig& t, std::stri
     fix.clear();
     std::string error;
 #ifdef AGENSIO_HAS_TLS
-    if (load_certificate_pair(cfg, t, error)) return "";
+    if (load_certificate_pair(t, error)) return "";
+    error += server_lacks(cfg, t);
     const HostFacts facts = system_facts();
     for (const auto& file : {t.cert.string(), t.key.string()}) {
         std::string one;

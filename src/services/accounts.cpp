@@ -7,8 +7,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstdlib>
 #endif
 
 namespace agensio::accounts {
@@ -92,7 +94,31 @@ std::vector<unsigned> groups_of(const std::string& name, unsigned gid) {
     return out;
 }
 
+Acting::Acting(const std::string& name, unsigned gid) : gid_(static_cast<unsigned>(::getegid())) {
+    const auto user = user_named(name);
+    if (::geteuid() != 0 || !user) return;
+    std::vector<gid_t> had(static_cast<std::size_t>(std::max(0, ::getgroups(0, nullptr))));
+    if (!had.empty()) had.resize(static_cast<std::size_t>(std::max(0, ::getgroups(static_cast<int>(had.size()), had.data()))));
+    groups_.assign(had.begin(), had.end());
+#ifdef __APPLE__
+    if (::initgroups(name.c_str(), static_cast<int>(gid)) != 0) return;
 #else
+    if (::initgroups(name.c_str(), static_cast<gid_t>(gid)) != 0) return;
+#endif
+    on_ = true;
+    if (::setegid(static_cast<gid_t>(gid)) != 0 || ::seteuid(static_cast<uid_t>(user->uid)) != 0) back();
+}
+
+void Acting::back() {
+    if (!on_) return;
+    on_ = false;
+    const std::vector<gid_t> had(groups_.begin(), groups_.end());
+    if (::seteuid(0) != 0 || ::setegid(static_cast<gid_t>(gid_)) != 0 || ::setgroups(static_cast<int>(had.size()), had.data()) != 0) std::abort();  // never half of either
+}
+
+#else
+Acting::Acting(const std::string&, unsigned) {}
+void Acting::back() {}
 std::optional<User> user_named(const std::string&) { return std::nullopt; }
 std::optional<User> user_with_uid(unsigned) { return std::nullopt; }
 std::optional<Group> group_named(const std::string&) { return std::nullopt; }
