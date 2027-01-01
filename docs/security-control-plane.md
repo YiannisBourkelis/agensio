@@ -237,6 +237,65 @@ devbox): the one-call paths and each refusal.
 
 ## Sanitizer and fuzz record
 
+2027-01-01, the release check of 0.1.0-alpha.176, before the tag: the thirty commits since alpha.175 (9acb34ccc). Most are of
+three kinds: HTTP/3 clients that change their address, scripts and sites that run as an account of their own, and the
+audit of the configuration files (`configuration-security.md`). No finding in agensio. One row of
+`tests/flaws-2026-04.py` failed under ThreadSanitizer because the test went on with an HTTP/2 connection after agensio's
+GOAWAY; the test is corrected (RFC 9113 6.8) and the check run again. The release build: unit (under umask 0022 and 0002,
+one after the other), integration (999 checks), reload (34), pools (32), provision (103), tasks (155), control (76),
+install (32), trash (37), files (30), site-user (30), cgi-user (58), protection (33), start-links (32), auth (59, in
+`agensio-devbox:php`), isolation (68) and Pebble (21) pass, and so do the installations of Kanboard (10), DokuWiki (23), a
+WordPress network (27), Uptime Kuma (15), Wagtail (22) and Redmine (15; its first run ended when rubygems.org gave nothing
+within 300 seconds), the services under systemd (26) and the two compiled Laravel applications (37). The builds without
+OpenSSL, without libxcrypt, without libbrotli and without libzstd link and pass their unit tests. The sanitizer build
+(`build-asan`, GCC 14): unit, integration (999), reload (34) and Pebble (21) clean, with `log_path` set and no report
+written. `scripts/asan-root-check.sh`: the eleven root suites pass, no report (51 s). `scripts/tsan-check.sh`: unit,
+integration and reload (34) pass, no report of agensio's; three of memory that OpenSSL and the C library keep to
+themselves (the top of that script). Not run: PrestaShop, Magento, and the live beds. The release workflow's jobs
+(`scripts/release-check.sh`, 255 s): packages (Ubuntu 22.04, GCC 12, OpenSSL 3.0.2) 8, Debian 13 (OpenSSL 3.5.10) 9, Fedora
+5, Arch (OpenSSL 4.1.1, GCC 16.2.1) 10, all passing, 116 compiler warnings on Arch. `scripts/fuzz-all.sh -t 300`, every
+target (twenty-eight, twenty-four at once, one process each): 0.62 G runs, no finding. The A/B against alpha.175 in the
+devbox: `bench/ab.sh v0.1.0-alpha.175 -2 -P -A -C -r 3` (`ab-20270101-045637.md`) 0.966 to 1.028 over 53 rows but for a file
+of a WordPress site, 1.039. `-3 -r 3` (`ab-20270101-052310.md`): the HTTP/3 rows 0.977, 0.992, 0.971 and 1.010, the static
+rows 0.981 to 1.025 but for the plain 10 MB file, 1.070, which the first run had read as 0.967. Those two again with two
+rows beside them, eight rounds (`-A -r 8`, the four rows alone, `ab-20270101-053937.md`): 0.987 and 0.982. The code-layout
+check (`bench/layout.sh`, eleven copies of each binary, the server pinned alone on a core, `layout-20270101-052835.md`):
+0.989 and 1.002 of alpha.175's cycles on the HTTP/3 rows at ten and sixty-four streams and 1.026 on h2c at ten, all three
+with the same instructions. So no request is slower. What the audit's commits cost at a load is in
+`accounts-20270101-010138.md`, 2,000 PHP sites beside the commit before them (604ffcc7d): `agensio -t` 711 ms for 734, a start
+1,627 for 1,651, a reload 2,222 for 2,184.
+
+| target | runs | edges | result |
+|---|---|---|---|
+| fuzz_archive | 17.31 M | 692 | clean |
+| fuzz_auth_users | 19.85 M | 498 | clean |
+| fuzz_chunked | 67.12 M | 96 | clean |
+| fuzz_compressed_body | 0.60 M | 607 | clean |
+| fuzz_cron_lines | 7.77 M | 120 | clean |
+| fuzz_dotenv | 1.22 M | 2361 | clean |
+| fuzz_fcgi | 57.47 M | 96 | clean |
+| fuzz_fields | 3.41 M | 589 | clean |
+| fuzz_h2_bodies | 0.03 M | 9830 | clean |
+| fuzz_h2_conn | 0.69 M | 12824 | clean |
+| fuzz_hpack | 2.23 M | 529 | clean |
+| fuzz_hpack_roundtrip | 0.35 M | 466 | clean |
+| fuzz_http_head | 54.41 M | 163 | clean |
+| fuzz_json | 6.05 M | 553 | clean |
+| fuzz_linre | 0.05 M | 2608 | clean |
+| fuzz_log_line | 6.08 M | 772 | clean |
+| fuzz_parser | 45.37 M | 311 | clean |
+| fuzz_path | 5.13 M | 321 | clean |
+| fuzz_php_constraint | 13.24 M | 925 | clean |
+| fuzz_qpack | 7.25 M | 647 | clean |
+| fuzz_quic_conn | 0.40 M | 1979 | clean |
+| fuzz_quic_packet | 20.33 M | 217 | clean |
+| fuzz_redirect | 4.62 M | 1244 | clean |
+| fuzz_refuse | 2.25 M | 1205 | clean |
+| fuzz_response_headers | 0.21 M | 5217 | clean |
+| fuzz_rewrite | 0.16 M | 3614 | clean |
+| fuzz_sql_scan | 6.60 M | 158 | clean |
+| fuzz_transport_params | 269.33 M | 211 | clean |
+
 2026-12-30, the release check of 0.1.0-alpha.175, before the tag: the fifteen commits since alpha.174 (abb3bd48e) and three
 more that this check led to. The fifteen are ten fixes (a file that is there answered 404 with no descriptor free, a CGI
 script's place, a long queue, the request behind a refused upload, the fields of one connection, an empty HTTP/3 frame of
